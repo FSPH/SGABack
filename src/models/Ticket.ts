@@ -1,0 +1,61 @@
+import { db } from "../lib/prisma";
+import { getStartOfToday } from "../lib/dateUtils";
+
+export class TicketModel {
+  static async findWaitingToday() {
+    const startOfDay = getStartOfToday();
+    return db().ticket.findMany({
+      where: { 
+        status: "waiting",
+        createdAt: { gte: startOfDay }
+      },
+      orderBy: [{ isPriority: "desc" }, { createdAt: "asc" }],
+      include: { service: true },
+      take: 200,
+    });
+  }
+
+  static async findById(id: number) {
+    return db().ticket.findUnique({
+      where: { id },
+      include: { service: true, unit: true, room: true }
+    });
+  }
+
+  static async countByServiceToday(serviceId: number) {
+    const startOfDay = getStartOfToday();
+    return db().ticket.count({
+      where: { 
+        serviceId, 
+        createdAt: { gte: startOfDay } 
+      },
+    });
+  }
+
+  static async create(data: any) {
+    return db().ticket.create({
+      data
+    });
+  }
+
+  static async updateStatus(id: number, status: string, additionalData: any = {}) {
+    return db().ticket.update({
+      where: { id },
+      data: {
+        status,
+        ...additionalData
+      }
+    });
+  }
+
+  static async markOldAsLost() {
+    const startOfToday = getStartOfToday();
+    return db().ticket.updateMany({
+      where: {
+        status: { in: ["waiting", "called", "paused", "in_service"] },
+        createdAt: { lt: startOfToday }
+      },
+      data: { status: "perdida" }
+    });
+  }
+}

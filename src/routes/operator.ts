@@ -1,0 +1,28 @@
+import { Hono } from "hono";
+import { OperatorController } from "../controllers/OperatorController";
+
+const operator = new Hono();
+
+// Get operator state
+operator.get("/state", OperatorController.getState);
+
+// Call next ticket
+operator.post("/call-next", OperatorController.callNext);
+
+// Call specific ticket
+operator.post("/tickets/:id/call", OperatorController.callTicket);
+
+// Recall ticket
+operator.post("/tickets/:id/recall", OperatorController.recallTicket);
+
+// Finish service
+operator.post("/tickets/:id/finish", OperatorController.finishService);
+
+// Actions
+operator.post("/tickets/:id/start", OperatorController.startService);
+operator.post("/tickets/:id/pause", OperatorController.pauseService);
+operator.post("/tickets/:id/resume", OperatorController.resumeService);
+operator.post("/tickets/:id/absent", OperatorController.markAbsent);
+operator.post("/tickets/:id/forward", OperatorController.forwardTicket);
+
+export default operator;

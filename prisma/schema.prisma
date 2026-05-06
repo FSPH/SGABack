@@ -1,0 +1,240 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+model Unit {
+  id          Int     @id @default(autoincrement())
+  name        String
+  cnpj        String?
+  address     String?
+  phone       String?
+  description String?
+  logoUrl     String? @map("logo_url")
+  isActive    Boolean @default(true) @map("is_active")
+  
+  rooms     Room[]
+  tickets   Ticket[]
+  totems    Totem[]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("units")
+}
+
+model Totem {
+  id        Int     @id @default(autoincrement())
+  name      String
+  unitId    Int     @map("unit_id")
+  isActive  Boolean @default(true) @map("is_active")
+  
+  unit      Unit    @relation(fields: [unitId], references: [id], onDelete: Cascade)
+  tickets   Ticket[]
+  
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("totems")
+  @@index([unitId])
+}
+
+model Service {
+  id                Int     @id @default(autoincrement())
+  name              String
+  prefix            String
+  color             String?
+  slaMinutes        Int?    @map("sla_minutes")
+  priorityCriteria  String? @map("priority_criteria")
+  unitId            Int?    @map("unit_id")
+  allowNormal       Boolean @default(true) @map("allow_normal")
+  isActive          Boolean @default(true) @map("is_active")
+  
+  tickets           Ticket[]
+  displaySettings   DisplaySettings[]
+  workflows         Workflow[]
+  workflowSteps     WorkflowStep[]
+  serviceRooms      ServiceRoom[]
+  
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("services")
+}
+
+model Room {
+  id          Int     @id @default(autoincrement())
+  unitId      Int     @map("unit_id")
+  name        String
+  roomType    String  @map("room_type")
+  maxCapacity Int     @default(1) @map("max_capacity")
+  isActive    Boolean @default(true) @map("is_active")
+  
+  unit                Unit     @relation(fields: [unitId], references: [id], onDelete: Cascade)
+  tickets             Ticket[]
+  workflowStepRooms   WorkflowStepRoom[]
+  serviceRooms        ServiceRoom[]
+  
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("rooms")
+  @@index([unitId])
+}
+
+model Ticket {
+  id              Int     @id @default(autoincrement())
+  ticketNumber    String  @map("ticket_number")
+  serviceId       Int     @map("service_id")
+  unitId          Int     @map("unit_id")
+  isPriority      Boolean @default(false) @map("is_priority")
+  priorityType    String? @map("priority_type")
+  status          String  @default("waiting")
+  
+  calledAt        DateTime? @map("called_at")
+  startedAt       DateTime? @map("started_at")
+  pausedAt        DateTime? @map("paused_at")
+  finishedAt      DateTime? @map("finished_at")
+  
+  roomId          Int?    @map("room_id")
+  operatorId      Int?    @map("operator_id")
+  notes           String?
+  rating          Int?
+  
+  workflowId      Int?    @map("workflow_id")
+  currentStep     Int?    @default(1) @map("current_step")
+  workflowCompleted Boolean @default(false) @map("workflow_completed")
+  
+  totemId         Int?    @map("totem_id")
+  
+  service         Service  @relation(fields: [serviceId], references: [id], onDelete: Cascade)
+  unit            Unit     @relation(fields: [unitId], references: [id], onDelete: Cascade)
+  room            Room?    @relation(fields: [roomId], references: [id], onDelete: SetNull)
+  workflow        Workflow? @relation(fields: [workflowId], references: [id], onDelete: SetNull)
+  totem           Totem?   @relation(fields: [totemId], references: [id], onDelete: SetNull)
+  
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("tickets")
+  @@index([serviceId])
+  @@index([unitId])
+  @@index([roomId])
+  @@index([workflowId])
+  @@index([status])
+}
+
+model Workflow {
+  id          Int     @id @default(autoincrement())
+  name        String
+  description String?
+  serviceId   Int?    @map("service_id")
+  isActive    Boolean @default(true) @map("is_active")
+  
+  service     Service? @relation(fields: [serviceId], references: [id], onDelete: SetNull)
+  steps       WorkflowStep[]
+  tickets     Ticket[]
+  
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("workflows")
+  @@index([serviceId])
+}
+
+model WorkflowStep {
+  id          Int     @id @default(autoincrement())
+  workflowId  Int     @map("workflow_id")
+  serviceId   Int     @map("service_id")
+  stepOrder   Int     @map("step_order")
+  name        String?
+  isOptional  Boolean @default(false) @map("is_optional")
+  
+  workflow            Workflow @relation(fields: [workflowId], references: [id], onDelete: Cascade)
+  service             Service  @relation(fields: [serviceId], references: [id], onDelete: Cascade)
+  workflowStepRooms   WorkflowStepRoom[]
+  
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("workflow_steps")
+  @@index([workflowId])
+  @@index([workflowId, stepOrder])
+}
+
+model WorkflowStepRoom {
+  id              Int     @id @default(autoincrement())
+  workflowStepId  Int     @map("workflow_step_id")
+  roomId          Int     @map("room_id")
+  
+  workflowStep    WorkflowStep @relation(fields: [workflowStepId], references: [id], onDelete: Cascade)
+  room            Room         @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  
+  createdAt DateTime @default(now())
+
+  @@map("workflow_step_rooms")
+  @@index([workflowStepId])
+  @@index([roomId])
+}
+
+model DisplaySettings {
+  id              Int     @id @default(autoincrement())
+  name            String  @default("Painel")
+  serviceId       Int?    @map("service_id")
+  logoUrl         String? @map("logo_url")
+  mediaType       String  @default("youtube") @map("media_type")
+  mediaUrl        String?  @map("media_url")
+  
+  priorityText1   String  @default("Pessoas idosas (60 anos ou mais)") @map("priority_text_1")
+  priorityText2   String  @default("Gestantes e lactantes") @map("priority_text_2")
+  priorityText3   String  @default("Pessoas com deficiência") @map("priority_text_3")
+  priorityText4   String  @default("Pessoas com crianças de colo") @map("priority_text_4")
+  
+  priorityEmoji1  String  @default("👴") @map("priority_emoji_1")
+  priorityEmoji2  String  @default("🤰") @map("priority_emoji_2")
+  priorityEmoji3  String  @default("♿") @map("priority_emoji_3")
+  priorityEmoji4  String  @default("👶") @map("priority_emoji_4")
+  
+  service         Service? @relation(fields: [serviceId], references: [id], onDelete: SetNull)
+  
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("display_settings")
+  @@index([serviceId])
+}
+
+model PriorityType {
+  id          Int     @id @default(autoincrement())
+  name        String
+  description String
+  emoji       String
+  code        String  @unique
+  isActive    Boolean @default(true) @map("is_active")
+  displayOrder Int    @default(0) @map("display_order")
+  
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("priority_types")
+}
+
+model ServiceRoom {
+  id        Int      @id @default(autoincrement())
+  serviceId Int      @map("service_id")
+  roomId    Int      @map("room_id")
+
+  service   Service  @relation(fields: [serviceId], references: [id], onDelete: Cascade)
+  room      Room     @relation(fields: [roomId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+
+  @@map("service_rooms")
+  @@index([serviceId])
+  @@index([roomId])
+}

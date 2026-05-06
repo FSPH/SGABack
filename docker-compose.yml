@@ -1,0 +1,22 @@
+version: "3.8"
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: sga-postgres
+    environment:
+      - POSTGRES_USER=sga_user
+      - POSTGRES_PASSWORD=sga_password
+      - POSTGRES_DB=sga_db
+    ports:
+      - "5434:5432" # Expondo a porta 5434 para o host (TCP Puro)
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U sga_user -d sga_db"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  postgres_data:

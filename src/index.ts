@@ -1,0 +1,79 @@
+/**
+ * SGA - Servidor de Produção/Desenvolvimento (Node.js)
+ * 
+ * Este arquivo é o ponto de entrada para o backend rodando em Node.js.
+ * Ele configura o servidor HTTP (Hono) e o servidor WebSocket.
+ */
+
+import "dotenv/config";
+import { serve } from "@hono/node-server";
+import { Hono } from "hono";
+import { cors } from "hono/cors";
+import { logger } from "hono/logger";
+
+// Libs
+import { createWebSocketServer } from "./lib/websocket";
+
+// Rotas
+import tickets from "./routes/tickets";
+import services from "./routes/services";
+import operator from "./routes/operator";
+import display from "./routes/display";
+import workflows from "./routes/workflows";
+import admin from "./routes/admin";
+
+const app = new Hono();
+
+// Middlewares Globais
+app.use("*", logger());
+app.use("/api/*", cors());
+
+// Health Check
+app.get("/health", (c) => c.json({ status: "ok", timestamp: new Date().toISOString() }));
+
+// Injeção de Env (Simulando comportamento do Cloudflare Worker para compatibilidade)
+app.use("*", async (c, next) => {
+  // @ts-ignore
+  c.env = {
+    DATABASE_URL: process.env.DATABASE_URL as string,
+  };
+  await next();
+});
+
+// Registro de Rotas
+app.route("/api/tickets", tickets);
+app.route("/api/services", services);
+app.route("/api/operator", operator);
+app.route("/api/display", display);
+app.route("/api/workflows", workflows);
+app.route("/api/admin", admin);
+
+// Global Error Handler
+app.onError((err, c) => {
+  console.error(`❌ [API Error] ${c.req.method} ${c.req.url}: ${err.message}`);
+  return c.json({ success: false, error: err.message }, 500);
+});
+
+// Not Found Handler
+app.notFound((c) => {
+  return c.json({ success: false, error: "Route not found" }, 404);
+});
+
+// Inicialização do Servidor
+const PORT = Number(process.env.SERVER_PORT ?? 3001);
+
+const server = serve({ 
+  fetch: app.fetch, 
+  port: PORT, 
+  hostname: "0.0.0.0",
+  overrideGlobalObjects: false 
+}, (info) => {
+  console.log(`🚀 [SGA Server] Rodando em http://0.0.0.0:${info.port}`);
+});
+
+// Inicia WebSocket no mesmo servidor HTTP
+createWebSocketServer(server as any);
+
+console.log(`📡 [Database] Conectando ao PostgreSQL...`);
+
+export default app;

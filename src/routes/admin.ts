@@ -1,0 +1,330 @@
+import { Hono } from "hono";
+import { AdminController } from "../controllers/AdminController";
+import { UnitModel } from "../models/Unit";
+import { ServiceModel } from "../models/Service";
+import { RoomModel } from "../models/Room";
+import { TotemModel } from "../models/Totem";
+import { db } from "../lib/prisma";
+import { broadcastUpdate } from "../lib/websocket";
+
+const admin = new Hono<{ Bindings: { DATABASE_URL: string } }>();
+
+// ── Units ─────────────────────────────────────────────────────────────────────
+admin.get("/units", AdminController.listUnits);
+
+admin.post("/units", async (c) => {
+  const data = await c.req.json();
+  const unit = await UnitModel.create({
+    name: data.name,
+    cnpj: data.cnpj,
+    address: data.address,
+    phone: data.phone,
+    description: data.description,
+    logoUrl: data.logo_url || null
+  });
+  await broadcastUpdate(null, { type: "units_updated" });
+  return c.json(unit);
+});
+
+admin.put("/units/:id", async (c) => {
+  const id = Number(c.req.param("id"));
+  const data = await c.req.json();
+  await UnitModel.update(id, {
+    name: data.name,
+    cnpj: data.cnpj,
+    address: data.address,
+    phone: data.phone,
+    description: data.description,
+    logoUrl: data.logo_url,
+  });
+  await broadcastUpdate(null, { type: "units_updated" });
+  return c.json({ success: true });
+});
+
+admin.delete("/units/:id", async (c) => {
+  const id = Number(c.req.param("id"));
+  await UnitModel.delete(id);
+  await broadcastUpdate(null, { type: "units_updated" });
+  return c.json({ success: true });
+});
+
+admin.post("/units/:id/toggle", async (c) => {
+  const id = Number(c.req.param("id"));
+  await UnitModel.toggleActive(id);
+  await broadcastUpdate(null, { type: "units_updated" });
+  return c.json({ success: true });
+});
+
+// ── Services ──────────────────────────────────────────────────────────────────
+admin.get("/services", AdminController.listServices);
+
+admin.post("/services", async (c) => {
+  const data = await c.req.json();
+  const service = await ServiceModel.create({
+    name: data.name,
+    prefix: data.prefix,
+    color: data.color,
+    slaMinutes: data.sla_minutes || null,
+    priorityCriteria: data.priority_criteria || null,
+    unitId: data.unit_id || null,
+    allowNormal: data.allow_normal !== undefined ? data.allow_normal : true,
+  });
+  await broadcastUpdate(null, { type: "services_updated" });
+  return c.json(service);
+});
+
+admin.put("/services/:id", async (c) => {
+  const id = Number(c.req.param("id"));
+  const data = await c.req.json();
+  await ServiceModel.update(id, {
+    name: data.name,
+    prefix: data.prefix,
+    color: data.color,
+    slaMinutes: data.sla_minutes || null,
+    priorityCriteria: data.priority_criteria || null,
+    unitId: data.unit_id || null,
+    allowNormal: data.allow_normal !== undefined ? data.allow_normal : true,
+  });
+  await broadcastUpdate(null, { type: "services_updated" });
+  return c.json({ success: true });
+});
+
+admin.post("/services/:id/toggle", async (c) => {
+  const id = Number(c.req.param("id"));
+  const updated = await ServiceModel.toggleActive(id);
+  await broadcastUpdate(null, { type: "services_updated" });
+  return c.json({ success: true, id, is_active: updated.isActive ? 1 : 0 });
+});
+
+admin.get("/services/:id/rooms", async (c) => {
+  const serviceId = Number(c.req.param("id"));
+  const serviceRooms = await ServiceModel.getRooms(serviceId);
+  return c.json(serviceRooms.map((sr) => ({
+    ...sr.room,
+    is_active: sr.room.isActive ? 1 : 0,
+    unit_id: sr.room.unitId,
+    room_type: sr.room.roomType,
+    max_capacity: sr.room.maxCapacity,
+  })));
+});
+
+admin.post("/services/:id/rooms", async (c) => {
+  const serviceId = Number(c.req.param("id"));
+  const { room_ids } = await c.req.json();
+  await ServiceModel.setRooms(serviceId, room_ids);
+  await broadcastUpdate(null, { type: "services_updated" });
+  return c.json({ success: true });
+});
+
+admin.delete("/services/:id", async (c) => {
+  const id = Number(c.req.param("id"));
+  await ServiceModel.delete(id);
+  await broadcastUpdate(null, { type: "services_updated" });
+  return c.json({ success: true });
+});
+
+// ── Rooms ─────────────────────────────────────────────────────────────────────
+admin.get("/rooms", AdminController.listRooms);
+
+admin.post("/rooms", async (c) => {
+  const { unit_id, name, room_type, max_capacity } = await c.req.json();
+  const room = await RoomModel.create({ unitId: unit_id, name, roomType: room_type, maxCapacity: max_capacity });
+  await broadcastUpdate(null, { type: "rooms_updated" });
+  return c.json(room);
+});
+
+admin.put("/rooms/:id", async (c) => {
+  const id = Number(c.req.param("id"));
+  const data = await c.req.json();
+  await RoomModel.update(id, {
+    unitId: data.unit_id,
+    name: data.name,
+    roomType: data.room_type,
+    maxCapacity: data.max_capacity,
+  });
+  await broadcastUpdate(null, { type: "rooms_updated" });
+  return c.json({ success: true });
+});
+
+admin.post("/rooms/:id/toggle", async (c) => {
+  const id = Number(c.req.param("id"));
+  await RoomModel.toggleActive(id);
+  await broadcastUpdate(null, { type: "rooms_updated" });
+  return c.json({ success: true });
+});
+
+admin.delete("/rooms/:id", async (c) => {
+  const id = Number(c.req.param("id"));
+  await RoomModel.delete(id);
+  await broadcastUpdate(null, { type: "rooms_updated" });
+  return c.json({ success: true });
+});
+
+// ── Totems ─────────────────────────────────────────────────────────────────────
+admin.get("/totems", AdminController.listTotems);
+
+admin.post("/totems", async (c) => {
+  const { unit_id, name } = await c.req.json();
+  const totem = await TotemModel.create({ unitId: unit_id, name });
+  await broadcastUpdate(null, { type: "totems_updated" });
+  return c.json(totem);
+});
+
+admin.put("/totems/:id", async (c) => {
+  const id = Number(c.req.param("id"));
+  const data = await c.req.json();
+  await TotemModel.update(id, {
+    unitId: data.unit_id,
+    name: data.name,
+  });
+  await broadcastUpdate(null, { type: "totems_updated" });
+  return c.json({ success: true });
+});
+
+admin.delete("/totems/:id", async (c) => {
+  const id = Number(c.req.param("id"));
+  await TotemModel.delete(id);
+  await broadcastUpdate(null, { type: "totems_updated" });
+  return c.json({ success: true });
+});
+
+// ── Stats ─────────────────────────────────────────────────────────────────────
+admin.get("/stats", AdminController.getStats);
+
+// ── Ticket History & Search ──────────────────────────────────────────────────
+admin.get("/tickets", AdminController.getTickets);
+
+// ── Performance Stats (Charts) ──────────────────────────────────────────────
+admin.get("/stats/performance", AdminController.getPerformance);
+
+// ── Priority Types ───────────────────────────────────────────────────────────
+admin.get("/priority-types", async (c) => {
+  const types = await db().priorityType.findMany({ orderBy: { displayOrder: "asc" } });
+  return c.json(types.map(t => ({
+    ...t,
+    is_active: t.isActive ? 1 : 0,
+    display_order: t.displayOrder
+  })));
+});
+
+admin.post("/priority-types", async (c) => {
+  const data = await c.req.json();
+  const type = await db().priorityType.create({
+    data: {
+      name: data.name,
+      description: data.description,
+      emoji: data.emoji,
+      code: data.code,
+      displayOrder: data.display_order || 0,
+      isActive: data.is_active !== undefined ? Boolean(data.is_active) : true,
+    },
+  });
+  await broadcastUpdate(null, { type: "priorities_updated" });
+  return c.json(type);
+});
+
+admin.put("/priority-types/:id", async (c) => {
+  const id = Number(c.req.param("id"));
+  const data = await c.req.json();
+  await db().priorityType.update({
+    where: { id },
+    data: {
+      name: data.name,
+      description: data.description,
+      emoji: data.emoji,
+      code: data.code,
+      displayOrder: data.display_order || 0,
+    },
+  });
+  await broadcastUpdate(null, { type: "priorities_updated" });
+  return c.json({ success: true });
+});
+
+admin.delete("/priority-types/:id", async (c) => {
+  const id = Number(c.req.param("id"));
+  await db().priorityType.delete({ where: { id } });
+  await broadcastUpdate(null, { type: "priorities_updated" });
+  return c.json({ success: true });
+});
+
+admin.post("/priority-types/:id/toggle", async (c) => {
+  const id = Number(c.req.param("id"));
+  const current = await db().priorityType.findUnique({ where: { id }, select: { isActive: true } });
+  if (!current) return c.json({ error: "Priority not found" }, 404);
+  await db().priorityType.update({ where: { id }, data: { isActive: !current.isActive } });
+  await broadcastUpdate(null, { type: "priorities_updated" });
+  return c.json({ success: true });
+});
+
+// ── Display Panels ───────────────────────────────────────────────────────────
+admin.get("/display-panels", async (c) => {
+  const panels = await db().displaySettings.findMany({
+    orderBy: { createdAt: "desc" },
+    include: { service: true },
+  });
+
+  const result = await Promise.all(panels.map(async (panel) => {
+    const output: any = {
+      ...panel,
+      service_name: panel.service?.name,
+      prefix: panel.service?.prefix,
+      color: panel.service?.color,
+      priority_criteria: panel.service?.priorityCriteria,
+      media_type: panel.mediaType,
+      media_url: panel.mediaUrl,
+      priority_text_1: panel.priorityText1,
+      priority_text_2: panel.priorityText2,
+      priority_text_3: panel.priorityText3,
+      priority_text_4: panel.priorityText4,
+      priority_emoji_1: panel.priorityEmoji1,
+      priority_emoji_2: panel.priorityEmoji2,
+      priority_emoji_3: panel.priorityEmoji3,
+      priority_emoji_4: panel.priorityEmoji4,
+    };
+
+    if (panel.service?.priorityCriteria) {
+      const codes = panel.service.priorityCriteria.split(",").filter(c => c.trim());
+      if (codes.length) {
+        output.inherited_priorities = await db().priorityType.findMany({
+          where: { code: { in: codes }, isActive: true },
+          orderBy: { displayOrder: "asc" },
+          select: { code: true, name: true, description: true, emoji: true },
+        });
+      }
+    }
+    return output;
+  }));
+
+  return c.json(result);
+});
+
+admin.post("/display-panels", async (c) => {
+  const data = await c.req.json();
+  const panel = await db().displaySettings.create({
+    data: {
+      name: data.name,
+      serviceId: data.service_id || null,
+      mediaType: data.media_type || "youtube",
+      mediaUrl: data.media_url || "",
+      priorityText1: data.priority_text_1,
+      priorityText2: data.priority_text_2,
+      priorityText3: data.priority_text_3,
+      priorityText4: data.priority_text_4,
+      priorityEmoji1: data.priority_emoji_1,
+      priorityEmoji2: data.priority_emoji_2,
+      priorityEmoji3: data.priority_emoji_3,
+      priorityEmoji4: data.priority_emoji_4,
+    },
+  });
+  await broadcastUpdate(null, { type: "display_panels_updated" });
+  return c.json({ id: panel.id, success: true });
+});
+
+admin.delete("/display-panels/:id", async (c) => {
+  const id = Number(c.req.param("id"));
+  await db().displaySettings.delete({ where: { id } });
+  await broadcastUpdate(null, { type: "display_panels_updated" });
+  return c.json({ success: true });
+});
+
+export default admin;
