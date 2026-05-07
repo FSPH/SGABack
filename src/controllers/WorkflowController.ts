@@ -1,5 +1,5 @@
 import { Context } from "hono";
-import { db } from "../lib/prisma";
+import { db } from "../lib/prisma.ts";
 import { broadcastUpdate } from "../lib/websocket";
 
 export class WorkflowController {

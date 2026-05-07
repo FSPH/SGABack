@@ -1,4 +1,4 @@
-import { db } from "../lib/prisma";
+import { db } from "../lib/prisma.ts";
 import { getStartOfToday } from "../lib/dateUtils";
 
 export class TicketModel {

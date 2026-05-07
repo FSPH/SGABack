@@ -1,7 +1,10 @@
 import { Hono } from "hono";
-import { TicketController } from "../controllers/TicketController";
+import { TicketController } from "../controllers/TicketController.ts";
+import authMiddleware from "../utils/authMiddleware.ts";
 
 const tickets = new Hono();
+
+tickets.use(authMiddleware)
 
 // Get waiting tickets
 tickets.get("/waiting", TicketController.getWaiting);

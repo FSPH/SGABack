@@ -1,11 +1,11 @@
 import { Context } from "hono";
-import { db } from "../lib/prisma";
-import { TicketModel } from "../models/Ticket";
-import { WorkflowModel } from "../models/Workflow";
-import { RoomModel } from "../models/Room";
-import { calculateWaitingTime, getNextTicket } from "../lib/utils";
-import { broadcastUpdate } from "../lib/websocket";
-import { getStartOfToday } from "../lib/dateUtils";
+import { db } from "../lib/prisma.ts";
+import { TicketModel } from "../models/Ticket.ts";
+import { WorkflowModel } from "../models/Workflow.ts";
+import { RoomModel } from "../models/Room.ts";
+import { calculateWaitingTime, getNextTicket } from "../lib/utils.ts";
+import { broadcastUpdate } from "../lib/websocket.ts";
+import { getStartOfToday } from "../lib/dateUtils.ts";
 
 export class OperatorController {
   static async getState(c: Context) {

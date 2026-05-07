@@ -12,21 +12,23 @@ import { cors } from "hono/cors";
 import { logger } from "hono/logger";
 
 // Libs
-import { createWebSocketServer } from "./lib/websocket";
+import { createWebSocketServer } from "./lib/websocket.ts";
+import authMiddleware from "./utils/authMiddleware.ts";
 
 // Rotas
-import tickets from "./routes/tickets";
-import services from "./routes/services";
-import operator from "./routes/operator";
-import display from "./routes/display";
-import workflows from "./routes/workflows";
-import admin from "./routes/admin";
+import tickets from "./routes/tickets.ts";
+import services from "./routes/services.ts";
+import operator from "./routes/operator.ts";
+import display from "./routes/display.ts";
+import workflows from "./routes/workflows.ts";
+import admin from "./routes/admin.ts";
 
 const app = new Hono();
 
 // Middlewares Globais
 app.use("*", logger());
 app.use("/api/*", cors());
+app.use("/api/*", authMiddleware);
 
 // Health Check
 app.get("/health", (c) => c.json({ status: "ok", timestamp: new Date().toISOString() }));

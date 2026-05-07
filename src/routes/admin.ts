@@ -1,13 +1,16 @@
 import { Hono } from "hono";
-import { AdminController } from "../controllers/AdminController";
-import { UnitModel } from "../models/Unit";
-import { ServiceModel } from "../models/Service";
-import { RoomModel } from "../models/Room";
-import { TotemModel } from "../models/Totem";
-import { db } from "../lib/prisma";
-import { broadcastUpdate } from "../lib/websocket";
+import { AdminController } from "../controllers/AdminController.ts";
+import { UnitModel } from "../models/Unit.ts";
+import { ServiceModel } from "../models/Service.ts";
+import { RoomModel } from "../models/Room.ts";
+import { TotemModel } from "../models/Totem.ts";
+import { db } from "../lib/prisma.ts";
+import { broadcastUpdate } from "../lib/websocket.ts";
+import authMiddleware from "../utils/authMiddleware.ts";
 
 const admin = new Hono<{ Bindings: { DATABASE_URL: string } }>();
+
+admin.use(authMiddleware)
 
 // ── Units ─────────────────────────────────────────────────────────────────────
 admin.get("/units", AdminController.listUnits);

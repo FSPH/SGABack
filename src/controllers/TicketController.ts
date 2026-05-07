@@ -1,6 +1,6 @@
 import { Context } from "hono";
 import { TicketModel } from "../models/Ticket";
-import { db } from "../lib/prisma";
+import { db } from "../lib/prisma.ts";
 import { broadcastUpdate } from "../lib/websocket";
 
 export class TicketController {
