@@ -28,7 +28,7 @@ const app = new Hono();
 // Middlewares Globais
 app.use("*", logger());
 app.use("/api/*", cors());
-app.use("/api/*", authMiddleware);
+// app.use("/api/*", authMiddleware);
 
 // Health Check
 app.get("/health", (c) => c.json({ status: "ok", timestamp: new Date().toISOString() }));

@@ -4,15 +4,15 @@ import authMiddleware from "../utils/authMiddleware.ts";
 
 const tickets = new Hono();
 
-tickets.use(authMiddleware)
+// tickets.use(authMiddleware)
 
 // Get waiting tickets
-tickets.get("/waiting", TicketController.getWaiting);
+tickets.get("/waiting", authMiddleware, TicketController.getWaiting);
 
 // Get a single ticket
 tickets.get("/:id", TicketController.getById);
 
 // Create a new ticket
-tickets.post("/", TicketController.create);
+tickets.post("/",authMiddleware, TicketController.create);
 
 export default tickets;
