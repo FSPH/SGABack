@@ -1,5 +1,6 @@
 import type { Context, Next } from "hono";
 import { randomBytes } from "crypto";
+import { Buffer } from "buffer";
 
 type BarramentoUser = Record<string, unknown> & {
   user?: string;
@@ -75,6 +76,7 @@ export default async function authMiddleware(c: Context, next: Next) {
 
   try {
     const originalBody = await c.req.raw.clone().text();
+    const encodedBody = Buffer.from(originalBody, 'utf-8').toString('base64');
 
     const response = await fetch(barramentoUrl, {
       method: "GET",
@@ -82,7 +84,7 @@ export default async function authMiddleware(c: Context, next: Next) {
         Cookie: `auth_token=${token}`,
         url_api: urlApi,
         "x-original-method": c.req.method,
-        "x-original-body": originalBody,
+        "x-original-body": encodedBody,
         "x-request-id": requestId,
         "Content-Type": "application/json",
         "User-Agent": c.req.header("user-agent") || "",
