@@ -13,6 +13,6 @@ tickets.get("/waiting", authMiddleware, TicketController.getWaiting);
 tickets.get("/:id", TicketController.getById);
 
 // Create a new ticket
-tickets.post("/",authMiddleware, TicketController.create);
+tickets.post("/", TicketController.create);
 
 export default tickets;
