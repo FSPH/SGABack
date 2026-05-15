@@ -12,15 +12,15 @@ import { cors } from "hono/cors";
 import { logger } from "hono/logger";
 
 // Libs
-import { createWebSocketServer } from "./lib/websocket";
+import { createWebSocketServer } from "./lib/websocket.js";
 
 // Rotas
-import tickets from "./routes/tickets";
-import services from "./routes/services";
-import operator from "./routes/operator";
-import display from "./routes/display";
-import workflows from "./routes/workflows";
-import admin from "./routes/admin";
+import tickets from "./routes/tickets.js";
+import services from "./routes/services.js";
+import operator from "./routes/operator.js";
+import display from "./routes/display.js";
+import workflows from "./routes/workflows.js";
+import admin from "./routes/admin.js";
 
 const app = new Hono();
 

@@ -5,7 +5,23 @@ export class TotemModel {
     const where = unitId ? { unitId } : {};
     return db().totem.findMany({ 
       where,
+      include: {
+        totemServices: {
+          include: { service: true }
+        }
+      },
       orderBy: { name: "asc" } 
+    });
+  }
+
+  static async findById(id: number) {
+    return db().totem.findUnique({
+      where: { id },
+      include: {
+        totemServices: {
+          include: { service: true }
+        }
+      }
     });
   }
 
@@ -19,5 +35,22 @@ export class TotemModel {
 
   static async delete(id: number) {
     return db().totem.delete({ where: { id } });
+  }
+
+  static async setServices(totemId: number, serviceIds: number[]) {
+    // Apaga os existentes e recria
+    await db().totemService.deleteMany({
+      where: { totemId }
+    });
+    
+    if (serviceIds.length > 0) {
+      const records = serviceIds.map(id => ({
+        totemId,
+        serviceId: id
+      }));
+      await db().totemService.createMany({
+        data: records
+      });
+    }
   }
 }

@@ -163,6 +163,25 @@ admin.delete("/rooms/:id", async (c) => {
 // ── Totems ─────────────────────────────────────────────────────────────────────
 admin.get("/totems", AdminController.listTotems);
 
+admin.get("/totems/:id", async (c) => {
+  const id = Number(c.req.param("id"));
+  const totem = await TotemModel.findById(id);
+  if (!totem) return c.json({ error: "Totem not found" }, 404);
+  return c.json({
+    ...totem,
+    unit_id: totem.unitId,
+    services: totem.totemServices ? totem.totemServices.map((ts: any) => ts.serviceId) : []
+  });
+});
+
+admin.post("/totems/:id/services", async (c) => {
+  const id = Number(c.req.param("id"));
+  const { service_ids } = await c.req.json();
+  await TotemModel.setServices(id, service_ids || []);
+  await broadcastUpdate(null, { type: "totems_updated" });
+  return c.json({ success: true });
+});
+
 admin.post("/totems", async (c) => {
   const { unit_id, name } = await c.req.json();
   const totem = await TotemModel.create({ unitId: unit_id, name });

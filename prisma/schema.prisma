@@ -36,6 +36,7 @@ model Totem {
   
   unit      Unit    @relation(fields: [unitId], references: [id], onDelete: Cascade)
   tickets   Ticket[]
+  totemServices TotemService[]
   
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -60,6 +61,7 @@ model Service {
   workflows         Workflow[]
   workflowSteps     WorkflowStep[]
   serviceRooms      ServiceRoom[]
+  totemServices     TotemService[]
   
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -237,4 +239,20 @@ model ServiceRoom {
   @@map("service_rooms")
   @@index([serviceId])
   @@index([roomId])
+}
+
+model TotemService {
+  id        Int      @id @default(autoincrement())
+  totemId   Int      @map("totem_id")
+  serviceId Int      @map("service_id")
+
+  totem     Totem    @relation(fields: [totemId], references: [id], onDelete: Cascade)
+  service   Service  @relation(fields: [serviceId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+
+  @@map("totem_services")
+  @@index([totemId])
+  @@index([serviceId])
+  @@unique([totemId, serviceId])
 }
