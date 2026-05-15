@@ -8,6 +8,49 @@ import { broadcastUpdate } from "../lib/websocket.ts";
 import { getStartOfToday } from "../lib/dateUtils.ts";
 
 export class OperatorController {
+  static async claimRoom(c: Context) {
+    const id = Number(c.req.param("id"));
+    const { user_id } = await c.req.json().catch(() => ({}));
+    const operatorId = user_id ? Number(user_id) : getOperatorId(c);
+
+    if (!operatorId) {
+      return c.json({ error: "Operador não identificado. Envie user_id na requisição." }, 401);
+    }
+
+    const room = await RoomModel.claim(id, operatorId);
+    if (!room) {
+      return c.json({ error: "Essa sala já está em uso por outro operador" }, 409);
+    }
+
+    console.log(`[claimRoom] room=${id} operatorId=${operatorId}`);
+    const claimedRoom: any = room;
+    return c.json({
+      success: true,
+      room: {
+        ...claimedRoom,
+        operator_id: claimedRoom.operatorId,
+      },
+    });
+  }
+
+  static async releaseRoom(c: Context) {
+    const id = Number(c.req.param("id"));
+    const { user_id } = await c.req.json().catch(() => ({}));
+    const operatorId = user_id ? Number(user_id) : getOperatorId(c);
+
+    if (!operatorId) {
+      return c.json({ error: "Operador não identificado. Envie user_id na requisição." }, 401);
+    }
+
+    const room = await RoomModel.release(id, operatorId);
+    if (!room) {
+      return c.json({ error: "Você não pode liberar uma sala que não está sob sua responsabilidade" }, 403);
+    }
+
+    console.log(`[releaseRoom] room=${id} operatorId=${operatorId}`);
+    return c.json({ success: true });
+  }
+
   static async getState(c: Context) {
     const prisma = db();
     const roomId = Number(c.req.query("room_id"));
@@ -149,8 +192,17 @@ export class OperatorController {
       return c.json({ error: "Operador não identificado. Envie user_id na requisição." }, 401);
     }
 
-    const room = await RoomModel.findById(roomId);
-    const maxCapacity = room?.maxCapacity ?? 1;
+    let room = await RoomModel.findById(roomId);
+    if (!room) return c.json({ error: "Room not found" }, 404);
+    const claimedRoom: any = room;
+    if (!claimedRoom.operatorId) {
+      room = await RoomModel.claim(roomId, operatorId) || room;
+    }
+    const roomOwner: any = room;
+    if (roomOwner.operatorId && roomOwner.operatorId !== operatorId) {
+      return c.json({ error: "Essa sala já está sendo usada por outro operador" }, 409);
+    }
+    const maxCapacity = room.maxCapacity ?? 1;
 
     const startOfDay = getStartOfToday();
 
@@ -282,7 +334,16 @@ export class OperatorController {
       return c.json({ error: "Operador não identificado. Envie user_id na requisição." }, 401);
     }
 
-    const room = await RoomModel.findById(roomId);
+    let room = await RoomModel.findById(roomId);
+    if (!room) return c.json({ error: "Room not found" }, 404);
+    const claimedRoom: any = room;
+    if (!claimedRoom.operatorId) {
+      room = await RoomModel.claim(roomId, operatorId) || room;
+    }
+    const roomOwner: any = room;
+    if (roomOwner.operatorId && roomOwner.operatorId !== operatorId) {
+      return c.json({ error: "Essa sala já está sendo usada por outro operador" }, 409);
+    }
     const startOfDay = getStartOfToday();
 
     const activeCount = await prisma.ticket.count({

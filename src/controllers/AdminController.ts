@@ -168,7 +168,8 @@ export class AdminController {
       is_active: r.isActive ? 1 : 0,
       unit_id: r.unitId,
       room_type: r.roomType,
-      max_capacity: r.maxCapacity
+      max_capacity: r.maxCapacity,
+      operator_id: r.operatorId,
     })));
   }
 

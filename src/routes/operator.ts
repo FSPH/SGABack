@@ -10,6 +10,10 @@ operator.use(authMiddleware);
 // Get operator state
 operator.get("/state", OperatorController.getState);
 
+// Claim/release room ownership
+operator.post("/rooms/:id/claim", OperatorController.claimRoom);
+operator.post("/rooms/:id/release", OperatorController.releaseRoom);
+
 // Call next ticket
 operator.post("/call-next", OperatorController.callNext);
 

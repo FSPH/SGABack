@@ -131,7 +131,7 @@ admin.get("/rooms", AdminController.listRooms);
 
 admin.post("/rooms", async (c) => {
   const { unit_id, name, room_type, max_capacity } = await c.req.json();
-  const room = await RoomModel.create({ unitId: unit_id, name, roomType: room_type, maxCapacity: max_capacity });
+  const room = await RoomModel.create({ unitId: unit_id, name, roomType: room_type, maxCapacity: max_capacity, operatorId: null });
   await broadcastUpdate(null, { type: "rooms_updated" });
   return c.json(room);
 });
@@ -144,6 +144,7 @@ admin.put("/rooms/:id", async (c) => {
     name: data.name,
     roomType: data.room_type,
     maxCapacity: data.max_capacity,
+    operatorId: data.operator_id ?? undefined,
   });
   await broadcastUpdate(null, { type: "rooms_updated" });
   return c.json({ success: true });

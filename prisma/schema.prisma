@@ -74,6 +74,7 @@ model Room {
   roomType    String  @map("room_type")
   maxCapacity Int     @default(1) @map("max_capacity")
   isActive    Boolean @default(true) @map("is_active")
+  operatorId  Int?    @map("operator_id")
   
   unit                Unit     @relation(fields: [unitId], references: [id], onDelete: Cascade)
   tickets             Ticket[]
