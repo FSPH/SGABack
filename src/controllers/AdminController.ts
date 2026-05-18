@@ -163,13 +163,14 @@ export class AdminController {
   // --- Rooms ---
   static async listRooms(c: Context) {
     const rooms = await db().room.findMany({ orderBy: { name: "asc" } });
-    return c.json(rooms.map(r => ({
+    return c.json(rooms.map((r: any) => ({
       ...r,
       is_active: r.isActive ? 1 : 0,
       unit_id: r.unitId,
       room_type: r.roomType,
       max_capacity: r.maxCapacity,
       operator_id: r.operatorId,
+      is_occupied: r.operatorId ? 1 : 0,
     })));
   }
 

@@ -23,6 +23,7 @@ export class OperatorController {
     }
 
     console.log(`[claimRoom] room=${id} operatorId=${operatorId}`);
+    await broadcastUpdate(null, { type: "room_claimed", room_id: id, operator_id: operatorId });
     const claimedRoom: any = room;
     return c.json({
       success: true,
@@ -48,6 +49,7 @@ export class OperatorController {
     }
 
     console.log(`[releaseRoom] room=${id} operatorId=${operatorId}`);
+    await broadcastUpdate(null, { type: "room_released", room_id: id });
     return c.json({ success: true });
   }
 
