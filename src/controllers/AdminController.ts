@@ -3,6 +3,7 @@ import { db } from "../lib/prisma";
 import { UnitModel } from "../models/Unit";
 import { ServiceModel } from "../models/Service";
 import { TicketModel } from "../models/Ticket";
+import { TotemModel } from "../models/Totem";
 import { broadcastUpdate } from "../lib/websocket";
 import { getBusinessDayStart } from "../lib/dateUtils";
 
@@ -175,15 +176,12 @@ export class AdminController {
   // --- Totems ---
   static async listTotems(c: Context) {
     const unitId = c.req.query("unitId") ? Number(c.req.query("unitId")) : undefined;
-    const where = unitId ? { unitId } : {};
-    const totems = await db().totem.findMany({ 
-      where,
-      orderBy: { name: "asc" } 
-    });
-    return c.json(totems.map(t => ({
+    const totems = await TotemModel.findAll(unitId);
+    return c.json(totems.map((t: any) => ({
       ...t,
       unit_id: t.unitId,
-      is_active: t.isActive ? 1 : 0
+      is_active: t.isActive ? 1 : 0,
+      services: t.totemServices ? t.totemServices.map((ts: any) => ts.serviceId) : []
     })));
   }
 
