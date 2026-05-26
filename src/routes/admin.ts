@@ -339,6 +339,30 @@ admin.post("/display-panels", async (c) => {
   return c.json({ id: panel.id, success: true });
 });
 
+admin.put("/display-panels/:id", async (c) => {
+  const id = Number(c.req.param("id"));
+  const data = await c.req.json();
+  await db().displaySettings.update({
+    where: { id },
+    data: {
+      name: data.name,
+      serviceId: data.service_id || null,
+      mediaType: data.media_type || "youtube",
+      mediaUrl: data.media_url || "",
+      priorityText1: data.priority_text_1,
+      priorityText2: data.priority_text_2,
+      priorityText3: data.priority_text_3,
+      priorityText4: data.priority_text_4,
+      priorityEmoji1: data.priority_emoji_1,
+      priorityEmoji2: data.priority_emoji_2,
+      priorityEmoji3: data.priority_emoji_3,
+      priorityEmoji4: data.priority_emoji_4,
+    },
+  });
+  await broadcastUpdate(null, { type: "display_panels_updated" });
+  return c.json({ success: true });
+});
+
 admin.delete("/display-panels/:id", async (c) => {
   const id = Number(c.req.param("id"));
   await db().displaySettings.delete({ where: { id } });

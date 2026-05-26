@@ -113,6 +113,7 @@ model Ticket {
   workflowCompleted Boolean @default(false) @map("workflow_completed")
   
   totemId         Int?    @map("totem_id")
+  customerName    String? @map("customer_name")
   
   service         Service  @relation(fields: [serviceId], references: [id], onDelete: Cascade)
   unit            Unit     @relation(fields: [unitId], references: [id], onDelete: Cascade)

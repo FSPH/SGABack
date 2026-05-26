@@ -64,7 +64,8 @@ export class DisplayController {
         room_type: t.room?.roomType,
         is_priority: t.isPriority ? 1 : 0,
         called_at: t.calledAt?.toISOString(),
-        color: t.service?.color
+        color: t.service?.color,
+        customer_name: t.customerName
       });
 
       return c.json({

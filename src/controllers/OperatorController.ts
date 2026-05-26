@@ -95,6 +95,7 @@ export class OperatorController {
         color: t.service?.color,
         is_priority: t.isPriority ? 1 : 0,
         waiting_time: calculateWaitingTime(t.createdAt),
+        customer_name: t.customerName,
       })),
       queue: queueTickets.map((t: any) => ({
         ...t,
@@ -103,11 +104,13 @@ export class OperatorController {
         color: t.service?.color,
         is_priority: t.isPriority ? 1 : 0,
         waiting_time: calculateWaitingTime(t.createdAt),
+        customer_name: t.customerName,
       })),
       history: history.map((t: any) => ({
         ...t,
         ticket_number: t.ticketNumber,
         service_name: t.service?.name,
+        customer_name: t.customerName,
       })),
       stats: {
         total: participations || 0,
@@ -174,6 +177,7 @@ export class OperatorController {
       room_name: updatedTicket.room?.name,
       is_priority: updatedTicket.isPriority ? 1 : 0,
       waiting_time: calculateWaitingTime(updatedTicket.createdAt),
+      customer_name: updatedTicket.customerName,
     };
 
     await broadcastUpdate(null, { type: "ticket_called", ticket: formatted });
@@ -261,6 +265,7 @@ export class OperatorController {
       room_name: updated.room?.name,
       is_priority: updated.isPriority ? 1 : 0,
       waiting_time: calculateWaitingTime(updated.createdAt),
+      customer_name: updated.customerName,
     };
 
     await broadcastUpdate(null, { type: "ticket_called", ticket: formatted });
@@ -283,6 +288,7 @@ export class OperatorController {
       room_name: ticket.room?.name,
       is_priority: ticket.isPriority ? 1 : 0,
       waiting_time: calculateWaitingTime(ticket.createdAt),
+      customer_name: ticket.customerName,
     };
 
     await broadcastUpdate(null, { type: "ticket_called", ticket: formatted });

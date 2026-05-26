@@ -75,5 +75,6 @@ const server = serve({
 createWebSocketServer(server as any);
 
 console.log(`📡 [Database] Conectando ao PostgreSQL...`);
+// [restart trigger] customer_name support active
 
 export default app;
