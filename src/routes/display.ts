@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { DisplayController } from "../controllers/DisplayController";
+import { DisplayController } from "../controllers/DisplayController.ts";
 
 const display = new Hono();
 
