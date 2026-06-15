@@ -1,11 +1,11 @@
 import { Context } from "hono";
-import { db } from "../lib/prisma";
-import { UnitModel } from "../models/Unit";
-import { ServiceModel } from "../models/Service";
-import { TicketModel } from "../models/Ticket";
-import { TotemModel } from "../models/Totem";
-import { broadcastUpdate } from "../lib/websocket";
-import { getBusinessDayStart } from "../lib/dateUtils";
+import { db } from "../lib/prisma.ts";
+import { UnitModel } from "../models/Unit.ts";
+import { ServiceModel } from "../models/Service.ts";
+import { TicketModel } from "../models/Ticket.ts";
+import { TotemModel } from "../models/Totem.ts";
+import { broadcastUpdate } from "../lib/websocket.ts";
+import { getBusinessDayStart } from "../lib/dateUtils.ts";
 
 export class AdminController {
   // --- Units ---
@@ -167,6 +167,7 @@ export class AdminController {
     return c.json(rooms.map(r => ({
       ...r,
       is_active: r.isActive ? 1 : 0,
+      can_finalize: (r as any).canFinalize ? 1 : 0,
       unit_id: r.unitId,
       room_type: r.roomType,
       max_capacity: r.maxCapacity
