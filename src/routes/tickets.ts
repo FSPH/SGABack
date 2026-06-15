@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { TicketController } from "../controllers/TicketController";
+import { TicketController } from "../controllers/TicketController.ts";
 
 const tickets = new Hono();
 
