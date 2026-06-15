@@ -1,11 +1,11 @@
 import { Context } from "hono";
-import { db } from "../lib/prisma";
-import { TicketModel } from "../models/Ticket";
-import { WorkflowModel } from "../models/Workflow";
-import { RoomModel } from "../models/Room";
-import { calculateWaitingTime, getNextTicket } from "../lib/utils";
-import { broadcastUpdate } from "../lib/websocket";
-import { getStartOfToday } from "../lib/dateUtils";
+import { db } from "../lib/prisma.ts";
+import { TicketModel } from "../models/Ticket.ts";
+import { WorkflowModel } from "../models/Workflow.ts";
+import { RoomModel } from "../models/Room.ts";
+import { calculateWaitingTime, getNextTicket } from "../lib/utils.ts";
+import { broadcastUpdate } from "../lib/websocket.ts";
+import { getStartOfToday } from "../lib/dateUtils.ts";
 
 export class OperatorController {
   static async getState(c: Context) {
@@ -29,7 +29,7 @@ export class OperatorController {
       prisma.ticket.findMany({
         where: { 
           roomId, 
-          status: { in: ["finished", "absent"] },
+          status: { in: ["finished", "absent", "unfit"] },
           createdAt: { gte: startOfDay }
         },
         orderBy: { updatedAt: "desc" },
@@ -45,7 +45,7 @@ export class OperatorController {
         OR: [
           {
             roomId,
-            status: { in: ["finished", "absent"] },
+            status: { in: ["finished", "absent", "unfit"] },
             finishedAt: { gte: startOfDay }
           },
           ...workflowSteps.map(ws => ({
@@ -63,7 +63,7 @@ export class OperatorController {
       SELECT AVG(EXTRACT(EPOCH FROM (finished_at - started_at))) as avg_seconds
       FROM "tickets"
       WHERE room_id = $1 
-        AND status = 'finished' 
+        AND status IN ('finished', 'unfit') 
         AND finished_at >= $2
         AND started_at IS NOT NULL
     `, roomId, startOfDay);
@@ -96,6 +96,8 @@ export class OperatorController {
         is_priority: t.isPriority ? 1 : 0,
         waiting_time: calculateWaitingTime(t.createdAt),
         customer_name: t.customerName,
+        started_at: t.startedAt ? t.startedAt.toISOString() : null,
+        paused_at: t.pausedAt ? t.pausedAt.toISOString() : null,
       })),
       queue: queueTickets.map((t: any) => ({
         ...t,
@@ -187,7 +189,7 @@ export class OperatorController {
   static async finishService(c: Context) {
     const prisma = db();
     const id = Number(c.req.param("id"));
-    const { notes } = await c.req.json();
+    const { notes, unfit } = await c.req.json();
 
     const ticket = await TicketModel.findById(id);
     if (!ticket) return c.json({ error: "Ticket not found" }, 404);
@@ -196,7 +198,14 @@ export class OperatorController {
     let workflowCompleted = false;
     let nextStep = ticket.currentStep ?? 1;
 
-    if (ticket.workflowId) {
+    const room = ticket.roomId ? await RoomModel.findById(ticket.roomId) : null;
+    const canFinalizeRoom = (room as any)?.canFinalize ?? false;
+
+    if (unfit && canFinalizeRoom) {
+      // Status dedicado para paciente inapto — aparece separado no histórico
+      newStatus = "unfit";
+      workflowCompleted = true;
+    } else if (ticket.workflowId) {
       const maxStep = await WorkflowModel.getMaxStep(ticket.workflowId);
       const current = ticket.currentStep ?? 1;
 
@@ -208,15 +217,19 @@ export class OperatorController {
       }
     }
 
+    const notesToSave = unfit && canFinalizeRoom
+      ? `${notes || ""}\n[ATENDIMENTO FINALIZADO - PACIENTE INAPTO]`.trim()
+      : (notes ?? null);
+
     await TicketModel.updateStatus(id, newStatus, {
-      finishedAt: newStatus === "finished" ? new Date() : null,
-      notes: notes ?? null,
+      finishedAt: ["finished", "unfit"].includes(newStatus) ? new Date() : null,
+      notes: notesToSave,
       currentStep: nextStep,
       workflowCompleted,
     });
 
     await broadcastUpdate(null, {
-      type: newStatus === "finished" ? "ticket_finished" : "ticket_next_step",
+      type: ["finished", "unfit"].includes(newStatus) ? "ticket_finished" : "ticket_next_step",
       ticket_id: id,
     });
 

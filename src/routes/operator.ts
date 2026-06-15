@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { OperatorController } from "../controllers/OperatorController";
+import { OperatorController } from "../controllers/OperatorController.ts";
 
 const operator = new Hono();
 
