@@ -1,11 +1,11 @@
 import { Context } from "hono";
-import { db } from "../lib/prisma";
-import { TicketModel } from "../models/Ticket";
-import { WorkflowModel } from "../models/Workflow";
-import { RoomModel } from "../models/Room";
-import { calculateWaitingTime, getNextTicket } from "../lib/utils";
-import { broadcastUpdate } from "../lib/websocket";
-import { getStartOfToday } from "../lib/dateUtils";
+import { db } from "../lib/prisma.ts";
+import { TicketModel } from "../models/Ticket.ts";
+import { WorkflowModel } from "../models/Workflow.ts";
+import { RoomModel } from "../models/Room.ts";
+import { calculateWaitingTime, getNextTicket } from "../lib/utils.ts";
+import { broadcastUpdate } from "../lib/websocket.ts";
+import { getStartOfToday } from "../lib/dateUtils.ts";
 
 export class OperatorController {
   static async getState(c: Context) {
@@ -29,7 +29,7 @@ export class OperatorController {
       prisma.ticket.findMany({
         where: { 
           roomId, 
-          status: { in: ["finished", "absent"] },
+          status: { in: ["finished", "absent", "unfit"] },
           createdAt: { gte: startOfDay }
         },
         orderBy: { updatedAt: "desc" },
@@ -45,7 +45,7 @@ export class OperatorController {
         OR: [
           {
             roomId,
-            status: { in: ["finished", "absent"] },
+            status: { in: ["finished", "absent", "unfit"] },
             finishedAt: { gte: startOfDay }
           },
           ...workflowSteps.map(ws => ({
@@ -63,7 +63,7 @@ export class OperatorController {
       SELECT AVG(EXTRACT(EPOCH FROM (finished_at - started_at))) as avg_seconds
       FROM "tickets"
       WHERE room_id = $1 
-        AND status = 'finished' 
+        AND status IN ('finished', 'unfit') 
         AND finished_at >= $2
         AND started_at IS NOT NULL
     `, roomId, startOfDay);
@@ -95,6 +95,9 @@ export class OperatorController {
         color: t.service?.color,
         is_priority: t.isPriority ? 1 : 0,
         waiting_time: calculateWaitingTime(t.createdAt),
+        customer_name: t.customerName,
+        started_at: t.startedAt ? t.startedAt.toISOString() : null,
+        paused_at: t.pausedAt ? t.pausedAt.toISOString() : null,
       })),
       queue: queueTickets.map((t: any) => ({
         ...t,
@@ -103,11 +106,13 @@ export class OperatorController {
         color: t.service?.color,
         is_priority: t.isPriority ? 1 : 0,
         waiting_time: calculateWaitingTime(t.createdAt),
+        customer_name: t.customerName,
       })),
       history: history.map((t: any) => ({
         ...t,
         ticket_number: t.ticketNumber,
         service_name: t.service?.name,
+        customer_name: t.customerName,
       })),
       stats: {
         total: participations || 0,
@@ -174,6 +179,7 @@ export class OperatorController {
       room_name: updatedTicket.room?.name,
       is_priority: updatedTicket.isPriority ? 1 : 0,
       waiting_time: calculateWaitingTime(updatedTicket.createdAt),
+      customer_name: updatedTicket.customerName,
     };
 
     await broadcastUpdate(null, { type: "ticket_called", ticket: formatted });
@@ -183,7 +189,7 @@ export class OperatorController {
   static async finishService(c: Context) {
     const prisma = db();
     const id = Number(c.req.param("id"));
-    const { notes } = await c.req.json();
+    const { notes, unfit } = await c.req.json();
 
     const ticket = await TicketModel.findById(id);
     if (!ticket) return c.json({ error: "Ticket not found" }, 404);
@@ -192,7 +198,14 @@ export class OperatorController {
     let workflowCompleted = false;
     let nextStep = ticket.currentStep ?? 1;
 
-    if (ticket.workflowId) {
+    const room = ticket.roomId ? await RoomModel.findById(ticket.roomId) : null;
+    const canFinalizeRoom = (room as any)?.canFinalize ?? false;
+
+    if (unfit && canFinalizeRoom) {
+      // Status dedicado para paciente inapto — aparece separado no histórico
+      newStatus = "unfit";
+      workflowCompleted = true;
+    } else if (ticket.workflowId) {
       const maxStep = await WorkflowModel.getMaxStep(ticket.workflowId);
       const current = ticket.currentStep ?? 1;
 
@@ -204,15 +217,19 @@ export class OperatorController {
       }
     }
 
+    const notesToSave = unfit && canFinalizeRoom
+      ? `${notes || ""}\n[ATENDIMENTO FINALIZADO - PACIENTE INAPTO]`.trim()
+      : (notes ?? null);
+
     await TicketModel.updateStatus(id, newStatus, {
-      finishedAt: newStatus === "finished" ? new Date() : null,
-      notes: notes ?? null,
+      finishedAt: ["finished", "unfit"].includes(newStatus) ? new Date() : null,
+      notes: notesToSave,
       currentStep: nextStep,
       workflowCompleted,
     });
 
     await broadcastUpdate(null, {
-      type: newStatus === "finished" ? "ticket_finished" : "ticket_next_step",
+      type: ["finished", "unfit"].includes(newStatus) ? "ticket_finished" : "ticket_next_step",
       ticket_id: id,
     });
 
@@ -247,11 +264,18 @@ export class OperatorController {
       return c.json({ error: "Ticket not found or not in waiting status" }, 404);
     }
 
+    const existingCalledRooms = (existing as any).calledRooms || "";
+    const roomsList = existingCalledRooms.split(",").filter(Boolean);
+    if (!roomsList.includes(String(roomId))) {
+      roomsList.push(String(roomId));
+    }
+    const newCalledRooms = roomsList.join(",");
+
     const updated = await prisma.ticket.update({
       where: { id },
-      data: { status: "called", calledAt: new Date(), roomId },
+      data: { status: "called", calledAt: new Date(), roomId, calledRooms: newCalledRooms },
       include: { service: true, room: true },
-    });
+    }) as any;
 
     const formatted = {
       ...updated,
@@ -261,6 +285,7 @@ export class OperatorController {
       room_name: updated.room?.name,
       is_priority: updated.isPriority ? 1 : 0,
       waiting_time: calculateWaitingTime(updated.createdAt),
+      customer_name: updated.customerName,
     };
 
     await broadcastUpdate(null, { type: "ticket_called", ticket: formatted });
@@ -269,9 +294,18 @@ export class OperatorController {
 
   static async recallTicket(c: Context) {
     const id = Number(c.req.param("id"));
+
+    // Verifica se o ticket existe e está em status que permite rechamada
+    const existing = await db().ticket.findUnique({ where: { id } });
+    if (!existing) return c.json({ error: "Ticket not found" }, 404);
+    if (!["called", "absent"].includes(existing.status)) {
+      return c.json({ error: "Ticket cannot be recalled in current status" }, 400);
+    }
+
     const ticket = await db().ticket.update({
       where: { id },
-      data: { calledAt: new Date() },
+      // status volta para "called" para reaparecer no currentTickets do operador
+      data: { status: "called", calledAt: new Date() },
       include: { service: true, room: true },
     });
 
@@ -283,6 +317,7 @@ export class OperatorController {
       room_name: ticket.room?.name,
       is_priority: ticket.isPriority ? 1 : 0,
       waiting_time: calculateWaitingTime(ticket.createdAt),
+      customer_name: ticket.customerName,
     };
 
     await broadcastUpdate(null, { type: "ticket_called", ticket: formatted });

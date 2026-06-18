@@ -1,11 +1,11 @@
 import { Context } from "hono";
-import { db } from "../lib/prisma";
-import { UnitModel } from "../models/Unit";
-import { ServiceModel } from "../models/Service";
-import { TicketModel } from "../models/Ticket";
-import { TotemModel } from "../models/Totem";
-import { broadcastUpdate } from "../lib/websocket";
-import { getBusinessDayStart } from "../lib/dateUtils";
+import { db } from "../lib/prisma.ts";
+import { UnitModel } from "../models/Unit.ts";
+import { ServiceModel } from "../models/Service.ts";
+import { TicketModel } from "../models/Ticket.ts";
+import { TotemModel } from "../models/Totem.ts";
+import { broadcastUpdate } from "../lib/websocket.ts";
+import { getBusinessDayStart } from "../lib/dateUtils.ts";
 
 export class AdminController {
   // --- Units ---
@@ -149,12 +149,46 @@ export class AdminController {
 
     return c.json({
       tickets: tickets.map(t => ({
-        ...t,
+        // Identificação
+        id: t.id,
         ticket_number: t.ticketNumber,
-        service_name: t.service.name,
-        unit_name: t.unit.name,
-        room_name: t.room?.name,
+        status: t.status,
+
+        // Referências
+        service_id: t.serviceId,
+        unit_id: t.unitId,
+        room_id: t.roomId,
+        operator_id: t.operatorId,
+        workflow_id: t.workflowId,
+        current_step: t.currentStep,
+        workflow_completed: t.workflowCompleted,
+
+        // Prioridade
         is_priority: t.isPriority ? 1 : 0,
+        priority_type: t.priorityType,
+
+        // Dados do cliente
+        customer_name: t.customerName ?? null,
+        customer_cpf: t.customerCpf ?? null,
+
+        // Timestamps — explícitos como ISO strings
+        created_at: t.createdAt ? t.createdAt.toISOString() : null,
+        updated_at: t.updatedAt ? t.updatedAt.toISOString() : null,
+        called_at: t.calledAt ? t.calledAt.toISOString() : null,
+        started_at: t.startedAt ? t.startedAt.toISOString() : null,
+        paused_at: t.pausedAt ? t.pausedAt.toISOString() : null,
+        finished_at: t.finishedAt ? t.finishedAt.toISOString() : null,
+
+        // Campos calculados das relações
+        service_name: t.service?.name ?? "Serviço removido",
+        color: t.service?.color ?? null,
+        unit_name: t.unit?.name ?? "Unidade removida",
+        room_name: t.room?.name ?? null,
+        room_type: t.room?.roomType ?? null,
+
+        // Observações
+        notes: t.notes ?? null,
+        rating: t.rating ?? null,
       })),
       total,
       pages: Math.ceil(total / limit),
@@ -167,6 +201,7 @@ export class AdminController {
     return c.json(rooms.map(r => ({
       ...r,
       is_active: r.isActive ? 1 : 0,
+      can_finalize: (r as any).canFinalize ? 1 : 0,
       unit_id: r.unitId,
       room_type: r.roomType,
       max_capacity: r.maxCapacity

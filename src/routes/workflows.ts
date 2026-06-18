@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { WorkflowController } from "../controllers/WorkflowController";
+import { WorkflowController } from "../controllers/WorkflowController.ts";
 
 const workflows = new Hono();
 

@@ -1,5 +1,5 @@
-import { db } from "../lib/prisma";
-import { getStartOfToday } from "../lib/dateUtils";
+import { db } from "../lib/prisma.ts";
+import { getStartOfToday } from "../lib/dateUtils.ts";
 
 export class TicketModel {
   static async findWaitingToday() {

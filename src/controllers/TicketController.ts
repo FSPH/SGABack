@@ -1,7 +1,7 @@
 import { Context } from "hono";
-import { TicketModel } from "../models/Ticket";
-import { db } from "../lib/prisma";
-import { broadcastUpdate } from "../lib/websocket";
+import { TicketModel } from "../models/Ticket.ts";
+import { db } from "../lib/prisma.ts";
+import { broadcastUpdate } from "../lib/websocket.ts";
 
 export class TicketController {
   static async getWaiting(c: Context) {
@@ -68,6 +68,7 @@ export class TicketController {
         workflowId: workflow?.id ?? null,
         currentStep: workflow ? 1 : null,
         totemId: body.totem_id ? Number(body.totem_id) : null,
+        customerName: body.customer_name ?? null,
       });
 
       await broadcastUpdate(null, { type: "ticket_created", ticket });

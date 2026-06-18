@@ -1,4 +1,4 @@
-import { getPrisma } from "../src/backend/lib/prisma";
+import { getPrisma } from "../src/lib/prisma";
 import dotenv from "dotenv";
 
 dotenv.config();
