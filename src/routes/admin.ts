@@ -167,6 +167,53 @@ admin.delete("/rooms/:id", async (c) => {
   return c.json({ success: true });
 });
 
+// Listar serviços vinculados a uma sala
+admin.get("/rooms/:id/services", async (c) => {
+  const roomId = Number(c.req.param("id"));
+  const serviceRooms = await db().serviceRoom.findMany({
+    where: { roomId },
+    include: { service: true },
+    orderBy: { service: { name: "asc" } },
+  });
+  return c.json(serviceRooms.map(sr => ({
+    id: sr.service.id,
+    name: sr.service.name,
+    prefix: sr.service.prefix,
+    color: sr.service.color,
+    unit_id: sr.service.unitId,
+  })));
+});
+
+// Salvar serviços vinculados a uma sala (operação atômica por sala)
+admin.post("/rooms/:id/services", async (c) => {
+  const roomId = Number(c.req.param("id"));
+  const { service_ids } = await c.req.json();
+  const prisma = db();
+
+  // Para cada serviço, recalcular suas salas:
+  // 1. Busca todos os serviços que JÁ tinham essa sala vinculada
+  const currentLinks = await prisma.serviceRoom.findMany({ where: { roomId }, select: { serviceId: true } });
+  const previousServiceIds = currentLinks.map(l => l.serviceId);
+
+  // 2. Remove apenas os vínculos obsoletos (serviços desmarcados)
+  const toRemove = previousServiceIds.filter(sid => !service_ids.includes(sid));
+  if (toRemove.length > 0) {
+    await prisma.serviceRoom.deleteMany({ where: { roomId, serviceId: { in: toRemove } } });
+  }
+
+  // 3. Adiciona apenas os novos vínculos (evita duplicatas com skipDuplicates)
+  const toAdd = service_ids.filter((sid: number) => !previousServiceIds.includes(sid));
+  if (toAdd.length > 0) {
+    await prisma.serviceRoom.createMany({
+      data: toAdd.map((serviceId: number) => ({ serviceId, roomId })),
+      skipDuplicates: true,
+    });
+  }
+
+  await broadcastUpdate(null, { type: "services_updated" });
+  return c.json({ success: true });
+});
+
 // ── Totems ─────────────────────────────────────────────────────────────────────
 admin.get("/totems", AdminController.listTotems);
 
