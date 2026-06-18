@@ -69,10 +69,17 @@ export class DisplayController {
       const lastCalls = await prisma.ticket.findMany({
         where: { 
           calledAt: { not: null },
-          roomId: roomIds.length > 0 ? { in: roomIds } : undefined,
           serviceId: serviceIds.length > 0 ? { in: serviceIds } : (settings?.serviceId || undefined),
           createdAt: { gte: startOfDay },
           ...(currentCall ? { id: { not: currentCall.id } } : {}),
+          ...(roomIds.length > 0 ? {
+            OR: [
+              { roomId: { in: roomIds } },
+              ...roomIds.map(id => ({
+                calledRooms: { contains: String(id) }
+              }))
+            ]
+          } : {})
         },
         orderBy: { calledAt: "desc" },
         take: 5,

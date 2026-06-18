@@ -110,6 +110,7 @@ model Ticket {
   operatorId      Int?    @map("operator_id")
   notes           String?
   rating          Int?
+  calledRooms     String? @default("") @map("called_rooms")
   
   workflowId      Int?    @map("workflow_id")
   currentStep     Int?    @default(1) @map("current_step")

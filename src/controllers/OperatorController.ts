@@ -264,11 +264,18 @@ export class OperatorController {
       return c.json({ error: "Ticket not found or not in waiting status" }, 404);
     }
 
+    const existingCalledRooms = (existing as any).calledRooms || "";
+    const roomsList = existingCalledRooms.split(",").filter(Boolean);
+    if (!roomsList.includes(String(roomId))) {
+      roomsList.push(String(roomId));
+    }
+    const newCalledRooms = roomsList.join(",");
+
     const updated = await prisma.ticket.update({
       where: { id },
-      data: { status: "called", calledAt: new Date(), roomId },
+      data: { status: "called", calledAt: new Date(), roomId, calledRooms: newCalledRooms },
       include: { service: true, room: true },
-    });
+    }) as any;
 
     const formatted = {
       ...updated,
@@ -287,9 +294,18 @@ export class OperatorController {
 
   static async recallTicket(c: Context) {
     const id = Number(c.req.param("id"));
+
+    // Verifica se o ticket existe e está em status que permite rechamada
+    const existing = await db().ticket.findUnique({ where: { id } });
+    if (!existing) return c.json({ error: "Ticket not found" }, 404);
+    if (!["called", "absent"].includes(existing.status)) {
+      return c.json({ error: "Ticket cannot be recalled in current status" }, 400);
+    }
+
     const ticket = await db().ticket.update({
       where: { id },
-      data: { calledAt: new Date() },
+      // status volta para "called" para reaparecer no currentTickets do operador
+      data: { status: "called", calledAt: new Date() },
       include: { service: true, room: true },
     });
 
