@@ -20,7 +20,7 @@
     "typescript": "^5.8.3"
   },
   "scripts": {
-    "dev": "tsx watch src/index.ts",
+    "dev": "npx kill-port 3001 && tsx watch src/index.ts",
     "prisma:push": "prisma db push",
     "prisma:migrate": "prisma migrate dev",
     "prisma:seed": "...",

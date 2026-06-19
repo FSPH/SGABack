@@ -130,8 +130,14 @@ admin.delete("/services/:id", async (c) => {
 admin.get("/rooms", AdminController.listRooms);
 
 admin.post("/rooms", async (c) => {
-  const { unit_id, name, room_type, max_capacity } = await c.req.json();
-  const room = await RoomModel.create({ unitId: unit_id, name, roomType: room_type, maxCapacity: max_capacity, operatorId: null });
+  const { unit_id, name, room_type, max_capacity, can_finalize } = await c.req.json();
+  const room = await RoomModel.create({
+    unitId: unit_id,
+    name,
+    roomType: room_type,
+    maxCapacity: max_capacity,
+    canFinalize: can_finalize === 1 || can_finalize === true
+  });
   await broadcastUpdate(null, { type: "rooms_updated" });
   return c.json(room);
 });
@@ -144,7 +150,7 @@ admin.put("/rooms/:id", async (c) => {
     name: data.name,
     roomType: data.room_type,
     maxCapacity: data.max_capacity,
-    operatorId: data.operator_id ?? undefined,
+    canFinalize: data.can_finalize === 1 || data.can_finalize === true
   });
   await broadcastUpdate(null, { type: "rooms_updated" });
   return c.json({ success: true });
@@ -164,8 +170,74 @@ admin.delete("/rooms/:id", async (c) => {
   return c.json({ success: true });
 });
 
+// Listar serviços vinculados a uma sala
+admin.get("/rooms/:id/services", async (c) => {
+  const roomId = Number(c.req.param("id"));
+  const serviceRooms = await db().serviceRoom.findMany({
+    where: { roomId },
+    include: { service: true },
+    orderBy: { service: { name: "asc" } },
+  });
+  return c.json(serviceRooms.map(sr => ({
+    id: sr.service.id,
+    name: sr.service.name,
+    prefix: sr.service.prefix,
+    color: sr.service.color,
+    unit_id: sr.service.unitId,
+  })));
+});
+
+// Salvar serviços vinculados a uma sala (operação atômica por sala)
+admin.post("/rooms/:id/services", async (c) => {
+  const roomId = Number(c.req.param("id"));
+  const { service_ids } = await c.req.json();
+  const prisma = db();
+
+  // Para cada serviço, recalcular suas salas:
+  // 1. Busca todos os serviços que JÁ tinham essa sala vinculada
+  const currentLinks = await prisma.serviceRoom.findMany({ where: { roomId }, select: { serviceId: true } });
+  const previousServiceIds = currentLinks.map(l => l.serviceId);
+
+  // 2. Remove apenas os vínculos obsoletos (serviços desmarcados)
+  const toRemove = previousServiceIds.filter(sid => !service_ids.includes(sid));
+  if (toRemove.length > 0) {
+    await prisma.serviceRoom.deleteMany({ where: { roomId, serviceId: { in: toRemove } } });
+  }
+
+  // 3. Adiciona apenas os novos vínculos (evita duplicatas com skipDuplicates)
+  const toAdd = service_ids.filter((sid: number) => !previousServiceIds.includes(sid));
+  if (toAdd.length > 0) {
+    await prisma.serviceRoom.createMany({
+      data: toAdd.map((serviceId: number) => ({ serviceId, roomId })),
+      skipDuplicates: true,
+    });
+  }
+
+  await broadcastUpdate(null, { type: "services_updated" });
+  return c.json({ success: true });
+});
+
 // ── Totems ─────────────────────────────────────────────────────────────────────
 admin.get("/totems", AdminController.listTotems);
+
+admin.get("/totems/:id", async (c) => {
+  const id = Number(c.req.param("id"));
+  const totem = await TotemModel.findById(id);
+  if (!totem) return c.json({ error: "Totem not found" }, 404);
+  return c.json({
+    ...totem,
+    unit_id: totem.unitId,
+    services: totem.totemServices ? totem.totemServices.map((ts: any) => ts.serviceId) : []
+  });
+});
+
+admin.post("/totems/:id/services", async (c) => {
+  const id = Number(c.req.param("id"));
+  const { service_ids } = await c.req.json();
+  await TotemModel.setServices(id, service_ids || []);
+  await broadcastUpdate(null, { type: "totems_updated" });
+  return c.json({ success: true });
+});
 
 admin.post("/totems", async (c) => {
   const { unit_id, name } = await c.req.json();
@@ -264,7 +336,11 @@ admin.post("/priority-types/:id/toggle", async (c) => {
 admin.get("/display-panels", async (c) => {
   const panels = await db().displaySettings.findMany({
     orderBy: { createdAt: "desc" },
-    include: { service: true },
+    include: {
+      service: true,
+      panelServices: { include: { service: true } },
+      panelRooms: { include: { room: true } }
+    },
   });
 
   const result = await Promise.all(panels.map(async (panel) => {
@@ -284,6 +360,10 @@ admin.get("/display-panels", async (c) => {
       priority_emoji_2: panel.priorityEmoji2,
       priority_emoji_3: panel.priorityEmoji3,
       priority_emoji_4: panel.priorityEmoji4,
+      service_ids: panel.panelServices.map(ps => ps.serviceId),
+      room_ids: panel.panelRooms.map(pr => pr.roomId),
+      services: panel.panelServices.map(ps => ({ id: ps.serviceId, name: ps.service.name })),
+      rooms: panel.panelRooms.map(pr => ({ id: pr.roomId, name: pr.room.name }))
     };
 
     if (panel.service?.priorityCriteria) {
@@ -327,7 +407,9 @@ admin.put("/display-panels/:id", async (c) => {
 
 admin.post("/display-panels", async (c) => {
   const data = await c.req.json();
-  const panel = await db().displaySettings.create({
+  const prisma = db();
+  
+  const panel = await prisma.displaySettings.create({
     data: {
       name: data.name,
       serviceId: data.service_id || null,
@@ -343,8 +425,78 @@ admin.post("/display-panels", async (c) => {
       priorityEmoji4: data.priority_emoji_4,
     },
   });
+
+  // Salvar serviços associados (se houver array enviado)
+  if (Array.isArray(data.service_ids)) {
+    await prisma.displayPanelService.createMany({
+      data: data.service_ids.map((sId: number) => ({
+        panelId: panel.id,
+        serviceId: sId
+      }))
+    });
+  }
+
+  // Salvar salas associadas (se houver array enviado)
+  if (Array.isArray(data.room_ids)) {
+    await prisma.displayPanelRoom.createMany({
+      data: data.room_ids.map((rId: number) => ({
+        panelId: panel.id,
+        roomId: rId
+      }))
+    });
+  }
+
   await broadcastUpdate(null, { type: "display_panels_updated" });
   return c.json({ id: panel.id, success: true });
+});
+
+admin.put("/display-panels/:id", async (c) => {
+  const id = Number(c.req.param("id"));
+  const data = await c.req.json();
+  const prisma = db();
+
+  await prisma.displaySettings.update({
+    where: { id },
+    data: {
+      name: data.name,
+      serviceId: data.service_id || null,
+      mediaType: data.media_type || "youtube",
+      mediaUrl: data.media_url || "",
+      priorityText1: data.priority_text_1,
+      priorityText2: data.priority_text_2,
+      priorityText3: data.priority_text_3,
+      priorityText4: data.priority_text_4,
+      priorityEmoji1: data.priority_emoji_1,
+      priorityEmoji2: data.priority_emoji_2,
+      priorityEmoji3: data.priority_emoji_3,
+      priorityEmoji4: data.priority_emoji_4,
+    },
+  });
+
+  // Atualizar serviços atômicamente
+  await prisma.displayPanelService.deleteMany({ where: { panelId: id } });
+  if (Array.isArray(data.service_ids)) {
+    await prisma.displayPanelService.createMany({
+      data: data.service_ids.map((sId: number) => ({
+        panelId: id,
+        serviceId: sId
+      }))
+    });
+  }
+
+  // Atualizar salas atômicamente
+  await prisma.displayPanelRoom.deleteMany({ where: { panelId: id } });
+  if (Array.isArray(data.room_ids)) {
+    await prisma.displayPanelRoom.createMany({
+      data: data.room_ids.map((rId: number) => ({
+        panelId: id,
+        roomId: rId
+      }))
+    });
+  }
+
+  await broadcastUpdate(null, { type: "display_panels_updated" });
+  return c.json({ success: true });
 });
 
 admin.delete("/display-panels/:id", async (c) => {

@@ -68,6 +68,7 @@ export class TicketController {
         workflowId: workflow?.id ?? null,
         currentStep: workflow ? 1 : null,
         totemId: body.totem_id ? Number(body.totem_id) : null,
+        customerName: body.customer_name ?? null,
       });
 
       await broadcastUpdate(null, { type: "ticket_created", ticket });

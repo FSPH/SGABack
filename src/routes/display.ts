@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { DisplayController } from "../controllers/DisplayController.ts";
-import authMiddleware from "../utils/authMiddleware.ts";
+
 
 const display = new Hono();
 

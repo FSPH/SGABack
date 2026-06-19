@@ -37,6 +37,7 @@ export const RoomSchema = z.object({
   operator_id: z.number().nullable().optional(),
   is_occupied: z.number().optional(),
   is_active: z.number().optional(),
+  can_finalize: z.number().optional(),
 });
 
 export type Room = z.infer<typeof RoomSchema>;

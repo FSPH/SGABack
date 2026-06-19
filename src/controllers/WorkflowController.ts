@@ -35,6 +35,7 @@ export class WorkflowController {
             id: ws.room.id,
             name: ws.room.name,
             room_type: ws.room.roomType,
+            can_finalize: (ws.room as any).canFinalize ? 1 : 0,
           })),
         })),
       }))

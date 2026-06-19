@@ -36,6 +36,7 @@ model Totem {
   
   unit      Unit    @relation(fields: [unitId], references: [id], onDelete: Cascade)
   tickets   Ticket[]
+  totemServices TotemService[]
   
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -60,6 +61,8 @@ model Service {
   workflows         Workflow[]
   workflowSteps     WorkflowStep[]
   serviceRooms      ServiceRoom[]
+  totemServices     TotemService[]
+  displayPanelServices DisplayPanelService[]
   
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -74,12 +77,13 @@ model Room {
   roomType    String  @map("room_type")
   maxCapacity Int     @default(1) @map("max_capacity")
   isActive    Boolean @default(true) @map("is_active")
-  operatorId  Int?    @map("operator_id")
+  canFinalize Boolean @default(false) @map("can_finalize")
   
   unit                Unit     @relation(fields: [unitId], references: [id], onDelete: Cascade)
   tickets             Ticket[]
   workflowStepRooms   WorkflowStepRoom[]
   serviceRooms        ServiceRoom[]
+  displayPanelRooms   DisplayPanelRoom[]
   
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -106,12 +110,14 @@ model Ticket {
   operatorId      Int?    @map("operator_id")
   notes           String?
   rating          Int?
+  calledRooms     String? @default("") @map("called_rooms")
   
   workflowId      Int?    @map("workflow_id")
   currentStep     Int?    @default(1) @map("current_step")
   workflowCompleted Boolean @default(false) @map("workflow_completed")
   
   totemId         Int?    @map("totem_id")
+  customerName    String? @map("customer_name")
   
   service         Service  @relation(fields: [serviceId], references: [id], onDelete: Cascade)
   unit            Unit     @relation(fields: [unitId], references: [id], onDelete: Cascade)
@@ -202,12 +208,36 @@ model DisplaySettings {
   priorityEmoji4  String  @default("👶") @map("priority_emoji_4")
   
   service         Service? @relation(fields: [serviceId], references: [id], onDelete: SetNull)
+  panelServices   DisplayPanelService[]
+  panelRooms      DisplayPanelRoom[]
   
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
   @@map("display_settings")
   @@index([serviceId])
+}
+
+model DisplayPanelService {
+  id        Int      @id @default(autoincrement())
+  panelId   Int      @map("panel_id")
+  serviceId Int      @map("service_id")
+  panel     DisplaySettings @relation(fields: [panelId], references: [id], onDelete: Cascade)
+  service   Service         @relation(fields: [serviceId], references: [id], onDelete: Cascade)
+  @@map("display_panel_services")
+  @@index([panelId])
+  @@index([serviceId])
+}
+
+model DisplayPanelRoom {
+  id        Int      @id @default(autoincrement())
+  panelId   Int      @map("panel_id")
+  roomId    Int      @map("room_id")
+  panel     DisplaySettings @relation(fields: [panelId], references: [id], onDelete: Cascade)
+  room      Room            @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  @@map("display_panel_rooms")
+  @@index([panelId])
+  @@index([roomId])
 }
 
 model PriorityType {
@@ -238,4 +268,20 @@ model ServiceRoom {
   @@map("service_rooms")
   @@index([serviceId])
   @@index([roomId])
+}
+
+model TotemService {
+  id        Int      @id @default(autoincrement())
+  totemId   Int      @map("totem_id")
+  serviceId Int      @map("service_id")
+
+  totem     Totem    @relation(fields: [totemId], references: [id], onDelete: Cascade)
+  service   Service  @relation(fields: [serviceId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+
+  @@map("totem_services")
+  @@index([totemId])
+  @@index([serviceId])
+  @@unique([totemId, serviceId])
 }
