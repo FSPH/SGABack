@@ -31,6 +31,8 @@ export function createWebSocketServer(server: Server) {
         const data = JSON.parse(message.toString());
         if (data.type === "ping") {
           ws.send(JSON.stringify({ type: "pong" }));
+        } else if (data.type === "totem_heartbeat") {
+          broadcastUpdate(null, data);
         }
       } catch (e) {
         // Ignorar mensagens inválidas
