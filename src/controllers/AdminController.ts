@@ -197,14 +197,29 @@ export class AdminController {
 
   // --- Rooms ---
   static async listRooms(c: Context) {
-    const rooms = await db().room.findMany({ orderBy: { name: "asc" } });
+    const rooms = await db().room.findMany({
+      orderBy: { name: "asc" },
+      include: {
+        serviceRooms: {
+          include: { service: true }
+        }
+      }
+    });
     return c.json(rooms.map(r => ({
       ...r,
       is_active: r.isActive ? 1 : 0,
       can_finalize: (r as any).canFinalize ? 1 : 0,
       unit_id: r.unitId,
       room_type: r.roomType,
-      max_capacity: r.maxCapacity
+      max_capacity: r.maxCapacity,
+      services: r.serviceRooms ? r.serviceRooms.map((sr: any) => ({
+        id: sr.service.id,
+        name: sr.service.name,
+        prefix: sr.service.prefix,
+        color: sr.service.color,
+        unit_id: sr.service.unitId,
+        is_active: sr.service.isActive ? 1 : 0,
+      })) : []
     })));
   }
 

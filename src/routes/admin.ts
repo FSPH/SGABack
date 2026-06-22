@@ -237,8 +237,11 @@ admin.post("/totems/:id/services", async (c) => {
 });
 
 admin.post("/totems", async (c) => {
-  const { unit_id, name } = await c.req.json();
+  const { unit_id, name, service_ids } = await c.req.json();
   const totem = await TotemModel.create({ unitId: unit_id, name });
+  if (Array.isArray(service_ids) && service_ids.length > 0) {
+    await TotemModel.setServices(totem.id, service_ids);
+  }
   await broadcastUpdate(null, { type: "totems_updated" });
   return c.json(totem);
 });
