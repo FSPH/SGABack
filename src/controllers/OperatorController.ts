@@ -45,7 +45,7 @@ export class OperatorController {
 
     const room = await RoomModel.release(id, operatorId);
     if (!room) {
-      return c.json({ error: "Você não pode liberar uma sala que não está sob sua responsabilidade" }, 403);
+      return c.json({ error: "Você não pode liberar uma sala que não está sob sua responsabilidade" }, 409);
     }
 
     console.log(`[releaseRoom] room=${id} operatorId=${operatorId}`);
@@ -70,8 +70,8 @@ export class OperatorController {
 
     const [activeTickets] = await Promise.all([
       prisma.ticket.findMany({
-        where: { 
-          roomId, 
+        where: {
+          roomId,
           status: { in: ["called", "in_service", "paused"] },
           createdAt: { gte: startOfDay }
         },
@@ -96,7 +96,7 @@ export class OperatorController {
       take: 10,
       include: { service: true },
     });
-   
+
 
     const participationsWhere: any = {
       createdAt: { gte: startOfDay },
@@ -132,11 +132,11 @@ export class OperatorController {
       ? await prisma.$queryRawUnsafe<{ avg_seconds: number }[]>(avgQueryBase + ` AND operator_id = $3`, roomId, startOfDay, operatorId)
       : await prisma.$queryRawUnsafe<{ avg_seconds: number }[]>(avgQueryBase, roomId, startOfDay);
 
-    const queueWhere: any = { 
+    const queueWhere: any = {
       status: "waiting",
       createdAt: { gte: startOfDay }
     };
-    
+
     if (workflowSteps.length > 0) {
       queueWhere.OR = workflowSteps.map((ws) => ({
         workflowId: ws.workflowId,
@@ -187,9 +187,9 @@ export class OperatorController {
 
   static async callNext(c: Context) {
     const prisma = db();
-    const { room_id, user_id } = await c.req.json();
+    const { room_id, user_id } = await c.req.json().catch(() => ({}));
     const roomId = Number(room_id);
-    
+
     // Prioriza o user_id do frontend, senão usa o do contexto autenticado
     const operatorId = user_id ? Number(user_id) : getOperatorId(c);
 
@@ -199,21 +199,19 @@ export class OperatorController {
 
     let room = await RoomModel.findById(roomId);
     if (!room) return c.json({ error: "Room not found" }, 404);
-    const claimedRoom: any = room;
-    if (!claimedRoom.operatorId) {
-      room = await RoomModel.claim(roomId, operatorId) || room;
+
+    const claimedRoom = await RoomModel.claim(roomId, operatorId);
+    if (!claimedRoom) {
+      return c.json({ error: "Essa sala já possui um atendimento ativo de outro operador" }, 409);
     }
-    const roomOwner: any = room;
-    if (roomOwner.operatorId && roomOwner.operatorId !== operatorId) {
-      return c.json({ error: "Essa sala já está sendo usada por outro operador" }, 409);
-    }
+    room = claimedRoom;
     const maxCapacity = room.maxCapacity ?? 1;
 
     const startOfDay = getStartOfToday();
 
     const activeCount = await prisma.ticket.count({
-      where: { 
-        roomId, 
+      where: {
+        roomId,
         operatorId,
         status: { in: ["called", "in_service", "paused"] },
         createdAt: { gte: startOfDay }
@@ -233,10 +231,10 @@ export class OperatorController {
     }
 
     const waitingTickets = await prisma.ticket.findMany({
-      where: { 
-        status: "waiting", 
+      where: {
+        status: "waiting",
         createdAt: { gte: startOfDay },
-        ...workflowFilter 
+        ...workflowFilter
       },
       include: { service: true },
       orderBy: { createdAt: "asc" },
@@ -270,7 +268,7 @@ export class OperatorController {
   static async finishService(c: Context) {
     const prisma = db();
     const id = Number(c.req.param("id"));
-    const { notes, unfit, user_id } = await c.req.json();
+    const { notes, unfit, user_id } = await c.req.json().catch(() => ({}));
     const operatorId = user_id ? Number(user_id) : getOperatorId(c);
 
     if (!operatorId) {
@@ -327,19 +325,19 @@ export class OperatorController {
       operatorId,
     });
 
-    return c.json({ 
-      success: true, 
-      next_step: newStatus === "waiting", 
-      workflow_completed: workflowCompleted 
+    return c.json({
+      success: true,
+      next_step: newStatus === "waiting",
+      workflow_completed: workflowCompleted
     });
   }
 
   static async callTicket(c: Context) {
     const prisma = db();
     const id = Number(c.req.param("id"));
-    const { room_id, user_id } = await c.req.json();
+    const { room_id, user_id } = await c.req.json().catch(() => ({}));
     const roomId = Number(room_id);
-    
+
     // Prioriza o user_id do frontend, senão usa o do contexto autenticado
     const operatorId = user_id ? Number(user_id) : getOperatorId(c);
 
@@ -349,19 +347,17 @@ export class OperatorController {
 
     let room = await RoomModel.findById(roomId);
     if (!room) return c.json({ error: "Room not found" }, 404);
-    const claimedRoom: any = room;
-    if (!claimedRoom.operatorId) {
-      room = await RoomModel.claim(roomId, operatorId) || room;
+
+    const claimedRoom = await RoomModel.claim(roomId, operatorId);
+    if (!claimedRoom) {
+      return c.json({ error: "Essa sala já possui um atendimento ativo de outro operador" }, 409);
     }
-    const roomOwner: any = room;
-    if (roomOwner.operatorId && roomOwner.operatorId !== operatorId) {
-      return c.json({ error: "Essa sala já está sendo usada por outro operador" }, 409);
-    }
+    room = claimedRoom;
     const startOfDay = getStartOfToday();
 
     const activeCount = await prisma.ticket.count({
-      where: { 
-        roomId, 
+      where: {
+        roomId,
         operatorId,
         status: { in: ["called", "in_service", "paused"] },
         createdAt: { gte: startOfDay }
@@ -438,8 +434,8 @@ export class OperatorController {
 
   static async startService(c: Context) {
     const id = Number(c.req.param("id"));
-    const { user_id } = await c.req.json();
-    
+    const { user_id } = await c.req.json().catch(() => ({}));
+
     // Prioriza o user_id do frontend, senão usa o do contexto autenticado
     const operatorId = user_id ? Number(user_id) : getOperatorId(c);
 
@@ -464,8 +460,8 @@ export class OperatorController {
 
   static async pauseService(c: Context) {
     const id = Number(c.req.param("id"));
-    const { user_id } = await c.req.json();
-    
+    const { user_id } = await c.req.json().catch(() => ({}));
+
     // Prioriza o user_id do frontend, senão usa o do contexto autenticado
     const operatorId = user_id ? Number(user_id) : getOperatorId(c);
 
@@ -490,12 +486,12 @@ export class OperatorController {
 
   static async resumeService(c: Context) {
     const id = Number(c.req.param("id"));
-    const { reason, user_id } = await c.req.json();
+    const { reason, user_id } = await c.req.json().catch(() => ({}));
     const prisma = db();
-    
+
     // Prioriza o user_id do frontend, senão usa o do contexto autenticado
     const operatorId = user_id || getOperatorId(c);
-    
+
     if (!operatorId) {
       return c.json({ error: "Operador não identificado. Envie user_id na requisição." }, 401);
     }
@@ -515,27 +511,27 @@ export class OperatorController {
     if (ticket.startedAt && ticket.pausedAt) {
       const pauseDuration = new Date().getTime() - new Date(ticket.pausedAt).getTime();
       const newStartedAt = new Date(new Date(ticket.startedAt).getTime() + pauseDuration);
-      
-      await TicketModel.updateStatus(id, "in_service", { 
-        startedAt: newStartedAt, 
+
+      await TicketModel.updateStatus(id, "in_service", {
+        startedAt: newStartedAt,
         pausedAt: null,
         notes: newNotes
       });
     } else {
-      await TicketModel.updateStatus(id, "in_service", { 
+      await TicketModel.updateStatus(id, "in_service", {
         pausedAt: null,
         notes: newNotes
       });
     }
-    
+
     await broadcastUpdate(null, { type: "ticket_started", ticket_id: id, operatorId });
     return c.json({ success: true, notes: newNotes });
   }
 
   static async markAbsent(c: Context) {
     const id = Number(c.req.param("id"));
-    const { user_id } = await c.req.json();
-    
+    const { user_id } = await c.req.json().catch(() => ({}));
+
     // Prioriza o user_id do frontend, senão usa o do contexto autenticado
     const operatorId = user_id || getOperatorId(c);
 
@@ -553,7 +549,7 @@ export class OperatorController {
       return c.json({ error: "Apenas o operador que iniciou o atendimento pode marcar como ausente" }, 403);
     }
 
-    
+
     // grava finishedAt para que apareça no histórico
     await TicketModel.updateStatus(id, "absent", { finishedAt: new Date() });
     await broadcastUpdate(null, { type: "ticket_started", ticket_id: id, operatorId });
@@ -562,17 +558,17 @@ export class OperatorController {
 
   static async forwardTicket(c: Context) {
     const id = Number(c.req.param("id"));
-    const { notes } = await c.req.json();
+    const { notes } = await c.req.json().catch(() => ({}));
 
     const ticket = await TicketModel.findById(id);
     const nextStep = ticket?.workflowId ? (ticket.currentStep ?? 1) + 1 : (ticket?.currentStep ?? 1);
 
-    await TicketModel.updateStatus(id, "waiting", { 
-      finishedAt: new Date(), 
-      notes: notes ?? null, 
-      currentStep: nextStep 
+    await TicketModel.updateStatus(id, "waiting", {
+      finishedAt: new Date(),
+      notes: notes ?? null,
+      currentStep: nextStep
     });
-    
+
     const operatorId = ticket?.operatorId || null;
     await broadcastUpdate(null, { type: "ticket_next_step", ticket_id: id, operatorId });
     return c.json({ success: true });

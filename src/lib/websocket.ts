@@ -119,3 +119,14 @@ export async function broadcastUpdate(env: any, message: any, targetOperatorId?:
     }
   }
 }
+
+/**
+ * Checks if a given operator is connected via WebSocket.
+ * 
+ * @param operatorId Operator ID to check
+ */
+export function isOperatorConnected(operatorId: number): boolean {
+  const sockets = operatorSockets.get(String(operatorId));
+  return !!(sockets && sockets.size > 0);
+}
+

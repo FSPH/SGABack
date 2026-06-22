@@ -4,7 +4,7 @@ import { UnitModel } from "../models/Unit.ts";
 import { ServiceModel } from "../models/Service.ts";
 import { TicketModel } from "../models/Ticket.ts";
 import { TotemModel } from "../models/Totem.ts";
-import { broadcastUpdate } from "../lib/websocket.ts";
+import { broadcastUpdate, isOperatorConnected } from "../lib/websocket.ts";
 import { getBusinessDayStart } from "../lib/dateUtils.ts";
 
 export class AdminController {
@@ -50,26 +50,26 @@ export class AdminController {
 
       const [totalTickets, waiting, inService, finishedToday, lostToday] = await Promise.all([
         prisma.ticket.count({ where: baseFilter }),
-        prisma.ticket.count({ 
-          where: { 
+        prisma.ticket.count({
+          where: {
             ...baseFilter,
-            status: { in: ["waiting", "called", "paused", "in_service"] } 
-          } 
-        }),
-        prisma.ticket.count({ 
-          where: { 
-            ...baseFilter,
-            status: "in_service"
-          } 
+            status: { in: ["waiting", "called", "paused", "in_service"] }
+          }
         }),
         prisma.ticket.count({
-          where: { 
+          where: {
+            ...baseFilter,
+            status: "in_service"
+          }
+        }),
+        prisma.ticket.count({
+          where: {
             ...baseFilter,
             status: "finished"
           },
         }),
         prisma.ticket.count({
-          where: { 
+          where: {
             ...baseFilter,
             status: { in: ["perdido", "perdida"] }
           },
@@ -109,7 +109,7 @@ export class AdminController {
   // --- Ticket History ---
   static async getTickets(c: Context) {
     const prisma = db();
-    
+
     // Auto cleanup logic moved to Model
     await TicketModel.markOldAsLost();
 
@@ -205,7 +205,7 @@ export class AdminController {
       room_type: r.roomType,
       max_capacity: r.maxCapacity,
       operator_id: r.operatorId,
-      is_occupied: r.operatorId ? 1 : 0,
+      is_occupied: (r.operatorId && isOperatorConnected(r.operatorId)) ? 1 : 0,
     })));
   }
 
