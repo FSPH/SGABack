@@ -160,6 +160,7 @@ export class OperatorController {
         is_priority: t.isPriority ? 1 : 0,
         waiting_time: calculateWaitingTime(t.createdAt),
         customer_name: t.customerName,
+        called_at: t.calledAt ? t.calledAt.toISOString() : null,
         started_at: t.startedAt ? t.startedAt.toISOString() : null,
         paused_at: t.pausedAt ? t.pausedAt.toISOString() : null,
       })),
@@ -408,6 +409,15 @@ export class OperatorController {
     if (!existing) return c.json({ error: "Ticket not found" }, 404);
     if (!["called", "absent"].includes(existing.status)) {
       return c.json({ error: "Ticket cannot be recalled in current status" }, 400);
+    }
+
+    // Proteção anti-spam: impede rechamar a mesma senha antes de 15 segundos
+    if (existing.calledAt) {
+      const now = new Date().getTime();
+      const lastCalled = new Date(existing.calledAt).getTime();
+      if (now - lastCalled < 15000) {
+        return c.json({ error: "Aguarde alguns segundos antes de chamar esta senha novamente." }, 429);
+      }
     }
 
     const ticket = await db().ticket.update({
