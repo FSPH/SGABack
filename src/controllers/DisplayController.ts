@@ -161,9 +161,14 @@ export class DisplayController {
         currentCall: currentCall ? mapTicket(currentCall) : null,
         lastCalls: lastCalls.map(mapTicket),
         nextCalls: nextCalls.map(mapTicket),
-        media: {
-          type: settings?.mediaType || 'youtube',
-          url: settings?.mediaUrl || 'https://www.youtube.com/embed/jfKfPfyJRdk?autoplay=1&mute=1&loop=1&playlist=jfKfPfyJRdk&controls=0&modestbranding=1'
+        media: settings ? {
+          type: settings.mediaType,
+          url: settings.mediaUrl,
+          playMediaAudio: settings.playMediaAudio
+        } : {
+          type: 'youtube',
+          url: 'https://www.youtube.com/embed/jfKfPfyJRdk?autoplay=1&mute=1&loop=1&playlist=jfKfPfyJRdk&controls=0&modestbranding=1',
+          playMediaAudio: false
         }
       });
     } catch (err: any) {

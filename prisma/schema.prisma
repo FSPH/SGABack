@@ -197,6 +197,7 @@ model DisplaySettings {
   logoUrl         String? @map("logo_url")
   mediaType       String  @default("youtube") @map("media_type")
   mediaUrl        String?  @map("media_url")
+  playMediaAudio  Boolean  @default(false) @map("play_media_audio")
   
   priorityText1   String  @default("Pessoas idosas (60 anos ou mais)") @map("priority_text_1")
   priorityText2   String  @default("Gestantes e lactantes") @map("priority_text_2")

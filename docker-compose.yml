@@ -16,5 +16,21 @@ services:
       timeout: 5s
       retries: 5
 
+  api:
+    build: .
+    container_name: sga-api
+    ports:
+      - "3001:3001"
+    env_file:
+      - .env
+    environment:
+      - DATABASE_URL=postgresql://sga_user:sga_password@postgres:5432/sga_db?schema=public
+    depends_on:
+      postgres:
+        condition: service_healthy
+    volumes:
+      - .:/app
+      - /app/node_modules
+
 volumes:
   postgres_data:
