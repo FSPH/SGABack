@@ -492,6 +492,37 @@ admin.delete("/display-panels/:id", async (c) => {
   return c.json({ success: true });
 });
 
+admin.get("/display-panels/videos/list", async (c) => {
+  const videosDir = path.join(process.cwd(), "videos");
+  const videoFiles: { url: string, name: string }[] = [];
+
+  if (fs.existsSync(videosDir)) {
+    const folders = fs.readdirSync(videosDir);
+    for (const folder of folders) {
+      const folderPath = path.join(videosDir, folder);
+      if (fs.statSync(folderPath).isDirectory()) {
+        const files = fs.readdirSync(folderPath);
+        for (const file of files) {
+          if (file.match(/\.(mp4|webm|ogg|mov)$/i)) {
+            videoFiles.push({
+              url: `/videos/${folder}/${file}`,
+              name: `${folder} - ${file}`
+            });
+          }
+        }
+      } else {
+        if (folder.match(/\.(mp4|webm|ogg|mov)$/i)) {
+          videoFiles.push({
+            url: `/videos/${folder}`,
+            name: folder
+          });
+        }
+      }
+    }
+  }
+  return c.json(videoFiles);
+});
+
 admin.post("/display-panels/:id/upload-video", async (c) => {
   const id = Number(c.req.param("id"));
   const body = await c.req.parseBody();
