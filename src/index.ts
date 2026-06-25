@@ -10,6 +10,7 @@ import { serve } from "@hono/node-server";
 import { Hono } from "hono";
 import { cors } from "hono/cors";
 import { logger } from "hono/logger";
+import { serveStatic } from "@hono/node-server/serve-static";
 
 // Libs
 import { createWebSocketServer } from "./lib/websocket.ts";
@@ -29,6 +30,9 @@ const app = new Hono();
 app.use("*", logger());
 app.use("/api/*", cors());
 // app.use("/api/*", authMiddleware);
+
+// Servir arquivos estáticos (vídeos de painéis)
+app.use("/videos/*", serveStatic({ root: "./" }));
 
 // Health Check
 app.get("/health", (c) => c.json({ status: "ok", timestamp: new Date().toISOString() }));

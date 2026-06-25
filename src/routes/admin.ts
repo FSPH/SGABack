@@ -7,6 +7,8 @@ import { TotemModel } from "../models/Totem.ts";
 import { db } from "../lib/prisma.ts";
 import { broadcastUpdate } from "../lib/websocket.ts";
 import authMiddleware from "../utils/authMiddleware.ts";
+import * as fs from "fs";
+import * as path from "path";
 
 const admin = new Hono<{ Bindings: { DATABASE_URL: string } }>();
 
@@ -488,6 +490,46 @@ admin.delete("/display-panels/:id", async (c) => {
   await db().displaySettings.delete({ where: { id } });
   await broadcastUpdate(null, { type: "display_panels_updated" });
   return c.json({ success: true });
+});
+
+admin.post("/display-panels/:id/upload-video", async (c) => {
+  const id = Number(c.req.param("id"));
+  const body = await c.req.parseBody();
+  const file = body["video"] as File | undefined;
+  
+  if (!file || typeof file === "string") {
+    return c.json({ error: "No video file provided" }, 400);
+  }
+  
+  const panel = await db().displaySettings.findUnique({ where: { id } });
+  if (!panel) return c.json({ error: "Panel not found" }, 404);
+
+  // Cria a pasta para o painel
+  const panelFolderName = `Painel_${id}`;
+  const videosDir = path.join(process.cwd(), "videos", panelFolderName);
+  
+  if (!fs.existsSync(videosDir)) {
+    fs.mkdirSync(videosDir, { recursive: true });
+  }
+
+  // Nome único para o arquivo
+  const filename = `${Date.now()}_${file.name.replace(/[^a-zA-Z0-9.-]/g, "_")}`;
+  const filePath = path.join(videosDir, filename);
+
+  const arrayBuffer = await file.arrayBuffer();
+  const buffer = Buffer.from(arrayBuffer);
+  fs.writeFileSync(filePath, buffer);
+
+  const mediaUrl = `/videos/${panelFolderName}/${filename}`;
+
+  await db().displaySettings.update({
+    where: { id },
+    data: { mediaUrl, mediaType: "video" }
+  });
+
+  await broadcastUpdate(null, { type: "display_panels_updated" });
+
+  return c.json({ success: true, mediaUrl });
 });
 
 export default admin;

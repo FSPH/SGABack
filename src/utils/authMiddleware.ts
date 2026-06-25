@@ -82,7 +82,19 @@ export default async function authMiddleware(c: Context, next: Next) {
   const urlApi = getRequestPath(c.req.url);
 
   try {
-    const originalBody = await c.req.raw.clone().text();
+    const contentType = c.req.header("content-type") || "";
+    let originalBody = "";
+    
+    // Evita ler arquivos gigantes de multipart/form-data para não estourar os limites de Header HTTP (Erro 431)
+    if (contentType.includes("multipart/form-data")) {
+      originalBody = "[Upload de arquivo - Ignorado na auditoria]";
+    } else {
+      originalBody = await c.req.raw.clone().text();
+      if (originalBody.length > 8000) {
+        originalBody = originalBody.substring(0, 8000) + "... [truncado por excesso de tamanho]";
+      }
+    }
+
     const encodedBody = Buffer.from(originalBody, 'utf-8').toString('base64');
 
     const response = await fetch(barramentoUrl, {
