@@ -78,6 +78,7 @@ model Room {
   maxCapacity Int     @default(1) @map("max_capacity")
   isActive    Boolean @default(true) @map("is_active")
   canFinalize Boolean @default(false) @map("can_finalize")
+  operatorId  Int?    @map("operator_id")
   
   unit                Unit     @relation(fields: [unitId], references: [id], onDelete: Cascade)
   tickets             Ticket[]
@@ -196,6 +197,7 @@ model DisplaySettings {
   logoUrl         String? @map("logo_url")
   mediaType       String  @default("youtube") @map("media_type")
   mediaUrl        String?  @map("media_url")
+  playMediaAudio  Boolean  @default(false) @map("play_media_audio")
   
   priorityText1   String  @default("Pessoas idosas (60 anos ou mais)") @map("priority_text_1")
   priorityText2   String  @default("Gestantes e lactantes") @map("priority_text_2")

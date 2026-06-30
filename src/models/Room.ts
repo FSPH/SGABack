@@ -1,4 +1,5 @@
 import { db } from "../lib/prisma.ts";
+import { isOperatorConnected } from "../lib/websocket.ts";
 
 export class RoomModel {
   static async findAll() {
@@ -15,6 +16,56 @@ export class RoomModel {
 
   static async update(id: number, data: any) {
     return db().room.update({ where: { id }, data });
+  }
+
+  static async claim(id: number, operatorId: number) {
+    const room = await this.findById(id);
+    if (!room) return null;
+
+    // Se já pertencer ao mesmo operador, permite o acesso (idempotente)
+    if (room.operatorId === operatorId) {
+      return room;
+    }
+
+    // Se a sala estiver ocupada por outro operador
+    if (room.operatorId !== null) {
+      // Verifica se o operador atual da sala está ativo (online no websocket)
+      const active = isOperatorConnected(room.operatorId);
+      if (active) {
+        // Bloqueia com conflito se o outro operador estiver online
+        return null;
+      }
+    }
+
+    // Caso contrário (sala livre ou operador antigo desconectado), assume a sala
+    return db().room.update({
+      where: { id },
+      data: { operatorId },
+    });
+  }
+
+
+  static async release(id: number, operatorId: number) {
+    const room = await this.findById(id);
+    if (!room) return null;
+
+    // Se já estiver liberada, sucesso
+    if (room.operatorId === null) {
+      return room;
+    }
+
+    // Se pertencer a outro operador, nega a liberação
+    if (room.operatorId !== operatorId) {
+      return null;
+    }
+
+    // Libera a sala
+    await db().room.update({
+      where: { id },
+      data: { operatorId: null },
+    });
+
+    return this.findById(id);
   }
 
   static async delete(id: number) {

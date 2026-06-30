@@ -1,5 +1,5 @@
 import { db } from "../lib/prisma.ts";
-import { getStartOfToday } from "../lib/dateUtils.ts";
+import { getStartOfToday } from "../lib/dateUtils";
 
 export class TicketModel {
   static async findWaitingToday() {
@@ -39,6 +39,7 @@ export class TicketModel {
   }
 
   static async updateStatus(id: number, status: string, additionalData: any = {}) {
+    console.log(`[TicketModel.updateStatus] id=${id} status=${status} additionalData=${JSON.stringify(additionalData)}`);
     return db().ticket.update({
       where: { id },
       data: {

@@ -6,8 +6,13 @@ import { RoomModel } from "../models/Room.ts";
 import { TotemModel } from "../models/Totem.ts";
 import { db } from "../lib/prisma.ts";
 import { broadcastUpdate } from "../lib/websocket.ts";
+import authMiddleware from "../utils/authMiddleware.ts";
+import * as fs from "fs";
+import * as path from "path";
 
 const admin = new Hono<{ Bindings: { DATABASE_URL: string } }>();
+
+admin.use(authMiddleware)
 
 // ── Units ─────────────────────────────────────────────────────────────────────
 admin.get("/units", AdminController.listUnits);
@@ -352,6 +357,7 @@ admin.get("/display-panels", async (c) => {
       priority_criteria: panel.service?.priorityCriteria,
       media_type: panel.mediaType,
       media_url: panel.mediaUrl,
+      play_media_audio: panel.playMediaAudio,
       priority_text_1: panel.priorityText1,
       priority_text_2: panel.priorityText2,
       priority_text_3: panel.priorityText3,
@@ -382,6 +388,7 @@ admin.get("/display-panels", async (c) => {
   return c.json(result);
 });
 
+
 admin.post("/display-panels", async (c) => {
   const data = await c.req.json();
   const prisma = db();
@@ -392,6 +399,7 @@ admin.post("/display-panels", async (c) => {
       serviceId: data.service_id || null,
       mediaType: data.media_type || "youtube",
       mediaUrl: data.media_url || "",
+      playMediaAudio: data.play_media_audio === true,
       priorityText1: data.priority_text_1,
       priorityText2: data.priority_text_2,
       priorityText3: data.priority_text_3,
@@ -439,6 +447,7 @@ admin.put("/display-panels/:id", async (c) => {
       serviceId: data.service_id || null,
       mediaType: data.media_type || "youtube",
       mediaUrl: data.media_url || "",
+      playMediaAudio: data.play_media_audio === true,
       priorityText1: data.priority_text_1,
       priorityText2: data.priority_text_2,
       priorityText3: data.priority_text_3,
@@ -481,6 +490,77 @@ admin.delete("/display-panels/:id", async (c) => {
   await db().displaySettings.delete({ where: { id } });
   await broadcastUpdate(null, { type: "display_panels_updated" });
   return c.json({ success: true });
+});
+
+admin.get("/display-panels/videos/list", async (c) => {
+  const videosDir = path.join(process.cwd(), "videos");
+  const videoFiles: { url: string, name: string }[] = [];
+
+  if (fs.existsSync(videosDir)) {
+    const folders = fs.readdirSync(videosDir);
+    for (const folder of folders) {
+      const folderPath = path.join(videosDir, folder);
+      if (fs.statSync(folderPath).isDirectory()) {
+        const files = fs.readdirSync(folderPath);
+        for (const file of files) {
+          if (file.match(/\.(mp4|webm|ogg|mov)$/i)) {
+            videoFiles.push({
+              url: `/videos/${folder}/${file}`,
+              name: `${folder} - ${file}`
+            });
+          }
+        }
+      } else {
+        if (folder.match(/\.(mp4|webm|ogg|mov)$/i)) {
+          videoFiles.push({
+            url: `/videos/${folder}`,
+            name: folder
+          });
+        }
+      }
+    }
+  }
+  return c.json(videoFiles);
+});
+
+admin.post("/display-panels/:id/upload-video", async (c) => {
+  const id = Number(c.req.param("id"));
+  const body = await c.req.parseBody();
+  const file = body["video"] as File | undefined;
+  
+  if (!file || typeof file === "string") {
+    return c.json({ error: "No video file provided" }, 400);
+  }
+  
+  const panel = await db().displaySettings.findUnique({ where: { id } });
+  if (!panel) return c.json({ error: "Panel not found" }, 404);
+
+  // Cria a pasta para o painel
+  const panelFolderName = `Painel_${id}`;
+  const videosDir = path.join(process.cwd(), "videos", panelFolderName);
+  
+  if (!fs.existsSync(videosDir)) {
+    fs.mkdirSync(videosDir, { recursive: true });
+  }
+
+  // Nome único para o arquivo
+  const filename = `${Date.now()}_${file.name.replace(/[^a-zA-Z0-9.-]/g, "_")}`;
+  const filePath = path.join(videosDir, filename);
+
+  const arrayBuffer = await file.arrayBuffer();
+  const buffer = Buffer.from(arrayBuffer);
+  fs.writeFileSync(filePath, buffer);
+
+  const mediaUrl = `/videos/${panelFolderName}/${filename}`;
+
+  await db().displaySettings.update({
+    where: { id },
+    data: { mediaUrl, mediaType: "video" }
+  });
+
+  await broadcastUpdate(null, { type: "display_panels_updated" });
+
+  return c.json({ success: true, mediaUrl });
 });
 
 export default admin;

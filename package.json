@@ -15,12 +15,12 @@
     "@prisma/config": "^7.8.0",
     "@types/node": "^22.14.1",
     "@types/ws": "^8.18.1",
-    "prisma": "^7.4.2",
+    "prisma": "^7.8.0",
     "tsx": "^4.21.0",
     "typescript": "^5.8.3"
   },
   "scripts": {
-    "dev": "npx kill-port 3001 && tsx watch src/index.ts",
+    "dev": "npx kill-port 3001 && set NODE_OPTIONS=--max-http-header-size=8000000&& tsx watch src/index.ts",
     "prisma:push": "prisma db push",
     "prisma:migrate": "prisma migrate dev",
     "prisma:seed": "...",
