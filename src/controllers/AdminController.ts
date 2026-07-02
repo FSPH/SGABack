@@ -31,81 +31,6 @@ export class AdminController {
     })));
   }
 
-  // --- Stats ---
-  static async getStats(c: Context) {
-    try {
-      const prisma = db();
-      const from = c.req.query("from");
-      const to = c.req.query("to");
-      const unitId = c.req.query("unitId") ? Number(c.req.query("unitId")) : undefined;
-
-      let startDate = getBusinessDayStart();
-      let endDate = new Date();
-
-      if (from) startDate = new Date(from);
-      if (to) endDate = new Date(to);
-
-      const baseFilter: any = { createdAt: { gte: startDate, lte: endDate } };
-      if (unitId) baseFilter.unitId = unitId;
-
-      const [totalTickets, waiting, inService, finishedToday, lostToday] = await Promise.all([
-        prisma.ticket.count({ where: baseFilter }),
-        prisma.ticket.count({
-          where: {
-            ...baseFilter,
-            status: { in: ["waiting", "called", "paused", "in_service"] }
-          }
-        }),
-        prisma.ticket.count({
-          where: {
-            ...baseFilter,
-            status: "in_service"
-          }
-        }),
-        prisma.ticket.count({
-          where: {
-            ...baseFilter,
-            status: "finished"
-          },
-        }),
-        prisma.ticket.count({
-          where: {
-            ...baseFilter,
-            status: { in: ["perdido", "perdida"] }
-          },
-        }),
-      ]);
-
-      const avgResult = await prisma.$queryRawUnsafe<{ avg_minutes: number }[]>(`
-        SELECT AVG((EXTRACT(EPOCH FROM called_at - "createdAt") / 60)) as avg_minutes
-        FROM "tickets"
-        WHERE called_at IS NOT NULL 
-        AND "createdAt" >= $1 AND "createdAt" <= $2
-        ${unitId ? 'AND unit_id = $3' : ''}
-      `, startDate, endDate, ...(unitId ? [unitId] : []));
-
-      const avgServiceResult = await prisma.$queryRawUnsafe<{ avg_minutes: number }[]>(`
-        SELECT AVG((EXTRACT(EPOCH FROM finished_at - started_at) / 60)) as avg_minutes
-        FROM "tickets"
-        WHERE finished_at IS NOT NULL AND started_at IS NOT NULL 
-        AND "createdAt" >= $1 AND "createdAt" <= $2
-        ${unitId ? 'AND unit_id = $3' : ''}
-      `, startDate, endDate, ...(unitId ? [unitId] : []));
-
-      return c.json({
-        total_tickets: totalTickets,
-        waiting,
-        in_service: inService,
-        finished_today: finishedToday,
-        lost_today: lostToday,
-        avg_wait_time: avgResult[0]?.avg_minutes || 0,
-        avg_service_time: avgServiceResult[0]?.avg_minutes || 0,
-      });
-    } catch (error: any) {
-      return c.json({ error: error.message }, 500);
-    }
-  }
-
   // --- Ticket History ---
   static async getTickets(c: Context) {
     const prisma = db();
@@ -236,42 +161,5 @@ export class AdminController {
     })));
   }
 
-  // --- Performance ---
-  static async getPerformance(c: Context) {
-    const prisma = db();
-    const from = c.req.query("from");
-    const to = c.req.query("to");
-    const unitId = c.req.query("unitId") ? Number(c.req.query("unitId")) : undefined;
 
-    const now = new Date();
-    let startDate = new Date(now);
-    startDate.setDate(startDate.getDate() - 7);
-    let endDate = new Date(now);
-
-    if (from) startDate = new Date(from);
-    if (to) endDate = new Date(to);
-
-    const diffDays = Math.ceil((endDate.getTime() - startDate.getTime()) / (1000 * 60 * 60 * 24));
-    let groupBy = diffDays > 60 ? 'month' : 'day';
-
-    const results = await prisma.$queryRawUnsafe<any[]>(`
-      SELECT 
-        DATE_TRUNC('${groupBy}', "createdAt") as period,
-        COUNT(*) as total,
-        COUNT(CASE WHEN status = 'finished' THEN 1 END) as finished,
-        COUNT(CASE WHEN status IN ('perdida', 'perdido') THEN 1 END) as lost
-      FROM "tickets"
-      WHERE "createdAt" >= $1 AND "createdAt" <= $2
-      ${unitId ? 'AND unit_id = $3' : ''}
-      GROUP BY period
-      ORDER BY period ASC
-    `, startDate, endDate, ...(unitId ? [unitId] : []));
-
-    return c.json(results.map(r => ({
-      label: r.period.toLocaleDateString('pt-BR', { timeZone: 'UTC' }),
-      total: Number(r.total),
-      finished: Number(r.finished),
-      lost: Number(r.lost)
-    })));
-  }
 }

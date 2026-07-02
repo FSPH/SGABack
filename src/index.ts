@@ -23,6 +23,7 @@ import operator from "./routes/operator.ts";
 import display from "./routes/display.ts";
 import workflows from "./routes/workflows.ts";
 import admin from "./routes/admin.ts";
+import dashboard from "./routes/dashboard.ts";
 
 const app = new Hono();
 
@@ -53,6 +54,7 @@ app.route("/api/operator", operator);
 app.route("/api/display", display);
 app.route("/api/workflows", workflows);
 app.route("/api/admin", admin);
+app.route("/api/dashboard", dashboard);
 
 // Global Error Handler
 app.onError((err, c) => {

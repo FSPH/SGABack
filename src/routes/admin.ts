@@ -269,14 +269,10 @@ admin.delete("/totems/:id", async (c) => {
   return c.json({ success: true });
 });
 
-// ── Stats ─────────────────────────────────────────────────────────────────────
-admin.get("/stats", AdminController.getStats);
 
 // ── Ticket History & Search ──────────────────────────────────────────────────
 admin.get("/tickets", AdminController.getTickets);
 
-// ── Performance Stats (Charts) ──────────────────────────────────────────────
-admin.get("/stats/performance", AdminController.getPerformance);
 
 // ── Priority Types ───────────────────────────────────────────────────────────
 admin.get("/priority-types", async (c) => {
