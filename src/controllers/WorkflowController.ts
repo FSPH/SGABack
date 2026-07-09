@@ -1,5 +1,5 @@
 import { Context } from "hono";
-import { db } from "../lib/prisma";
+import { db } from "../lib/prisma.ts";
 import { broadcastUpdate } from "../lib/websocket";
 
 export class WorkflowController {
@@ -35,6 +35,7 @@ export class WorkflowController {
             id: ws.room.id,
             name: ws.room.name,
             room_type: ws.room.roomType,
+            can_finalize: (ws.room as any).canFinalize ? 1 : 0,
           })),
         })),
       }))

@@ -1,7 +1,10 @@
 import { Hono } from "hono";
-import { WorkflowController } from "../controllers/WorkflowController";
+import { WorkflowController } from "../controllers/WorkflowController.ts";
+import authMiddleware from "../utils/authMiddleware.ts";
 
 const workflows = new Hono();
+
+workflows.use(authMiddleware)
 
 workflows.get("/", WorkflowController.listWorkflows);
 workflows.post("/", WorkflowController.createWorkflow);

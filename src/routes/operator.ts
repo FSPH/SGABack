@@ -1,10 +1,18 @@
 import { Hono } from "hono";
-import { OperatorController } from "../controllers/OperatorController";
+import { OperatorController } from "../controllers/OperatorController.ts";
+import { auth } from "hono/utils/basic-auth";
+import authMiddleware from "../utils/authMiddleware.ts";
 
 const operator = new Hono();
 
+operator.use(authMiddleware);
+
 // Get operator state
 operator.get("/state", OperatorController.getState);
+
+// Claim/release room ownership
+operator.post("/rooms/:id/claim", OperatorController.claimRoom);
+operator.post("/rooms/:id/release", OperatorController.releaseRoom);
 
 // Call next ticket
 operator.post("/call-next", OperatorController.callNext);

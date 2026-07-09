@@ -1,13 +1,18 @@
 import { Hono } from "hono";
-import { AdminController } from "../controllers/AdminController";
-import { UnitModel } from "../models/Unit";
-import { ServiceModel } from "../models/Service";
-import { RoomModel } from "../models/Room";
-import { TotemModel } from "../models/Totem";
-import { db } from "../lib/prisma";
-import { broadcastUpdate } from "../lib/websocket";
+import { AdminController } from "../controllers/AdminController.ts";
+import { UnitModel } from "../models/Unit.ts";
+import { ServiceModel } from "../models/Service.ts";
+import { RoomModel } from "../models/Room.ts";
+import { TotemModel } from "../models/Totem.ts";
+import { db } from "../lib/prisma.ts";
+import { broadcastUpdate } from "../lib/websocket.ts";
+import authMiddleware from "../utils/authMiddleware.ts";
+import * as fs from "fs";
+import * as path from "path";
 
 const admin = new Hono<{ Bindings: { DATABASE_URL: string } }>();
+
+admin.use(authMiddleware)
 
 // ── Units ─────────────────────────────────────────────────────────────────────
 admin.get("/units", AdminController.listUnits);
@@ -127,8 +132,14 @@ admin.delete("/services/:id", async (c) => {
 admin.get("/rooms", AdminController.listRooms);
 
 admin.post("/rooms", async (c) => {
-  const { unit_id, name, room_type, max_capacity } = await c.req.json();
-  const room = await RoomModel.create({ unitId: unit_id, name, roomType: room_type, maxCapacity: max_capacity });
+  const { unit_id, name, room_type, max_capacity, can_finalize } = await c.req.json();
+  const room = await RoomModel.create({
+    unitId: unit_id,
+    name,
+    roomType: room_type,
+    maxCapacity: max_capacity,
+    canFinalize: can_finalize === 1 || can_finalize === true
+  });
   await broadcastUpdate(null, { type: "rooms_updated" });
   return c.json(room);
 });
@@ -141,6 +152,7 @@ admin.put("/rooms/:id", async (c) => {
     name: data.name,
     roomType: data.room_type,
     maxCapacity: data.max_capacity,
+    canFinalize: data.can_finalize === 1 || data.can_finalize === true
   });
   await broadcastUpdate(null, { type: "rooms_updated" });
   return c.json({ success: true });
@@ -157,6 +169,53 @@ admin.delete("/rooms/:id", async (c) => {
   const id = Number(c.req.param("id"));
   await RoomModel.delete(id);
   await broadcastUpdate(null, { type: "rooms_updated" });
+  return c.json({ success: true });
+});
+
+// Listar serviços vinculados a uma sala
+admin.get("/rooms/:id/services", async (c) => {
+  const roomId = Number(c.req.param("id"));
+  const serviceRooms = await db().serviceRoom.findMany({
+    where: { roomId },
+    include: { service: true },
+    orderBy: { service: { name: "asc" } },
+  });
+  return c.json(serviceRooms.map(sr => ({
+    id: sr.service.id,
+    name: sr.service.name,
+    prefix: sr.service.prefix,
+    color: sr.service.color,
+    unit_id: sr.service.unitId,
+  })));
+});
+
+// Salvar serviços vinculados a uma sala (operação atômica por sala)
+admin.post("/rooms/:id/services", async (c) => {
+  const roomId = Number(c.req.param("id"));
+  const { service_ids } = await c.req.json();
+  const prisma = db();
+
+  // Para cada serviço, recalcular suas salas:
+  // 1. Busca todos os serviços que JÁ tinham essa sala vinculada
+  const currentLinks = await prisma.serviceRoom.findMany({ where: { roomId }, select: { serviceId: true } });
+  const previousServiceIds = currentLinks.map(l => l.serviceId);
+
+  // 2. Remove apenas os vínculos obsoletos (serviços desmarcados)
+  const toRemove = previousServiceIds.filter(sid => !service_ids.includes(sid));
+  if (toRemove.length > 0) {
+    await prisma.serviceRoom.deleteMany({ where: { roomId, serviceId: { in: toRemove } } });
+  }
+
+  // 3. Adiciona apenas os novos vínculos (evita duplicatas com skipDuplicates)
+  const toAdd = service_ids.filter((sid: number) => !previousServiceIds.includes(sid));
+  if (toAdd.length > 0) {
+    await prisma.serviceRoom.createMany({
+      data: toAdd.map((serviceId: number) => ({ serviceId, roomId })),
+      skipDuplicates: true,
+    });
+  }
+
+  await broadcastUpdate(null, { type: "services_updated" });
   return c.json({ success: true });
 });
 
@@ -183,8 +242,11 @@ admin.post("/totems/:id/services", async (c) => {
 });
 
 admin.post("/totems", async (c) => {
-  const { unit_id, name } = await c.req.json();
+  const { unit_id, name, service_ids } = await c.req.json();
   const totem = await TotemModel.create({ unitId: unit_id, name });
+  if (Array.isArray(service_ids) && service_ids.length > 0) {
+    await TotemModel.setServices(totem.id, service_ids);
+  }
   await broadcastUpdate(null, { type: "totems_updated" });
   return c.json(totem);
 });
@@ -207,14 +269,10 @@ admin.delete("/totems/:id", async (c) => {
   return c.json({ success: true });
 });
 
-// ── Stats ─────────────────────────────────────────────────────────────────────
-admin.get("/stats", AdminController.getStats);
 
 // ── Ticket History & Search ──────────────────────────────────────────────────
 admin.get("/tickets", AdminController.getTickets);
 
-// ── Performance Stats (Charts) ──────────────────────────────────────────────
-admin.get("/stats/performance", AdminController.getPerformance);
 
 // ── Priority Types ───────────────────────────────────────────────────────────
 admin.get("/priority-types", async (c) => {
@@ -279,7 +337,11 @@ admin.post("/priority-types/:id/toggle", async (c) => {
 admin.get("/display-panels", async (c) => {
   const panels = await db().displaySettings.findMany({
     orderBy: { createdAt: "desc" },
-    include: { service: true },
+    include: {
+      service: true,
+      panelServices: { include: { service: true } },
+      panelRooms: { include: { room: true } }
+    },
   });
 
   const result = await Promise.all(panels.map(async (panel) => {
@@ -291,6 +353,7 @@ admin.get("/display-panels", async (c) => {
       priority_criteria: panel.service?.priorityCriteria,
       media_type: panel.mediaType,
       media_url: panel.mediaUrl,
+      play_media_audio: panel.playMediaAudio,
       priority_text_1: panel.priorityText1,
       priority_text_2: panel.priorityText2,
       priority_text_3: panel.priorityText3,
@@ -299,6 +362,10 @@ admin.get("/display-panels", async (c) => {
       priority_emoji_2: panel.priorityEmoji2,
       priority_emoji_3: panel.priorityEmoji3,
       priority_emoji_4: panel.priorityEmoji4,
+      service_ids: panel.panelServices.map(ps => ps.serviceId),
+      room_ids: panel.panelRooms.map(pr => pr.roomId),
+      services: panel.panelServices.map(ps => ({ id: ps.serviceId, name: ps.service.name })),
+      rooms: panel.panelRooms.map(pr => ({ id: pr.roomId, name: pr.room.name }))
     };
 
     if (panel.service?.priorityCriteria) {
@@ -317,14 +384,18 @@ admin.get("/display-panels", async (c) => {
   return c.json(result);
 });
 
+
 admin.post("/display-panels", async (c) => {
   const data = await c.req.json();
-  const panel = await db().displaySettings.create({
+  const prisma = db();
+  
+  const panel = await prisma.displaySettings.create({
     data: {
       name: data.name,
       serviceId: data.service_id || null,
       mediaType: data.media_type || "youtube",
       mediaUrl: data.media_url || "",
+      playMediaAudio: data.play_media_audio === true,
       priorityText1: data.priority_text_1,
       priorityText2: data.priority_text_2,
       priorityText3: data.priority_text_3,
@@ -335,8 +406,79 @@ admin.post("/display-panels", async (c) => {
       priorityEmoji4: data.priority_emoji_4,
     },
   });
+
+  // Salvar serviços associados (se houver array enviado)
+  if (Array.isArray(data.service_ids)) {
+    await prisma.displayPanelService.createMany({
+      data: data.service_ids.map((sId: number) => ({
+        panelId: panel.id,
+        serviceId: sId
+      }))
+    });
+  }
+
+  // Salvar salas associadas (se houver array enviado)
+  if (Array.isArray(data.room_ids)) {
+    await prisma.displayPanelRoom.createMany({
+      data: data.room_ids.map((rId: number) => ({
+        panelId: panel.id,
+        roomId: rId
+      }))
+    });
+  }
+
   await broadcastUpdate(null, { type: "display_panels_updated" });
   return c.json({ id: panel.id, success: true });
+});
+
+admin.put("/display-panels/:id", async (c) => {
+  const id = Number(c.req.param("id"));
+  const data = await c.req.json();
+  const prisma = db();
+
+  await prisma.displaySettings.update({
+    where: { id },
+    data: {
+      name: data.name,
+      serviceId: data.service_id || null,
+      mediaType: data.media_type || "youtube",
+      mediaUrl: data.media_url || "",
+      playMediaAudio: data.play_media_audio === true,
+      priorityText1: data.priority_text_1,
+      priorityText2: data.priority_text_2,
+      priorityText3: data.priority_text_3,
+      priorityText4: data.priority_text_4,
+      priorityEmoji1: data.priority_emoji_1,
+      priorityEmoji2: data.priority_emoji_2,
+      priorityEmoji3: data.priority_emoji_3,
+      priorityEmoji4: data.priority_emoji_4,
+    },
+  });
+
+  // Atualizar serviços atômicamente
+  await prisma.displayPanelService.deleteMany({ where: { panelId: id } });
+  if (Array.isArray(data.service_ids)) {
+    await prisma.displayPanelService.createMany({
+      data: data.service_ids.map((sId: number) => ({
+        panelId: id,
+        serviceId: sId
+      }))
+    });
+  }
+
+  // Atualizar salas atômicamente
+  await prisma.displayPanelRoom.deleteMany({ where: { panelId: id } });
+  if (Array.isArray(data.room_ids)) {
+    await prisma.displayPanelRoom.createMany({
+      data: data.room_ids.map((rId: number) => ({
+        panelId: id,
+        roomId: rId
+      }))
+    });
+  }
+
+  await broadcastUpdate(null, { type: "display_panels_updated" });
+  return c.json({ success: true });
 });
 
 admin.delete("/display-panels/:id", async (c) => {
@@ -344,6 +486,77 @@ admin.delete("/display-panels/:id", async (c) => {
   await db().displaySettings.delete({ where: { id } });
   await broadcastUpdate(null, { type: "display_panels_updated" });
   return c.json({ success: true });
+});
+
+admin.get("/display-panels/videos/list", async (c) => {
+  const videosDir = path.join(process.cwd(), "videos");
+  const videoFiles: { url: string, name: string }[] = [];
+
+  if (fs.existsSync(videosDir)) {
+    const folders = fs.readdirSync(videosDir);
+    for (const folder of folders) {
+      const folderPath = path.join(videosDir, folder);
+      if (fs.statSync(folderPath).isDirectory()) {
+        const files = fs.readdirSync(folderPath);
+        for (const file of files) {
+          if (file.match(/\.(mp4|webm|ogg|mov)$/i)) {
+            videoFiles.push({
+              url: `/videos/${folder}/${file}`,
+              name: `${folder} - ${file}`
+            });
+          }
+        }
+      } else {
+        if (folder.match(/\.(mp4|webm|ogg|mov)$/i)) {
+          videoFiles.push({
+            url: `/videos/${folder}`,
+            name: folder
+          });
+        }
+      }
+    }
+  }
+  return c.json(videoFiles);
+});
+
+admin.post("/display-panels/:id/upload-video", async (c) => {
+  const id = Number(c.req.param("id"));
+  const body = await c.req.parseBody();
+  const file = body["video"] as File | undefined;
+  
+  if (!file || typeof file === "string") {
+    return c.json({ error: "No video file provided" }, 400);
+  }
+  
+  const panel = await db().displaySettings.findUnique({ where: { id } });
+  if (!panel) return c.json({ error: "Panel not found" }, 404);
+
+  // Cria a pasta para o painel
+  const panelFolderName = `Painel_${id}`;
+  const videosDir = path.join(process.cwd(), "videos", panelFolderName);
+  
+  if (!fs.existsSync(videosDir)) {
+    fs.mkdirSync(videosDir, { recursive: true });
+  }
+
+  // Nome único para o arquivo
+  const filename = `${Date.now()}_${file.name.replace(/[^a-zA-Z0-9.-]/g, "_")}`;
+  const filePath = path.join(videosDir, filename);
+
+  const arrayBuffer = await file.arrayBuffer();
+  const buffer = Buffer.from(arrayBuffer);
+  fs.writeFileSync(filePath, buffer);
+
+  const mediaUrl = `/videos/${panelFolderName}/${filename}`;
+
+  await db().displaySettings.update({
+    where: { id },
+    data: { mediaUrl, mediaType: "video" }
+  });
+
+  await broadcastUpdate(null, { type: "display_panels_updated" });
+
+  return c.json({ success: true, mediaUrl });
 });
 
 export default admin;

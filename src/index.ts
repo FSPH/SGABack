@@ -10,23 +10,30 @@ import { serve } from "@hono/node-server";
 import { Hono } from "hono";
 import { cors } from "hono/cors";
 import { logger } from "hono/logger";
+import { serveStatic } from "@hono/node-server/serve-static";
 
 // Libs
-import { createWebSocketServer } from "./lib/websocket.js";
+import { createWebSocketServer } from "./lib/websocket.ts";
+import authMiddleware from "./utils/authMiddleware.ts";
 
 // Rotas
-import tickets from "./routes/tickets.js";
-import services from "./routes/services.js";
-import operator from "./routes/operator.js";
-import display from "./routes/display.js";
-import workflows from "./routes/workflows.js";
-import admin from "./routes/admin.js";
+import tickets from "./routes/tickets.ts";
+import services from "./routes/services.ts";
+import operator from "./routes/operator.ts";
+import display from "./routes/display.ts";
+import workflows from "./routes/workflows.ts";
+import admin from "./routes/admin.ts";
+import dashboard from "./routes/dashboard.ts";
 
 const app = new Hono();
 
 // Middlewares Globais
 app.use("*", logger());
 app.use("/api/*", cors());
+// app.use("/api/*", authMiddleware);
+
+// Servir arquivos estáticos (vídeos de painéis)
+app.use("/videos/*", serveStatic({ root: "./" }));
 
 // Health Check
 app.get("/health", (c) => c.json({ status: "ok", timestamp: new Date().toISOString() }));
@@ -47,6 +54,7 @@ app.route("/api/operator", operator);
 app.route("/api/display", display);
 app.route("/api/workflows", workflows);
 app.route("/api/admin", admin);
+app.route("/api/dashboard", dashboard);
 
 // Global Error Handler
 app.onError((err, c) => {
@@ -75,5 +83,6 @@ const server = serve({
 createWebSocketServer(server as any);
 
 console.log(`📡 [Database] Conectando ao PostgreSQL...`);
+// [restart trigger] customer_name support active
 
 export default app;

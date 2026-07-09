@@ -1,3 +1,22 @@
+import type { Context } from "hono";
+
+/**
+ * Extrai o identificador numérico do operador do contexto autenticado.
+ * @param c Contexto da requisição
+ * @returns ID numérico do operador ou null
+ */
+export function getOperatorId(c: Context): number | null {
+  const user = c.get("user") as any;
+  if (!user) {
+    return null;
+  }
+
+  const rawId = user.id ?? user.user ?? user.username;
+  const operatorId = Number(rawId);
+
+  return Number.isFinite(operatorId) ? operatorId : null;
+}
+
 /**
  * Calcula o tempo de espera formatado em minutos/segundos a partir de uma data de criação.
  * 

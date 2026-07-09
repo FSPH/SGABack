@@ -2,6 +2,38 @@ import { WebSocketServer } from "ws";
 import { Server } from "http";
 
 let wss: WebSocketServer | null = null;
+const operatorSockets = new Map<string, Set<any>>();
+
+function getOperatorIdFromRequest(request: { url?: string | null; headers?: { host?: string | null } }): string | null {
+  try {
+    const url = new URL(request.url || "", `http://${request.headers?.host || "localhost"}`);
+    return url.searchParams.get("user_id") || url.searchParams.get("operator_id");
+  } catch {
+    return null;
+  }
+}
+
+function registerSocket(operatorId: string | null, ws: any) {
+  if (!operatorId) return;
+
+  const sockets = operatorSockets.get(operatorId) || new Set<any>();
+  sockets.add(ws);
+  operatorSockets.set(operatorId, sockets);
+  ws.operatorId = operatorId;
+}
+
+function unregisterSocket(ws: any) {
+  const operatorId = ws.operatorId as string | undefined;
+  if (!operatorId) return;
+
+  const sockets = operatorSockets.get(operatorId);
+  if (!sockets) return;
+
+  sockets.delete(ws);
+  if (sockets.size === 0) {
+    operatorSockets.delete(operatorId);
+  }
+}
 
 /**
  * Initializes the WebSocket server for Node.js.
@@ -23,21 +55,28 @@ export function createWebSocketServer(server: Server) {
     }
   });
 
-  wss.on("connection", (ws) => {
+  wss.on("connection", (ws, request) => {
     console.log("🔌 [WebSocket] Cliente conectado");
+    const operatorId = getOperatorIdFromRequest(request as any);
+    registerSocket(operatorId, ws);
     
     ws.on("message", (message) => {
       try {
         const data = JSON.parse(message.toString());
         if (data.type === "ping") {
           ws.send(JSON.stringify({ type: "pong" }));
+        } else if (data.type === "totem_heartbeat") {
+          broadcastUpdate(null, data);
         }
       } catch (e) {
         // Ignorar mensagens inválidas
       }
     });
 
-    ws.on("close", () => console.log("🔌 [WebSocket] Cliente desconectado"));
+    ws.on("close", () => {
+      unregisterSocket(ws);
+      console.log("🔌 [WebSocket] Cliente desconectado");
+    });
     
     // Welcome message
     ws.send(JSON.stringify({ type: "connected", timestamp: new Date().toISOString() }));
@@ -53,13 +92,16 @@ export function createWebSocketServer(server: Server) {
  * @param env Cloudflare Environment (optional)
  * @param message Message object to broadcast
  */
-export async function broadcastUpdate(env: any, message: any) {
+export async function broadcastUpdate(env: any, message: any, targetOperatorId?: string | null) {
   const payload = JSON.stringify(message);
 
   // 1. Node.js (Local Dev)
   if (wss) {
     wss.clients.forEach((client) => {
       if (client.readyState === 1) { // OPEN
+        if (targetOperatorId && (client as any).operatorId !== targetOperatorId) {
+          return;
+        }
         client.send(payload);
       }
     });
@@ -79,3 +121,14 @@ export async function broadcastUpdate(env: any, message: any) {
     }
   }
 }
+
+/**
+ * Checks if a given operator is connected via WebSocket.
+ * 
+ * @param operatorId Operator ID to check
+ */
+export function isOperatorConnected(operatorId: number): boolean {
+  const sockets = operatorSockets.get(String(operatorId));
+  return !!(sockets && sockets.size > 0);
+}
+
