@@ -1,37 +1,48 @@
 services:
+
   postgres:
+
     image: postgres:16-alpine
+
     container_name: sga-postgres
+
+    restart: unless-stopped
+
     environment:
-      - POSTGRES_USER=sga_user
-      - POSTGRES_PASSWORD=sga_password
-      - POSTGRES_DB=sga_db
-    ports:
-      - "5434:5432" # Expondo a porta 5434 para o host (TCP Puro)
+      POSTGRES_USER: sga_user
+      POSTGRES_PASSWORD: sga_password
+      POSTGRES_DB: sga_db
+
     volumes:
       - postgres_data:/var/lib/postgresql/data
+
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U sga_user -d sga_db"]
+      test: ["CMD-SHELL","pg_isready -U sga_user -d sga_db"]
       interval: 10s
       timeout: 5s
       retries: 5
 
   api:
-    build: .
+
+    image: alltechsistemas/sga-back:latest
+
     container_name: sga-api
+
+    restart: unless-stopped
+
     ports:
       - "3001:3001"
+
     env_file:
       - .env
+
     environment:
-      - DATABASE_URL=postgresql://sga_user:sga_password@postgres:5432/sga_db?schema=public
+      DATABASE_URL: postgresql://sga_user:sga_password@postgres:5432/sga_db?schema=public
+
     depends_on:
       postgres:
         condition: service_healthy
-    volumes:
-      - .:/app
-      - /app/node_modules
-
 
 volumes:
+
   postgres_data:

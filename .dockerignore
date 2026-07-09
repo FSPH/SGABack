@@ -1,4 +1,16 @@
 node_modules
+
 .git
+
+.vscode
+
 .env
+
+coverage
+
 dist
+
+README.md
+
+docker-compose.yml
+
