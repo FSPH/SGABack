@@ -36,6 +36,7 @@ services:
 
     environment:
       DATABASE_URL: postgresql://sga_user:sga_password@postgres:5432/sga_db?schema=public
+      URL_AUTH_BARRAMENTO: ${URL_AUTH_BARRAMENTO}
 
     depends_on:
       postgres:
