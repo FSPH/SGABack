@@ -33,8 +33,6 @@ services:
     ports:
       - "3001:3001"
 
-    env_file:
-      - .env
 
     environment:
       DATABASE_URL: postgresql://sga_user:sga_password@postgres:5432/sga_db?schema=public
