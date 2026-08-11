@@ -38,9 +38,28 @@ export function calculateWaitingTime(createdAt: Date): string {
  * @param tickets Lista de senhas em espera
  * @returns A próxima senha a ser chamada ou null
  */
-export function getNextTicket(tickets: any[]) {
+export function getNextTicket(tickets: any[], alternationConfig?: { maxPriorityInRow: number, recentCalls: any[] }) {
   if (!tickets || tickets.length === 0) return null;
   
+  if (alternationConfig && alternationConfig.maxPriorityInRow > 0) {
+    const { maxPriorityInRow, recentCalls } = alternationConfig;
+    
+    let priorityCount = 0;
+    for (const call of recentCalls) {
+      if (call.isPriority) {
+        priorityCount++;
+      } else {
+        break;
+      }
+    }
+
+    if (priorityCount >= maxPriorityInRow) {
+      // Força a chamar uma senha normal se houver
+      const normalTicket = tickets.find(t => !t.isPriority);
+      if (normalTicket) return normalTicket;
+    }
+  }
+
   // Primeiramente, prioridades legais
   const priorityTickets = tickets.filter(t => t.isPriority);
   if (priorityTickets.length > 0) {

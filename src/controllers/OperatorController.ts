@@ -242,7 +242,20 @@ export class OperatorController {
       take: 100,
     });
 
-    const nextTicket = getNextTicket(waitingTickets);
+    let alternationConfig = undefined;
+    if (room.priorityAlternationCount > 0) {
+      const recentCalls = await prisma.ticket.findMany({
+        where: { roomId, createdAt: { gte: startOfDay }, calledAt: { not: null } },
+        orderBy: { calledAt: 'desc' },
+        take: room.priorityAlternationCount
+      });
+      alternationConfig = {
+        maxPriorityInRow: room.priorityAlternationCount,
+        recentCalls
+      };
+    }
+
+    const nextTicket = getNextTicket(waitingTickets, alternationConfig);
     if (!nextTicket) return c.json({ error: "No tickets in queue" }, 404);
 
     const updatedTicket = await prisma.ticket.update({
@@ -562,6 +575,37 @@ export class OperatorController {
 
     // grava finishedAt para que apareça no histórico
     await TicketModel.updateStatus(id, "absent", { finishedAt: new Date() });
+    await broadcastUpdate(null, { type: "ticket_started", ticket_id: id, operatorId });
+    return c.json({ success: true });
+  }
+
+  static async cancelTicket(c: Context) {
+    const id = Number(c.req.param("id"));
+    const { user_id, notes } = await c.req.json().catch(() => ({}));
+
+    // Prioriza o user_id do frontend, senão usa o do contexto autenticado
+    const operatorId = user_id || getOperatorId(c);
+
+    if (!operatorId) {
+      return c.json({ error: "Operador não identificado. Envie user_id na requisição." }, 401);
+    }
+
+    const ticket = await TicketModel.findById(id);
+    if (!ticket) {
+      return c.json({ error: "Ticket not found" }, 404);
+    }
+
+    // Valida se o operador é o mesmo que iniciou o atendimento
+    if (ticket.operatorId && ticket.operatorId !== operatorId) {
+      return c.json({ error: "Apenas o operador responsável pode cancelar este atendimento" }, 403);
+    }
+
+    const currentNotes = ticket.notes || "";
+    const cancelNote = `[CANCELADO]: ${notes || 'Sem motivo'}`;
+    const newNotes = currentNotes ? `${currentNotes}\n${cancelNote}` : cancelNote;
+
+    // grava finishedAt para que apareça no histórico
+    await TicketModel.updateStatus(id, "cancelled", { finishedAt: new Date(), notes: newNotes });
     await broadcastUpdate(null, { type: "ticket_started", ticket_id: id, operatorId });
     return c.json({ success: true });
   }

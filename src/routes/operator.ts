@@ -31,6 +31,7 @@ operator.post("/tickets/:id/start", OperatorController.startService);
 operator.post("/tickets/:id/pause", OperatorController.pauseService);
 operator.post("/tickets/:id/resume", OperatorController.resumeService);
 operator.post("/tickets/:id/absent", OperatorController.markAbsent);
+operator.post("/tickets/:id/cancel", OperatorController.cancelTicket);
 operator.post("/tickets/:id/forward", OperatorController.forwardTicket);
 
 export default operator;

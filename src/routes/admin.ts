@@ -132,13 +132,14 @@ admin.delete("/services/:id", async (c) => {
 admin.get("/rooms", AdminController.listRooms);
 
 admin.post("/rooms", async (c) => {
-  const { unit_id, name, room_type, max_capacity, can_finalize } = await c.req.json();
+  const { unit_id, name, room_type, max_capacity, can_finalize, priority_alternation_count } = await c.req.json();
   const room = await RoomModel.create({
     unitId: unit_id,
     name,
     roomType: room_type,
     maxCapacity: max_capacity,
-    canFinalize: can_finalize === 1 || can_finalize === true
+    canFinalize: can_finalize === 1 || can_finalize === true,
+    priorityAlternationCount: priority_alternation_count || 0
   });
   await broadcastUpdate(null, { type: "rooms_updated" });
   return c.json(room);
@@ -152,7 +153,8 @@ admin.put("/rooms/:id", async (c) => {
     name: data.name,
     roomType: data.room_type,
     maxCapacity: data.max_capacity,
-    canFinalize: data.can_finalize === 1 || data.can_finalize === true
+    canFinalize: data.can_finalize === 1 || data.can_finalize === true,
+    priorityAlternationCount: data.priority_alternation_count !== undefined ? data.priority_alternation_count : 0
   });
   await broadcastUpdate(null, { type: "rooms_updated" });
   return c.json({ success: true });

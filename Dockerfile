@@ -32,4 +32,4 @@ COPY --from=builder /app/node_modules/.prisma ./node_modules/.prisma
 
 EXPOSE 3001
 
-CMD ["sh","-c","npx -y prisma migrate deploy && node dist/index.js"]
+CMD ["sh","-c","npx -y prisma db push && node dist/index.js"]
