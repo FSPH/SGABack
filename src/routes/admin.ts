@@ -221,6 +221,52 @@ admin.post("/rooms/:id/services", async (c) => {
   return c.json({ success: true });
 });
 
+// ── Motivos de Cancelamento por Sala ─────────────────────────────────────────
+admin.get("/rooms/:id/cancel-reasons", async (c) => {
+  const roomId = Number(c.req.param("id"));
+  const reasons = await db().roomCancelReason.findMany({
+    where: { roomId },
+    orderBy: { sortOrder: "asc" },
+  });
+  return c.json(reasons.map(r => ({
+    id: r.id,
+    room_id: r.roomId,
+    label: r.label,
+    is_active: r.isActive ? 1 : 0,
+    sort_order: r.sortOrder,
+  })));
+});
+
+admin.post("/rooms/:id/cancel-reasons", async (c) => {
+  const roomId = Number(c.req.param("id"));
+  const { label, sort_order } = await c.req.json();
+  if (!label?.trim()) return c.json({ error: "label is required" }, 400);
+  const reason = await db().roomCancelReason.create({
+    data: { roomId, label: label.trim(), sortOrder: sort_order || 0 }
+  });
+  return c.json({ id: reason.id, label: reason.label, sort_order: reason.sortOrder });
+});
+
+admin.put("/rooms/cancel-reasons/:id", async (c) => {
+  const id = Number(c.req.param("id"));
+  const { label, sort_order, is_active } = await c.req.json();
+  await db().roomCancelReason.update({
+    where: { id },
+    data: {
+      ...(label !== undefined ? { label: label.trim() } : {}),
+      ...(sort_order !== undefined ? { sortOrder: sort_order } : {}),
+      ...(is_active !== undefined ? { isActive: is_active === 1 || is_active === true } : {}),
+    }
+  });
+  return c.json({ success: true });
+});
+
+admin.delete("/rooms/cancel-reasons/:id", async (c) => {
+  const id = Number(c.req.param("id"));
+  await db().roomCancelReason.delete({ where: { id } });
+  return c.json({ success: true });
+});
+
 // ── Totems ─────────────────────────────────────────────────────────────────────
 admin.get("/totems", AdminController.listTotems);
 

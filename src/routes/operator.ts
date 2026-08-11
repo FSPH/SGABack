@@ -14,6 +14,9 @@ operator.get("/state", OperatorController.getState);
 operator.post("/rooms/:id/claim", OperatorController.claimRoom);
 operator.post("/rooms/:id/release", OperatorController.releaseRoom);
 
+// Motivos de cancelamento da sala
+operator.get("/rooms/:id/cancel-reasons", OperatorController.getRoomCancelReasons);
+
 // Call next ticket
 operator.post("/call-next", OperatorController.callNext);
 

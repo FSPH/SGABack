@@ -86,12 +86,29 @@ model Room {
   workflowStepRooms   WorkflowStepRoom[]
   serviceRooms        ServiceRoom[]
   displayPanelRooms   DisplayPanelRoom[]
+  cancelReasons       RoomCancelReason[]
   
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
   @@map("rooms")
   @@index([unitId])
+}
+
+model RoomCancelReason {
+  id        Int     @id @default(autoincrement())
+  roomId    Int     @map("room_id")
+  label     String
+  isActive  Boolean @default(true) @map("is_active")
+  sortOrder Int     @default(0) @map("sort_order")
+
+  room      Room    @relation(fields: [roomId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("room_cancel_reasons")
+  @@index([roomId])
 }
 
 model Ticket {
