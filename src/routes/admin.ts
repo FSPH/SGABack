@@ -132,13 +132,14 @@ admin.delete("/services/:id", async (c) => {
 admin.get("/rooms", AdminController.listRooms);
 
 admin.post("/rooms", async (c) => {
-  const { unit_id, name, room_type, max_capacity, can_finalize } = await c.req.json();
+  const { unit_id, name, room_type, max_capacity, can_finalize, priority_alternation_count } = await c.req.json();
   const room = await RoomModel.create({
     unitId: unit_id,
     name,
     roomType: room_type,
     maxCapacity: max_capacity,
-    canFinalize: can_finalize === 1 || can_finalize === true
+    canFinalize: can_finalize === 1 || can_finalize === true,
+    priorityAlternationCount: priority_alternation_count || 0
   });
   await broadcastUpdate(null, { type: "rooms_updated" });
   return c.json(room);
@@ -152,7 +153,8 @@ admin.put("/rooms/:id", async (c) => {
     name: data.name,
     roomType: data.room_type,
     maxCapacity: data.max_capacity,
-    canFinalize: data.can_finalize === 1 || data.can_finalize === true
+    canFinalize: data.can_finalize === 1 || data.can_finalize === true,
+    priorityAlternationCount: data.priority_alternation_count !== undefined ? data.priority_alternation_count : 0
   });
   await broadcastUpdate(null, { type: "rooms_updated" });
   return c.json({ success: true });
@@ -216,6 +218,52 @@ admin.post("/rooms/:id/services", async (c) => {
   }
 
   await broadcastUpdate(null, { type: "services_updated" });
+  return c.json({ success: true });
+});
+
+// ── Motivos de Cancelamento por Sala ─────────────────────────────────────────
+admin.get("/rooms/:id/cancel-reasons", async (c) => {
+  const roomId = Number(c.req.param("id"));
+  const reasons = await db().roomCancelReason.findMany({
+    where: { roomId },
+    orderBy: { sortOrder: "asc" },
+  });
+  return c.json(reasons.map(r => ({
+    id: r.id,
+    room_id: r.roomId,
+    label: r.label,
+    is_active: r.isActive ? 1 : 0,
+    sort_order: r.sortOrder,
+  })));
+});
+
+admin.post("/rooms/:id/cancel-reasons", async (c) => {
+  const roomId = Number(c.req.param("id"));
+  const { label, sort_order } = await c.req.json();
+  if (!label?.trim()) return c.json({ error: "label is required" }, 400);
+  const reason = await db().roomCancelReason.create({
+    data: { roomId, label: label.trim(), sortOrder: sort_order || 0 }
+  });
+  return c.json({ id: reason.id, label: reason.label, sort_order: reason.sortOrder });
+});
+
+admin.put("/rooms/cancel-reasons/:id", async (c) => {
+  const id = Number(c.req.param("id"));
+  const { label, sort_order, is_active } = await c.req.json();
+  await db().roomCancelReason.update({
+    where: { id },
+    data: {
+      ...(label !== undefined ? { label: label.trim() } : {}),
+      ...(sort_order !== undefined ? { sortOrder: sort_order } : {}),
+      ...(is_active !== undefined ? { isActive: is_active === 1 || is_active === true } : {}),
+    }
+  });
+  return c.json({ success: true });
+});
+
+admin.delete("/rooms/cancel-reasons/:id", async (c) => {
+  const id = Number(c.req.param("id"));
+  await db().roomCancelReason.delete({ where: { id } });
   return c.json({ success: true });
 });
 

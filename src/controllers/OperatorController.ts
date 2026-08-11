@@ -7,6 +7,25 @@ import { calculateWaitingTime, getNextTicket, getOperatorId } from "../lib/utils
 import { broadcastUpdate } from "../lib/websocket.ts";
 import { getStartOfToday } from "../lib/dateUtils.ts";
 
+/** Busca o nome do operador pelo ID para registrar nas observações. */
+async function getOperatorName(operatorId: number): Promise<string> {
+  try {
+    // A tabela de usuários está no barramento externo, então usamos o ID como fallback legível
+    return `Operador #${operatorId}`;
+  } catch {
+    return `Operador #${operatorId}`;
+  }
+}
+
+/** Constrói uma entrada de observação com cabeçalho de autoria. */
+function buildNoteEntry(operatorLabel: string, newNote: string): string {
+  const timestamp = new Date().toLocaleString('pt-BR', {
+    day: '2-digit', month: '2-digit', year: 'numeric',
+    hour: '2-digit', minute: '2-digit'
+  });
+  return `[${timestamp} — ${operatorLabel}]\n${newNote.trim()}`;
+}
+
 export class OperatorController {
   static async claimRoom(c: Context) {
     const id = Number(c.req.param("id"));
@@ -84,7 +103,7 @@ export class OperatorController {
     const historyWhere: any = Object.assign({
       roomId,
       OR: [
-        { status: { in: ["finished", "absent"] }, createdAt: { gte: startOfDay } },
+        { status: { in: ["finished", "absent", "cancelled"] }, createdAt: { gte: startOfDay } },
         { finishedAt: { gte: startOfDay } }
       ]
     }, operatorId ? { operatorId } : {});
@@ -103,7 +122,7 @@ export class OperatorController {
       OR: [
         {
           roomId,
-          status: { in: ["finished", "absent"] },
+          status: { in: ["finished", "absent", "cancelled"] },
           finishedAt: { gte: startOfDay }
         },
         ...workflowSteps.map(ws => ({
@@ -242,7 +261,20 @@ export class OperatorController {
       take: 100,
     });
 
-    const nextTicket = getNextTicket(waitingTickets);
+    let alternationConfig = undefined;
+    if (room.priorityAlternationCount > 0) {
+      const recentCalls = await prisma.ticket.findMany({
+        where: { roomId, createdAt: { gte: startOfDay }, calledAt: { not: null } },
+        orderBy: { calledAt: 'desc' },
+        take: room.priorityAlternationCount
+      });
+      alternationConfig = {
+        maxPriorityInRow: room.priorityAlternationCount,
+        recentCalls
+      };
+    }
+
+    const nextTicket = getNextTicket(waitingTickets, alternationConfig);
     if (!nextTicket) return c.json({ error: "No tickets in queue" }, 404);
 
     const updatedTicket = await prisma.ticket.update({
@@ -269,7 +301,7 @@ export class OperatorController {
   static async finishService(c: Context) {
     const prisma = db();
     const id = Number(c.req.param("id"));
-    const { notes, unfit, user_id } = await c.req.json().catch(() => ({}));
+    const { notes, unfit, user_id, operator_name } = await c.req.json().catch(() => ({}));
     const operatorId = user_id ? Number(user_id) : getOperatorId(c);
 
     if (!operatorId) {
@@ -307,9 +339,20 @@ export class OperatorController {
       }
     }
 
-    const notesToSave = unfit && canFinalizeRoom
-      ? `${notes || ""}\n[ATENDIMENTO FINALIZADO - PACIENTE INAPTO]`.trim()
-      : (notes ?? null);
+    // Acumula as notas com cabeçalho do operador
+    const operatorLabel = operator_name || await getOperatorName(operatorId);
+    const previousNotes = ticket.notes || "";
+
+    let notesToSave: string | null = null;
+    if (unfit && canFinalizeRoom) {
+      const unfitEntry = buildNoteEntry(operatorLabel, (notes || "") + "\n[ATENDIMENTO FINALIZADO - PACIENTE INAPTO]");
+      notesToSave = previousNotes ? `${previousNotes}\n\n${unfitEntry}` : unfitEntry;
+    } else if (notes && notes.trim()) {
+      const noteEntry = buildNoteEntry(operatorLabel, notes);
+      notesToSave = previousNotes ? `${previousNotes}\n\n${noteEntry}` : noteEntry;
+    } else {
+      notesToSave = previousNotes || null;
+    }
 
     await TicketModel.updateStatus(id, newStatus, {
       finishedAt: ["finished", "unfit"].includes(newStatus) ? new Date() : null,
@@ -317,8 +360,6 @@ export class OperatorController {
       currentStep: nextStep,
       workflowCompleted,
     });
-
-
 
     await broadcastUpdate(null, {
       type: ["finished", "unfit"].includes(newStatus) ? "ticket_finished" : "ticket_next_step",
@@ -514,28 +555,22 @@ export class OperatorController {
       return c.json({ error: "Apenas o operador que iniciou o atendimento pode retomar" }, 403);
     }
 
-    const timestamp = new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
-    const pauseLog = `\n[PAUSA às ${timestamp}]: ${reason || 'Retomada'}`;
-    const newNotes = (ticket.notes || "") + pauseLog;
-
     if (ticket.startedAt && ticket.pausedAt) {
       const pauseDuration = new Date().getTime() - new Date(ticket.pausedAt).getTime();
       const newStartedAt = new Date(new Date(ticket.startedAt).getTime() + pauseDuration);
 
       await TicketModel.updateStatus(id, "in_service", {
         startedAt: newStartedAt,
-        pausedAt: null,
-        notes: newNotes
+        pausedAt: null
       });
     } else {
       await TicketModel.updateStatus(id, "in_service", {
-        pausedAt: null,
-        notes: newNotes
+        pausedAt: null
       });
     }
 
     await broadcastUpdate(null, { type: "ticket_started", ticket_id: id, operatorId });
-    return c.json({ success: true, notes: newNotes });
+    return c.json({ success: true, notes: ticket.notes });
   }
 
   static async markAbsent(c: Context) {
@@ -566,21 +601,80 @@ export class OperatorController {
     return c.json({ success: true });
   }
 
+  static async cancelTicket(c: Context) {
+    const id = Number(c.req.param("id"));
+    const { user_id, notes, cancel_reason_id, operator_name } = await c.req.json().catch(() => ({}));
+
+    // Prioriza o user_id do frontend, senão usa o do contexto autenticado
+    const operatorId = user_id || getOperatorId(c);
+
+    if (!operatorId) {
+      return c.json({ error: "Operador não identificado. Envie user_id na requisição." }, 401);
+    }
+
+    const ticket = await TicketModel.findById(id);
+    if (!ticket) {
+      return c.json({ error: "Ticket not found" }, 404);
+    }
+
+    // Valida se o operador é o mesmo que iniciou o atendimento
+    if (ticket.operatorId && ticket.operatorId !== operatorId) {
+      return c.json({ error: "Apenas o operador responsável pode cancelar este atendimento" }, 403);
+    }
+
+    // Resolve o texto do motivo: motivo pré-cadastrado ou texto livre
+    let cancelLabel = notes || 'Sem motivo';
+    if (cancel_reason_id) {
+      const reason = await db().roomCancelReason.findUnique({ where: { id: Number(cancel_reason_id) } });
+      if (reason) cancelLabel = reason.label;
+    }
+
+    const operatorLabel = operator_name || await getOperatorName(Number(operatorId));
+    const cancelEntry = buildNoteEntry(operatorLabel, `[CANCELADO]: ${cancelLabel}`);
+    const previousNotes = ticket.notes || "";
+    const newNotes = previousNotes ? `${previousNotes}\n\n${cancelEntry}` : cancelEntry;
+
+    // grava finishedAt para que apareça no histórico
+    await TicketModel.updateStatus(id, "cancelled", { finishedAt: new Date(), notes: newNotes });
+    await broadcastUpdate(null, { type: "ticket_started", ticket_id: id, operatorId });
+    return c.json({ success: true });
+  }
+
   static async forwardTicket(c: Context) {
     const id = Number(c.req.param("id"));
-    const { notes } = await c.req.json().catch(() => ({}));
+    const { notes, user_id, operator_name } = await c.req.json().catch(() => ({}));
 
     const ticket = await TicketModel.findById(id);
     const nextStep = ticket?.workflowId ? (ticket.currentStep ?? 1) + 1 : (ticket?.currentStep ?? 1);
 
+    // Acumula as notas com cabeçalho do operador
+    let notesToSave: string | null = ticket?.notes || null;
+    if (notes && notes.trim()) {
+      const operatorId = user_id ? Number(user_id) : (ticket?.operatorId ?? 0);
+      const operatorLabel = operator_name || await getOperatorName(operatorId);
+      const noteEntry = buildNoteEntry(operatorLabel, notes);
+      const previousNotes = ticket?.notes || "";
+      notesToSave = previousNotes ? `${previousNotes}\n\n${noteEntry}` : noteEntry;
+    }
+
     await TicketModel.updateStatus(id, "waiting", {
       finishedAt: new Date(),
-      notes: notes ?? null,
+      notes: notesToSave,
       currentStep: nextStep
     });
 
     const operatorId = ticket?.operatorId || null;
     await broadcastUpdate(null, { type: "ticket_next_step", ticket_id: id, operatorId });
     return c.json({ success: true });
+  }
+
+  static async getRoomCancelReasons(c: Context) {
+    const roomId = Number(c.req.param("id"));
+    const reasons = await db().roomCancelReason.findMany({
+      where: { roomId, isActive: true },
+      orderBy: { sortOrder: "asc" },
+      select: { id: true, label: true, sortOrder: true }
+    });
+    return c.json(reasons);
   }
 }

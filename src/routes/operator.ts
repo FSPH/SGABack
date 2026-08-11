@@ -14,6 +14,9 @@ operator.get("/state", OperatorController.getState);
 operator.post("/rooms/:id/claim", OperatorController.claimRoom);
 operator.post("/rooms/:id/release", OperatorController.releaseRoom);
 
+// Motivos de cancelamento da sala
+operator.get("/rooms/:id/cancel-reasons", OperatorController.getRoomCancelReasons);
+
 // Call next ticket
 operator.post("/call-next", OperatorController.callNext);
 
@@ -31,6 +34,7 @@ operator.post("/tickets/:id/start", OperatorController.startService);
 operator.post("/tickets/:id/pause", OperatorController.pauseService);
 operator.post("/tickets/:id/resume", OperatorController.resumeService);
 operator.post("/tickets/:id/absent", OperatorController.markAbsent);
+operator.post("/tickets/:id/cancel", OperatorController.cancelTicket);
 operator.post("/tickets/:id/forward", OperatorController.forwardTicket);
 
 export default operator;

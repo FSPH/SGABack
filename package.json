@@ -25,7 +25,10 @@
     "build": "tsup src/index.ts --format esm --clean",
     "prisma:push": "prisma db push",
     "prisma:migrate": "prisma migrate dev",
-    "prisma:seed": "...",
+    "prisma:seed": "npx prisma db seed",
     "prisma:studio": "prisma studio"
+  },
+  "prisma": {
+    "seed": "tsx prisma/seed.ts"
   }
 }

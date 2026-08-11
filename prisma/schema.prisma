@@ -79,18 +79,36 @@ model Room {
   isActive    Boolean @default(true) @map("is_active")
   canFinalize Boolean @default(false) @map("can_finalize")
   operatorId  Int?    @map("operator_id")
-  
+  priorityAlternationCount Int @default(0) @map("priority_alternation_count")
+
   unit                Unit     @relation(fields: [unitId], references: [id], onDelete: Cascade)
   tickets             Ticket[]
   workflowStepRooms   WorkflowStepRoom[]
   serviceRooms        ServiceRoom[]
   displayPanelRooms   DisplayPanelRoom[]
+  cancelReasons       RoomCancelReason[]
   
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
   @@map("rooms")
   @@index([unitId])
+}
+
+model RoomCancelReason {
+  id        Int     @id @default(autoincrement())
+  roomId    Int     @map("room_id")
+  label     String
+  isActive  Boolean @default(true) @map("is_active")
+  sortOrder Int     @default(0) @map("sort_order")
+
+  room      Room    @relation(fields: [roomId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("room_cancel_reasons")
+  @@index([roomId])
 }
 
 model Ticket {

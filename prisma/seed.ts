@@ -1,9 +1,13 @@
-import { getPrisma } from "../src/lib/prisma";
+import { PrismaClient } from "@prisma/client";
+import { PrismaPg } from "@prisma/adapter-pg";
+import pg from "pg";
 import dotenv from "dotenv";
 
 dotenv.config();
 
-const prisma = getPrisma();
+const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
+const adapter = new PrismaPg(pool);
+const prisma = new PrismaClient({ adapter });
 
 async function main() {
   console.log("🚀 Iniciando Seed: Fluxo de Doação de Sangue...");

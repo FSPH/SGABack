@@ -136,15 +136,15 @@ export class AdminController {
       unit_id: r.unitId,
       room_type: r.roomType,
       max_capacity: r.maxCapacity,
+      operator_id: r.operatorId,
+      is_occupied: (r.operatorId && isOperatorConnected(r.operatorId)) ? 1 : 0,
       services: r.serviceRooms ? r.serviceRooms.map((sr: any) => ({
         id: sr.service.id,
         name: sr.service.name,
         prefix: sr.service.prefix,
         color: sr.service.color,
         unit_id: sr.service.unitId,
-        is_active: sr.service.isActive ? 1 : 0,
-        operator_id: r.operatorId,
-        is_occupied: (r.operatorId && isOperatorConnected(r.operatorId)) ? 1 : 0,
+        is_active: sr.service.isActive ? 1 : 0
       })) : []
     })));
   }
