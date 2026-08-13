@@ -106,6 +106,7 @@ export default async function authMiddleware(c: Context, next: Next) {
         "x-original-body": encodedBody,
         "x-request-id": requestId,
         "Content-Type": "application/json",
+        "Cache-Control": "no-cache",
         "User-Agent": c.req.header("user-agent") || "",
       },
     });
