@@ -29,6 +29,15 @@ const app = new Hono();
 
 // Middlewares Globais
 app.use("*", logger());
+
+// Desabilita cache globalmente na API
+app.use("*", async (c, next) => {
+  c.header("Cache-Control", "no-cache, no-store, must-revalidate");
+  c.header("Pragma", "no-cache");
+  c.header("Expires", "0");
+  await next();
+});
+
 app.use("/api/*", cors());
 // app.use("/api/*", authMiddleware);
 

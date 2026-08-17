@@ -32,6 +32,10 @@ function unregisterSocket(ws: any) {
   sockets.delete(ws);
   if (sockets.size === 0) {
     operatorSockets.delete(operatorId);
+    
+    // O operador foi completamente desconectado. 
+    // Avisa os frontends para recarregar a lista de salas e invalidar o cache de "ocupada".
+    broadcastUpdate(null, { type: "rooms_updated" }).catch(() => {});
   }
 }
 
