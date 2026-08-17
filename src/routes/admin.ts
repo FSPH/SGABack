@@ -251,21 +251,35 @@ admin.post("/rooms/:id/cancel-reasons", async (c) => {
 admin.put("/rooms/cancel-reasons/:id", async (c) => {
   const id = Number(c.req.param("id"));
   const { label, sort_order, is_active } = await c.req.json();
-  await db().roomCancelReason.update({
-    where: { id },
-    data: {
-      ...(label !== undefined ? { label: label.trim() } : {}),
-      ...(sort_order !== undefined ? { sortOrder: sort_order } : {}),
-      ...(is_active !== undefined ? { isActive: is_active === 1 || is_active === true } : {}),
+  try {
+    await db().roomCancelReason.update({
+      where: { id },
+      data: {
+        ...(label !== undefined ? { label: label.trim() } : {}),
+        ...(sort_order !== undefined ? { sortOrder: sort_order } : {}),
+        ...(is_active !== undefined ? { isActive: is_active === 1 || is_active === true } : {}),
+      }
+    });
+    return c.json({ success: true });
+  } catch (error: any) {
+    if (error.code === 'P2025') {
+      return c.json({ error: "Motivo de cancelamento não encontrado" }, 404);
     }
-  });
-  return c.json({ success: true });
+    throw error;
+  }
 });
 
 admin.delete("/rooms/cancel-reasons/:id", async (c) => {
   const id = Number(c.req.param("id"));
-  await db().roomCancelReason.delete({ where: { id } });
-  return c.json({ success: true });
+  try {
+    await db().roomCancelReason.delete({ where: { id } });
+    return c.json({ success: true });
+  } catch (error: any) {
+    if (error.code === 'P2025') {
+      return c.json({ error: "Motivo de cancelamento não encontrado" }, 404);
+    }
+    throw error;
+  }
 });
 
 // ── Totems ─────────────────────────────────────────────────────────────────────
@@ -569,7 +583,7 @@ admin.get("/display-panels/videos/list", async (c) => {
 });
 
 admin.post("/display-panels/:id/upload-video", bodyLimit({
-  maxSize: 500 * 1024 * 1024, // 500MB para vídeos longos de até ~2min
+  maxSize: 500 * 1024 * 1024,
   onError: (c) => {
     return c.json({ error: "Video file is too large" }, 413);
   }
