@@ -9,6 +9,7 @@ import { broadcastUpdate } from "../lib/websocket.ts";
 import authMiddleware from "../utils/authMiddleware.ts";
 import * as fs from "fs";
 import * as path from "path";
+import { bodyLimit } from "hono/body-limit";
 
 const admin = new Hono<{ Bindings: { DATABASE_URL: string } }>();
 
@@ -567,7 +568,12 @@ admin.get("/display-panels/videos/list", async (c) => {
   return c.json(videoFiles);
 });
 
-admin.post("/display-panels/:id/upload-video", async (c) => {
+admin.post("/display-panels/:id/upload-video", bodyLimit({
+  maxSize: 500 * 1024 * 1024, // 500MB para vídeos longos de até ~2min
+  onError: (c) => {
+    return c.json({ error: "Video file is too large" }, 413);
+  }
+}), async (c) => {
   const id = Number(c.req.param("id"));
   const body = await c.req.parseBody();
   const file = body["video"] as File | undefined;
