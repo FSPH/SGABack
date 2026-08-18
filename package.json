@@ -6,7 +6,6 @@
     "@prisma/adapter-pg": "^7.4.2",
     "@prisma/client": "^7.4.2",
     "@prisma/config": "^7.8.0",
-    "prisma": "^7.8.0",
     "dotenv": "^17.3.1",
     "hono": "^4.0.0",
     "pg": "^8.20.0",
@@ -14,11 +13,16 @@
     "zod": "^3.24.1"
   },
   "devDependencies": {
+    "@eslint/js": "^10.0.1",
     "@types/node": "^22.14.1",
     "@types/ws": "^8.18.1",
+    "eslint": "^10.8.1",
+    "globals": "^17.11.0",
+    "prisma": "^7.8.0",
     "tsup": "^8.4.0",
     "tsx": "^4.21.0",
-    "typescript": "^5.8.3"
+    "typescript": "^5.8.3",
+    "typescript-eslint": "^8.67.0"
   },
   "scripts": {
     "dev": "npx kill-port 3001 && set NODE_OPTIONS=--max-http-header-size=8000000&& tsx watch src/index.ts",

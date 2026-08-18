@@ -36,7 +36,7 @@ export function getStartOfDay(date: Date | string): Date {
  */
 export function getBusinessDayStart(): Date {
   const now = new Date();
-  let startDate = new Date(now);
+  const startDate = new Date(now);
   startDate.setUTCHours(3, 0, 0, 0);
   if (now.getUTCHours() < 3) startDate.setUTCDate(startDate.getUTCDate() - 1);
   return startDate;

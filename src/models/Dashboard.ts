@@ -79,7 +79,7 @@ export class DashboardModel {
     if (filters.to) endDate = new Date(filters.to);
 
     const diffDays = Math.ceil((endDate.getTime() - startDate.getTime()) / (1000 * 60 * 60 * 24));
-    let groupBy = diffDays > 60 ? 'month' : 'day';
+    const groupBy = diffDays > 60 ? 'month' : 'day';
 
     const results = await prisma.$queryRawUnsafe<any[]>(`
       SELECT 
