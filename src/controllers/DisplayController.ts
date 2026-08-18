@@ -75,9 +75,12 @@ export class DisplayController {
           ...(roomIds.length > 0 ? {
             OR: [
               { roomId: { in: roomIds } },
-              ...roomIds.map(id => ({
-                calledRooms: { contains: String(id) }
-              }))
+              ...roomIds.flatMap(id => [
+                { calledRooms: { equals: String(id) } },
+                { calledRooms: { startsWith: `${id},` } },
+                { calledRooms: { endsWith: `,${id}` } },
+                { calledRooms: { contains: `,${id},` } }
+              ])
             ]
           } : {})
         },
