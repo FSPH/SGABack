@@ -233,7 +233,7 @@ export class OperatorController {
       where: {
         roomId,
         operatorId,
-        status: { in: ["called", "in_service", "paused"] },
+        status: { in: ["called", "in_service"] },
         createdAt: { gte: startOfDay }
       },
     });
@@ -401,7 +401,7 @@ export class OperatorController {
       where: {
         roomId,
         operatorId,
-        status: { in: ["called", "in_service", "paused"] },
+        status: { in: ["called", "in_service"] },
         createdAt: { gte: startOfDay }
       },
     });
