@@ -5,7 +5,7 @@ import { ServiceModel } from "../models/Service.ts";
 import { TicketModel } from "../models/Ticket.ts";
 import { TotemModel } from "../models/Totem.ts";
 import { broadcastUpdate, isOperatorConnected } from "../lib/websocket.ts";
-import { getBusinessDayStart } from "../lib/dateUtils.ts";
+import { getBusinessDayStart, getStartOfToday } from "../lib/dateUtils.ts";
 
 export class AdminController {
   // --- Units ---
@@ -121,32 +121,49 @@ export class AdminController {
 
   // --- Rooms ---
   static async listRooms(c: Context) {
+    const startOfDay = getStartOfToday();
     const rooms = await db().room.findMany({
       orderBy: { name: "asc" },
       include: {
         serviceRooms: {
           include: { service: true }
+        },
+        tickets: {
+          where: {
+            status: { in: ["called", "in_service"] },
+            createdAt: { gte: startOfDay }
+          },
+          include: { service: true }
         }
       }
     });
-    return c.json(rooms.map(r => ({
-      ...r,
-      is_active: r.isActive ? 1 : 0,
-      can_finalize: (r as any).canFinalize ? 1 : 0,
-      unit_id: r.unitId,
-      room_type: r.roomType,
-      max_capacity: r.maxCapacity,
-      operator_id: r.operatorId,
-      is_occupied: (r.operatorId && isOperatorConnected(r.operatorId)) ? 1 : 0,
-      services: r.serviceRooms ? r.serviceRooms.map((sr: any) => ({
-        id: sr.service.id,
-        name: sr.service.name,
-        prefix: sr.service.prefix,
-        color: sr.service.color,
-        unit_id: sr.service.unitId,
-        is_active: sr.service.isActive ? 1 : 0
-      })) : []
-    })));
+    return c.json(rooms.map(r => {
+      // Pega o primeiro ticket ativo na sala, se houver
+      const activeTicket = r.tickets && r.tickets.length > 0 ? r.tickets[0] : null;
+      return {
+        ...r,
+        is_active: r.isActive ? 1 : 0,
+        can_finalize: (r as any).canFinalize ? 1 : 0,
+        unit_id: r.unitId,
+        room_type: r.roomType,
+        max_capacity: r.maxCapacity,
+        operator_id: r.operatorId,
+        is_occupied: (r.operatorId && isOperatorConnected(r.operatorId)) ? 1 : 0,
+        active_ticket: activeTicket ? {
+          status: activeTicket.status,
+          service_name: activeTicket.service?.name,
+          ticket_number: activeTicket.ticketNumber
+        } : null,
+        services: r.serviceRooms ? r.serviceRooms.map((sr: any) => ({
+          id: sr.service.id,
+          name: sr.service.name,
+          prefix: sr.service.prefix,
+          color: sr.service.color,
+          unit_id: sr.service.unitId,
+          is_active: sr.service.isActive ? 1 : 0
+        })) : []
+      };
+    }));
   }
 
   // --- Totems ---

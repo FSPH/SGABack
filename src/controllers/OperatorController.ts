@@ -311,6 +311,10 @@ export class OperatorController {
     const ticket = await TicketModel.findById(id);
     if (!ticket) return c.json({ error: "Ticket not found" }, 404);
 
+    if (!["in_service", "paused"].includes(ticket.status)) {
+      return c.json({ error: "O atendimento precisa estar em andamento para ser finalizado." }, 400);
+    }
+
     // Valida se o operador é o mesmo que iniciou o atendimento
     if (ticket.operatorId && ticket.operatorId !== operatorId) {
       return c.json({ error: "Apenas o operador que iniciou o atendimento pode finalizar" }, 403);
@@ -397,16 +401,28 @@ export class OperatorController {
     room = claimedRoom;
     const startOfDay = getStartOfToday();
 
-    const activeCount = await prisma.ticket.count({
+    const activeTickets = await prisma.ticket.findMany({
       where: {
         roomId,
         operatorId,
-        status: { in: ["called", "in_service"] },
+        status: { in: ["called", "in_service", "paused"] },
         createdAt: { gte: startOfDay }
       },
+      select: { status: true }
     });
 
-    if (activeCount >= (room?.maxCapacity ?? 1)) return c.json({ error: "Você já possui um atendimento em andamento" }, 400);
+    const activeCount = activeTickets.filter(t => ["called", "in_service"].includes(t.status)).length;
+    const pausedCount = activeTickets.filter(t => t.status === "paused").length;
+    const maxCapacity = room?.maxCapacity ?? 1;
+
+    if (activeCount >= maxCapacity) {
+      return c.json({ error: "Você já possui um atendimento em andamento" }, 400);
+    }
+
+    // Regra para capacidade = 1: se já tiver 1 pausada, ao chamar nova, terá 2 (o que é o limite máximo)
+    if (activeCount + pausedCount >= maxCapacity + 1) {
+      return c.json({ error: "Limite de senhas simultâneas atingido (finalize senhas pausadas primeiro)" }, 400);
+    }
 
     const existing = await TicketModel.findById(id);
     if (!existing || !["waiting", "absent"].includes(existing.status)) {
@@ -553,6 +569,21 @@ export class OperatorController {
     // Valida se o operador é o mesmo que iniciou o atendimento
     if (ticket.operatorId && ticket.operatorId !== operatorId) {
       return c.json({ error: "Apenas o operador que iniciou o atendimento pode retomar" }, 403);
+    }
+
+    // Valida se não estourou a capacidade ao tentar retomar
+    const activeCount = await prisma.ticket.count({
+      where: {
+        roomId: ticket.roomId || 0,
+        operatorId,
+        status: { in: ["called", "in_service"] },
+        createdAt: { gte: getStartOfToday() }
+      },
+    });
+
+    const room = ticket.roomId ? await RoomModel.findById(ticket.roomId) : null;
+    if (activeCount >= (room?.maxCapacity ?? 1)) {
+      return c.json({ error: "Você precisa finalizar o atendimento atual antes de retomar este." }, 400);
     }
 
     if (ticket.startedAt && ticket.pausedAt) {
