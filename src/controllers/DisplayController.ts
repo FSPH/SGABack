@@ -167,10 +167,14 @@ export class DisplayController {
         media: settings ? {
           type: settings.mediaType,
           url: settings.mediaUrl,
+          videoPlaylist: settings.videoPlaylist ? JSON.parse(settings.videoPlaylist) : [],
+          youtubeLoop: (settings as any).youtubeLoop !== undefined ? (settings as any).youtubeLoop : true,
           playMediaAudio: settings.playMediaAudio
         } : {
           type: 'youtube',
           url: 'https://www.youtube.com/embed/jfKfPfyJRdk?autoplay=1&mute=1&loop=1&playlist=jfKfPfyJRdk&controls=0&modestbranding=1',
+          videoPlaylist: [],
+          youtubeLoop: true,
           playMediaAudio: false
         }
       });

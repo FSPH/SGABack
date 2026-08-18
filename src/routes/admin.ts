@@ -416,6 +416,8 @@ admin.get("/display-panels", async (c) => {
       priority_criteria: panel.service?.priorityCriteria,
       media_type: panel.mediaType,
       media_url: panel.mediaUrl,
+      video_playlist: panel.videoPlaylist ? JSON.parse(panel.videoPlaylist) : [],
+      youtube_loop: (panel as any).youtubeLoop !== undefined ? (panel as any).youtubeLoop : true,
       play_media_audio: panel.playMediaAudio,
       priority_text_1: panel.priorityText1,
       priority_text_2: panel.priorityText2,
@@ -458,6 +460,8 @@ admin.post("/display-panels", async (c) => {
       serviceId: data.service_id || null,
       mediaType: data.media_type || "youtube",
       mediaUrl: data.media_url || "",
+      videoPlaylist: data.video_playlist ? JSON.stringify(data.video_playlist) : null,
+      youtubeLoop: data.youtube_loop !== undefined ? data.youtube_loop : true,
       playMediaAudio: data.play_media_audio === true,
       priorityText1: data.priority_text_1,
       priorityText2: data.priority_text_2,
@@ -506,6 +510,8 @@ admin.put("/display-panels/:id", async (c) => {
       serviceId: data.service_id || null,
       mediaType: data.media_type || "youtube",
       mediaUrl: data.media_url || "",
+      videoPlaylist: data.video_playlist ? JSON.stringify(data.video_playlist) : null,
+      youtubeLoop: data.youtube_loop !== undefined ? data.youtube_loop : true,
       playMediaAudio: data.play_media_audio === true,
       priorityText1: data.priority_text_1,
       priorityText2: data.priority_text_2,
@@ -580,6 +586,37 @@ admin.get("/display-panels/videos/list", async (c) => {
     }
   }
   return c.json(videoFiles);
+});
+
+// DELETE: Apagar um vídeo da galeria (seguro contra path traversal)
+admin.delete("/display-panels/videos/delete", async (c) => {
+  try {
+    const { path: videoPath } = await c.req.json() as { path: string };
+
+    // Validação de segurança: aceita apenas paths dentro de /videos/
+    if (!videoPath || !videoPath.startsWith("/videos/") || videoPath.includes("..")) {
+      return c.json({ error: "Caminho de vídeo inválido ou não permitido." }, 400);
+    }
+
+    const absolutePath = path.join(process.cwd(), videoPath);
+    const videosBase = path.join(process.cwd(), "videos");
+
+    // Double-check: o path resolvido deve estar dentro da pasta videos/
+    if (!absolutePath.startsWith(videosBase)) {
+      return c.json({ error: "Acesso negado." }, 403);
+    }
+
+    if (!fs.existsSync(absolutePath)) {
+      return c.json({ error: "Arquivo não encontrado." }, 404);
+    }
+
+    fs.unlinkSync(absolutePath);
+    await broadcastUpdate(null, { type: "display_panels_updated" });
+    return c.json({ success: true });
+  } catch (err: any) {
+    console.error("[DELETE video] Error:", err.message);
+    return c.json({ error: "Erro ao apagar o vídeo." }, 500);
+  }
 });
 
 admin.post("/display-panels/:id/upload-video", bodyLimit({

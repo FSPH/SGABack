@@ -214,7 +214,9 @@ model DisplaySettings {
   serviceId       Int?    @map("service_id")
   logoUrl         String? @map("logo_url")
   mediaType       String  @default("youtube") @map("media_type")
-  mediaUrl        String?  @map("media_url")
+  mediaUrl        String?  @map("media_url")         // Exclusivo para YouTube embed URL
+  videoPlaylist   String?  @map("video_playlist")    // JSON Array com URLs de vídeos locais em ordem
+  youtubeLoop     Boolean  @default(true) @map("youtube_loop") // Loop no YouTube
   playMediaAudio  Boolean  @default(false) @map("play_media_audio")
   
   priorityText1   String  @default("Pessoas idosas (60 anos ou mais)") @map("priority_text_1")
