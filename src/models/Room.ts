@@ -18,12 +18,16 @@ export class RoomModel {
     return db().room.update({ where: { id }, data });
   }
 
-  static async claim(id: number, operatorId: number) {
+  static async claim(id: number, operatorId: number, operatorName?: string) {
     const room = await this.findById(id);
     if (!room) return null;
 
     // Se já pertencer ao mesmo operador, permite o acesso (idempotente)
     if (room.operatorId === operatorId) {
+      // Atualiza o nome caso tenha mudado
+      if (operatorName && (room as any).operatorName !== operatorName) {
+        return db().room.update({ where: { id }, data: { operatorName } });
+      }
       return room;
     }
 
@@ -40,7 +44,7 @@ export class RoomModel {
     // Caso contrário (sala livre ou operador antigo desconectado), assume a sala
     return db().room.update({
       where: { id },
-      data: { operatorId },
+      data: { operatorId, operatorName: operatorName ?? null },
     });
   }
 
@@ -62,11 +66,12 @@ export class RoomModel {
     // Libera a sala
     await db().room.update({
       where: { id },
-      data: { operatorId: null },
+      data: { operatorId: null, operatorName: null },
     });
 
     return this.findById(id);
   }
+
 
   static async delete(id: number) {
     return db().room.delete({ where: { id } });

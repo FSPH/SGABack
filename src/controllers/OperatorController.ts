@@ -29,19 +29,19 @@ function buildNoteEntry(operatorLabel: string, newNote: string): string {
 export class OperatorController {
   static async claimRoom(c: Context) {
     const id = Number(c.req.param("id"));
-    const { user_id } = await c.req.json().catch(() => ({}));
+    const { user_id, operator_name } = await c.req.json().catch(() => ({}));
     const operatorId = user_id ? Number(user_id) : getOperatorId(c);
 
     if (!operatorId) {
       return c.json({ error: "Operador não identificado. Envie user_id na requisição." }, 401);
     }
 
-    const room = await RoomModel.claim(id, operatorId);
+    const room = await RoomModel.claim(id, operatorId, operator_name ?? undefined);
     if (!room) {
       return c.json({ error: "Essa sala já está em uso por outro operador" }, 409);
     }
 
-    console.log(`[claimRoom] room=${id} operatorId=${operatorId}`);
+    console.log(`[claimRoom] room=${id} operatorId=${operatorId} operatorName=${operator_name}`);
     await broadcastUpdate(null, { type: "room_claimed", room_id: id, operator_id: operatorId });
     const claimedRoom: any = room;
     return c.json({
@@ -49,6 +49,7 @@ export class OperatorController {
       room: {
         ...claimedRoom,
         operator_id: claimedRoom.operatorId,
+        operator_name: claimedRoom.operatorName,
       },
     });
   }
@@ -100,11 +101,16 @@ export class OperatorController {
     ]);
 
 
+    // Histórico inclui:
+    // 1) Tickets finalizados/ausentes/cancelados nesta sala hoje (qualquer operador, filtrado depois por operadorId)
+    // 2) Tickets que passaram para próxima etapa (status=waiting) mas foram atendidos nesta sala (finishedAt indica que o operador concluiu sua parte)
     const historyWhere: any = Object.assign({
       roomId,
       OR: [
-        { status: { in: ["finished", "absent", "cancelled"] }, createdAt: { gte: startOfDay } },
-        { finishedAt: { gte: startOfDay } }
+        { status: { in: ["finished", "absent", "cancelled", "unfit"] }, createdAt: { gte: startOfDay } },
+        { finishedAt: { gte: startOfDay } },
+        // Tickets que passaram de etapa (status=waiting) mas foram atendidos aqui hoje
+        { status: "waiting", updatedAt: { gte: startOfDay }, finishedAt: null }
       ]
     }, operatorId ? { operatorId } : {});
 
@@ -112,7 +118,7 @@ export class OperatorController {
     const history = await prisma.ticket.findMany({
       where: historyWhere,
       orderBy: { updatedAt: "desc" },
-      take: 10,
+      take: 15,
       include: { service: true },
     });
 
@@ -171,6 +177,7 @@ export class OperatorController {
     });
 
     return c.json({
+      server_time: new Date().toISOString(),
       currentTickets: activeTickets.map((t: any) => ({
         ...t,
         ticket_number: t.ticketNumber,
@@ -197,6 +204,8 @@ export class OperatorController {
         ticket_number: t.ticketNumber,
         service_name: t.service?.name,
         customer_name: t.customerName,
+        // Garante que o status exibido no front é coerente: waiting após este operador = step_done
+        _display_status: t.status === "waiting" ? "step_done" : t.status,
       })),
       stats: {
         total: participationsCount || 0,

@@ -148,6 +148,7 @@ export class AdminController {
         room_type: r.roomType,
         max_capacity: r.maxCapacity,
         operator_id: r.operatorId,
+        operator_name: (r as any).operatorName ?? null,
         is_occupied: (r.operatorId && isOperatorConnected(r.operatorId)) ? 1 : 0,
         active_ticket: activeTicket ? {
           status: activeTicket.status,

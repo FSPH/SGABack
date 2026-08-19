@@ -79,6 +79,7 @@ model Room {
   isActive    Boolean @default(true) @map("is_active")
   canFinalize Boolean @default(false) @map("can_finalize")
   operatorId  Int?    @map("operator_id")
+  operatorName String? @map("operator_name")
   priorityAlternationCount Int @default(0) @map("priority_alternation_count")
 
   unit                Unit     @relation(fields: [unitId], references: [id], onDelete: Cascade)
