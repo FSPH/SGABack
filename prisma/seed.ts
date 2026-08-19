@@ -92,6 +92,14 @@ async function main() {
         roomId: step.roomId,
       },
     });
+
+    // Vincular sala ao serviço via service_rooms (necessário para filtro do painel operador)
+    await prisma.serviceRoom.create({
+      data: {
+        serviceId: bloodService.id,
+        roomId: step.roomId,
+      },
+    });
   }
 
   // 7. Prioridades
