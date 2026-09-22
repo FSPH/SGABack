@@ -38,7 +38,10 @@ app.use("*", async (c, next) => {
   await next();
 });
 
-app.use("/api/*", cors());
+app.use("/api/*", cors({
+  origin: (origin) => origin,
+  credentials: true,
+}));
 // app.use("/api/*", authMiddleware);
 
 // Servir arquivos estáticos (vídeos de painéis)

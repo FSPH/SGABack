@@ -19,6 +19,7 @@ async function main() {
     await prisma.workflow.deleteMany({});
     await prisma.ticket.deleteMany({});
     await prisma.serviceRoom.deleteMany({});
+    await prisma.roomOccupancy.deleteMany({});
     await prisma.room.deleteMany({});
     await prisma.displaySettings.deleteMany({});
     await prisma.service.deleteMany({});
