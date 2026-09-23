@@ -105,13 +105,17 @@ admin.post("/services/:id/toggle", async (c) => {
 admin.get("/services/:id/rooms", async (c) => {
   const serviceId = Number(c.req.param("id"));
   const serviceRooms = await ServiceModel.getRooms(serviceId);
-  return c.json(serviceRooms.map((sr) => ({
-    ...sr.room,
-    is_active: sr.room.isActive ? 1 : 0,
-    unit_id: sr.room.unitId,
-    room_type: sr.room.roomType,
-    max_capacity: sr.room.maxCapacity,
-  })));
+  return c.json(serviceRooms.map((sr) => {
+    const room = sr.room as typeof sr.room & { maxOperators?: number };
+    return {
+      ...room,
+      is_active: room.isActive ? 1 : 0,
+      unit_id: room.unitId,
+      room_type: room.roomType,
+      max_capacity: room.maxCapacity,
+      max_operators: room.maxOperators ?? 1,
+    };
+  }));
 });
 
 admin.post("/services/:id/rooms", async (c) => {
@@ -133,12 +137,13 @@ admin.delete("/services/:id", async (c) => {
 admin.get("/rooms", AdminController.listRooms);
 
 admin.post("/rooms", async (c) => {
-  const { unit_id, name, room_type, max_capacity, can_finalize, priority_alternation_count } = await c.req.json();
+  const { unit_id, name, room_type, max_capacity, max_operators, can_finalize, priority_alternation_count } = await c.req.json();
   const room = await RoomModel.create({
     unitId: unit_id,
     name,
     roomType: room_type,
     maxCapacity: max_capacity,
+    maxOperators: max_operators != null ? Number(max_operators) : 1,
     canFinalize: can_finalize === 1 || can_finalize === true,
     priorityAlternationCount: priority_alternation_count || 0
   });
@@ -154,6 +159,7 @@ admin.put("/rooms/:id", async (c) => {
     name: data.name,
     roomType: data.room_type,
     maxCapacity: data.max_capacity,
+    maxOperators: data.max_operators != null ? Number(data.max_operators) : 1,
     canFinalize: data.can_finalize === 1 || data.can_finalize === true,
     priorityAlternationCount: data.priority_alternation_count !== undefined ? data.priority_alternation_count : 0
   });
@@ -174,6 +180,8 @@ admin.delete("/rooms/:id", async (c) => {
   await broadcastUpdate(null, { type: "rooms_updated" });
   return c.json({ success: true });
 });
+
+admin.post("/rooms/:id/release-occupant", AdminController.releaseOccupant);
 
 // Listar serviços vinculados a uma sala
 admin.get("/rooms/:id/services", async (c) => {

@@ -4,8 +4,9 @@ import { UnitModel } from "../models/Unit.ts";
 import { ServiceModel } from "../models/Service.ts";
 import { TicketModel } from "../models/Ticket.ts";
 import { TotemModel } from "../models/Totem.ts";
-import { broadcastUpdate, isOperatorConnected } from "../lib/websocket.ts";
+import { broadcastUpdate } from "../lib/websocket.ts";
 import { getBusinessDayStart, getStartOfToday } from "../lib/dateUtils.ts";
+import { RoomModel } from "../models/Room.ts";
 
 export class AdminController {
   // --- Units ---
@@ -134,22 +135,18 @@ export class AdminController {
             createdAt: { gte: startOfDay }
           },
           include: { service: true }
+        },
+        occupancies: {
+          orderBy: { claimedAt: "asc" }
         }
       }
     });
-    return c.json(rooms.map(r => {
-      // Pega o primeiro ticket ativo na sala, se houver
+
+    const result = await Promise.all(rooms.map(async (r) => {
+      const formatted = await RoomModel.formatWithOccupants(r);
       const activeTicket = r.tickets && r.tickets.length > 0 ? r.tickets[0] : null;
       return {
-        ...r,
-        is_active: r.isActive ? 1 : 0,
-        can_finalize: (r as any).canFinalize ? 1 : 0,
-        unit_id: r.unitId,
-        room_type: r.roomType,
-        max_capacity: r.maxCapacity,
-        operator_id: r.operatorId,
-        operator_name: (r as any).operatorName ?? null,
-        is_occupied: (r.operatorId && isOperatorConnected(r.operatorId)) ? 1 : 0,
+        ...formatted,
         active_ticket: activeTicket ? {
           status: activeTicket.status,
           service_name: activeTicket.service?.name,
@@ -165,6 +162,31 @@ export class AdminController {
         })) : []
       };
     }));
+
+    return c.json(result);
+  }
+
+  static async releaseOccupant(c: Context) {
+    const id = Number(c.req.param("id"));
+    const body = await c.req.json().catch(() => ({}));
+    const operatorId = body.operator_id != null ? Number(body.operator_id) : undefined;
+
+    const room = await RoomModel.findById(id);
+    if (!room) return c.json({ error: "Sala não encontrada" }, 404);
+
+    await RoomModel.forceRelease(id, operatorId);
+    const occupants = await RoomModel.listOccupants(id);
+
+    await broadcastUpdate(null, {
+      type: "room_released",
+      room_id: id,
+      operator_id: operatorId ?? null,
+      forced: true,
+      occupants,
+    });
+    await broadcastUpdate(null, { type: "rooms_updated" });
+
+    return c.json({ success: true, occupants });
   }
 
   // --- Totems ---

@@ -16,13 +16,15 @@
     "@eslint/js": "^10.0.1",
     "@types/node": "^22.14.1",
     "@types/ws": "^8.18.1",
+    "@vitest/coverage-v8": "^5.0.1",
     "eslint": "^10.8.1",
     "globals": "^17.11.0",
     "prisma": "^7.8.0",
     "tsup": "^8.4.0",
     "tsx": "^4.21.0",
     "typescript": "^5.8.3",
-    "typescript-eslint": "^8.67.0"
+    "typescript-eslint": "^8.67.0",
+    "vitest": "^5.0.1"
   },
   "scripts": {
     "dev": "npx kill-port 3001 && set NODE_OPTIONS=--max-http-header-size=8000000&& tsx watch src/index.ts",
@@ -30,7 +32,10 @@
     "prisma:push": "prisma db push",
     "prisma:migrate": "prisma migrate dev",
     "prisma:seed": "npx prisma db seed",
-    "prisma:studio": "prisma studio"
+    "prisma:studio": "prisma studio",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:coverage": "vitest run --coverage"
   },
   "prisma": {
     "seed": "tsx prisma/seed.ts"

@@ -2,7 +2,7 @@ import { Context } from "hono";
 import { db } from "../lib/prisma.ts";
 import { TicketModel } from "../models/Ticket.ts";
 import { WorkflowModel } from "../models/Workflow.ts";
-import { RoomModel } from "../models/Room.ts";
+import { RoomModel, type ClaimResult } from "../models/Room.ts";
 import { calculateWaitingTime, getNextTicket, getOperatorId } from "../lib/utils.ts";
 import { broadcastUpdate } from "../lib/websocket.ts";
 import { getStartOfToday } from "../lib/dateUtils.ts";
@@ -26,6 +26,32 @@ function buildNoteEntry(operatorLabel: string, newNote: string): string {
   return `[${timestamp} — ${operatorLabel}]\n${newNote.trim()}`;
 }
 
+/** Qualquer operador ocupando a sala do ticket pode agir nele. */
+async function assertRoomOccupant(
+  ticket: { roomId: number | null; operatorId?: number | null },
+  operatorId: number,
+  errorMessage = "Você precisa estar na sala deste atendimento para realizar esta ação"
+): Promise<string | null> {
+  if (!ticket.roomId) {
+    // Fallback legado: se não há sala, mantém checagem por operatorId do ticket
+    if (ticket.operatorId && ticket.operatorId !== operatorId) {
+      return errorMessage;
+    }
+    return null;
+  }
+  const isOccupant = await RoomModel.isOccupant(ticket.roomId, operatorId);
+  if (!isOccupant) return errorMessage;
+  return null;
+}
+
+/** Converte falha de `RoomModel.claim` na resposta HTTP correspondente. */
+function claimErrorResponse(c: Context, result: Exclude<ClaimResult, { status: "ok" }>) {
+  if (result.status === "not_found") {
+    return c.json({ error: "Sala não encontrada" }, 404);
+  }
+  return c.json({ error: "Essa sala já está com o número máximo de operadores" }, 409);
+}
+
 export class OperatorController {
   static async claimRoom(c: Context) {
     const id = Number(c.req.param("id"));
@@ -36,21 +62,23 @@ export class OperatorController {
       return c.json({ error: "Operador não identificado. Envie user_id na requisição." }, 401);
     }
 
-    const room = await RoomModel.claim(id, operatorId, operator_name ?? undefined);
-    if (!room) {
-      return c.json({ error: "Essa sala já está em uso por outro operador" }, 409);
-    }
+    const claimed = await RoomModel.claim(id, operatorId, operator_name ?? undefined);
+    if (claimed.status !== "ok") return claimErrorResponse(c, claimed);
+    const room = claimed.room;
 
+    const occupants = await RoomModel.listOccupants(id);
     console.log(`[claimRoom] room=${id} operatorId=${operatorId} operatorName=${operator_name}`);
-    await broadcastUpdate(null, { type: "room_claimed", room_id: id, operator_id: operatorId });
-    const claimedRoom: any = room;
+    await broadcastUpdate(null, {
+      type: "room_claimed",
+      room_id: id,
+      operator_id: operatorId,
+      occupants,
+    });
+    await broadcastUpdate(null, { type: "rooms_updated" });
+    const formatted = await RoomModel.formatWithOccupants(room);
     return c.json({
       success: true,
-      room: {
-        ...claimedRoom,
-        operator_id: claimedRoom.operatorId,
-        operator_name: claimedRoom.operatorName,
-      },
+      room: formatted,
     });
   }
 
@@ -63,14 +91,42 @@ export class OperatorController {
       return c.json({ error: "Operador não identificado. Envie user_id na requisição." }, 401);
     }
 
-    const room = await RoomModel.release(id, operatorId);
-    if (!room) {
-      return c.json({ error: "Você não pode liberar uma sala que não está sob sua responsabilidade" }, 409);
+    const wasOccupant = await RoomModel.isOccupant(id, operatorId);
+    if (!wasOccupant) {
+      // Idempotente: já não é ocupante
+      return c.json({ success: true });
     }
 
+    const room = await RoomModel.release(id, operatorId);
+    if (!room) {
+      return c.json({ error: "Sala não encontrada" }, 404);
+    }
+
+    const occupants = await RoomModel.listOccupants(id);
     console.log(`[releaseRoom] room=${id} operatorId=${operatorId}`);
-    await broadcastUpdate(null, { type: "room_released", room_id: id });
+    await broadcastUpdate(null, {
+      type: "room_released",
+      room_id: id,
+      operator_id: operatorId,
+      forced: false,
+      occupants,
+    });
+    await broadcastUpdate(null, { type: "rooms_updated" });
     return c.json({ success: true });
+  }
+
+  /** Heartbeat do operador na sala. `occupant: false` indica que a vaga foi perdida. */
+  static async roomHeartbeat(c: Context) {
+    const id = Number(c.req.param("id"));
+    const { user_id } = await c.req.json().catch(() => ({}));
+    const operatorId = user_id ? Number(user_id) : getOperatorId(c);
+
+    if (!operatorId) {
+      return c.json({ error: "Operador não identificado. Envie user_id na requisição." }, 401);
+    }
+
+    const occupant = await RoomModel.touch(id, operatorId);
+    return c.json({ success: true, occupant });
   }
 
   static async getState(c: Context) {
@@ -229,11 +285,9 @@ export class OperatorController {
     let room = await RoomModel.findById(roomId);
     if (!room) return c.json({ error: "Room not found" }, 404);
 
-    const claimedRoom = await RoomModel.claim(roomId, operatorId);
-    if (!claimedRoom) {
-      return c.json({ error: "Essa sala já possui um atendimento ativo de outro operador" }, 409);
-    }
-    room = claimedRoom;
+    const claimed = await RoomModel.claim(roomId, operatorId);
+    if (claimed.status !== "ok") return claimErrorResponse(c, claimed);
+    room = claimed.room;
     const maxCapacity = room.maxCapacity ?? 1;
 
     const startOfDay = getStartOfToday();
@@ -324,10 +378,9 @@ export class OperatorController {
       return c.json({ error: "O atendimento precisa estar em andamento para ser finalizado." }, 400);
     }
 
-    // Valida se o operador é o mesmo que iniciou o atendimento
-    if (ticket.operatorId && ticket.operatorId !== operatorId) {
-      return c.json({ error: "Apenas o operador que iniciou o atendimento pode finalizar" }, 403);
-    }
+    // Qualquer ocupante da sala pode finalizar
+    const deny = await assertRoomOccupant(ticket, operatorId, "Você precisa estar na sala deste atendimento para finalizar");
+    if (deny) return c.json({ error: deny }, 403);
 
     let newStatus = "finished";
     let workflowCompleted = false;
@@ -403,11 +456,9 @@ export class OperatorController {
     let room = await RoomModel.findById(roomId);
     if (!room) return c.json({ error: "Room not found" }, 404);
 
-    const claimedRoom = await RoomModel.claim(roomId, operatorId);
-    if (!claimedRoom) {
-      return c.json({ error: "Essa sala já possui um atendimento ativo de outro operador" }, 409);
-    }
-    room = claimedRoom;
+    const claimed = await RoomModel.claim(roomId, operatorId);
+    if (claimed.status !== "ok") return claimErrorResponse(c, claimed);
+    room = claimed.room;
     const startOfDay = getStartOfToday();
 
     const activeTickets = await prisma.ticket.findMany({
@@ -524,10 +575,13 @@ export class OperatorController {
       return c.json({ error: "Ticket not found" }, 404);
     }
 
-    // Se o ticket já está sendo atendido por outro operador, retorna erro
-    if (ticket.operatorId && ticket.operatorId !== operatorId && ["in_service", "paused"].includes(ticket.status)) {
-      return c.json({ error: "Este atendimento já está sendo realizado por outro operador" }, 409);
-    }
+    // Qualquer ocupante da sala pode iniciar; se já em atendimento por outro, ainda permite se for ocupante
+    const deny = await assertRoomOccupant(
+      ticket,
+      operatorId,
+      "Você precisa estar na sala deste atendimento para iniciá-lo"
+    );
+    if (deny) return c.json({ error: deny }, 403);
 
     await TicketModel.updateStatus(id, "in_service", { startedAt: new Date(), operatorId });
     await broadcastUpdate(null, { type: "ticket_started", ticket_id: id, operatorId });
@@ -550,10 +604,8 @@ export class OperatorController {
       return c.json({ error: "Ticket not found" }, 404);
     }
 
-    // Valida se o operador é o mesmo que iniciou o atendimento
-    if (ticket.operatorId && ticket.operatorId !== operatorId) {
-      return c.json({ error: "Apenas o operador que iniciou o atendimento pode pausar" }, 403);
-    }
+    const deny = await assertRoomOccupant(ticket, operatorId, "Você precisa estar na sala deste atendimento para pausar");
+    if (deny) return c.json({ error: deny }, 403);
 
     await TicketModel.updateStatus(id, "paused", { pausedAt: new Date() });
     await broadcastUpdate(null, { type: "ticket_started", ticket_id: id, operatorId });
@@ -575,10 +627,8 @@ export class OperatorController {
     const ticket = await TicketModel.findById(id);
     if (!ticket) return c.json({ error: "Ticket not found" }, 404);
 
-    // Valida se o operador é o mesmo que iniciou o atendimento
-    if (ticket.operatorId && ticket.operatorId !== operatorId) {
-      return c.json({ error: "Apenas o operador que iniciou o atendimento pode retomar" }, 403);
-    }
+    const deny = await assertRoomOccupant(ticket, Number(operatorId), "Você precisa estar na sala deste atendimento para retomar");
+    if (deny) return c.json({ error: deny }, 403);
 
     // Valida se não estourou a capacidade ao tentar retomar
     const activeCount = await prisma.ticket.count({
@@ -629,10 +679,8 @@ export class OperatorController {
       return c.json({ error: "Ticket not found" }, 404);
     }
 
-    // Valida se o operador é o mesmo que iniciou o atendimento
-    if (ticket.operatorId && ticket.operatorId !== operatorId) {
-      return c.json({ error: "Apenas o operador que iniciou o atendimento pode marcar como ausente" }, 403);
-    }
+    const deny = await assertRoomOccupant(ticket, Number(operatorId), "Você precisa estar na sala deste atendimento para marcar como ausente");
+    if (deny) return c.json({ error: deny }, 403);
 
 
     // grava finishedAt para que apareça no histórico
@@ -657,10 +705,8 @@ export class OperatorController {
       return c.json({ error: "Ticket not found" }, 404);
     }
 
-    // Valida se o operador é o mesmo que iniciou o atendimento
-    if (ticket.operatorId && ticket.operatorId !== operatorId) {
-      return c.json({ error: "Apenas o operador responsável pode cancelar este atendimento" }, 403);
-    }
+    const deny = await assertRoomOccupant(ticket, Number(operatorId), "Você precisa estar na sala deste atendimento para cancelar");
+    if (deny) return c.json({ error: deny }, 403);
 
     // Resolve o texto do motivo: motivo pré-cadastrado ou texto livre
     let cancelLabel = notes || 'Sem motivo';

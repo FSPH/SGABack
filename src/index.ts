@@ -15,6 +15,7 @@ import { serveStatic } from "@hono/node-server/serve-static";
 // Libs
 import { createWebSocketServer } from "./lib/websocket.ts";
 import authMiddleware from "./utils/authMiddleware.ts";
+import { RoomOccupancySweeper } from "./services/RoomOccupancySweeper.ts";
 
 // Rotas
 import tickets from "./routes/tickets.ts";
@@ -38,7 +39,10 @@ app.use("*", async (c, next) => {
   await next();
 });
 
-app.use("/api/*", cors());
+app.use("/api/*", cors({
+  origin: (origin) => origin,
+  credentials: true,
+}));
 // app.use("/api/*", authMiddleware);
 
 // Servir arquivos estáticos (vídeos de painéis)
@@ -90,6 +94,9 @@ const server = serve({
 
 // Inicia WebSocket no mesmo servidor HTTP
 createWebSocketServer(server as any);
+
+// Libera salas de operadores que saíram sem avisar (sem heartbeat) e notifica os frontends
+RoomOccupancySweeper.start();
 
 console.log(`📡 [Database] Conectando ao PostgreSQL...`);
 // [restart trigger] customer_name support active

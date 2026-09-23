@@ -49,6 +49,17 @@ async function readErrorMessage(response: Response): Promise<string | undefined>
   return undefined;
 }
 
+/**
+ * Rotas de alta frequência sem valor de auditoria (sinal técnico, não ação de negócio).
+ * Continuam autenticadas; só não geram registro no barramento.
+ */
+const AUDIT_EXCLUDED_PATHS = [/^\/api\/operator\/rooms\/\d+\/heartbeat$/];
+
+function isAuditExcluded(url: string): boolean {
+  const { pathname } = new URL(url);
+  return AUDIT_EXCLUDED_PATHS.some((pattern) => pattern.test(pathname));
+}
+
 export default async function authMiddleware(c: Context, next: Next) {
   if ((c.get("authValidated") as boolean | undefined) === true) {
     return next();
@@ -142,7 +153,12 @@ export default async function authMiddleware(c: Context, next: Next) {
     const method = c.req.method;
     const username = data.user?.user || data.user?.username;
 
-    if (["POST", "PATCH", "DELETE"].includes(method) && finalStatus >= 200 && finalStatus < 300) {
+    if (
+      ["POST", "PATCH", "DELETE"].includes(method) &&
+      finalStatus >= 200 &&
+      finalStatus < 300 &&
+      !isAuditExcluded(c.req.url)
+    ) {
       void fetch(barramentoAuditUrl, {
         method: "POST",
         headers: {

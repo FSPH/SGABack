@@ -76,10 +76,9 @@ model Room {
   name        String
   roomType    String  @map("room_type")
   maxCapacity Int     @default(1) @map("max_capacity")
+  maxOperators Int    @default(1) @map("max_operators")
   isActive    Boolean @default(true) @map("is_active")
   canFinalize Boolean @default(false) @map("can_finalize")
-  operatorId  Int?    @map("operator_id")
-  operatorName String? @map("operator_name")
   priorityAlternationCount Int @default(0) @map("priority_alternation_count")
 
   unit                Unit     @relation(fields: [unitId], references: [id], onDelete: Cascade)
@@ -88,12 +87,31 @@ model Room {
   serviceRooms        ServiceRoom[]
   displayPanelRooms   DisplayPanelRoom[]
   cancelReasons       RoomCancelReason[]
+  occupancies         RoomOccupancy[]
   
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
   @@map("rooms")
   @@index([unitId])
+}
+
+model RoomOccupancy {
+  id           Int      @id @default(autoincrement())
+  roomId       Int      @map("room_id")
+  operatorId   Int      @map("operator_id")
+  operatorName String?  @map("operator_name")
+  claimedAt    DateTime @default(now()) @map("claimed_at")
+
+  room Room @relation(fields: [roomId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([roomId, operatorId])
+  @@map("room_occupancies")
+  @@index([roomId])
+  @@index([operatorId])
 }
 
 model RoomCancelReason {

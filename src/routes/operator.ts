@@ -13,6 +13,8 @@ operator.get("/state", OperatorController.getState);
 // Claim/release room ownership
 operator.post("/rooms/:id/claim", OperatorController.claimRoom);
 operator.post("/rooms/:id/release", OperatorController.releaseRoom);
+// Heartbeat de ocupação (excluído da auditoria no authMiddleware)
+operator.post("/rooms/:id/heartbeat", OperatorController.roomHeartbeat);
 
 // Motivos de cancelamento da sala
 operator.get("/rooms/:id/cancel-reasons", OperatorController.getRoomCancelReasons);

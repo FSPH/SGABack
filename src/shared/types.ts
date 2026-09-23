@@ -34,10 +34,17 @@ export const RoomSchema = z.object({
   name: z.string(),
   room_type: z.string(),
   max_capacity: z.number(),
+  max_operators: z.number().optional(),
   operator_id: z.number().nullable().optional(),
   is_occupied: z.number().optional(),
   is_active: z.number().optional(),
   can_finalize: z.number().optional(),
+  occupants: z.array(z.object({
+    operator_id: z.number(),
+    operator_name: z.string().nullable().optional(),
+    online: z.boolean().optional(),
+  })).optional(),
+  occupants_online: z.number().optional(),
 });
 
 export type Room = z.infer<typeof RoomSchema>;

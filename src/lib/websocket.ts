@@ -4,6 +4,9 @@ import { Server } from "http";
 let wss: WebSocketServer | null = null;
 const operatorSockets = new Map<string, Set<any>>();
 
+/** Intervalo do ping de protocolo: mantém o proxy (nginx) aberto e detecta conexões mortas. */
+const HEARTBEAT_INTERVAL_MS = 30_000;
+
 function getOperatorIdFromRequest(request: { url?: string | null; headers?: { host?: string | null } }): string | null {
   try {
     const url = new URL(request.url || "", `http://${request.headers?.host || "localhost"}`);
@@ -31,11 +34,9 @@ function unregisterSocket(ws: any) {
 
   sockets.delete(ws);
   if (sockets.size === 0) {
+    // A liberação de salas de quem saiu é feita pelo RoomOccupancySweeper,
+    // baseada no heartbeat autenticado gravado no banco.
     operatorSockets.delete(operatorId);
-    
-    // O operador foi completamente desconectado. 
-    // Avisa os frontends para recarregar a lista de salas e invalidar o cache de "ocupada".
-    broadcastUpdate(null, { type: "rooms_updated" }).catch(() => {});
   }
 }
 
@@ -59,12 +60,32 @@ export function createWebSocketServer(server: Server) {
     }
   });
 
+  // Heartbeat: ping de protocolo (respondido automaticamente pelo navegador).
+  // Mantém o proxy sem derrubar conexões ociosas e encerra sockets mortos.
+  const heartbeat = setInterval(() => {
+    wss?.clients.forEach((client: any) => {
+      if (client.isAlive === false) {
+        client.terminate();
+        return;
+      }
+      client.isAlive = false;
+      client.ping();
+    });
+  }, HEARTBEAT_INTERVAL_MS);
+  wss.on("close", () => clearInterval(heartbeat));
+
   wss.on("connection", (ws, request) => {
     console.log("🔌 [WebSocket] Cliente conectado");
     const operatorId = getOperatorIdFromRequest(request as any);
     registerSocket(operatorId, ws);
-    
+
+    (ws as any).isAlive = true;
+    ws.on("pong", () => {
+      (ws as any).isAlive = true;
+    });
+
     ws.on("message", (message) => {
+      (ws as any).isAlive = true;
       try {
         const data = JSON.parse(message.toString());
         if (data.type === "ping") {
@@ -135,4 +156,3 @@ export function isOperatorConnected(operatorId: number): boolean {
   const sockets = operatorSockets.get(String(operatorId));
   return !!(sockets && sockets.size > 0);
 }
-
