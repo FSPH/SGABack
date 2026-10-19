@@ -9,6 +9,7 @@ import { RoomEvents } from "../services/RoomEvents.ts";
 import { SettingsService } from "../services/SettingsService.ts";
 import { getTombstone } from "../services/OccupancyTombstones.ts";
 import { getStartOfToday } from "../lib/dateUtils.ts";
+import { TicketEventRecorder } from "../services/TicketEventRecorder.ts";
 
 /** Busca o nome do operador pelo ID para registrar nas observações. */
 async function getOperatorName(operatorId: number): Promise<string> {
@@ -387,6 +388,10 @@ export class OperatorController {
       customer_name: updatedTicket.customerName,
     };
 
+    await TicketEventRecorder.record({
+      ticketId: updatedTicket.id, eventType: "called", roomId, operatorId,
+      fromStatus: "waiting", toStatus: "called", step: updatedTicket.currentStep,
+    });
     await broadcastUpdate(null, { type: "ticket_called", ticket: formatted, operatorId });
     return c.json({ ticket: formatted });
   }
@@ -457,6 +462,14 @@ export class OperatorController {
       workflowCompleted,
     });
 
+    await TicketEventRecorder.record({
+      ticketId: id,
+      eventType: newStatus === "waiting" ? "forwarded" : "finished",
+      roomId: ticket.roomId, operatorId,
+      fromStatus: ticket.status, toStatus: newStatus,
+      step: ticket.currentStep ?? 1,
+      reason: newStatus === "unfit" ? "unfit" : null,
+    });
     await broadcastUpdate(null, {
       type: ["finished", "unfit"].includes(newStatus) ? "ticket_finished" : "ticket_next_step",
       ticket_id: id,
@@ -540,6 +553,10 @@ export class OperatorController {
       customer_name: updated.customerName,
     };
 
+    await TicketEventRecorder.record({
+      ticketId: id, eventType: "called", roomId, operatorId,
+      fromStatus: existing.status, toStatus: "called", step: updated.currentStep,
+    });
     await broadcastUpdate(null, { type: "ticket_called", ticket: formatted, operatorId });
     return c.json({ success: true, ticket: formatted });
   }
@@ -588,6 +605,10 @@ export class OperatorController {
       customer_name: ticket.customerName,
     };
 
+    await TicketEventRecorder.record({
+      ticketId: id, eventType: "recalled", roomId: existing.roomId, operatorId,
+      fromStatus: existing.status, toStatus: "called", step: existing.currentStep,
+    });
     await broadcastUpdate(null, { type: "ticket_called", ticket: formatted, operatorId });
     return c.json({ success: true });
   }
@@ -614,6 +635,10 @@ export class OperatorController {
     if (deny) return c.json({ error: deny }, 403);
 
     await TicketModel.updateStatus(id, "in_service", { startedAt: new Date(), operatorId });
+    await TicketEventRecorder.record({
+      ticketId: id, eventType: "started", roomId: ticket.roomId, operatorId,
+      fromStatus: ticket.status, toStatus: "in_service", step: ticket.currentStep,
+    });
     await broadcastUpdate(null, { type: "ticket_started", ticket_id: id, operatorId });
     return c.json({ success: true });
   }
@@ -635,6 +660,10 @@ export class OperatorController {
     if (deny) return c.json({ error: deny }, 403);
 
     await TicketModel.updateStatus(id, "paused", { pausedAt: new Date() });
+    await TicketEventRecorder.record({
+      ticketId: id, eventType: "paused", roomId: ticket.roomId, operatorId,
+      fromStatus: ticket.status, toStatus: "paused", step: ticket.currentStep,
+    });
     await broadcastUpdate(null, { type: "ticket_started", ticket_id: id, operatorId });
     return c.json({ success: true });
   }
@@ -684,6 +713,10 @@ export class OperatorController {
       });
     }
 
+    await TicketEventRecorder.record({
+      ticketId: id, eventType: "resumed", roomId: ticket.roomId, operatorId,
+      fromStatus: ticket.status, toStatus: "in_service", step: ticket.currentStep,
+    });
     await broadcastUpdate(null, { type: "ticket_started", ticket_id: id, operatorId });
     return c.json({ success: true, notes: ticket.notes });
   }
@@ -707,6 +740,10 @@ export class OperatorController {
 
     // grava finishedAt para que apareça no histórico
     await TicketModel.updateStatus(id, "absent", { finishedAt: new Date() });
+    await TicketEventRecorder.record({
+      ticketId: id, eventType: "absent", roomId: ticket.roomId, operatorId: Number(operatorId),
+      fromStatus: ticket.status, toStatus: "absent", step: ticket.currentStep,
+    });
     await broadcastUpdate(null, { type: "ticket_started", ticket_id: id, operatorId });
     return c.json({ success: true });
   }
@@ -731,9 +768,14 @@ export class OperatorController {
 
     // Resolve o texto do motivo: motivo pré-cadastrado ou texto livre
     let cancelLabel = notes || 'Sem motivo';
+    // Rótulo catalogado separado do texto livre: só ele pode ir para ticket_events.reason.
+    let catalogReasonLabel: string | null = null;
     if (cancel_reason_id) {
       const reason = await db().roomCancelReason.findUnique({ where: { id: Number(cancel_reason_id) } });
-      if (reason) cancelLabel = reason.label;
+      if (reason) {
+        cancelLabel = reason.label;
+        catalogReasonLabel = reason.label;
+      }
     }
 
     const operatorLabel = resolveOperatorName(c, operator_name) || await getOperatorName(Number(operatorId));
@@ -743,6 +785,12 @@ export class OperatorController {
 
     // grava finishedAt para que apareça no histórico
     await TicketModel.updateStatus(id, "cancelled", { finishedAt: new Date(), notes: newNotes });
+    // Só o motivo catalogado (label cadastrado) é registrado; texto livre do operador pode conter PII.
+    await TicketEventRecorder.record({
+      ticketId: id, eventType: "cancelled", roomId: ticket.roomId, operatorId: Number(operatorId),
+      fromStatus: ticket.status, toStatus: "cancelled", step: ticket.currentStep,
+      reason: catalogReasonLabel,
+    });
     await broadcastUpdate(null, { type: "ticket_started", ticket_id: id, operatorId });
     return c.json({ success: true });
   }
@@ -779,6 +827,10 @@ ${noteEntry}` : noteEntry;
       finishedAt: new Date(),
       notes: notesToSave,
       currentStep: nextStep
+    });
+    await TicketEventRecorder.record({
+      ticketId: id, eventType: "forwarded", roomId: ticket.roomId, operatorId,
+      fromStatus: ticket.status, toStatus: "waiting", step: ticket.currentStep ?? 1,
     });
 
     await broadcastUpdate(null, { type: "ticket_next_step", ticket_id: id, operatorId });

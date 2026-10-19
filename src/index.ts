@@ -27,6 +27,7 @@ import display from "./routes/display.ts";
 import workflows from "./routes/workflows.ts";
 import admin from "./routes/admin.ts";
 import dashboard from "./routes/dashboard.ts";
+import analytics from "./routes/analytics.ts";
 
 const app = new Hono();
 
@@ -49,6 +50,7 @@ app.use("/api/*", cors({
 // CSRF por Origin nas rotas autenticadas por cookie (não se aplica a /api/tickets público nem ao totem)
 app.use("/api/admin/*", csrfOriginGuard);
 app.use("/api/operator/*", csrfOriginGuard);
+app.use("/api/analytics/*", csrfOriginGuard);
 // app.use("/api/*", authMiddleware);
 
 // Servir arquivos estáticos (vídeos de painéis)
@@ -74,6 +76,7 @@ app.route("/api/display", display);
 app.route("/api/workflows", workflows);
 app.route("/api/admin", admin);
 app.route("/api/dashboard", dashboard);
+app.route("/api/analytics", analytics);
 
 // Global Error Handler
 app.onError(errorHandler);

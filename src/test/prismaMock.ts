@@ -30,6 +30,10 @@ export function createPrismaMock() {
       count: vi.fn(),
       update: vi.fn(),
     },
+    ticketEvent: {
+      create: vi.fn(),
+      findMany: vi.fn(),
+    },
     roomCancelReason: {
       findMany: vi.fn(),
       findUnique: vi.fn(),

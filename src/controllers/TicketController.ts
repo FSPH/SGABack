@@ -2,6 +2,7 @@ import { Context } from "hono";
 import { TicketModel } from "../models/Ticket";
 import { db } from "../lib/prisma.ts";
 import { broadcastUpdate } from "../lib/websocket";
+import { TicketEventRecorder } from "../services/TicketEventRecorder.ts";
 
 export class TicketController {
   static async getWaiting(c: Context) {
@@ -84,6 +85,9 @@ export class TicketController {
         customerName: body.customer_name ?? null,
       });
 
+      await TicketEventRecorder.record({
+        ticketId: ticket.id, eventType: "created", toStatus: "waiting", step: ticket.currentStep ?? null,
+      });
       await broadcastUpdate(null, { type: "ticket_created", ticket });
       
       return c.json({ 

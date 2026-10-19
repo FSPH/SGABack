@@ -1,3 +1,4 @@
+import { Prisma } from "@prisma/client";
 import { db } from "../lib/prisma.ts";
 
 /** Repositório de parâmetros do sistema (chave/valor JSON). */
@@ -6,8 +7,11 @@ export class SystemSettingModel {
     return db().systemSetting.findMany();
   }
 
-  /** Grava várias chaves de forma atômica. */
-  static async upsertMany(entries: Record<string, number>, updatedBy: number | null) {
+  /** Grava várias chaves (valor JSON; `Prisma.JsonNull` grava JSON null) de forma atômica. */
+  static async upsertMany(
+    entries: Record<string, Prisma.InputJsonValue | typeof Prisma.JsonNull>,
+    updatedBy: number | null
+  ) {
     return db().$transaction(
       Object.entries(entries).map(([key, value]) =>
         db().systemSetting.upsert({

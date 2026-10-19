@@ -16,6 +16,7 @@ const roomEvents = {
   roomsUpdated: vi.fn(),
 };
 const broadcastUpdate = vi.fn();
+const recorder = { record: vi.fn(async (_input: any) => {}) };
 const ticketModelMock = { findById: vi.fn(), updateStatus: vi.fn() };
 const prismaMock: any = {
   ticket: { count: vi.fn(), findMany: vi.fn(), update: vi.fn(), findUnique: vi.fn() },
@@ -28,6 +29,7 @@ vi.mock("../models/Ticket.ts", () => ({ TicketModel: ticketModelMock }));
 vi.mock("../models/Room.ts", () => ({ RoomModel: roomModelMock }));
 vi.mock("../services/RoomEvents.ts", () => ({ RoomEvents: roomEvents }));
 vi.mock("../lib/websocket.ts", () => ({ broadcastUpdate }));
+vi.mock("../services/TicketEventRecorder.ts", () => ({ TicketEventRecorder: recorder }));
 vi.mock("../models/Workflow.ts", () => ({ WorkflowModel: { getRoomSteps: vi.fn(async () => []) } }));
 vi.mock("../lib/prisma.ts", () => ({ db: () => prismaMock }));
 vi.mock("../services/SettingsService.ts", () => ({
@@ -469,5 +471,71 @@ describe("identidade do operador vem só do contexto autenticado (user_id forjad
   it("GET /state: 401 sem autenticação", async () => {
     const res = await get(`/state?room_id=1&user_id=${FORGED}`, null);
     expect(res.status).toBe(401);
+  });
+});
+
+describe("instrumentação de eventos de ticket (analytics)", () => {
+  const ticket = { id: 42, roomId: 1, status: "in_service", operatorId: 5, notes: null, currentStep: 1, workflowId: null, startedAt: null, pausedAt: null };
+
+  beforeEach(() => {
+    ticketModelMock.findById.mockResolvedValue(ticket);
+    roomModelMock.isOccupant.mockResolvedValue(true);
+    roomModelMock.findById.mockResolvedValue({ id: 1, maxCapacity: 1, isActive: true });
+    prismaMock.ticket.count.mockResolvedValue(0);
+  });
+
+  it.each([
+    ["start", "started"],
+    ["pause", "paused"],
+    ["resume", "resumed"],
+    ["absent", "absent"],
+    ["cancel", "cancelled"],
+    ["finish", "finished"],
+    ["forward", "forwarded"],
+  ])("%s grava o evento %s depois do update", async (action, eventType) => {
+    const res = await post(`/tickets/42/${action}`, {});
+    expect(res.status).toBe(200);
+    expect(recorder.record).toHaveBeenCalledTimes(1);
+    expect(recorder.record).toHaveBeenCalledWith(expect.objectContaining({ ticketId: 42, eventType, roomId: 1, operatorId: 5 }));
+    // ordem: update do ticket antes do registro do evento
+    expect(ticketModelMock.updateStatus.mock.invocationCallOrder[0]).toBeLessThan(recorder.record.mock.invocationCallOrder[0]);
+  });
+
+  it("finish de workflow com próxima etapa registra 'forwarded' (e não 'finished')", async () => {
+    ticketModelMock.findById.mockResolvedValue({ ...ticket, workflowId: 3, currentStep: 1 });
+    const { WorkflowModel } = await import("../models/Workflow.ts");
+    (WorkflowModel as any).getMaxStep = vi.fn(async () => 3);
+    await post("/tickets/42/finish", {});
+    expect(recorder.record).toHaveBeenCalledWith(expect.objectContaining({ eventType: "forwarded", toStatus: "waiting" }));
+  });
+
+  it("cancel: texto livre do operador NUNCA vai para o evento (só motivo catalogado)", async () => {
+    await post("/tickets/42/cancel", { notes: "Fulano de Tal CPF 123" });
+    expect(recorder.record.mock.calls[0][0].reason).toBeNull();
+
+    recorder.record.mockClear();
+    prismaMock.roomCancelReason.findUnique.mockResolvedValue({ id: 9, label: "Desistência" });
+    await post("/tickets/42/cancel", { notes: "livre", cancel_reason_id: 9 });
+    expect(recorder.record.mock.calls[0][0].reason).toBe("Desistência");
+  });
+
+  it("cancel: cancel_reason_id inexistente + texto livre NÃO vaza texto para o evento", async () => {
+    prismaMock.roomCancelReason.findUnique.mockResolvedValue(null);
+    await post("/tickets/42/cancel", { notes: "Fulano de Tal CPF 123", cancel_reason_id: 999 });
+    expect(recorder.record.mock.calls[0][0].reason).toBeNull();
+  });
+
+  it("recall grava 'recalled'", async () => {
+    prismaMock.ticket.findUnique.mockResolvedValue({ id: 42, roomId: 1, status: "called", calledAt: null, currentStep: 1 });
+    prismaMock.ticket.update.mockResolvedValue({ id: 42, ticketNumber: "A1", createdAt: new Date() });
+    await post("/tickets/42/recall", {});
+    expect(recorder.record).toHaveBeenCalledWith(expect.objectContaining({ eventType: "recalled", toStatus: "called" }));
+  });
+
+  it("ações rejeitadas (403) não registram evento", async () => {
+    roomModelMock.isOccupant.mockResolvedValue(false);
+    const res = await post("/tickets/42/start", {});
+    expect(res.status).toBe(403);
+    expect(recorder.record).not.toHaveBeenCalled();
   });
 });

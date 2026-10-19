@@ -165,6 +165,7 @@ model Ticket {
   room            Room?    @relation(fields: [roomId], references: [id], onDelete: SetNull)
   workflow        Workflow? @relation(fields: [workflowId], references: [id], onDelete: SetNull)
   totem           Totem?   @relation(fields: [totemId], references: [id], onDelete: SetNull)
+  events          TicketEvent[]
   
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -175,6 +176,31 @@ model Ticket {
   @@index([roomId])
   @@index([workflowId])
   @@index([status])
+  @@index([unitId, createdAt], map: "tickets_unit_id_createdAt_idx")
+  @@index([createdAt], map: "tickets_createdAt_idx")
+  @@index([finishedAt], map: "tickets_finished_at_idx")
+  @@index([calledAt], map: "tickets_called_at_idx")
+  @@index([operatorId], map: "tickets_operator_id_idx")
+}
+
+/// Linha do tempo de um ticket (analytics). Nunca guarda PII (sem nome do cliente/notas).
+model TicketEvent {
+  id         BigInt   @id @default(autoincrement())
+  ticketId   Int      @map("ticket_id")
+  eventType  String   @map("event_type") // created|called|recalled|started|paused|resumed|finished|absent|cancelled|forwarded
+  occurredAt DateTime @default(now()) @map("occurred_at") @db.Timestamptz(3)
+  roomId     Int?     @map("room_id")
+  operatorId Int?     @map("operator_id")
+  fromStatus String?  @map("from_status")
+  toStatus   String?  @map("to_status")
+  step       Int?
+  reason     String?
+
+  ticket Ticket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+
+  @@map("ticket_events")
+  @@index([ticketId, occurredAt], map: "ticket_events_ticket_id_occurred_at_idx")
+  @@index([eventType, occurredAt], map: "ticket_events_event_type_occurred_at_idx")
 }
 
 model Workflow {
