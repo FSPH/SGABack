@@ -31,6 +31,17 @@ Este é o servidor de API do **SGA (Sistema de Gestão de Atendimento)**, constr
    npm run dev
    ```
 
+## 🔐 Variáveis de ambiente (segurança)
+| Variável | Descrição |
+|---|---|
+| `URL_AUTH_BARRAMENTO` | Base URL do barramento (SSO). Obrigatória: valida tokens e permissões (admin / acesso à aplicação id 9). |
+| `CORS_ORIGINS` | CSV de origens permitidas para CORS e para a checagem de Origin (CSRF) em mutações de `/api/admin` e `/api/operator`. Sem ela: em `NODE_ENV=production` só origem *same-host*; fora de produção permanece permissivo (dev com proxy do Vite). Para Electron (`file://`/`null`), liste a origem explicitamente. Requisições sem `Origin` (apps nativos) são aceitas. |
+| `WS_ALLOWED_ORIGINS` | CSV de origens aceitas no handshake do WebSocket (normalizadas: minúsculas, sem `/` final). Sem ela: em produção só Origin same-host; fora de produção libera. |
+| `WS_ALLOW_ANON_TOTEM_HEARTBEAT` | `true` permite `totem_heartbeat` vindo de socket sem login (por padrão só sockets autenticados). |
+| `ROOM_OCCUPANCY_TIMEOUT_MS` | Fallback do timeout de ocupação de sala (configurável também em `/api/admin/settings`). |
+
+> **Banco:** o PostgreSQL deve rodar com `timezone = 'UTC'` (as consultas de "hoje" e os timestamps assumem UTC).
+
 ## 📡 Endpoints Principais
 - `/api/admin/*`: Rotas administrativas.
 - `/api/operator/*`: Rotas do painel do operador.

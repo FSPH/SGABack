@@ -5,6 +5,9 @@ import { WorkflowModel } from "../models/Workflow.ts";
 import { RoomModel, type ClaimResult } from "../models/Room.ts";
 import { calculateWaitingTime, getNextTicket, getOperatorId } from "../lib/utils.ts";
 import { broadcastUpdate } from "../lib/websocket.ts";
+import { RoomEvents } from "../services/RoomEvents.ts";
+import { SettingsService } from "../services/SettingsService.ts";
+import { getTombstone } from "../services/OccupancyTombstones.ts";
 import { getStartOfToday } from "../lib/dateUtils.ts";
 
 /** Busca o nome do operador pelo ID para registrar nas observações. */
@@ -26,120 +29,150 @@ function buildNoteEntry(operatorLabel: string, newNote: string): string {
   return `[${timestamp} — ${operatorLabel}]\n${newNote.trim()}`;
 }
 
-/** Qualquer operador ocupando a sala do ticket pode agir nele. */
+/**
+ * Qualquer operador ocupando a sala do ticket pode agir nele. Ticket sem sala (nunca chamado)
+ * não pode ser operado: não há ocupação a validar (fail-closed).
+ */
 async function assertRoomOccupant(
-  ticket: { roomId: number | null; operatorId?: number | null },
+  ticket: { roomId: number | null },
   operatorId: number,
   errorMessage = "Você precisa estar na sala deste atendimento para realizar esta ação"
 ): Promise<string | null> {
-  if (!ticket.roomId) {
-    // Fallback legado: se não há sala, mantém checagem por operatorId do ticket
-    if (ticket.operatorId && ticket.operatorId !== operatorId) {
-      return errorMessage;
-    }
-    return null;
-  }
+  if (!ticket.roomId) return errorMessage;
   const isOccupant = await RoomModel.isOccupant(ticket.roomId, operatorId);
-  if (!isOccupant) return errorMessage;
-  return null;
+  return isOccupant ? null : errorMessage;
+}
+
+const NOT_IDENTIFIED = "Operador não identificado.";
+const OPERATOR_NAME_MAX = 120;
+
+/**
+ * Nome do operador: SEMPRE o do usuário autenticado (barramento) quando existir; o `operator_name`
+ * do corpo (máx. 120 chars) é só fallback quando o servidor não tem nome.
+ */
+function resolveOperatorName(c: Context, bodyName: unknown): string | undefined {
+  const user = c.get("user") as any;
+  const candidates = [user?.fullname, user?.displayName, user?.name, bodyName];
+  for (const candidate of candidates) {
+    if (typeof candidate === "string" && candidate.trim()) {
+      return candidate.trim().slice(0, OPERATOR_NAME_MAX);
+    }
+  }
+  return undefined;
 }
 
 /** Converte falha de `RoomModel.claim` na resposta HTTP correspondente. */
 function claimErrorResponse(c: Context, result: Exclude<ClaimResult, { status: "ok" }>) {
   if (result.status === "not_found") {
-    return c.json({ error: "Sala não encontrada" }, 404);
+    return c.json({ error: "Sala não encontrada", code: "ROOM_NOT_FOUND" }, 404);
   }
-  return c.json({ error: "Essa sala já está com o número máximo de operadores" }, 409);
+  if (result.status === "inactive") {
+    return c.json({ error: "Essa sala está inativa", code: "ROOM_INACTIVE" }, 409);
+  }
+  return c.json({ error: "Essa sala já está com o número máximo de operadores", code: "ROOM_FULL" }, 409);
+}
+
+/** Chamar senha exige ocupação válida da sala (nunca ocupa implicitamente). */
+async function requireOccupancy(c: Context, roomId: number, operatorId: number) {
+  const deny = await assertRoomOccupant({ roomId }, operatorId, "Você precisa ocupar a sala para chamar senhas");
+  if (!deny) return null;
+  return c.json({ error: deny, code: "NOT_OCCUPANT" }, 409);
 }
 
 export class OperatorController {
   static async claimRoom(c: Context) {
     const id = Number(c.req.param("id"));
-    const { user_id, operator_name } = await c.req.json().catch(() => ({}));
-    const operatorId = user_id ? Number(user_id) : getOperatorId(c);
+    const body = await c.req.json().catch(() => ({}));
+    const operatorId = getOperatorId(c);
 
     if (!operatorId) {
-      return c.json({ error: "Operador não identificado. Envie user_id na requisição." }, 401);
+      return c.json({ error: NOT_IDENTIFIED }, 401);
     }
+    const operatorName = resolveOperatorName(c, body?.operator_name);
 
-    const claimed = await RoomModel.claim(id, operatorId, operator_name ?? undefined);
+    const claimed = await RoomModel.claim(id, operatorId, operatorName);
     if (claimed.status !== "ok") return claimErrorResponse(c, claimed);
-    const room = claimed.room;
 
-    const occupants = await RoomModel.listOccupants(id);
-    console.log(`[claimRoom] room=${id} operatorId=${operatorId} operatorName=${operator_name}`);
-    await broadcastUpdate(null, {
-      type: "room_claimed",
-      room_id: id,
-      operator_id: operatorId,
-      occupants,
-    });
-    await broadcastUpdate(null, { type: "rooms_updated" });
-    const formatted = await RoomModel.formatWithOccupants(room);
-    return c.json({
-      success: true,
-      room: formatted,
-    });
+    console.log(`[claimRoom] room=${id} operatorId=${operatorId}`);
+    await RoomEvents.claimed(id, operatorId);
+    await RoomEvents.roomsUpdated();
+    const formatted = await RoomModel.formatWithOccupants(claimed.room);
+    return c.json({ success: true, room: formatted });
   }
 
+  /** Idempotente: sempre 200; `was_occupant` indica se havia vaga a liberar. */
   static async releaseRoom(c: Context) {
     const id = Number(c.req.param("id"));
-    const { user_id } = await c.req.json().catch(() => ({}));
-    const operatorId = user_id ? Number(user_id) : getOperatorId(c);
+    const operatorId = getOperatorId(c);
 
     if (!operatorId) {
-      return c.json({ error: "Operador não identificado. Envie user_id na requisição." }, 401);
+      return c.json({ error: NOT_IDENTIFIED }, 401);
     }
 
-    const wasOccupant = await RoomModel.isOccupant(id, operatorId);
-    if (!wasOccupant) {
-      // Idempotente: já não é ocupante
-      return c.json({ success: true });
+    const wasOccupant = await RoomModel.release(id, operatorId);
+    if (wasOccupant) {
+      console.log(`[releaseRoom] room=${id} operatorId=${operatorId}`);
+      await RoomEvents.released(id, operatorId, { forced: false });
+      await RoomEvents.roomsUpdated();
     }
-
-    const room = await RoomModel.release(id, operatorId);
-    if (!room) {
-      return c.json({ error: "Sala não encontrada" }, 404);
-    }
-
-    const occupants = await RoomModel.listOccupants(id);
-    console.log(`[releaseRoom] room=${id} operatorId=${operatorId}`);
-    await broadcastUpdate(null, {
-      type: "room_released",
-      room_id: id,
-      operator_id: operatorId,
-      forced: false,
-      occupants,
-    });
-    await broadcastUpdate(null, { type: "rooms_updated" });
-    return c.json({ success: true });
+    return c.json({ success: true, was_occupant: wasOccupant });
   }
 
-  /** Heartbeat do operador na sala. `occupant: false` indica que a vaga foi perdida. */
+  /**
+   * Heartbeat do operador na sala. Nunca ocupa vaga. `occupant: false` indica vaga perdida,
+   * com o motivo em `reason`.
+   */
   static async roomHeartbeat(c: Context) {
     const id = Number(c.req.param("id"));
-    const { user_id } = await c.req.json().catch(() => ({}));
-    const operatorId = user_id ? Number(user_id) : getOperatorId(c);
+    const body = await c.req.json().catch(() => ({}));
+    const operatorId = getOperatorId(c);
 
     if (!operatorId) {
-      return c.json({ error: "Operador não identificado. Envie user_id na requisição." }, 401);
+      return c.json({ error: NOT_IDENTIFIED }, 401);
     }
 
-    const occupant = await RoomModel.touch(id, operatorId);
-    return c.json({ success: true, occupant });
+    const [settings, occupant] = await Promise.all([
+      SettingsService.getAll(),
+      RoomModel.touch(id, operatorId, { idle: body?.idle === true }),
+    ]);
+
+    let reason: "ok" | "released" | "expired" | "inactive" = "ok";
+    if (!occupant) {
+      const tombstone = getTombstone(id, operatorId);
+      if (tombstone) {
+        reason = tombstone.reason;
+      } else {
+        const room = await RoomModel.findById(id);
+        reason = room && !room.isActive ? "inactive" : "expired";
+      }
+    }
+
+    return c.json({
+      success: true,
+      occupant,
+      reason,
+      server_time: new Date().toISOString(),
+      settings: {
+        idle_timeout_s: settings.idle_timeout_s,
+        idle_warning_s: settings.idle_warning_s,
+        heartbeat_interval_s: settings.heartbeat_interval_s,
+      },
+    });
   }
 
   static async getState(c: Context) {
     const prisma = db();
     const roomId = Number(c.req.query("room_id"));
-    const userId = c.req.query("user_id");
 
     if (!roomId) return c.json({ error: "Missing room_id" }, 400);
 
-    const operatorId = userId ? Number(userId) : getOperatorId(c);
-    if (userId && !Number.isFinite(operatorId)) {
-      return c.json({ error: "Invalid user_id" }, 400);
-    }
+    // Identidade somente do contexto autenticado (query user_id é ignorado)
+    const operatorId = getOperatorId(c);
+    if (!operatorId) return c.json({ error: NOT_IDENTIFIED }, 401);
+
+    const room = await RoomModel.findById(roomId);
+    if (!room || !room.isActive) return c.json({ error: "Sala não encontrada" }, 404);
+
     const startOfDay = getStartOfToday();
     // pega passos do workflow primeiro
     const workflowSteps = await WorkflowModel.getRoomSteps(roomId);
@@ -170,7 +203,6 @@ export class OperatorController {
       ]
     }, operatorId ? { operatorId } : {});
 
-    console.log('[getState] historyWhere:', JSON.stringify(historyWhere));
     const history = await prisma.ticket.findMany({
       where: historyWhere,
       orderBy: { updatedAt: "desc" },
@@ -246,7 +278,8 @@ export class OperatorController {
         started_at: t.startedAt ? t.startedAt.toISOString() : null,
         paused_at: t.pausedAt ? t.pausedAt.toISOString() : null,
       })),
-      queue: queueTickets.map((t: any) => ({
+      // Observações (dados de atendimento) não vão para a fila: só no ticket corrente/histórico
+      queue: queueTickets.map(({ notes: _notes, ...t }: any) => ({
         ...t,
         ticket_number: t.ticketNumber,
         service_name: t.service?.name,
@@ -272,22 +305,19 @@ export class OperatorController {
 
   static async callNext(c: Context) {
     const prisma = db();
-    const { room_id, user_id } = await c.req.json().catch(() => ({}));
+    const { room_id } = await c.req.json().catch(() => ({}));
     const roomId = Number(room_id);
-
-    // Prioriza o user_id do frontend, senão usa o do contexto autenticado
-    const operatorId = user_id ? Number(user_id) : getOperatorId(c);
+    const operatorId = getOperatorId(c);
 
     if (!operatorId) {
-      return c.json({ error: "Operador não identificado. Envie user_id na requisição." }, 401);
+      return c.json({ error: NOT_IDENTIFIED }, 401);
     }
 
-    let room = await RoomModel.findById(roomId);
+    const room = await RoomModel.findById(roomId);
     if (!room) return c.json({ error: "Room not found" }, 404);
 
-    const claimed = await RoomModel.claim(roomId, operatorId);
-    if (claimed.status !== "ok") return claimErrorResponse(c, claimed);
-    room = claimed.room;
+    const notOccupant = await requireOccupancy(c, roomId, operatorId);
+    if (notOccupant) return notOccupant;
     const maxCapacity = room.maxCapacity ?? 1;
 
     const startOfDay = getStartOfToday();
@@ -364,11 +394,11 @@ export class OperatorController {
   static async finishService(c: Context) {
     const prisma = db();
     const id = Number(c.req.param("id"));
-    const { notes, unfit, user_id, operator_name } = await c.req.json().catch(() => ({}));
-    const operatorId = user_id ? Number(user_id) : getOperatorId(c);
+    const { notes, unfit, operator_name } = await c.req.json().catch(() => ({}));
+    const operatorId = getOperatorId(c);
 
     if (!operatorId) {
-      return c.json({ error: "Operador não identificado. Envie user_id na requisição." }, 401);
+      return c.json({ error: NOT_IDENTIFIED }, 401);
     }
 
     const ticket = await TicketModel.findById(id);
@@ -406,7 +436,7 @@ export class OperatorController {
     }
 
     // Acumula as notas com cabeçalho do operador
-    const operatorLabel = operator_name || await getOperatorName(operatorId);
+    const operatorLabel = resolveOperatorName(c, operator_name) || await getOperatorName(operatorId);
     const previousNotes = ticket.notes || "";
 
     let notesToSave: string | null = null;
@@ -443,22 +473,19 @@ export class OperatorController {
   static async callTicket(c: Context) {
     const prisma = db();
     const id = Number(c.req.param("id"));
-    const { room_id, user_id } = await c.req.json().catch(() => ({}));
+    const { room_id } = await c.req.json().catch(() => ({}));
     const roomId = Number(room_id);
-
-    // Prioriza o user_id do frontend, senão usa o do contexto autenticado
-    const operatorId = user_id ? Number(user_id) : getOperatorId(c);
+    const operatorId = getOperatorId(c);
 
     if (!operatorId) {
-      return c.json({ error: "Operador não identificado. Envie user_id na requisição." }, 401);
+      return c.json({ error: NOT_IDENTIFIED }, 401);
     }
 
-    let room = await RoomModel.findById(roomId);
+    const room = await RoomModel.findById(roomId);
     if (!room) return c.json({ error: "Room not found" }, 404);
 
-    const claimed = await RoomModel.claim(roomId, operatorId);
-    if (claimed.status !== "ok") return claimErrorResponse(c, claimed);
-    room = claimed.room;
+    const notOccupant = await requireOccupancy(c, roomId, operatorId);
+    if (notOccupant) return notOccupant;
     const startOfDay = getStartOfToday();
 
     const activeTickets = await prisma.ticket.findMany({
@@ -519,11 +546,17 @@ export class OperatorController {
 
   static async recallTicket(c: Context) {
     const id = Number(c.req.param("id"));
-    const { user_id } = await c.req.json().catch(() => ({}));
-    const operatorId = user_id ? Number(user_id) : getOperatorId(c);
+    const operatorId = getOperatorId(c);
+    if (!operatorId) {
+      return c.json({ error: NOT_IDENTIFIED }, 401);
+    }
     // Verifica se o ticket existe e está em status que permite rechamada
     const existing = await db().ticket.findUnique({ where: { id } });
     if (!existing) return c.json({ error: "Ticket not found" }, 404);
+
+    const deny = await assertRoomOccupant(existing, operatorId, "Você precisa estar na sala deste atendimento para rechamá-lo");
+    if (deny) return c.json({ error: deny }, 403);
+
     if (!["called", "absent"].includes(existing.status)) {
       return c.json({ error: "Ticket cannot be recalled in current status" }, 400);
     }
@@ -561,13 +594,10 @@ export class OperatorController {
 
   static async startService(c: Context) {
     const id = Number(c.req.param("id"));
-    const { user_id } = await c.req.json().catch(() => ({}));
-
-    // Prioriza o user_id do frontend, senão usa o do contexto autenticado
-    const operatorId = user_id ? Number(user_id) : getOperatorId(c);
+    const operatorId = getOperatorId(c);
 
     if (!operatorId) {
-      return c.json({ error: "Operador não identificado. Envie user_id na requisição." }, 401);
+      return c.json({ error: NOT_IDENTIFIED }, 401);
     }
 
     const ticket = await TicketModel.findById(id);
@@ -590,13 +620,10 @@ export class OperatorController {
 
   static async pauseService(c: Context) {
     const id = Number(c.req.param("id"));
-    const { user_id } = await c.req.json().catch(() => ({}));
-
-    // Prioriza o user_id do frontend, senão usa o do contexto autenticado
-    const operatorId = user_id ? Number(user_id) : getOperatorId(c);
+    const operatorId = getOperatorId(c);
 
     if (!operatorId) {
-      return c.json({ error: "Operador não identificado. Envie user_id na requisição." }, 401);
+      return c.json({ error: NOT_IDENTIFIED }, 401);
     }
 
     const ticket = await TicketModel.findById(id);
@@ -614,14 +641,12 @@ export class OperatorController {
 
   static async resumeService(c: Context) {
     const id = Number(c.req.param("id"));
-    const { reason, user_id } = await c.req.json().catch(() => ({}));
     const prisma = db();
 
-    // Prioriza o user_id do frontend, senão usa o do contexto autenticado
-    const operatorId = user_id || getOperatorId(c);
+    const operatorId = getOperatorId(c);
 
     if (!operatorId) {
-      return c.json({ error: "Operador não identificado. Envie user_id na requisição." }, 401);
+      return c.json({ error: NOT_IDENTIFIED }, 401);
     }
 
     const ticket = await TicketModel.findById(id);
@@ -665,13 +690,10 @@ export class OperatorController {
 
   static async markAbsent(c: Context) {
     const id = Number(c.req.param("id"));
-    const { user_id } = await c.req.json().catch(() => ({}));
-
-    // Prioriza o user_id do frontend, senão usa o do contexto autenticado
-    const operatorId = user_id || getOperatorId(c);
+    const operatorId = getOperatorId(c);
 
     if (!operatorId) {
-      return c.json({ error: "Operador não identificado. Envie user_id na requisição." }, 401);
+      return c.json({ error: NOT_IDENTIFIED }, 401);
     }
 
     const ticket = await TicketModel.findById(id);
@@ -691,13 +713,12 @@ export class OperatorController {
 
   static async cancelTicket(c: Context) {
     const id = Number(c.req.param("id"));
-    const { user_id, notes, cancel_reason_id, operator_name } = await c.req.json().catch(() => ({}));
+    const { notes, cancel_reason_id, operator_name } = await c.req.json().catch(() => ({}));
 
-    // Prioriza o user_id do frontend, senão usa o do contexto autenticado
-    const operatorId = user_id || getOperatorId(c);
+    const operatorId = getOperatorId(c);
 
     if (!operatorId) {
-      return c.json({ error: "Operador não identificado. Envie user_id na requisição." }, 401);
+      return c.json({ error: NOT_IDENTIFIED }, 401);
     }
 
     const ticket = await TicketModel.findById(id);
@@ -715,7 +736,7 @@ export class OperatorController {
       if (reason) cancelLabel = reason.label;
     }
 
-    const operatorLabel = operator_name || await getOperatorName(Number(operatorId));
+    const operatorLabel = resolveOperatorName(c, operator_name) || await getOperatorName(Number(operatorId));
     const cancelEntry = buildNoteEntry(operatorLabel, `[CANCELADO]: ${cancelLabel}`);
     const previousNotes = ticket.notes || "";
     const newNotes = previousNotes ? `${previousNotes}\n\n${cancelEntry}` : cancelEntry;
@@ -728,19 +749,30 @@ export class OperatorController {
 
   static async forwardTicket(c: Context) {
     const id = Number(c.req.param("id"));
-    const { notes, user_id, operator_name } = await c.req.json().catch(() => ({}));
+    const { notes, operator_name } = await c.req.json().catch(() => ({}));
+    const operatorId = getOperatorId(c);
+
+    if (!operatorId) {
+      return c.json({ error: NOT_IDENTIFIED }, 401);
+    }
 
     const ticket = await TicketModel.findById(id);
-    const nextStep = ticket?.workflowId ? (ticket.currentStep ?? 1) + 1 : (ticket?.currentStep ?? 1);
+    if (!ticket) return c.json({ error: "Ticket not found" }, 404);
+
+    const deny = await assertRoomOccupant(ticket, operatorId, "Você precisa estar na sala deste atendimento para encaminhá-lo");
+    if (deny) return c.json({ error: deny }, 403);
+
+    const nextStep = ticket.workflowId ? (ticket.currentStep ?? 1) + 1 : (ticket.currentStep ?? 1);
 
     // Acumula as notas com cabeçalho do operador
-    let notesToSave: string | null = ticket?.notes || null;
-    if (notes && notes.trim()) {
-      const operatorId = user_id ? Number(user_id) : (ticket?.operatorId ?? 0);
-      const operatorLabel = operator_name || await getOperatorName(operatorId);
+    let notesToSave: string | null = ticket.notes || null;
+    if (typeof notes === "string" && notes.trim()) {
+      const operatorLabel = resolveOperatorName(c, operator_name) || await getOperatorName(operatorId);
       const noteEntry = buildNoteEntry(operatorLabel, notes);
-      const previousNotes = ticket?.notes || "";
-      notesToSave = previousNotes ? `${previousNotes}\n\n${noteEntry}` : noteEntry;
+      const previousNotes = ticket.notes || "";
+      notesToSave = previousNotes ? `${previousNotes}
+
+${noteEntry}` : noteEntry;
     }
 
     await TicketModel.updateStatus(id, "waiting", {
@@ -749,7 +781,6 @@ export class OperatorController {
       currentStep: nextStep
     });
 
-    const operatorId = ticket?.operatorId || null;
     await broadcastUpdate(null, { type: "ticket_next_step", ticket_id: id, operatorId });
     return c.json({ success: true });
   }

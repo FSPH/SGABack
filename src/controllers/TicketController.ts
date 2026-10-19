@@ -23,14 +23,27 @@ export class TicketController {
 
   static async getById(c: Context) {
     const id = Number(c.req.param("id"));
+    if (!Number.isInteger(id) || id <= 0) return c.json({ error: "Parâmetro id inválido" }, 400);
     try {
       const ticket = await TicketModel.findById(id);
       if (!ticket) return c.json({ error: "Ticket not found" }, 404);
-      return c.json({ 
-        ...ticket, 
+      // Rota pública: só o que a tela de acompanhamento usa (sem notes/operatorId/customerName).
+      return c.json({
+        id: ticket.id,
+        ticketNumber: ticket.ticketNumber,
         ticket_number: ticket.ticketNumber,
-        service_name: ticket.service?.name, 
-        color: ticket.service?.color 
+        status: ticket.status,
+        serviceId: ticket.serviceId,
+        service_id: ticket.serviceId,
+        isPriority: ticket.isPriority,
+        is_priority: ticket.isPriority ? 1 : 0,
+        priorityType: ticket.priorityType,
+        priority_type: ticket.priorityType,
+        createdAt: ticket.createdAt,
+        calledAt: ticket.calledAt,
+        service_name: ticket.service?.name,
+        color: ticket.service?.color,
+        room_name: ticket.room?.name,
       });
     } catch (error: any) {
       return c.json({ error: error.message }, 500);

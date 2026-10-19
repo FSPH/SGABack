@@ -144,3 +144,88 @@ describe("authMiddleware — auditoria (POST barramento)", () => {
     expect(res.status).toBe(503);
   });
 });
+
+describe("authMiddleware — bypass test-token", () => {
+  beforeEach(() => {
+    process.env.URL_AUTH_BARRAMENTO = "http://barramento.local";
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+  });
+
+  it("vitest executa com NODE_ENV=test e o bypass funciona sem chamar o barramento", async () => {
+    expect(process.env.NODE_ENV).toBe("test");
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+
+    const res = await buildApp().request("/api/operator/rooms/1/claim", {
+      method: "POST",
+      headers: { cookie: "auth_token=test-token" },
+    });
+
+    expect(res.status).toBe(200);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("fora de NODE_ENV=test o test-token NÃO é bypass: é validado no barramento", async () => {
+    vi.stubEnv("NODE_ENV", "production");
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ message: "Token inválido" }), { status: 401 })
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const res = await buildApp().request("/api/operator/rooms/1/claim", {
+      method: "POST",
+      headers: { cookie: "auth_token=test-token" },
+    });
+
+    expect(res.status).toBe(401);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("authMiddleware — validações de entrada", () => {
+  beforeEach(() => {
+    process.env.URL_AUTH_BARRAMENTO = "http://barramento.local";
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("401 para token com caracteres inválidos (sem chamar o barramento)", async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    const res = await buildApp().request("/api/operator/rooms/1/claim", {
+      method: "POST",
+      headers: { authorization: "Bearer abc;evil=1" },
+    });
+    expect(res.status).toBe(401);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("413 quando content-length > 1MB (não-multipart), sem chamar o barramento", async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    const res = await buildApp().request("/api/operator/rooms/1/claim", {
+      method: "POST",
+      headers: { cookie: "auth_token=real-token", "content-length": String(2 * 1024 * 1024) },
+    });
+    expect(res.status).toBe(413);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("multipart grande não recebe 413 (já é ignorado na auditoria)", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(validationResponse()));
+    const res = await buildApp().request("/api/operator/rooms/1/claim", {
+      method: "POST",
+      headers: {
+        cookie: "auth_token=real-token",
+        "content-type": "multipart/form-data; boundary=x",
+        "content-length": String(50 * 1024 * 1024),
+      },
+    });
+    expect(res.status).toBe(200);
+  });
+});

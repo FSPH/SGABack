@@ -1,33 +1,37 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 const deleteStaleOccupancies = vi.fn();
-const broadcastUpdate = vi.fn();
+const released = vi.fn();
+const roomsUpdated = vi.fn();
 
 vi.mock("../models/Room.ts", () => ({
   RoomModel: { deleteStaleOccupancies },
 }));
 
-vi.mock("../lib/websocket.ts", () => ({
-  broadcastUpdate,
+vi.mock("./RoomEvents.ts", () => ({
+  RoomEvents: { released, roomsUpdated },
 }));
 
 const { RoomOccupancySweeper } = await import("./RoomOccupancySweeper.ts");
+const { getTombstone, clearAllTombstones } = await import("./OccupancyTombstones.ts");
 
 beforeEach(() => {
   vi.clearAllMocks();
+  clearAllTombstones();
 });
 
 describe("RoomOccupancySweeper.sweep", () => {
-  it("não faz broadcast quando não há ocupações expiradas", async () => {
+  it("não emite eventos quando não há ocupações expiradas", async () => {
     deleteStaleOccupancies.mockResolvedValue([]);
 
     const result = await RoomOccupancySweeper.sweep();
 
     expect(result).toEqual([]);
-    expect(broadcastUpdate).not.toHaveBeenCalled();
+    expect(released).not.toHaveBeenCalled();
+    expect(roomsUpdated).not.toHaveBeenCalled();
   });
 
-  it("emite um room_released por ocupação expirada + um rooms_updated", async () => {
+  it("emite room_released{expired} só para as linhas removidas + um rooms_updated, e registra lápide", async () => {
     const expired = [
       { roomId: 1, operatorId: 10 },
       { roomId: 2, operatorId: 20 },
@@ -38,22 +42,17 @@ describe("RoomOccupancySweeper.sweep", () => {
 
     expect(result).toEqual(expired);
     expect(deleteStaleOccupancies).toHaveBeenCalledWith(123456);
-    expect(broadcastUpdate).toHaveBeenCalledTimes(3);
-    expect(broadcastUpdate).toHaveBeenNthCalledWith(1, null, {
-      type: "room_released",
-      room_id: 1,
-      operator_id: 10,
-      forced: false,
-      expired: true,
-    });
-    expect(broadcastUpdate).toHaveBeenNthCalledWith(2, null, {
-      type: "room_released",
-      room_id: 2,
-      operator_id: 20,
-      forced: false,
-      expired: true,
-    });
-    expect(broadcastUpdate).toHaveBeenNthCalledWith(3, null, { type: "rooms_updated" });
+    expect(released).toHaveBeenCalledTimes(2);
+    expect(released).toHaveBeenNthCalledWith(1, 1, 10, { forced: false, expired: true });
+    expect(released).toHaveBeenNthCalledWith(2, 2, 20, { forced: false, expired: true });
+    expect(roomsUpdated).toHaveBeenCalledTimes(1);
+    expect(getTombstone(1, 10, 123456)?.reason).toBe("expired");
+  });
+
+  it("varreduras concorrentes: a que não removeu nada não emite (atomicidade do RETURNING)", async () => {
+    deleteStaleOccupancies.mockResolvedValueOnce([{ roomId: 1, operatorId: 10 }]).mockResolvedValueOnce([]);
+    await Promise.all([RoomOccupancySweeper.sweep(), RoomOccupancySweeper.sweep()]);
+    expect(released).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -89,11 +88,24 @@ describe("RoomOccupancySweeper.start", () => {
 
     const handle = RoomOccupancySweeper.start();
     await vi.advanceTimersByTimeAsync(10_000);
-    // Deixa a promise rejeitada (catch) resolver antes de asserir
     await Promise.resolve();
     await Promise.resolve();
 
     expect(consoleErrorSpy).toHaveBeenCalled();
     clearInterval(handle);
+  });
+
+  it("uma falha em um evento não descarta os demais e rooms_updated sai mesmo assim", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    deleteStaleOccupancies.mockResolvedValue([
+      { roomId: 1, operatorId: 10 },
+      { roomId: 2, operatorId: 20 },
+    ]);
+    released.mockRejectedValueOnce(new Error("boom"));
+
+    await RoomOccupancySweeper.sweep(5);
+
+    expect(released).toHaveBeenCalledTimes(2);
+    expect(roomsUpdated).toHaveBeenCalledTimes(1);
   });
 });

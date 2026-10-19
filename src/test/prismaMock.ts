@@ -35,6 +35,7 @@ export function createPrismaMock() {
       findUnique: vi.fn(),
     },
     $queryRaw: vi.fn(),
+    $executeRaw: vi.fn(),
     $queryRawUnsafe: vi.fn(),
     $transaction: vi.fn(async (cb: (tx: any) => any) => cb(mock)),
   };

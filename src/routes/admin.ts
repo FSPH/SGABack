@@ -7,13 +7,39 @@ import { TotemModel } from "../models/Totem.ts";
 import { db } from "../lib/prisma.ts";
 import { broadcastUpdate } from "../lib/websocket.ts";
 import authMiddleware from "../utils/authMiddleware.ts";
+import { requireAdminUnlessPublicRead } from "../utils/requireAdmin.ts";
+import { requireNumericId } from "../utils/params.ts";
+import { SettingsService } from "../services/SettingsService.ts";
+import { SettingsController } from "../controllers/SettingsController.ts";
 import * as fs from "fs";
 import * as path from "path";
 import { bodyLimit } from "hono/body-limit";
 
 const admin = new Hono<{ Bindings: { DATABASE_URL: string } }>();
 
-admin.use(authMiddleware)
+admin.use(authMiddleware);
+/**
+ * Allowlist de leituras mínimas consumidas por telas não-admin (fail-closed: tudo o que não
+ * estiver aqui, e toda mutação, exige administrador). Exige apenas acesso à aplicação.
+ * Consumidores: Operator (units/services/rooms), Totem (totems/:id, priority-types, units),
+ * TotemSelection (totems, units, services), DisplayPanelsList (display-panels).
+ */
+export const PUBLIC_READ_ROUTES: readonly RegExp[] = [
+  /^\/api\/admin\/units\/?$/,
+  /^\/api\/admin\/services\/?$/,
+  /^\/api\/admin\/rooms\/?$/,
+  /^\/api\/admin\/totems\/?$/,
+  /^\/api\/admin\/totems\/\d+\/?$/,
+  /^\/api\/admin\/priority-types\/?$/,
+  /^\/api\/admin\/display-panels\/?$/,
+];
+
+// RBAC: administrador por padrão; só as leituras da allowlist exigem apenas acesso à aplicação
+admin.use(requireAdminUnlessPublicRead(PUBLIC_READ_ROUTES));
+
+// ── Settings ──────────────────────────────────────────────────────────────────
+admin.get("/settings", SettingsController.get);
+admin.put("/settings", SettingsController.update);
 
 // ── Units ─────────────────────────────────────────────────────────────────────
 admin.get("/units", AdminController.listUnits);
@@ -105,15 +131,17 @@ admin.post("/services/:id/toggle", async (c) => {
 admin.get("/services/:id/rooms", async (c) => {
   const serviceId = Number(c.req.param("id"));
   const serviceRooms = await ServiceModel.getRooms(serviceId);
+  const defaultMax = (await SettingsService.getAll()).default_max_operators;
   return c.json(serviceRooms.map((sr) => {
-    const room = sr.room as typeof sr.room & { maxOperators?: number };
+    const room = sr.room;
     return {
       ...room,
       is_active: room.isActive ? 1 : 0,
       unit_id: room.unitId,
       room_type: room.roomType,
       max_capacity: room.maxCapacity,
-      max_operators: room.maxOperators ?? 1,
+      max_operators: room.maxOperators ?? defaultMax,
+      max_operators_override: room.maxOperators ?? null,
     };
   }));
 });
@@ -136,55 +164,23 @@ admin.delete("/services/:id", async (c) => {
 // ── Rooms ─────────────────────────────────────────────────────────────────────
 admin.get("/rooms", AdminController.listRooms);
 
-admin.post("/rooms", async (c) => {
-  const { unit_id, name, room_type, max_capacity, max_operators, can_finalize, priority_alternation_count } = await c.req.json();
-  const room = await RoomModel.create({
-    unitId: unit_id,
-    name,
-    roomType: room_type,
-    maxCapacity: max_capacity,
-    maxOperators: max_operators != null ? Number(max_operators) : 1,
-    canFinalize: can_finalize === 1 || can_finalize === true,
-    priorityAlternationCount: priority_alternation_count || 0
-  });
-  await broadcastUpdate(null, { type: "rooms_updated" });
-  return c.json(room);
-});
+admin.post("/rooms", AdminController.createRoom);
 
-admin.put("/rooms/:id", async (c) => {
-  const id = Number(c.req.param("id"));
-  const data = await c.req.json();
-  await RoomModel.update(id, {
-    unitId: data.unit_id,
-    name: data.name,
-    roomType: data.room_type,
-    maxCapacity: data.max_capacity,
-    maxOperators: data.max_operators != null ? Number(data.max_operators) : 1,
-    canFinalize: data.can_finalize === 1 || data.can_finalize === true,
-    priorityAlternationCount: data.priority_alternation_count !== undefined ? data.priority_alternation_count : 0
-  });
-  await broadcastUpdate(null, { type: "rooms_updated" });
-  return c.json({ success: true });
-});
+admin.put("/rooms/:id", requireNumericId, AdminController.updateRoom);
 
-admin.post("/rooms/:id/toggle", async (c) => {
-  const id = Number(c.req.param("id"));
-  await RoomModel.toggleActive(id);
-  await broadcastUpdate(null, { type: "rooms_updated" });
-  return c.json({ success: true });
-});
+admin.post("/rooms/:id/toggle", requireNumericId, AdminController.toggleRoom);
 
-admin.delete("/rooms/:id", async (c) => {
+admin.delete("/rooms/:id", requireNumericId, async (c) => {
   const id = Number(c.req.param("id"));
   await RoomModel.delete(id);
   await broadcastUpdate(null, { type: "rooms_updated" });
   return c.json({ success: true });
 });
 
-admin.post("/rooms/:id/release-occupant", AdminController.releaseOccupant);
+admin.post("/rooms/:id/release-occupant", requireNumericId, AdminController.releaseOccupant);
 
 // Listar serviços vinculados a uma sala
-admin.get("/rooms/:id/services", async (c) => {
+admin.get("/rooms/:id/services", requireNumericId, async (c) => {
   const roomId = Number(c.req.param("id"));
   const serviceRooms = await db().serviceRoom.findMany({
     where: { roomId },
@@ -201,7 +197,7 @@ admin.get("/rooms/:id/services", async (c) => {
 });
 
 // Salvar serviços vinculados a uma sala (operação atômica por sala)
-admin.post("/rooms/:id/services", async (c) => {
+admin.post("/rooms/:id/services", requireNumericId, async (c) => {
   const roomId = Number(c.req.param("id"));
   const { service_ids } = await c.req.json();
   const prisma = db();
@@ -231,7 +227,7 @@ admin.post("/rooms/:id/services", async (c) => {
 });
 
 // ── Motivos de Cancelamento por Sala ─────────────────────────────────────────
-admin.get("/rooms/:id/cancel-reasons", async (c) => {
+admin.get("/rooms/:id/cancel-reasons", requireNumericId, async (c) => {
   const roomId = Number(c.req.param("id"));
   const reasons = await db().roomCancelReason.findMany({
     where: { roomId },
@@ -246,7 +242,7 @@ admin.get("/rooms/:id/cancel-reasons", async (c) => {
   })));
 });
 
-admin.post("/rooms/:id/cancel-reasons", async (c) => {
+admin.post("/rooms/:id/cancel-reasons", requireNumericId, async (c) => {
   const roomId = Number(c.req.param("id"));
   const { label, sort_order } = await c.req.json();
   if (!label?.trim()) return c.json({ error: "label is required" }, 400);

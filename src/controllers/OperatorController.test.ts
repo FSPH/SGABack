@@ -7,20 +7,53 @@ const roomModelMock = {
   listOccupants: vi.fn(),
   formatWithOccupants: vi.fn(),
   touch: vi.fn(),
+  release: vi.fn(),
   isOccupant: vi.fn(),
 };
+const roomEvents = {
+  claimed: vi.fn(),
+  released: vi.fn(),
+  roomsUpdated: vi.fn(),
+};
 const broadcastUpdate = vi.fn();
+const ticketModelMock = { findById: vi.fn(), updateStatus: vi.fn() };
+const prismaMock: any = {
+  ticket: { count: vi.fn(), findMany: vi.fn(), update: vi.fn(), findUnique: vi.fn() },
+  $queryRawUnsafe: vi.fn(),
+  roomCancelReason: { findUnique: vi.fn() },
+  roomOccupancy: { create: vi.fn() },
+};
 
+vi.mock("../models/Ticket.ts", () => ({ TicketModel: ticketModelMock }));
 vi.mock("../models/Room.ts", () => ({ RoomModel: roomModelMock }));
+vi.mock("../services/RoomEvents.ts", () => ({ RoomEvents: roomEvents }));
 vi.mock("../lib/websocket.ts", () => ({ broadcastUpdate }));
-vi.mock("../lib/prisma.ts", () => ({ db: () => ({}) }));
-// A rota real aplica authMiddleware (chama o barramento externo); substituímos
-// por um passthrough para testar só o comportamento do controller/rotas.
+vi.mock("../models/Workflow.ts", () => ({ WorkflowModel: { getRoomSteps: vi.fn(async () => []) } }));
+vi.mock("../lib/prisma.ts", () => ({ db: () => prismaMock }));
+vi.mock("../services/SettingsService.ts", () => ({
+  SettingsService: {
+    getAll: vi.fn(async () => ({ idle_timeout_s: 600, idle_warning_s: 60, heartbeat_interval_s: 15 })),
+  },
+}));
+// A rota real aplica authMiddleware (chama o barramento externo); substituímos por um
+// passthrough que injeta o usuário a partir do header x-user (JSON).
 vi.mock("../utils/authMiddleware.ts", () => ({
+  default: async (c: any, next: any) => {
+    const raw = c.req.header("x-user");
+    if (raw) c.set("user", JSON.parse(raw));
+    await next();
+  },
+}));
+
+// RBAC de aplicação (barramento) é coberto em requireAdmin.test.ts; aqui só o encaixe na rota.
+const appAccess = vi.fn(async (_c: any, next: any) => next());
+vi.mock("../utils/requireAdmin.ts", () => ({
+  requireAppAccess: (c: any, next: any) => appAccess(c, next),
   default: async (_c: any, next: any) => next(),
 }));
 
 const operatorRoutes = (await import("../routes/operator.ts")).default;
+const { setTombstone, clearAllTombstones } = await import("../services/OccupancyTombstones.ts");
 
 function buildApp() {
   const app = new Hono();
@@ -28,172 +61,413 @@ function buildApp() {
   return app;
 }
 
+const post = (path: string, body: unknown, user: unknown = { id: 5 }) =>
+  buildApp().request(`/api/operator${path}`, {
+    method: "POST",
+    headers: { "content-type": "application/json", ...(user ? { "x-user": JSON.stringify(user) } : {}) },
+    body: JSON.stringify(body),
+  });
+
 beforeEach(() => {
-  vi.clearAllMocks();
+  vi.resetAllMocks();
+  appAccess.mockImplementation(async (_c: any, next: any) => next());
+  clearAllTombstones();
 });
 
-describe("POST /api/operator/rooms/:id/claim", () => {
-  it("401 quando nenhum operador é identificado", async () => {
-    const app = buildApp();
-    const res = await app.request("/api/operator/rooms/1/claim", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({}),
-    });
+describe("RBAC de aplicação e validação de :id em /api/operator", () => {
+  it("403 em qualquer rota quando o usuário não tem acesso à aplicação (requireAppAccess)", async () => {
+    appAccess.mockImplementation(async (c: any) => c.json({ message: "Sem acesso a esta aplicação" }, 403));
+    const res = await post("/rooms/1/claim", {});
+    expect(res.status).toBe(403);
+    expect(roomModelMock.claim).not.toHaveBeenCalled();
+    expect((await get("/state?room_id=1")).status).toBe(403);
+  });
+
+  it("400 para :id não numérico em /rooms/:id/* e /tickets/:id/*", async () => {
+    expect((await post("/rooms/abc/claim", {})).status).toBe(400);
+    expect((await post("/rooms/abc/heartbeat", {})).status).toBe(400);
+    expect((await post("/tickets/abc/start", {})).status).toBe(400);
+    expect(roomModelMock.claim).not.toHaveBeenCalled();
+  });
+});
+
+describe("POST /rooms/:id/claim", () => {
+  it("401 quando nenhum operador é identificado (user_id do corpo é ignorado)", async () => {
+    const res = await post("/rooms/1/claim", { user_id: 99 }, null);
     expect(res.status).toBe(401);
     expect(roomModelMock.claim).not.toHaveBeenCalled();
   });
 
-  it("404 quando a sala não existe", async () => {
+  it("404 ROOM_NOT_FOUND", async () => {
     roomModelMock.claim.mockResolvedValue({ status: "not_found" });
-    const app = buildApp();
-    const res = await app.request("/api/operator/rooms/999/claim", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ user_id: 5 }),
-    });
+    const res = await post("/rooms/999/claim", {});
     expect(res.status).toBe(404);
     const body = await res.json();
+    expect(body.code).toBe("ROOM_NOT_FOUND");
     expect(body.error).toMatch(/não encontrada/i);
-    expect(broadcastUpdate).not.toHaveBeenCalled();
+    expect(roomEvents.claimed).not.toHaveBeenCalled();
   });
 
-  it("409 quando a sala está cheia", async () => {
+  it("409 ROOM_FULL", async () => {
     roomModelMock.claim.mockResolvedValue({ status: "full" });
-    const app = buildApp();
-    const res = await app.request("/api/operator/rooms/1/claim", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ user_id: 5 }),
-    });
+    const res = await post("/rooms/1/claim", {});
     expect(res.status).toBe(409);
     const body = await res.json();
+    expect(body.code).toBe("ROOM_FULL");
     expect(body.error).toMatch(/máximo de operadores/i);
-    expect(broadcastUpdate).not.toHaveBeenCalled();
   });
 
-  it("200 com success e broadcast room_claimed + rooms_updated quando ok", async () => {
-    const room = { id: 1, maxOperators: 1 };
-    roomModelMock.claim.mockResolvedValue({ status: "ok", room });
-    roomModelMock.listOccupants.mockResolvedValue([{ operator_id: 5, active: true }]);
-    roomModelMock.formatWithOccupants.mockResolvedValue({ id: 1, occupants_active: 1 });
+  it("409 ROOM_INACTIVE", async () => {
+    roomModelMock.claim.mockResolvedValue({ status: "inactive" });
+    const res = await post("/rooms/1/claim", {});
+    expect(res.status).toBe(409);
+    expect((await res.json()).code).toBe("ROOM_INACTIVE");
+  });
 
-    const app = buildApp();
-    const res = await app.request("/api/operator/rooms/1/claim", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ user_id: 5, operator_name: "Ana" }),
-    });
+  it("200: usa SOMENTE o usuário autenticado, emite room_claimed + rooms_updated", async () => {
+    roomModelMock.claim.mockResolvedValue({ status: "ok", room: { id: 1 } });
+    roomModelMock.formatWithOccupants.mockResolvedValue({ id: 1, occupied_count: 1 });
+
+    const res = await post("/rooms/1/claim", { user_id: 999, operator_name: "Ana" }, { id: 5 });
 
     expect(res.status).toBe(200);
-    const body = await res.json();
-    expect(body.success).toBe(true);
-    expect(body.room).toEqual({ id: 1, occupants_active: 1 });
-
+    expect(await res.json()).toEqual({ success: true, room: { id: 1, occupied_count: 1 } });
     expect(roomModelMock.claim).toHaveBeenCalledWith(1, 5, "Ana");
-    expect(broadcastUpdate).toHaveBeenCalledWith(
-      null,
-      expect.objectContaining({ type: "room_claimed", room_id: 1, operator_id: 5 })
-    );
-    expect(broadcastUpdate).toHaveBeenCalledWith(null, { type: "rooms_updated" });
+    expect(roomEvents.claimed).toHaveBeenCalledWith(1, 5);
+    expect(roomEvents.roomsUpdated).toHaveBeenCalled();
+  });
+
+  it("operator_name do corpo é só fallback (120 chars); o nome do servidor sempre prevalece", async () => {
+    roomModelMock.claim.mockResolvedValue({ status: "ok", room: { id: 1 } });
+    roomModelMock.formatWithOccupants.mockResolvedValue({});
+
+    await post("/rooms/1/claim", { operator_name: "x".repeat(300) });
+    expect(roomModelMock.claim).toHaveBeenLastCalledWith(1, 5, "x".repeat(120));
+
+    // nome do barramento vence o do corpo (anti-spoof)
+    await post("/rooms/1/claim", { operator_name: "Fulano Falso" }, { id: 5, fullname: "Maria Real" });
+    expect(roomModelMock.claim).toHaveBeenLastCalledWith(1, 5, "Maria Real");
+    await post("/rooms/1/claim", { operator_name: "Fulano Falso" }, { id: 5, name: "Nome do User" });
+    expect(roomModelMock.claim).toHaveBeenLastCalledWith(1, 5, "Nome do User");
+
+    await post("/rooms/1/claim", {}, { id: 5, fullname: "Maria Souza" });
+    expect(roomModelMock.claim).toHaveBeenLastCalledWith(1, 5, "Maria Souza");
+
+    await post("/rooms/1/claim", { operator_name: "   " }, { id: 5, displayName: "Zé" });
+    expect(roomModelMock.claim).toHaveBeenLastCalledWith(1, 5, "Zé");
+
+    await post("/rooms/1/claim", {}, { id: 5 });
+    expect(roomModelMock.claim).toHaveBeenLastCalledWith(1, 5, undefined);
   });
 });
 
-describe("POST /api/operator/rooms/:id/heartbeat", () => {
-  it("401 quando nenhum operador é identificado", async () => {
-    const app = buildApp();
-    const res = await app.request("/api/operator/rooms/1/heartbeat", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({}),
-    });
+describe("POST /rooms/:id/release", () => {
+  it("401 sem operador identificado", async () => {
+    const res = await post("/rooms/1/release", { user_id: 5 }, null);
+    expect(res.status).toBe(401);
+    expect(roomModelMock.release).not.toHaveBeenCalled();
+  });
+
+  it("200 was_occupant=true e emite room_released quando havia vaga", async () => {
+    roomModelMock.release.mockResolvedValue(true);
+    const res = await post("/rooms/1/release", { user_id: 999 });
+    expect(await res.json()).toEqual({ success: true, was_occupant: true });
+    expect(roomModelMock.release).toHaveBeenCalledWith(1, 5);
+    expect(roomEvents.released).toHaveBeenCalledWith(1, 5, { forced: false });
+    expect(roomEvents.roomsUpdated).toHaveBeenCalled();
+  });
+
+  it("idempotente: 200 was_occupant=false e sem eventos quando não era ocupante", async () => {
+    roomModelMock.release.mockResolvedValue(false);
+    const res = await post("/rooms/1/release", {});
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ success: true, was_occupant: false });
+    expect(roomEvents.released).not.toHaveBeenCalled();
+  });
+});
+
+describe("POST /rooms/:id/heartbeat", () => {
+  it("401 sem operador identificado", async () => {
+    const res = await post("/rooms/1/heartbeat", {}, null);
     expect(res.status).toBe(401);
     expect(roomModelMock.touch).not.toHaveBeenCalled();
   });
 
-  it("200 com success e occupant=true quando o touch atualiza a ocupação", async () => {
+  it("reason=ok com settings e server_time; ignora user_id do corpo e nunca faz claim", async () => {
     roomModelMock.touch.mockResolvedValue(true);
-    const app = buildApp();
-    const res = await app.request("/api/operator/rooms/1/heartbeat", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ user_id: 7 }),
-    });
+    const res = await post("/rooms/1/heartbeat", { user_id: 999 });
+    const body = await res.json();
+
     expect(res.status).toBe(200);
-    const body = await res.json();
-    expect(body).toEqual({ success: true, occupant: true });
-    expect(roomModelMock.touch).toHaveBeenCalledWith(1, 7);
+    expect(body).toMatchObject({
+      success: true,
+      occupant: true,
+      reason: "ok",
+      settings: { idle_timeout_s: 600, idle_warning_s: 60, heartbeat_interval_s: 15 },
+    });
+    expect(new Date(body.server_time).toString()).not.toBe("Invalid Date");
+    expect(roomModelMock.touch).toHaveBeenCalledWith(1, 5, { idle: false });
+    expect(roomModelMock.claim).not.toHaveBeenCalled();
   });
 
-  it("occupant=false quando o operador não é (mais) ocupante", async () => {
+  it("repassa idle=true ao touch", async () => {
+    roomModelMock.touch.mockResolvedValue(true);
+    await post("/rooms/1/heartbeat", { idle: true });
+    expect(roomModelMock.touch).toHaveBeenCalledWith(1, 5, { idle: true });
+  });
+
+  it("reason=released quando há lápide (derrubado pelo admin)", async () => {
     roomModelMock.touch.mockResolvedValue(false);
-    const app = buildApp();
-    const res = await app.request("/api/operator/rooms/1/heartbeat", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ user_id: 7 }),
-    });
+    setTombstone(1, 5, "released");
+    const body = await (await post("/rooms/1/heartbeat", {})).json();
+    expect(body).toMatchObject({ occupant: false, reason: "released" });
+  });
+
+  it("reason=expired quando a lápide é do sweeper", async () => {
+    roomModelMock.touch.mockResolvedValue(false);
+    setTombstone(1, 5, "expired");
+    expect((await (await post("/rooms/1/heartbeat", {})).json()).reason).toBe("expired");
+  });
+
+  it("reason=inactive quando a sala está inativa (sem lápide)", async () => {
+    roomModelMock.touch.mockResolvedValue(false);
+    roomModelMock.findById.mockResolvedValue({ id: 1, isActive: false });
+    expect((await (await post("/rooms/1/heartbeat", {})).json()).reason).toBe("inactive");
+  });
+
+  it("reason=expired por padrão (sala ativa ou inexistente)", async () => {
+    roomModelMock.touch.mockResolvedValue(false);
+    roomModelMock.findById.mockResolvedValueOnce({ id: 1, isActive: true });
+    expect((await (await post("/rooms/1/heartbeat", {})).json()).reason).toBe("expired");
+    roomModelMock.findById.mockResolvedValueOnce(null);
+    expect((await (await post("/rooms/1/heartbeat", {})).json()).reason).toBe("expired");
+  });
+});
+
+describe("POST /call-next — exige ocupação, nunca ocupa implicitamente", () => {
+  it("401 sem operador identificado", async () => {
+    const res = await post("/call-next", { room_id: 1, user_id: 5 }, null);
+    expect(res.status).toBe(401);
+  });
+
+  it("404 quando a sala não existe", async () => {
+    roomModelMock.findById.mockResolvedValue(null);
+    const res = await post("/call-next", { room_id: 999 });
+    expect(res.status).toBe(404);
+    expect(roomModelMock.claim).not.toHaveBeenCalled();
+  });
+
+  it("409 NOT_OCCUPANT sem criar linha de ocupação nem chamar claim", async () => {
+    roomModelMock.findById.mockResolvedValue({ id: 1, maxCapacity: 1 });
+    roomModelMock.isOccupant.mockResolvedValue(false);
+
+    const res = await post("/call-next", { room_id: 1, user_id: 77 });
+
+    expect(res.status).toBe(409);
     const body = await res.json();
-    expect(body).toEqual({ success: true, occupant: false });
-  });
-});
-
-describe("POST /api/operator/call-next — erros de claim", () => {
-  it("409 quando a sala já está cheia", async () => {
-    roomModelMock.findById.mockResolvedValue({ id: 1, maxCapacity: 1 });
-    roomModelMock.claim.mockResolvedValue({ status: "full" });
-
-    const app = buildApp();
-    const res = await app.request("/api/operator/call-next", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ room_id: 1, user_id: 5 }),
-    });
-
-    expect(res.status).toBe(409);
+    expect(body.code).toBe("NOT_OCCUPANT");
+    expect(body.error).toBeTruthy();
+    expect(roomModelMock.isOccupant).toHaveBeenCalledWith(1, 5);
+    expect(roomModelMock.claim).not.toHaveBeenCalled();
+    expect(prismaMock.roomOccupancy.create).not.toHaveBeenCalled();
+    expect(prismaMock.ticket.update).not.toHaveBeenCalled();
   });
 
-  it("404 quando a sala não existe (findById retorna null)", async () => {
-    roomModelMock.findById.mockResolvedValue(null);
+  it("ocupante válido segue o fluxo (fila vazia => 404 No tickets in queue)", async () => {
+    roomModelMock.findById.mockResolvedValue({ id: 1, maxCapacity: 1, priorityAlternationCount: 0 });
+    roomModelMock.isOccupant.mockResolvedValue(true);
+    prismaMock.ticket.count.mockResolvedValue(0);
+    prismaMock.ticket.findMany.mockResolvedValue([]);
 
-    const app = buildApp();
-    const res = await app.request("/api/operator/call-next", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ room_id: 999, user_id: 5 }),
-    });
+    const res = await post("/call-next", { room_id: 1 });
 
     expect(res.status).toBe(404);
+    expect((await res.json()).error).toBe("No tickets in queue");
     expect(roomModelMock.claim).not.toHaveBeenCalled();
   });
 });
 
-describe("POST /api/operator/tickets/:id/call — erros de claim", () => {
-  it("409 quando a sala já está cheia", async () => {
-    roomModelMock.findById.mockResolvedValue({ id: 1, maxCapacity: 1 });
-    roomModelMock.claim.mockResolvedValue({ status: "full" });
-
-    const app = buildApp();
-    const res = await app.request("/api/operator/tickets/42/call", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ room_id: 1, user_id: 5 }),
-    });
-
-    expect(res.status).toBe(409);
-  });
-
-  it("404 quando a sala não existe (findById retorna null)", async () => {
+describe("POST /tickets/:id/call — exige ocupação", () => {
+  it("404 quando a sala não existe", async () => {
     roomModelMock.findById.mockResolvedValue(null);
-
-    const app = buildApp();
-    const res = await app.request("/api/operator/tickets/42/call", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ room_id: 999, user_id: 5 }),
-    });
-
+    const res = await post("/tickets/42/call", { room_id: 999 });
     expect(res.status).toBe(404);
     expect(roomModelMock.claim).not.toHaveBeenCalled();
+  });
+
+  it("409 NOT_OCCUPANT sem criar ocupação", async () => {
+    roomModelMock.findById.mockResolvedValue({ id: 1, maxCapacity: 1 });
+    roomModelMock.isOccupant.mockResolvedValue(false);
+
+    const res = await post("/tickets/42/call", { room_id: 1, user_id: 77 });
+
+    expect(res.status).toBe(409);
+    expect((await res.json()).code).toBe("NOT_OCCUPANT");
+    expect(roomModelMock.claim).not.toHaveBeenCalled();
+    expect(prismaMock.roomOccupancy.create).not.toHaveBeenCalled();
+  });
+
+  it("401 sem operador identificado", async () => {
+    const res = await post("/tickets/42/call", { room_id: 1 }, null);
+    expect(res.status).toBe(401);
+  });
+});
+
+const get = (path: string, user: unknown = { id: 5 }) =>
+  buildApp().request(`/api/operator${path}`, {
+    headers: user ? { "x-user": JSON.stringify(user) } : {},
+  });
+
+describe("identidade do operador vem só do contexto autenticado (user_id forjado é ignorado)", () => {
+  const FORGED = 999;
+  const ticket = { id: 42, roomId: 1, status: "in_service", operatorId: 5, notes: null, currentStep: 1, workflowId: null };
+
+  beforeEach(() => {
+    ticketModelMock.findById.mockResolvedValue(ticket);
+    roomModelMock.isOccupant.mockResolvedValue(true);
+    roomModelMock.findById.mockResolvedValue({ id: 1, maxCapacity: 1, isActive: true });
+  });
+
+  it.each(["start", "pause", "resume", "absent", "cancel", "finish"])(
+    "%s: usa o id autenticado e ignora user_id do corpo",
+    async (action) => {
+      prismaMock.ticket.count.mockResolvedValue(0);
+      const res = await post(`/tickets/42/${action}`, { user_id: FORGED });
+      expect(res.status).toBe(200);
+      expect(roomModelMock.isOccupant).toHaveBeenCalledWith(1, 5);
+      expect(roomModelMock.isOccupant).not.toHaveBeenCalledWith(1, FORGED);
+      expect(broadcastUpdate).toHaveBeenCalledWith(null, expect.objectContaining({ operatorId: 5 }));
+    }
+  );
+
+  it.each(["start", "pause", "resume", "absent", "cancel", "finish", "recall"])(
+    "%s: 401 'Operador não identificado.' sem autenticação mesmo com user_id no corpo",
+    async (action) => {
+      const res = await post(`/tickets/42/${action}`, { user_id: FORGED }, null);
+      expect(res.status).toBe(401);
+      expect((await res.json()).error).toBe("Operador não identificado.");
+      expect(ticketModelMock.updateStatus).not.toHaveBeenCalled();
+    }
+  );
+
+  it("start: 403 quando o autenticado não ocupa a sala, mesmo que user_id forjado ocupe", async () => {
+    roomModelMock.isOccupant.mockImplementation(async (_r: number, id: number) => id === FORGED);
+    const res = await post("/tickets/42/start", { user_id: FORGED });
+    expect(res.status).toBe(403);
+    expect(ticketModelMock.updateStatus).not.toHaveBeenCalled();
+  });
+
+  it.each(["start", "pause", "resume", "absent", "cancel", "finish", "recall", "forward"])(
+    "%s: 403 para ticket sem sala (sem fallback legado), mesmo sendo o operatorId do ticket",
+    async (action) => {
+      const noRoom = { ...ticket, roomId: null, operatorId: 5 };
+      ticketModelMock.findById.mockResolvedValue(noRoom);
+      prismaMock.ticket.findUnique.mockResolvedValue({ ...noRoom, status: "called" });
+      const res = await post(`/tickets/42/${action}`, {});
+      expect(res.status).toBe(403);
+      expect(ticketModelMock.updateStatus).not.toHaveBeenCalled();
+      expect(prismaMock.ticket.update).not.toHaveBeenCalled();
+      expect(broadcastUpdate).not.toHaveBeenCalled();
+    }
+  );
+
+  it("recall: 404 quando o ticket não existe; 403 quando não ocupa a sala do ticket", async () => {
+    prismaMock.ticket.findUnique.mockResolvedValue(null);
+    expect((await post("/tickets/42/recall", {})).status).toBe(404);
+
+    prismaMock.ticket.findUnique.mockResolvedValue({ id: 42, roomId: 1, status: "called", calledAt: null });
+    roomModelMock.isOccupant.mockResolvedValue(false);
+    expect((await post("/tickets/42/recall", {})).status).toBe(403);
+    expect(prismaMock.ticket.update).not.toHaveBeenCalled();
+  });
+
+  it("forward: 404 quando o ticket não existe (não 500); 403 sem ocupação da sala", async () => {
+    ticketModelMock.findById.mockResolvedValue(null);
+    expect((await post("/tickets/42/forward", {})).status).toBe(404);
+
+    ticketModelMock.findById.mockResolvedValue(ticket);
+    roomModelMock.isOccupant.mockResolvedValue(false);
+    expect((await post("/tickets/42/forward", {})).status).toBe(403);
+    expect(ticketModelMock.updateStatus).not.toHaveBeenCalled();
+  });
+
+  it("recall: usa o id autenticado no broadcast", async () => {
+    prismaMock.ticket.findUnique.mockResolvedValue({ id: 42, roomId: 1, status: "called", calledAt: null });
+    prismaMock.ticket.update.mockResolvedValue({ id: 42, ticketNumber: "A1", createdAt: new Date() });
+    const res = await post("/tickets/42/recall", { user_id: FORGED });
+    expect(res.status).toBe(200);
+    expect(broadcastUpdate).toHaveBeenCalledWith(null, expect.objectContaining({ operatorId: 5 }));
+  });
+
+  it("forward: nota assinada com o id autenticado, não o do corpo; operator_name limitado a 120", async () => {
+    await post("/tickets/42/forward", { user_id: FORGED, notes: "ok" });
+    const saved = ticketModelMock.updateStatus.mock.calls[0][2].notes as string;
+    expect(saved).toContain("Operador #5");
+    expect(saved).not.toContain(String(FORGED));
+
+    ticketModelMock.updateStatus.mockClear();
+    await post("/tickets/42/forward", { notes: "ok", operator_name: "x".repeat(300) });
+    const named = ticketModelMock.updateStatus.mock.calls[0][2].notes as string;
+    expect(named).toContain("x".repeat(120));
+    expect(named).not.toContain("x".repeat(121));
+  });
+
+  it("forward: 401 sem autenticação (nunca cai no operador do ticket nem no corpo)", async () => {
+    const res = await post("/tickets/42/forward", { user_id: FORGED, notes: "ok" }, null);
+    expect(res.status).toBe(401);
+    expect(ticketModelMock.updateStatus).not.toHaveBeenCalled();
+  });
+
+  it("finish/cancel/forward: assinatura usa o nome do usuário autenticado, não o operator_name do corpo", async () => {
+    const user = { id: 5, fullname: "Maria Real" };
+    await post("/tickets/42/forward", { notes: "ok", operator_name: "Falso" }, user);
+    expect(ticketModelMock.updateStatus.mock.calls[0][2].notes).toContain("Maria Real");
+    expect(ticketModelMock.updateStatus.mock.calls[0][2].notes).not.toContain("Falso");
+
+    ticketModelMock.updateStatus.mockClear();
+    await post("/tickets/42/finish", { notes: "ok", operator_name: "Falso" }, user);
+    expect(ticketModelMock.updateStatus.mock.calls[0][2].notes).toContain("Maria Real");
+
+    ticketModelMock.updateStatus.mockClear();
+    await post("/tickets/42/cancel", { notes: "motivo", operator_name: "Falso" }, user);
+    expect(ticketModelMock.updateStatus.mock.calls[0][2].notes).toContain("Maria Real");
+    expect(ticketModelMock.updateStatus.mock.calls[0][2].notes).not.toContain("Falso");
+  });
+
+  it("GET /state: 404 quando a sala não existe ou está inativa", async () => {
+    roomModelMock.findById.mockResolvedValue(null);
+    expect((await get("/state?room_id=1")).status).toBe(404);
+    roomModelMock.findById.mockResolvedValue({ id: 1, isActive: false });
+    expect((await get("/state?room_id=1")).status).toBe(404);
+    expect(prismaMock.ticket.findMany).not.toHaveBeenCalled();
+  });
+
+  it("GET /state: itens da fila (waiting) não carregam notes", async () => {
+    prismaMock.ticket.findMany
+      .mockResolvedValueOnce([]) // ativos
+      .mockResolvedValueOnce([]) // histórico
+      .mockResolvedValueOnce([{ id: 9, notes: "dado clínico", ticketNumber: "A9", createdAt: new Date() }]); // fila
+    prismaMock.ticket.count.mockResolvedValue(0);
+    prismaMock.$queryRawUnsafe.mockResolvedValue([{ avg_seconds: null }]);
+    const body = await (await get("/state?room_id=1")).json();
+    expect(body.queue).toHaveLength(1);
+    expect(body.queue[0]).not.toHaveProperty("notes");
+    expect(body.queue[0].ticket_number).toBe("A9");
+  });
+
+  it("GET /state: ignora ?user_id= e filtra pelo id autenticado", async () => {
+    prismaMock.ticket.findMany.mockResolvedValue([]);
+    prismaMock.ticket.count.mockResolvedValue(0);
+    prismaMock.$queryRawUnsafe.mockResolvedValue([{ avg_seconds: null }]);
+    await get(`/state?room_id=1&user_id=${FORGED}`);
+    const histWhere = prismaMock.ticket.findMany.mock.calls[1][0].where;
+    expect(histWhere.operatorId).toBe(5);
+    expect(prismaMock.$queryRawUnsafe.mock.calls[0]).toContain(5);
+    expect(prismaMock.$queryRawUnsafe.mock.calls[0]).not.toContain(FORGED);
+  });
+
+  it("GET /state: 401 sem autenticação", async () => {
+    const res = await get(`/state?room_id=1&user_id=${FORGED}`, null);
+    expect(res.status).toBe(401);
   });
 });

@@ -15,6 +15,8 @@ import { serveStatic } from "@hono/node-server/serve-static";
 // Libs
 import { createWebSocketServer } from "./lib/websocket.ts";
 import authMiddleware from "./utils/authMiddleware.ts";
+import { corsOrigin, csrfOriginGuard } from "./utils/originGuard.ts";
+import { errorHandler } from "./utils/errorHandler.ts";
 import { RoomOccupancySweeper } from "./services/RoomOccupancySweeper.ts";
 
 // Rotas
@@ -39,10 +41,14 @@ app.use("*", async (c, next) => {
   await next();
 });
 
+// CORS: allowlist via CORS_ORIGINS (CSV); sem a env, same-host (ver utils/originGuard.ts)
 app.use("/api/*", cors({
-  origin: (origin) => origin,
+  origin: corsOrigin,
   credentials: true,
 }));
+// CSRF por Origin nas rotas autenticadas por cookie (não se aplica a /api/tickets público nem ao totem)
+app.use("/api/admin/*", csrfOriginGuard);
+app.use("/api/operator/*", csrfOriginGuard);
 // app.use("/api/*", authMiddleware);
 
 // Servir arquivos estáticos (vídeos de painéis)
@@ -70,10 +76,7 @@ app.route("/api/admin", admin);
 app.route("/api/dashboard", dashboard);
 
 // Global Error Handler
-app.onError((err, c) => {
-  console.error(`❌ [API Error] ${c.req.method} ${c.req.url}: ${err.message}`);
-  return c.json({ success: false, error: err.message }, 500);
-});
+app.onError(errorHandler);
 
 // Not Found Handler
 app.notFound((c) => {

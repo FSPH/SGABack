@@ -76,7 +76,8 @@ model Room {
   name        String
   roomType    String  @map("room_type")
   maxCapacity Int     @default(1) @map("max_capacity")
-  maxOperators Int    @default(1) @map("max_operators")
+  // null = usa o padrão global (SystemSetting default_max_operators)
+  maxOperators Int?   @map("max_operators")
   isActive    Boolean @default(true) @map("is_active")
   canFinalize Boolean @default(false) @map("can_finalize")
   priorityAlternationCount Int @default(0) @map("priority_alternation_count")
@@ -102,6 +103,8 @@ model RoomOccupancy {
   operatorId   Int      @map("operator_id")
   operatorName String?  @map("operator_name")
   claimedAt    DateTime @default(now()) @map("claimed_at")
+  // Cliente reportou ociosidade: não renova updatedAt, a vaga expira pelo TTL
+  idle         Boolean  @default(false)
 
   room Room @relation(fields: [roomId], references: [id], onDelete: Cascade)
 
@@ -325,4 +328,13 @@ model TotemService {
   @@index([totemId])
   @@index([serviceId])
   @@unique([totemId, serviceId])
+}
+
+model SystemSetting {
+  key       String   @id
+  value     Json
+  updatedAt DateTime @updatedAt @map("updated_at")
+  updatedBy Int?     @map("updated_by")
+
+  @@map("system_settings")
 }

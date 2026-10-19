@@ -1,20 +1,20 @@
 import type { Context } from "hono";
 
+/** Extrai o identificador numérico de um objeto `user` do barramento (ou null). */
+export function getUserIdFromUser(user: any): number | null {
+  if (!user) return null;
+  const rawId = user.id ?? user.user ?? user.username;
+  const id = Number(rawId);
+  return Number.isFinite(id) ? id : null;
+}
+
 /**
  * Extrai o identificador numérico do operador do contexto autenticado.
  * @param c Contexto da requisição
  * @returns ID numérico do operador ou null
  */
 export function getOperatorId(c: Context): number | null {
-  const user = c.get("user") as any;
-  if (!user) {
-    return null;
-  }
-
-  const rawId = user.id ?? user.user ?? user.username;
-  const operatorId = Number(rawId);
-
-  return Number.isFinite(operatorId) ? operatorId : null;
+  return getUserIdFromUser(c.get("user"));
 }
 
 /**

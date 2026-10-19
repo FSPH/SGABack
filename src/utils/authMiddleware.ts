@@ -1,22 +1,12 @@
 import type { Context, Next } from "hono";
 import { randomBytes } from "crypto";
 import { Buffer } from "buffer";
+import { getBarramentoBaseUrl, getTokenFromCookie, isValidToken, requestBarramentoValidation } from "./barramento.ts";
 
 type BarramentoUser = Record<string, unknown> & {
   user?: string;
   username?: string;
 };
-
-function getTokenFromCookie(cookieHeader: string | null): string | undefined {
-  if (!cookieHeader) return undefined;
-
-  const authCookie = cookieHeader
-    .split(";")
-    .map((part) => part.trim())
-    .find((part) => part.startsWith("auth_token="));
-
-  return authCookie?.slice("auth_token=".length);
-}
 
 function getRequestPath(url: string): string {
   const parsedUrl = new URL(url);
@@ -60,6 +50,9 @@ function isAuditExcluded(url: string): boolean {
   return AUDIT_EXCLUDED_PATHS.some((pattern) => pattern.test(pathname));
 }
 
+/** Corpo máximo (bytes) aceito para leitura/auditoria; acima disso responde 413. */
+const MAX_BODY_BYTES = 1024 * 1024;
+
 export default async function authMiddleware(c: Context, next: Next) {
   if ((c.get("authValidated") as boolean | undefined) === true) {
     return next();
@@ -73,7 +66,12 @@ export default async function authMiddleware(c: Context, next: Next) {
     return c.json({ message: "No token provided" }, 401);
   }
 
-  if (token === "test-token") {
+  if (!isValidToken(token)) {
+    return c.json({ message: "Token inválido" }, 401);
+  }
+
+  // Bypass apenas em ambiente de teste; em qualquer outro ambiente o token é validado no barramento.
+  if (token === "test-token" && process.env.NODE_ENV === "test") {
     c.set("user", { user: "test", username: "test" });
     c.set("authValidated", true);
     return next();
@@ -81,16 +79,21 @@ export default async function authMiddleware(c: Context, next: Next) {
 
 
   const requestId = `${Date.now()}_${randomBytes(4).toString("hex")}`;
-  const authBarramentoUrl = process.env.URL_AUTH_BARRAMENTO;
+  const authBarramentoUrl = getBarramentoBaseUrl();
 
   if (!authBarramentoUrl) {
     console.error(`[AuthMiddleware] ID: ${requestId} | URL_AUTH_BARRAMENTO is not defined`);
     return c.json({ message: "Serviço de autenticação indisponível." }, 503);
   }
 
-  const barramentoUrl = `${authBarramentoUrl}/auth/validar`;
   const barramentoAuditUrl = `${authBarramentoUrl}/auth/auditoria/confirmar`;
   const urlApi = getRequestPath(c.req.url);
+
+  const declaredLength = Number(c.req.header("content-length"));
+  const isMultipart = (c.req.header("content-type") || "").includes("multipart/form-data");
+  if (!isMultipart && Number.isFinite(declaredLength) && declaredLength > MAX_BODY_BYTES) {
+    return c.json({ message: "Corpo da requisição excede o limite de 1MB" }, 413);
+  }
 
   try {
     const contentType = c.req.header("content-type") || "";
@@ -108,18 +111,12 @@ export default async function authMiddleware(c: Context, next: Next) {
 
     const encodedBody = Buffer.from(originalBody, 'utf-8').toString('base64');
 
-    const response = await fetch(barramentoUrl, {
-      method: "GET",
-      headers: {
-        Cookie: `auth_token=${token}`,
-        url_api: urlApi,
-        "x-original-method": c.req.method,
-        "x-original-body": encodedBody,
-        "x-request-id": requestId,
-        "Content-Type": "application/json",
-        "Cache-Control": "no-cache",
-        "User-Agent": c.req.header("user-agent") || "",
-      },
+    const response = await requestBarramentoValidation(token, {
+      url_api: urlApi,
+      "x-original-method": c.req.method,
+      "x-original-body": encodedBody,
+      "x-request-id": requestId,
+      "User-Agent": c.req.header("user-agent") || "",
     });
 
     const newToken = response.headers.get("x-new-token");

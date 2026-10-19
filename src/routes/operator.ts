@@ -1,11 +1,19 @@
 import { Hono } from "hono";
 import { OperatorController } from "../controllers/OperatorController.ts";
-import { auth } from "hono/utils/basic-auth";
 import authMiddleware from "../utils/authMiddleware.ts";
+import { requireAppAccess } from "../utils/requireAdmin.ts";
+import { requireNumericId } from "../utils/params.ts";
 
 const operator = new Hono();
 
 operator.use(authMiddleware);
+// Exige acesso à aplicação (link da APP_ID em algum grupo do usuário no barramento)
+operator.use(requireAppAccess);
+
+// :id precisa ser inteiro positivo (400 em vez de NaN no banco)
+operator.use("/rooms/:id", requireNumericId);
+operator.use("/rooms/:id/*", requireNumericId);
+operator.use("/tickets/:id/*", requireNumericId);
 
 // Get operator state
 operator.get("/state", OperatorController.getState);

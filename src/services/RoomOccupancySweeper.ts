@@ -1,29 +1,34 @@
 import { RoomModel } from "../models/Room.ts";
-import { broadcastUpdate } from "../lib/websocket.ts";
+import { RoomEvents } from "./RoomEvents.ts";
+import { setTombstone } from "./OccupancyTombstones.ts";
 
 /** Intervalo da varredura que libera ocupações expiradas. */
 const SWEEP_INTERVAL_MS = 10_000;
 
 /**
- * Libera salas de operadores que saíram sem avisar (sem heartbeat) e notifica
+ * Libera salas de operadores que saíram sem avisar (sem heartbeat ativo) e notifica
  * os frontends via WebSocket, para que a sala apareça livre sem recarregar a página.
+ * A remoção é atômica (DELETE ... RETURNING): só as linhas realmente removidas aqui geram evento.
  */
 export class RoomOccupancySweeper {
   static async sweep(now = Date.now()) {
     const expired = await RoomModel.deleteStaleOccupancies(now);
     if (expired.length === 0) return expired;
 
-    for (const o of expired) {
-      console.log(`[RoomOccupancySweeper] room=${o.roomId} operatorId=${o.operatorId}`);
-      await broadcastUpdate(null, {
-        type: "room_released",
-        room_id: o.roomId,
-        operator_id: o.operatorId,
-        forced: false,
-        expired: true,
-      });
+    try {
+      for (const o of expired) {
+        // Uma falha ao notificar uma sala não pode descartar os eventos das demais
+        try {
+          console.log(`[RoomOccupancySweeper] room=${o.roomId} operatorId=${o.operatorId}`);
+          setTombstone(o.roomId, o.operatorId, "expired", now);
+          await RoomEvents.released(o.roomId, o.operatorId, { forced: false, expired: true });
+        } catch (e) {
+          console.error(`❌ [RoomOccupancySweeper] Falha ao notificar room=${o.roomId} operatorId=${o.operatorId}:`, e);
+        }
+      }
+    } finally {
+      await RoomEvents.roomsUpdated();
     }
-    await broadcastUpdate(null, { type: "rooms_updated" });
     return expired;
   }
 

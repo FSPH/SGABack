@@ -4,9 +4,69 @@ import { UnitModel } from "../models/Unit.ts";
 import { ServiceModel } from "../models/Service.ts";
 import { TicketModel } from "../models/Ticket.ts";
 import { TotemModel } from "../models/Totem.ts";
-import { broadcastUpdate } from "../lib/websocket.ts";
 import { getBusinessDayStart, getStartOfToday } from "../lib/dateUtils.ts";
 import { RoomModel } from "../models/Room.ts";
+import { RoomEvents } from "../services/RoomEvents.ts";
+import { getOperatorId } from "../lib/utils.ts";
+import { z } from "zod";
+
+const MAX_OPERATORS_LIMIT = 50;
+
+/**
+ * Interpreta `max_operators` do corpo: `undefined` (ausente) = não altera; `null` = padrão global;
+ * número inteiro 1..50 = override. Qualquer outra coisa é inválida.
+ */
+export function parseMaxOperators(
+  raw: unknown
+): { ok: true; value: number | null | undefined } | { ok: false } {
+  if (raw === undefined) return { ok: true, value: undefined };
+  if (raw === null) return { ok: true, value: null };
+  const n = typeof raw === "number" ? raw : typeof raw === "string" && raw.trim() !== "" ? Number(raw) : NaN;
+  if (!Number.isInteger(n) || n < 1 || n > MAX_OPERATORS_LIMIT) return { ok: false };
+  return { ok: true, value: n };
+}
+
+const MAX_INT = 2_147_483_647;
+
+/** Inteiro (número ou string numérica) dentro de [min, max]. */
+const intRange = (min: number, max: number) =>
+  z
+    .union([z.number(), z.string().trim().regex(/^\d+$/).transform(Number)])
+    .pipe(z.number().int().min(min).max(max));
+
+const roomBaseShape = {
+  unit_id: intRange(1, MAX_INT),
+  name: z.string().trim().min(1).max(100),
+  room_type: z.string().trim().min(1).max(50),
+  max_capacity: intRange(1, 100),
+  priority_alternation_count: intRange(0, 100),
+};
+
+const createRoomSchema = z.object({
+  ...roomBaseShape,
+  room_type: roomBaseShape.room_type.default("guiche"),
+  max_capacity: roomBaseShape.max_capacity.default(1),
+  priority_alternation_count: roomBaseShape.priority_alternation_count.default(0),
+});
+
+/** Campo ausente = não altera. */
+const updateRoomSchema = z.object(roomBaseShape).partial();
+
+const invalidRoomResponse = (c: Context, error: z.ZodError) =>
+  c.json(
+    {
+      error: "Dados da sala inválidos",
+      code: "INVALID_ROOM",
+      fields: Object.fromEntries(error.issues.map((i) => [String(i.path[0] ?? "body"), i.message])),
+    },
+    400
+  );
+
+const invalidMaxOperators = (c: Context) =>
+  c.json(
+    { error: `max_operators deve ser null (padrão global) ou um inteiro entre 1 e ${MAX_OPERATORS_LIMIT}`, code: "INVALID_MAX_OPERATORS" },
+    400
+  );
 
 export class AdminController {
   // --- Units ---
@@ -39,12 +99,23 @@ export class AdminController {
     // Auto cleanup logic moved to Model
     await TicketModel.markOldAsLost();
 
-    const page = Number(c.req.query("page") || 1);
-    const limit = Number(c.req.query("limit") || 20);
+    const pageRaw = parseInt(c.req.query("page") || "1", 10);
+    const limitRaw = parseInt(c.req.query("limit") || "20", 10);
+    const page = Number.isFinite(pageRaw) && pageRaw >= 1 ? Math.min(pageRaw, 100_000) : 1;
+    const limit = Number.isFinite(limitRaw) && limitRaw >= 1 ? Math.min(limitRaw, 100) : 20;
     const search = c.req.query("search") || "";
     const unitId = c.req.query("unitId") ? Number(c.req.query("unitId")) : undefined;
     const from = c.req.query("from");
     const to = c.req.query("to");
+
+    if (unitId !== undefined && !Number.isInteger(unitId)) {
+      return c.json({ error: "unitId inválido" }, 400);
+    }
+    const fromDate = from ? new Date(from) : undefined;
+    const toDate = to ? new Date(to) : undefined;
+    if ((fromDate && isNaN(fromDate.getTime())) || (toDate && isNaN(toDate.getTime()))) {
+      return c.json({ error: "Datas inválidas (from/to)" }, 400);
+    }
 
     const skip = (page - 1) * limit;
 
@@ -58,8 +129,8 @@ export class AdminController {
     if (unitId) where.unitId = unitId;
     if (from || to) {
       where.createdAt = {};
-      if (from) where.createdAt.gte = new Date(from);
-      if (to) where.createdAt.lte = new Date(to);
+      if (fromDate) where.createdAt.gte = fromDate;
+      if (toDate) where.createdAt.lte = toDate;
     }
 
     const [tickets, total] = await Promise.all([
@@ -166,27 +237,102 @@ export class AdminController {
     return c.json(result);
   }
 
+  static async createRoom(c: Context) {
+    const body = await c.req.json().catch(() => null);
+    if (!body || typeof body !== "object") return c.json({ error: "Corpo inválido", code: "INVALID_ROOM" }, 400);
+    const { max_operators, can_finalize } = body;
+    const max = parseMaxOperators(max_operators);
+    if (!max.ok) return invalidMaxOperators(c);
+
+    const parsed = createRoomSchema.safeParse(body);
+    if (!parsed.success) return invalidRoomResponse(c, parsed.error);
+    const data = parsed.data;
+
+    const room = await RoomModel.create({
+      unitId: data.unit_id,
+      name: data.name,
+      roomType: data.room_type,
+      maxCapacity: data.max_capacity,
+      maxOperators: max.value ?? null,
+      canFinalize: can_finalize === 1 || can_finalize === true,
+      priorityAlternationCount: data.priority_alternation_count,
+    });
+    await RoomEvents.roomsUpdated();
+    return c.json(room);
+  }
+
+  /** `max_operators` ausente NÃO altera o valor atual; `null` volta ao padrão global. */
+  static async updateRoom(c: Context) {
+    const id = Number(c.req.param("id"));
+    const body = await c.req.json().catch(() => null);
+    if (!body || typeof body !== "object") return c.json({ error: "Corpo inválido", code: "INVALID_ROOM" }, 400);
+    const max = parseMaxOperators(body.max_operators);
+    if (!max.ok) return invalidMaxOperators(c);
+
+    const parsed = updateRoomSchema.safeParse(body);
+    if (!parsed.success) return invalidRoomResponse(c, parsed.error);
+    const data = parsed.data;
+
+    await RoomModel.update(id, {
+      ...(data.unit_id !== undefined ? { unitId: data.unit_id } : {}),
+      ...(data.name !== undefined ? { name: data.name } : {}),
+      ...(data.room_type !== undefined ? { roomType: data.room_type } : {}),
+      ...(data.max_capacity !== undefined ? { maxCapacity: data.max_capacity } : {}),
+      ...(max.value !== undefined ? { maxOperators: max.value } : {}),
+      // Campo ausente = não altera (antes zerava can_finalize e priority_alternation_count)
+      ...(body.can_finalize !== undefined ? { canFinalize: body.can_finalize === 1 || body.can_finalize === true } : {}),
+      ...(data.priority_alternation_count !== undefined
+        ? { priorityAlternationCount: data.priority_alternation_count }
+        : {}),
+    });
+    if (max.value !== undefined) await RoomEvents.roomState(id);
+    await RoomEvents.roomsUpdated();
+    return c.json({ success: true });
+  }
+
+  /** Ativa/desativa a sala. Ao desativar, os ocupantes são liberados (tickets ficam intocados). */
+  static async toggleRoom(c: Context) {
+    const id = Number(c.req.param("id"));
+    const result = await RoomModel.toggleActive(id);
+    if (!result) return c.json({ error: "Sala não encontrada", code: "ROOM_NOT_FOUND" }, 404);
+
+    const adminId = getOperatorId(c);
+    for (const o of result.removed) {
+      await RoomEvents.released(id, o.operatorId, { forced: true, by_admin_id: adminId, reason: "room_deactivated" });
+    }
+    await RoomEvents.roomState(id);
+    await RoomEvents.roomsUpdated();
+    return c.json({ success: true, is_active: result.room.isActive ? 1 : 0 });
+  }
+
+  /** Derruba um ocupante (`operator_id`) ou todos (ausente). Sem bloqueio de reocupação manual. */
   static async releaseOccupant(c: Context) {
     const id = Number(c.req.param("id"));
     const body = await c.req.json().catch(() => ({}));
-    const operatorId = body.operator_id != null ? Number(body.operator_id) : undefined;
+
+    let operatorId: number | undefined;
+    if (body.operator_id !== undefined && body.operator_id !== null) {
+      const n = body.operator_id;
+      if (typeof n !== "number" || !Number.isInteger(n) || n <= 0) {
+        return c.json({ error: "operator_id deve ser um inteiro positivo", code: "INVALID_OPERATOR_ID" }, 400);
+      }
+      operatorId = n;
+    }
 
     const room = await RoomModel.findById(id);
-    if (!room) return c.json({ error: "Sala não encontrada" }, 404);
+    if (!room) return c.json({ error: "Sala não encontrada", code: "ROOM_NOT_FOUND" }, 404);
 
-    await RoomModel.forceRelease(id, operatorId);
+    const adminId = getOperatorId(c);
+    console.info("[releaseOccupant]", JSON.stringify({ admin_id: adminId, operator_id: operatorId ?? null, room_id: id }));
+
+    const removed = await RoomModel.forceRelease(id, operatorId);
+    for (const o of removed) {
+      await RoomEvents.released(id, o.operatorId, { forced: true, by_admin_id: adminId });
+    }
+    if (removed.length > 0) await RoomEvents.roomsUpdated();
+
     const occupants = await RoomModel.listOccupants(id);
-
-    await broadcastUpdate(null, {
-      type: "room_released",
-      room_id: id,
-      operator_id: operatorId ?? null,
-      forced: true,
-      occupants,
-    });
-    await broadcastUpdate(null, { type: "rooms_updated" });
-
-    return c.json({ success: true, occupants });
+    return c.json({ success: true, was_occupant: removed.length > 0, occupants });
   }
 
   // --- Totems ---

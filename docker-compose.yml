@@ -8,6 +8,9 @@ services:
 
     restart: unless-stopped
 
+    ports:
+      - "5434:5432"
+
     environment:
       POSTGRES_USER: sga_user
       POSTGRES_PASSWORD: sga_password
@@ -39,6 +42,9 @@ services:
     environment:
       DATABASE_URL: postgresql://sga_user:sga_password@postgres:5432/sga_db?schema=public
       URL_AUTH_BARRAMENTO: ${URL_AUTH_BARRAMENTO}
+      # Origens (front) autorizadas a chamar a API diretamente (cross-origin, ex.: Vite dev em :5173).
+      # Same-host (via nginx/proxy) já é aceito sem listar. CSV; sobrescreva no .env se o front mudar.
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://172.23.84.102:5173,http://localhost:5173}
 
     depends_on:
       postgres:
