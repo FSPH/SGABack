@@ -454,11 +454,25 @@ admin.get("/display-panels", async (c) => {
 });
 
 
+/** Painel precisa de ao menos um serviço ou sala; ids devem ser inteiros positivos. */
+function parsePanelLinks(data: any): { serviceIds: number[]; roomIds: number[] } | null {
+  const clean = (v: unknown) =>
+    Array.isArray(v) ? [...new Set(v.map(Number))].filter((n) => Number.isInteger(n) && n > 0) : [];
+  const serviceIds = clean(data.service_ids);
+  const roomIds = clean(data.room_ids);
+  const legacy = Number(data.service_id);
+  if (serviceIds.length === 0 && roomIds.length === 0 && !(Number.isInteger(legacy) && legacy > 0)) return null;
+  return { serviceIds, roomIds };
+}
+
 admin.post("/display-panels", async (c) => {
   const data = await c.req.json();
   const prisma = db();
+  const links = parsePanelLinks(data);
+  if (!links) return c.json({ error: "Informe ao menos um serviço ou uma sala para o painel" }, 400);
   
-  const panel = await prisma.displaySettings.create({
+  const panel = await prisma.$transaction(async (tx) => {
+  const panel = await tx.displaySettings.create({
     data: {
       name: data.name,
       serviceId: data.service_id || null,
@@ -480,25 +494,14 @@ admin.post("/display-panels", async (c) => {
     },
   });
 
-  // Salvar serviços associados (se houver array enviado)
-  if (Array.isArray(data.service_ids)) {
-    await prisma.displayPanelService.createMany({
-      data: data.service_ids.map((sId: number) => ({
-        panelId: panel.id,
-        serviceId: sId
-      }))
-    });
-  }
-
-  // Salvar salas associadas (se houver array enviado)
-  if (Array.isArray(data.room_ids)) {
-    await prisma.displayPanelRoom.createMany({
-      data: data.room_ids.map((rId: number) => ({
-        panelId: panel.id,
-        roomId: rId
-      }))
-    });
-  }
+  await tx.displayPanelService.createMany({
+    data: links.serviceIds.map((serviceId) => ({ panelId: panel.id, serviceId })),
+  });
+  await tx.displayPanelRoom.createMany({
+    data: links.roomIds.map((roomId) => ({ panelId: panel.id, roomId })),
+  });
+  return panel;
+  });
 
   await broadcastUpdate(null, { type: "display_panels_updated" });
   return c.json({ id: panel.id, success: true });
@@ -506,10 +509,14 @@ admin.post("/display-panels", async (c) => {
 
 admin.put("/display-panels/:id", async (c) => {
   const id = Number(c.req.param("id"));
+  if (!Number.isInteger(id) || id <= 0) return c.json({ error: "Painel inválido" }, 400);
   const data = await c.req.json();
   const prisma = db();
+  const links = parsePanelLinks(data);
+  if (!links) return c.json({ error: "Informe ao menos um serviço ou uma sala para o painel" }, 400);
 
-  await prisma.displaySettings.update({
+  await prisma.$transaction(async (tx) => {
+  await tx.displaySettings.update({
     where: { id },
     data: {
       name: data.name,
@@ -532,27 +539,16 @@ admin.put("/display-panels/:id", async (c) => {
     },
   });
 
-  // Atualizar serviços atômicamente
-  await prisma.displayPanelService.deleteMany({ where: { panelId: id } });
-  if (Array.isArray(data.service_ids)) {
-    await prisma.displayPanelService.createMany({
-      data: data.service_ids.map((sId: number) => ({
-        panelId: id,
-        serviceId: sId
-      }))
-    });
-  }
-
-  // Atualizar salas atômicamente
-  await prisma.displayPanelRoom.deleteMany({ where: { panelId: id } });
-  if (Array.isArray(data.room_ids)) {
-    await prisma.displayPanelRoom.createMany({
-      data: data.room_ids.map((rId: number) => ({
-        panelId: id,
-        roomId: rId
-      }))
-    });
-  }
+  // Vínculos trocados na mesma transação: nunca há janela com painel sem alocação
+  await tx.displayPanelService.deleteMany({ where: { panelId: id } });
+  await tx.displayPanelService.createMany({
+    data: links.serviceIds.map((serviceId) => ({ panelId: id, serviceId })),
+  });
+  await tx.displayPanelRoom.deleteMany({ where: { panelId: id } });
+  await tx.displayPanelRoom.createMany({
+    data: links.roomIds.map((roomId) => ({ panelId: id, roomId })),
+  });
+  });
 
   await broadcastUpdate(null, { type: "display_panels_updated" });
   return c.json({ success: true });
