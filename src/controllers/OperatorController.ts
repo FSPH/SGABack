@@ -3,6 +3,7 @@ import { db } from "../lib/prisma.ts";
 import { TicketModel } from "../models/Ticket.ts";
 import { WorkflowModel } from "../models/Workflow.ts";
 import { RoomModel, type ClaimResult } from "../models/Room.ts";
+import { OperatorDirectoryModel } from "../models/OperatorDirectory.ts";
 import { calculateWaitingTime, getNextTicket, getOperatorId } from "../lib/utils.ts";
 import { broadcastUpdate } from "../lib/websocket.ts";
 import { RoomEvents } from "../services/RoomEvents.ts";
@@ -52,8 +53,16 @@ const OPERATOR_NAME_MAX = 120;
  * do corpo (máx. 120 chars) é só fallback quando o servidor não tem nome.
  */
 function resolveOperatorName(c: Context, bodyName: unknown): string | undefined {
+  return firstName([authenticatedOperatorName(c), bodyName]);
+}
+
+/** Nome vindo só do usuário autenticado (barramento): a única fonte aceita para o diretório persistente. */
+function authenticatedOperatorName(c: Context): string | undefined {
   const user = c.get("user") as any;
-  const candidates = [user?.fullname, user?.displayName, user?.name, bodyName];
+  return firstName([user?.fullname, user?.displayName, user?.name]);
+}
+
+function firstName(candidates: unknown[]): string | undefined {
   for (const candidate of candidates) {
     if (typeof candidate === "string" && candidate.trim()) {
       return candidate.trim().slice(0, OPERATOR_NAME_MAX);
@@ -93,6 +102,9 @@ export class OperatorController {
 
     const claimed = await RoomModel.claim(id, operatorId, operatorName);
     if (claimed.status !== "ok") return claimErrorResponse(c, claimed);
+    // Best-effort (nunca lança): alimenta o nome do operador para o ranking do analytics.
+    // Só o nome autenticado é persistido (o operator_name do corpo é controlado pelo cliente).
+    await OperatorDirectoryModel.remember(operatorId, authenticatedOperatorName(c));
 
     console.log(`[claimRoom] room=${id} operatorId=${operatorId}`);
     await RoomEvents.claimed(id, operatorId);

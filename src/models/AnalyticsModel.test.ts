@@ -6,7 +6,7 @@ import { createPrismaMock } from "../test/prismaMock.ts";
 const dbMock = createPrismaMock();
 vi.mock("../lib/prisma.ts", () => ({ db: () => dbMock }));
 
-const { AnalyticsModel, isMissingEventsTable } = await import("./AnalyticsModel.ts");
+const { AnalyticsModel, isMissingEventsTable, isMissingTable } = await import("./AnalyticsModel.ts");
 const { parseFilters } = await import("../analytics/filters.ts");
 
 const schema = readFileSync(resolve(process.cwd(), "prisma/schema.prisma"), "utf8");
@@ -198,5 +198,108 @@ describe("demanda e utilitários", () => {
     expect(isMissingEventsTable({ code: "P2010", meta: { code: "42P01" } })).toBe(true);
     expect(isMissingEventsTable(new Error('relation "ticket_events" does not exist'))).toBe(true);
     expect(isMissingEventsTable(new Error("timeout"))).toBe(false);
+  });
+});
+
+describe("isMissingTable (generalizado)", () => {
+  it("reconhece 42P01 via meta.code ou texto", () => {
+    expect(isMissingTable({ code: "P2010", meta: { code: "42P01" } }, "operator_directory")).toBe(true);
+    expect(isMissingTable(new Error('relation "operator_directory" does not exist'), "operator_directory")).toBe(true);
+    expect(isMissingTable({ meta: { message: 'relation "public.operator_directory" does not exist' } }, "operator_directory")).toBe(true);
+    expect(isMissingTable(new Error("timeout"), "operator_directory")).toBe(false);
+    expect(isMissingTable(null, "x")).toBe(false);
+  });
+
+  it("quando a mensagem nomeia OUTRA relação, não mascara; isMissingEventsTable delega", () => {
+    const e = { code: "P2010", meta: { code: "42P01", message: 'relation "ticket_events" does not exist' } };
+    expect(isMissingTable(e, "operator_directory")).toBe(false);
+    expect(isMissingEventsTable(e)).toBe(true);
+  });
+});
+
+describe("customer_name na coorte", () => {
+  it("fetchCohort seleciona t.customer_name e toCohortRow mapeia (null se ausente)", async () => {
+    const f = filters();
+    await AnalyticsModel.fetchCohort(f, f, false);
+    expect(sqlOf(dbMock.$queryRaw.mock.calls[0]).sql).toContain('t.customer_name AS "customerName"');
+    const base = { id: 1, ticketNumber: "A", serviceId: 1, serviceName: "S", unitId: 1, isPriority: false, status: "waiting", createdAt: new Date(), hasEvents: false };
+    expect(AnalyticsModel.toCohortRow({ ...base, customerName: "Ana" }).customerName).toBe("Ana");
+    expect(AnalyticsModel.toCohortRow({ ...base, customerName: null }).customerName).toBeNull();
+    expect(AnalyticsModel.toCohortRow(base).customerName).toBeNull();
+  });
+});
+
+describe("fetchTimelineEvents", () => {
+  it("mesma população da coorte, sem operatorId, só tickets com 'created', limite nos tickets e ordenação estável", async () => {
+    const f = filters({ unitId: "2", operatorId: "9", priority: "priority" });
+    await AnalyticsModel.fetchTimelineEvents(f, f);
+    const q = sqlOf(dbMock.$queryRaw.mock.calls[0]);
+    expect(q.sql).toContain('t."createdAt" >=');
+    expect(q.sql).toContain("is_priority = true");
+    expect(q.sql).not.toContain("operator_id =");
+    expect(q.values).not.toContain(9);
+    expect(q.values).toContain(2);
+    expect(q.sql).toContain("event_type = 'created'");
+    expect(q.values).toContain(250_001);
+    expect(q.sql).toMatch(/ORDER BY e\.ticket_id ASC, e\.occurred_at ASC, e\.id ASC/);
+    expect(dbMock.$executeRaw).toHaveBeenCalledTimes(1);
+  });
+
+  it("toTimeline: converte tipos e, acima do limite, descarta o último ticket (createdAt,id) e sinaliza", () => {
+    const ev = (id: number, ticketId: number, ms: number) => ({
+      id: String(id), ticketId, workflowId: null, ticketCreatedAt: new Date(ms), eventType: "created",
+      occurredAt: new Date(ms), operatorId: null, step: 1,
+    });
+    const small = AnalyticsModel.toTimeline([ev(1, 10, 1000), { ...ev(2, 10, 2000), workflowId: "3", operatorId: "7", eventType: "called" }]);
+    expect(small.truncated).toBe(false);
+    expect(small.events[1]).toMatchObject({ id: 2, ticketId: 10, workflowId: 3, operatorId: 7, eventType: "called" });
+
+    const many = Array.from({ length: 250_001 }, (_, i) => ev(i + 1, i + 1, 1000 + i));
+    const big = AnalyticsModel.toTimeline(many);
+    expect(big.truncated).toBe(true);
+    expect(big.events).toHaveLength(250_000);
+    expect(big.events.some((e) => e.ticketId === 250_001)).toBe(false);
+    const tie = Array.from({ length: 250_001 }, (_, i) => ev(i + 1, i + 1, 5000)); // empate: maior id cai
+    expect(AnalyticsModel.toTimeline(tie).events.some((e) => e.ticketId === 250_001)).toBe(false);
+  });
+});
+
+describe("fetchStepNames / fetchOperatorNames", () => {
+  it("sem ids não consulta; com ids monta mapas de fluxo e etapa (etapa sem nome fica de fora)", async () => {
+    expect((await AnalyticsModel.fetchStepNames([])).workflows.size).toBe(0);
+    expect((await AnalyticsModel.fetchOperatorNames([])).size).toBe(0);
+    expect(dbMock.$queryRaw).not.toHaveBeenCalled();
+    dbMock.$queryRaw.mockResolvedValue([
+      { workflowId: 1, workflowName: "Fluxo A", stepOrder: 1, stepName: "Triagem" },
+      { workflowId: 1, workflowName: "Fluxo A", stepOrder: 2, stepName: null },
+      { workflowId: 2, workflowName: "Fluxo B", stepOrder: null, stepName: null },
+    ]);
+    const r = await AnalyticsModel.fetchStepNames([1, 2]);
+    expect(r.workflows.get(2)).toBe("Fluxo B");
+    expect(r.steps.get("1:1")).toBe("Triagem");
+    expect(r.steps.has("1:2")).toBe(false);
+  });
+
+  it("operator_directory: mapeia nomes; tabela ausente (42P01) => vazio; outro erro sobe", async () => {
+    dbMock.$queryRaw.mockResolvedValueOnce([{ operatorId: 5, name: "Ana" }]);
+    expect((await AnalyticsModel.fetchOperatorNames([5, 6])).get(5)).toBe("Ana");
+    dbMock.$queryRaw.mockRejectedValueOnce({ code: "P2010", meta: { code: "42P01" } });
+    expect((await AnalyticsModel.fetchOperatorNames([5])).size).toBe(0);
+    dbMock.$queryRaw.mockRejectedValueOnce(new Error("timeout"));
+    await expect(AnalyticsModel.fetchOperatorNames([5])).rejects.toThrow("timeout");
+  });
+});
+
+describe("operator_directory: schema == migration", () => {
+  it("model Prisma e migration idempotente batem (sem backfill)", () => {
+    const m = readFileSync(resolve(process.cwd(), "prisma/migrations/20261028000001_operator_directory/migration.sql"), "utf8");
+    expect(schema).toMatch(/@@map\("operator_directory"\)/);
+    for (const c of ["operator_id", "name", "updated_at"]) {
+      expect(columns("OperatorDirectory").has(c), c).toBe(true);
+      expect(m).toContain(`"${c}"`);
+    }
+    expect(m).toMatch(/CREATE TABLE IF NOT EXISTS "operator_directory"/);
+    expect(m).toMatch(/PRIMARY KEY \("operator_id"\)/);
+    expect(m).not.toMatch(/INSERT INTO/);
   });
 });

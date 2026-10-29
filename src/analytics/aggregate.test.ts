@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import { computeKpis, computeTimeseries, countByCategory, withComparison } from "./aggregate.ts";
 import {
   categorize, CLOSED_CATEGORIES, evaluateSla, makeResolver, resolveTarget, slaByService, slaDistribution, slaEvolution,
-  slaWorstItems, type CohortRow, type TargetConfig,
+  slaWorstItems, slaWorstItemsForScreen, type CohortRow, type TargetConfig,
 } from "./sla.ts";
 
 const T0 = new Date("2026-10-19T13:00:00Z"); // 10:00 BRT
@@ -222,10 +222,32 @@ describe("metas de SLA", () => {
     expect(slaDistribution(ev.items).map((d) => d.count)).toEqual([1, 0, 0, 1, 1]); // 5/15; 30/15=2 (inclusivo => 150-200%); 45/15=3
     const worst = slaWorstItems(ev.items);
     expect(worst[0].excessMinutes).toBe(30);
+    // slaWorstItems (usado pelo CSV) nunca carrega customerName.
     expect(Object.keys(worst[0])).not.toContain("customerName");
     const evo = slaEvolution(ev.items, "day", "2026-10-18", "2026-10-20", "America/Sao_Paulo");
     expect(evo.map((e) => e.evaluated)).toEqual([0, 3, 0]);
     expect(evo[0].withinPct).toBeNull();
+  });
+});
+
+describe("nome do cliente (PII) só na tela", () => {
+  const named = () => evaluateSla([
+    row({ firstCalledAt: at(45), customerName: "Maria Secreta" }),
+    row({ firstCalledAt: at(30), customerName: null }),
+    row({ firstCalledAt: at(40) }), // sem a propriedade
+  ], makeResolver(cfg()), NOW);
+
+  it("slaWorstItemsForScreen acrescenta customerName (null se vazio) mantendo ordem/valores de slaWorstItems", () => {
+    const ev = named();
+    const screen = slaWorstItemsForScreen(ev.items);
+    expect(screen.map((w) => w.customerName)).toEqual(["Maria Secreta", null, null]);
+    expect(screen.map(({ customerName: _c, ...rest }) => rest)).toEqual(slaWorstItems(ev.items));
+  });
+
+  it("o CSV (slaWorstItems) não vaza o nome do cliente", () => {
+    const worst = slaWorstItems(named().items);
+    expect(JSON.stringify(worst)).not.toContain("Maria Secreta");
+    for (const w of worst) expect(Object.keys(w)).not.toContain("customerName");
   });
 });
 

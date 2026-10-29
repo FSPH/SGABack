@@ -13,6 +13,8 @@ analytics.get("/kpis", AnalyticsController.kpis);
 analytics.get("/timeseries", AnalyticsController.timeseries);
 analytics.get("/demand", AnalyticsController.demand);
 analytics.get("/sla", AnalyticsController.sla);
+analytics.get("/sla/steps", AnalyticsController.slaSteps);
+analytics.get("/sla/operators", AnalyticsController.slaOperators);
 analytics.get("/export", AnalyticsController.export);
 analytics.get("/targets", AnalyticsController.getTargets);
 analytics.put("/targets", AnalyticsController.updateTargets);

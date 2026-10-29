@@ -1,5 +1,6 @@
 import type { Context } from "hono";
 import { AnalyticsService } from "../services/AnalyticsService.ts";
+import { AnalyticsTimingsService } from "../services/AnalyticsTimingsService.ts";
 import { AnalyticsTargetsService, AnalyticsValidationError } from "../services/AnalyticsTargetsService.ts";
 import { getOperatorId } from "../lib/utils.ts";
 
@@ -45,7 +46,27 @@ export class AnalyticsController {
     return guarded(c, async () => {
       const { page, pageSize } = AnalyticsService.parseSlaQuery(query(c));
       const p = await AnalyticsService.prepare(query(c));
-      return c.json(await AnalyticsService.sla(p, page, pageSize));
+      const body = await AnalyticsService.sla(p, page, pageSize);
+      c.header("Cache-Control", "no-store"); // carrega customerName (PII)
+      return c.json(body);
+    });
+  }
+
+  static slaSteps(c: Context) {
+    return guarded(c, async () => {
+      const p = await AnalyticsService.prepare(query(c));
+      const body = await AnalyticsTimingsService.steps(p);
+      c.header("Cache-Control", "no-store");
+      return c.json(body);
+    });
+  }
+
+  static slaOperators(c: Context) {
+    return guarded(c, async () => {
+      const p = await AnalyticsService.prepare(query(c));
+      const body = await AnalyticsTimingsService.operators(p);
+      c.header("Cache-Control", "no-store");
+      return c.json(body);
     });
   }
 

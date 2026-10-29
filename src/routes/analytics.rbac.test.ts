@@ -47,7 +47,7 @@ const call = (method: string, path: string, opts: { token?: string | null; body?
 };
 
 const ENDPOINTS: Array<[string, string]> = [
-  ["GET", "/kpis"], ["GET", "/timeseries"], ["GET", "/demand"], ["GET", "/sla"],
+  ["GET", "/kpis"], ["GET", "/timeseries"], ["GET", "/demand"], ["GET", "/sla"], ["GET", "/sla/steps"], ["GET", "/sla/operators"],
   ["GET", "/export?report=sla"], ["GET", "/targets"], ["PUT", "/targets"],
 ];
 
@@ -194,18 +194,29 @@ describe("/api/analytics endpoints", () => {
     expect(body.arrivalsVsServed).toHaveLength(24);
   });
 
-  it("/sla: summary, piores sem PII e paginação", async () => {
+  it("/sla: summary, piores (nome do cliente só na tela) e paginação", async () => {
     prismaMock.$queryRaw.mockResolvedValue([
       rawRow({ id: 1 }), rawRow({ id: 2, eventCalledAt: new Date(T0.getTime() + 2 * 60_000) }),
       rawRow({ id: 3, eventCalledAt: new Date(T0.getTime() + 40 * 60_000) }),
     ]);
-    const body = await (await call("GET", "/sla?from=2026-10-19&to=2026-10-19&page=1&pageSize=1")).json();
+    const res = await call("GET", "/sla?from=2026-10-19&to=2026-10-19&page=1&pageSize=1");
+    expect(res.headers.get("cache-control")).toBe("no-store"); // resposta carrega customerName (PII)
+    const body = await res.json();
     expect(body.summary).toMatchObject({ evaluated: 3, within: 1, breached: 2, withinPct: 33.3 });
     expect(body.worst.total).toBe(2);
     expect(body.worst.items).toHaveLength(1);
     expect(body.worst.items[0]).toMatchObject({ ticketId: 3, excessMinutes: 30 });
-    expect(JSON.stringify(body)).not.toContain("Maria Secreta");
+    expect(body.worst.items[0].customerName).toBe("Maria Secreta"); // PII só na tela admin
     expect(body.distribution.reduce((s: number, d: any) => s + d.count, 0)).toBe(3);
+  });
+
+  it("/sla: customerName ausente vira null; o CSV do mesmo cenário continua sem o nome", async () => {
+    prismaMock.$queryRaw.mockResolvedValue([rawRow({ id: 3, eventCalledAt: new Date(T0.getTime() + 40 * 60_000), customerName: null })]);
+    const body = await (await call("GET", "/sla?from=2026-10-19&to=2026-10-19")).json();
+    expect(body.worst.items[0].customerName).toBeNull();
+    prismaMock.$queryRaw.mockResolvedValue([rawRow({ id: 3, eventCalledAt: new Date(T0.getTime() + 40 * 60_000) })]);
+    const csv = await (await call("GET", "/export?report=sla&from=2026-10-19&to=2026-10-19")).text();
+    expect(csv).not.toContain("Maria Secreta");
   });
 
   it("/export csv: cabeçalhos, BOM, anti-injection, sem PII e igual à tela", async () => {
@@ -277,6 +288,82 @@ describe("/api/analytics endpoints", () => {
     expect(text).toContain("# aviso: exportacao limitada a 10000 de 10050");
     const violations = text.split("# bloco: maiores violacoes\r\n")[1].split("\r\n").filter((l) => l);
     expect(violations).toHaveLength(10_001); // cabeçalho + 10000
+  });
+});
+
+describe("/api/analytics/sla/steps e /sla/operators", () => {
+  beforeEach(() => stubBarramento(adminLinks));
+  const ev = (id: number, ticketId: number, eventType: string, min: number, over: Record<string, unknown> = {}) => ({
+    id, ticketId, workflowId: null, ticketCreatedAt: T0, eventType, occurredAt: new Date(T0.getTime() + min * 60_000),
+    operatorId: null, step: 1, ...over,
+  });
+  const q = "from=2026-10-19&to=2026-10-19";
+
+  it("/sla/steps: contrato, no-store, nomes de fluxo/etapa com fallback e filtro de operador ignorado", async () => {
+    prismaMock.$queryRaw.mockImplementation(async (sql: any) => {
+      if (String(sql?.sql).includes("FROM workflows")) return [{ workflowId: 4, workflowName: "Fluxo X", stepOrder: 1, stepName: "Triagem" }];
+      return [
+        ev(1, 1, "created", 0, { workflowId: 4 }), ev(2, 1, "called", 5, { workflowId: 4, operatorId: 3 }),
+        ev(3, 1, "forwarded", 15, { workflowId: 4, step: 1 }), ev(4, 1, "called", 45, { workflowId: 4, step: 2 }),
+        ev(5, 2, "created", 0), ev(6, 2, "called", 2),
+        ev(7, 3, "created", 0), // em espera => incompleto
+      ];
+    });
+    const res = await call("GET", `/sla/steps?${q}&operatorId=9`);
+    expect(res.status).toBe(200);
+    expect(res.headers.get("cache-control")).toBe("no-store");
+    const body = await res.json();
+    expect(body.meta).toMatchObject({ cohort: "emissao", source: "events" });
+    expect(body.steps).toEqual([
+      expect.objectContaining({ workflowId: null, workflowName: "Etapa única", stepName: "Etapa única", stepOrder: 1, samples: 1, avg: 2, lowSample: true, p90: null, slowest: false }),
+      expect.objectContaining({ workflowId: 4, workflowName: "Fluxo X", stepName: "Triagem", stepOrder: 1, avg: 5, slowest: false }),
+      expect.objectContaining({ workflowId: 4, workflowName: "Fluxo X", stepName: "Etapa 2", stepOrder: 2, avg: 30, slowest: true }),
+    ]);
+    expect(body.incompleteTickets).toBe(1);
+    expect(body.discarded).toEqual({ negative: 0, outlier: 0 });
+    const sqls = prismaMock.$queryRaw.mock.calls.map((c: any) => c[0]).filter((x: any) => String(x?.sql).includes("FROM tickets t"));
+    expect(sqls.some((x: any) => x.values?.includes(9))).toBe(false); // operatorId não filtra
+  });
+
+  it("/sla/operators: ranking por atendimento médio, nome do diretório com fallback, filtro de operador ignorado", async () => {
+    prismaMock.$queryRaw.mockImplementation(async (sql: any) => {
+      if (String(sql?.sql).includes("operator_directory")) return [{ operatorId: 8, name: "Ana Souza" }];
+      const t = (id: number, op: number, start: number, end: number) => [
+        ev(id * 10, id, "created", 0), ev(id * 10 + 1, id, "called", start - 1, { operatorId: op }),
+        ev(id * 10 + 2, id, "started", start, { operatorId: op }), ev(id * 10 + 3, id, "finished", end, { operatorId: op }),
+      ];
+      return [...t(1, 7, 2, 12), ...t(2, 8, 2, 42)];
+    });
+    const res = await call("GET", `/sla/operators?${q}&operatorId=7`);
+    expect(res.status).toBe(200);
+    expect(res.headers.get("cache-control")).toBe("no-store");
+    const body = await res.json();
+    expect(body.operators.map((o: any) => [o.operatorId, o.name, o.service.avg, o.response.avg])).toEqual([
+      [8, "Ana Souza", 40, 1], [7, "Operador #7", 10, 1],
+    ]);
+    expect(body.operators[0].service).toMatchObject({ count: 1, lowSample: true, p90: null });
+    const sqls = prismaMock.$queryRaw.mock.calls.map((c: any) => c[0]).filter((x: any) => String(x?.sql).includes("FROM tickets t"));
+    expect(sqls.some((x: any) => x.values?.includes(7))).toBe(false);
+  });
+
+  it("sem a tabela ticket_events (42P01): resposta vazia, source=tickets, sem 500", async () => {
+    prismaMock.$queryRaw.mockRejectedValue(Object.assign(new Error("x"), { code: "P2010", meta: { code: "42P01" } }));
+    for (const path of ["/sla/steps", "/sla/operators"]) {
+      const res = await call("GET", `${path}?${q}`);
+      expect(res.status, path).toBe(200);
+      const body = await res.json();
+      expect(body.meta.source).toBe("tickets");
+      expect(body.meta.eventsSince).toBeNull();
+      expect(body[path.endsWith("steps") ? "steps" : "operators"]).toEqual([]);
+      expect(body.incompleteTickets).toBe(0);
+    }
+  });
+
+  it("filtro inválido => 400; erro inesperado do banco => 500", async () => {
+    expect((await call("GET", "/sla/steps?priority=foo")).status).toBe(400);
+    expect((await call("GET", "/sla/operators?unitId=abc")).status).toBe(400);
+    prismaMock.$queryRaw.mockRejectedValue(new Error("canceling statement due to statement timeout"));
+    expect((await call("GET", `/sla/steps?${q}`)).status).toBeGreaterThanOrEqual(500);
   });
 });
 

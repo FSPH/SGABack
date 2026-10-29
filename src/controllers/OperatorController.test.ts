@@ -16,6 +16,7 @@ const roomEvents = {
   roomsUpdated: vi.fn(),
 };
 const broadcastUpdate = vi.fn();
+const directory = { remember: vi.fn(async (_id: number, _name?: string) => true) };
 const recorder = { record: vi.fn(async (_input: any) => {}) };
 const ticketModelMock = { findById: vi.fn(), updateStatus: vi.fn() };
 const prismaMock: any = {
@@ -27,6 +28,7 @@ const prismaMock: any = {
 
 vi.mock("../models/Ticket.ts", () => ({ TicketModel: ticketModelMock }));
 vi.mock("../models/Room.ts", () => ({ RoomModel: roomModelMock }));
+vi.mock("../models/OperatorDirectory.ts", () => ({ OperatorDirectoryModel: directory }));
 vi.mock("../services/RoomEvents.ts", () => ({ RoomEvents: roomEvents }));
 vi.mock("../lib/websocket.ts", () => ({ broadcastUpdate }));
 vi.mock("../services/TicketEventRecorder.ts", () => ({ TicketEventRecorder: recorder }));
@@ -135,8 +137,20 @@ describe("POST /rooms/:id/claim", () => {
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ success: true, room: { id: 1, occupied_count: 1 } });
     expect(roomModelMock.claim).toHaveBeenCalledWith(1, 5, "Ana");
+    expect(directory.remember).toHaveBeenCalledWith(5, undefined); // nome do corpo não é persistido
     expect(roomEvents.claimed).toHaveBeenCalledWith(1, 5);
     expect(roomEvents.roomsUpdated).toHaveBeenCalled();
+  });
+
+  it("falha do diretório de nomes (best-effort) não quebra o claim; claim negado não grava o nome", async () => {
+    roomModelMock.claim.mockResolvedValue({ status: "ok", room: { id: 1 } });
+    roomModelMock.formatWithOccupants.mockResolvedValue({});
+    directory.remember.mockResolvedValueOnce(false);
+    expect((await post("/rooms/1/claim", { operator_name: "Ana" }, { id: 5 })).status).toBe(200);
+    roomModelMock.claim.mockResolvedValue({ status: "full" });
+    directory.remember.mockClear();
+    await post("/rooms/1/claim", { operator_name: "Ana" }, { id: 5 });
+    expect(directory.remember).not.toHaveBeenCalled();
   });
 
   it("operator_name do corpo é só fallback (120 chars); o nome do servidor sempre prevalece", async () => {
@@ -160,6 +174,17 @@ describe("POST /rooms/:id/claim", () => {
 
     await post("/rooms/1/claim", {}, { id: 5 });
     expect(roomModelMock.claim).toHaveBeenLastCalledWith(1, 5, undefined);
+  });
+
+  it("diretório persistente só recebe o nome autenticado, nunca o operator_name do corpo", async () => {
+    roomModelMock.claim.mockResolvedValue({ status: "ok", room: { id: 1 } });
+    roomModelMock.formatWithOccupants.mockResolvedValue({});
+
+    await post("/rooms/1/claim", { operator_name: "Fulano Falso" }, { id: 5, fullname: "Maria Real" });
+    expect(directory.remember).toHaveBeenLastCalledWith(5, "Maria Real");
+
+    await post("/rooms/1/claim", { operator_name: "Fulano Falso" }, { id: 5 });
+    expect(directory.remember).toHaveBeenLastCalledWith(5, undefined);
   });
 });
 

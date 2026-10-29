@@ -48,6 +48,8 @@ export interface CohortRow {
   currentStep: number | null;
   /** O ticket possui eventos registrados (fonte = events). */
   hasEvents: boolean;
+  /** PII: nome do cliente. Só para a tela admin (slaWorstItemsForScreen); NUNCA em CSV/exportações. */
+  customerName?: string | null;
 }
 
 /** Multi-etapa sem eventos: called_at/started_at são sobrescritos por etapa, então a espera não é confiável. */
@@ -237,6 +239,17 @@ export function slaWorstItems(items: SlaItem[]): WorstItem[] {
       excessMinutes: round1(i.wait - i.target),
     }))
     .sort((a, b) => b.excessMinutes - a.excessMinutes || a.ticketId - b.ticketId);
+}
+
+/** Item da tela de SLA: o mesmo de WorstItem + nome do cliente (PII; apenas tela admin, nunca CSV). */
+export interface WorstItemWithCustomer extends WorstItem {
+  customerName: string | null;
+}
+
+/** Piores casos para a TELA: reusa slaWorstItems (mesma ordem/valores) e acrescenta o nome do cliente. */
+export function slaWorstItemsForScreen(items: SlaItem[]): WorstItemWithCustomer[] {
+  const names = new Map(items.map((i) => [i.row.id, i.row.customerName ?? null]));
+  return slaWorstItems(items).map((w) => ({ ...w, customerName: names.get(w.ticketId) ?? null }));
 }
 
 const round1 = (n: number) => Math.round(n * 10) / 10;

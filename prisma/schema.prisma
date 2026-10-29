@@ -364,3 +364,12 @@ model SystemSetting {
 
   @@map("system_settings")
 }
+
+/// Nome do operador por id (o cadastro de usuários vive no barramento externo). Só nome: sem outros dados pessoais.
+model OperatorDirectory {
+  operatorId Int      @id @map("operator_id")
+  name       String
+  updatedAt  DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@map("operator_directory")
+}

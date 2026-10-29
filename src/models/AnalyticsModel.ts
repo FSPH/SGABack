@@ -2,6 +2,7 @@ import { Prisma } from "@prisma/client";
 import { db } from "../lib/prisma.ts";
 import type { AnalyticsFilters, Period } from "../analytics/filters.ts";
 import type { CohortRow } from "../analytics/sla.ts";
+import type { TimelineEvent } from "../analytics/workflowTimings.ts";
 
 /**
  * Consultas do analytics. Todo SQL é parametrizado (Prisma.sql / tagged template), sem concatenação.
@@ -19,12 +20,19 @@ export interface DemandRow { dow: number; hour: number; count: number }
 
 const naive = (d: Date) => d.toISOString().replace("T", " ").replace("Z", "");
 
-/** Erro de tabela inexistente (42P01): a migration de ticket_events ainda não foi aplicada. */
-export function isMissingEventsTable(e: unknown): boolean {
+/** Erro de tabela inexistente (42P01) para a tabela `name`: a migration correspondente ainda não foi aplicada. */
+export function isMissingTable(e: unknown, name: string): boolean {
   const err = e as { code?: string; meta?: { code?: string; message?: string }; message?: string };
-  if (err?.meta?.code === "42P01") return true;
   const msg = `${err?.message ?? ""} ${err?.meta?.message ?? ""}`;
-  return /42P01/.test(msg) || /relation "?ticket_events"? does not exist/i.test(msg);
+  const named = msg.match(/relation "?([\w.]+?)"? does not exist/i);
+  // Se a mensagem nomeia a relação, ela precisa ser a pedida (outra tabela ausente não deve mascarar erro real).
+  if (named) return named[1].replace(/^public\./, "") === name;
+  return err?.meta?.code === "42P01" || /42P01/.test(msg);
+}
+
+/** Tabela ticket_events ausente (migration de eventos ainda não aplicada). */
+export function isMissingEventsTable(e: unknown): boolean {
+  return isMissingTable(e, "ticket_events");
 }
 
 /** Condições sobre o ticket (alias `t`) comuns a todos os relatórios. */
@@ -88,6 +96,7 @@ export class AnalyticsModel {
              s.sla_minutes AS "serviceSlaMinutes", t.unit_id AS "unitId", t.is_priority AS "isPriority",
              t.status, t."createdAt" AS "createdAt", t.called_at AS "calledAt", t.started_at AS "startedAt",
              t.finished_at AS "finishedAt", t.workflow_id AS "workflowId", t.current_step AS "currentStep",
+             t.customer_name AS "customerName",
              ${eventsSelect}
       FROM tickets t
       JOIN services s ON s.id = t.service_id
@@ -124,7 +133,101 @@ export class AnalyticsModel {
       workflowId: r.workflowId === null || r.workflowId === undefined ? null : Number(r.workflowId),
       currentStep: r.currentStep === null || r.currentStep === undefined ? null : Number(r.currentStep),
       hasEvents,
+      customerName: r.customerName === null || r.customerName === undefined ? null : String(r.customerName),
     };
+  }
+
+  /**
+   * Linhas do tempo (ticket_events) da MESMA população da coorte (emissão no período + filtros, exceto operatorId:
+   * o ranking por operador atribui pelo evento, não pelo último operador do ticket). Só tickets com evento 'created'.
+   * O limite é aplicado nos TICKETS (subquery), nunca cortando a linha do tempo de um ticket no meio.
+   */
+  static async fetchTimelineEvents(
+    f: AnalyticsFilters, period: Period
+  ): Promise<{ events: TimelineEvent[]; truncated: boolean }> {
+    const local = Prisma.sql`((t."createdAt" AT TIME ZONE 'UTC') AT TIME ZONE ${f.timezone}::text)`;
+    const conds = [
+      Prisma.sql`t."createdAt" >= ${naive(period.fromUtc)}::timestamp`,
+      Prisma.sql`t."createdAt" < ${naive(period.toUtc)}::timestamp`,
+      ...ticketConditions({ ...f, operatorId: undefined }),
+      ...hourCondition(f, local),
+      Prisma.sql`EXISTS (SELECT 1 FROM ticket_events ce WHERE ce.ticket_id = t.id AND ce.event_type = 'created')`,
+    ];
+    const raw = await this.run((tx) => tx.$queryRaw<any[]>(Prisma.sql`
+      SELECT e.id, e.ticket_id AS "ticketId", tk.workflow_id AS "workflowId", tk."createdAt" AS "ticketCreatedAt",
+             e.event_type AS "eventType", e.occurred_at AS "occurredAt", e.operator_id AS "operatorId", e.step
+      FROM (
+        SELECT t.id, t.workflow_id, t."createdAt"
+        FROM tickets t
+        ${whereOf(conds)}
+        ORDER BY t."createdAt" ASC, t.id ASC
+        LIMIT ${COHORT_LIMIT + 1}
+      ) tk
+      JOIN ticket_events e ON e.ticket_id = tk.id
+      ORDER BY e.ticket_id ASC, e.occurred_at ASC, e.id ASC
+    `));
+    return AnalyticsModel.toTimeline(raw);
+  }
+
+  /** Converte linhas cruas; se houver mais tickets que o limite, descarta o último (createdAt, id) e sinaliza. */
+  static toTimeline(raw: any[]): { events: TimelineEvent[]; truncated: boolean } {
+    const tickets = new Map<number, number>(); // ticketId -> createdAt (ms)
+    for (const r of raw) tickets.set(Number(r.ticketId), new Date(r.ticketCreatedAt).getTime());
+    const truncated = tickets.size > COHORT_LIMIT;
+    let dropId: number | null = null;
+    if (truncated) {
+      let best: [number, number] | null = null;
+      for (const [id, ms] of tickets) if (!best || ms > best[1] || (ms === best[1] && id > best[0])) best = [id, ms];
+      dropId = best![0];
+    }
+    const events: TimelineEvent[] = [];
+    for (const r of raw) {
+      if (dropId !== null && Number(r.ticketId) === dropId) continue;
+      events.push({
+        id: Number(r.id),
+        ticketId: Number(r.ticketId),
+        workflowId: r.workflowId === null || r.workflowId === undefined ? null : Number(r.workflowId),
+        eventType: String(r.eventType),
+        occurredAt: r.occurredAt,
+        operatorId: r.operatorId === null || r.operatorId === undefined ? null : Number(r.operatorId),
+        step: r.step === null || r.step === undefined ? null : Number(r.step),
+      });
+    }
+    return { events, truncated };
+  }
+
+  /** Nomes de fluxo/etapa (ausentes => o service aplica fallback `Etapa N`). */
+  static async fetchStepNames(workflowIds: number[]): Promise<{ workflows: Map<number, string>; steps: Map<string, string> }> {
+    const workflows = new Map<number, string>();
+    const steps = new Map<string, string>();
+    if (workflowIds.length === 0) return { workflows, steps };
+    const rows = await db().$queryRaw<any[]>(Prisma.sql`
+      SELECT w.id AS "workflowId", w.name AS "workflowName", ws.step_order AS "stepOrder", ws.name AS "stepName"
+      FROM workflows w LEFT JOIN workflow_steps ws ON ws.workflow_id = w.id
+      WHERE w.id IN (${Prisma.join(workflowIds)})
+    `);
+    for (const r of rows) {
+      workflows.set(Number(r.workflowId), String(r.workflowName));
+      if (r.stepOrder !== null && r.stepOrder !== undefined && r.stepName) {
+        steps.set(`${Number(r.workflowId)}:${Number(r.stepOrder)}`, String(r.stepName));
+      }
+    }
+    return { workflows, steps };
+  }
+
+  /** Nomes do diretório de operadores; tabela ausente (migration pendente) => vazio (fallback no service). */
+  static async fetchOperatorNames(ids: number[]): Promise<Map<number, string>> {
+    const out = new Map<number, string>();
+    if (ids.length === 0) return out;
+    try {
+      const rows = await db().$queryRaw<Array<{ operatorId: number; name: string }>>(Prisma.sql`
+        SELECT operator_id AS "operatorId", name FROM operator_directory WHERE operator_id IN (${Prisma.join(ids)})
+      `);
+      for (const r of rows) out.set(Number(r.operatorId), String(r.name));
+    } catch (e) {
+      if (!isMissingTable(e, "operator_directory")) throw e;
+    }
+    return out;
   }
 
   /** Primeira data com eventos registrados (null se a tabela estiver vazia). */

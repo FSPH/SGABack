@@ -34,6 +34,9 @@ export function createPrismaMock() {
       create: vi.fn(),
       findMany: vi.fn(),
     },
+    operatorDirectory: {
+      upsert: vi.fn(),
+    },
     roomCancelReason: {
       findMany: vi.fn(),
       findUnique: vi.fn(),

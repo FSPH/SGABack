@@ -7,7 +7,7 @@ import {
 } from "../analytics/filters.ts";
 import { computeKpis, computeTimeseries, withComparison, type TimeseriesPoint } from "../analytics/aggregate.ts";
 import {
-  evaluateSla, makeResolver, slaByService, slaByUnit, slaDistribution, slaEvolution, slaWorstItems,
+  evaluateSla, makeResolver, slaByService, slaByUnit, slaDistribution, slaEvolution, slaWorstItems, slaWorstItemsForScreen,
   type CohortRow, type TargetResolver,
 } from "../analytics/sla.ts";
 import { rate } from "../analytics/stats.ts";
@@ -26,7 +26,7 @@ export interface Prepared {
   now: Date;
 }
 
-interface Cohort {
+export interface Cohort {
   rows: CohortRow[];
   truncated: boolean;
   eventsAvailable: boolean;
@@ -92,7 +92,8 @@ export class AnalyticsService {
     return withEvents === 0 ? "tickets" : "mixed";
   }
 
-  private static async meta(p: Prepared, c: Cohort, extra: Record<string, unknown> = {}) {
+  /** Meta comum dos endpoints (também usada por AnalyticsTimingsService). */
+  static async meta(p: Prepared, c: Cohort, extra: Record<string, unknown> = {}) {
     const f = p.filters;
     return {
       timezone: f.timezone,
@@ -239,7 +240,8 @@ export class AnalyticsService {
     const f = p.filters;
     const c = await this.cohort(f, f);
     const ev = evaluateSla(c.rows, p.resolve, p.now);
-    const worst = slaWorstItems(ev.items);
+    // Tela admin: inclui o nome do cliente (PII). O CSV usa slaWorstItems, que não o carrega.
+    const worst = slaWorstItemsForScreen(ev.items);
     const start = (page - 1) * pageSize;
     return {
       meta: await this.meta(p, c, { excludedMultiStep: ev.excludedMultiStep, discarded: { negative: ev.discardedWait, nullValues: 0 } }),
