@@ -50,6 +50,19 @@ function isAuditExcluded(url: string): boolean {
   return AUDIT_EXCLUDED_PATHS.some((pattern) => pattern.test(pathname));
 }
 
+/**
+ * Rotas cujo corpo NUNCA sai do SGA (nem no header x-original-body da validação nem no originalBody da
+ * auditoria do barramento): o admin da Captação recebe dados pessoais e de saúde (CPF/e-mail da busca por
+ * titular, textos de consentimento, presença). O barramento continua recebendo método, URL e usuário.
+ */
+const BODY_REDACTED_PATHS = [/^\/api\/admin\/captacao(?:\/|$)/];
+export const REDACTED_BODY = "[Corpo omitido: dados pessoais]";
+
+function isBodyRedacted(url: string): boolean {
+  const { pathname } = new URL(url);
+  return BODY_REDACTED_PATHS.some((pattern) => pattern.test(pathname));
+}
+
 /** Corpo máximo (bytes) aceito para leitura/auditoria; acima disso responde 413. */
 const MAX_BODY_BYTES = 1024 * 1024;
 
@@ -100,7 +113,9 @@ export default async function authMiddleware(c: Context, next: Next) {
     let originalBody = "";
     
     // Evita ler arquivos gigantes de multipart/form-data para não estourar os limites de Header HTTP (Erro 431)
-    if (contentType.includes("multipart/form-data")) {
+    if (isBodyRedacted(c.req.url)) {
+      originalBody = REDACTED_BODY;
+    } else if (contentType.includes("multipart/form-data")) {
       originalBody = "[Upload de arquivo - Ignorado na auditoria]";
     } else {
       originalBody = await c.req.raw.clone().text();

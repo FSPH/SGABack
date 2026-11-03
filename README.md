@@ -38,6 +38,8 @@ Este é o servidor de API do **SGA (Sistema de Gestão de Atendimento)**, constr
 | `CORS_ORIGINS` | CSV de origens permitidas para CORS e para a checagem de Origin (CSRF) em mutações de `/api/admin` e `/api/operator`. Sem ela: em `NODE_ENV=production` só origem *same-host*; fora de produção permanece permissivo (dev com proxy do Vite). Para Electron (`file://`/`null`), liste a origem explicitamente. Requisições sem `Origin` (apps nativos) são aceitas. |
 | `WS_ALLOWED_ORIGINS` | CSV de origens aceitas no handshake do WebSocket (normalizadas: minúsculas, sem `/` final). Sem ela: em produção só Origin same-host; fora de produção libera. |
 | `WS_ALLOW_ANON_TOTEM_HEARTBEAT` | `true` permite `totem_heartbeat` vindo de socket sem login (por padrão só sockets autenticados). |
+| `CAPTACAO_*`, `SMTP_*` | Módulo Captação (agendamento público, e-mail, retenção LGPD): ver `.env.example`. Decisões do controlador (todo admin vê todas as unidades; confirmação por e-mail; idade e consentimentos; resposta uniforme para duplicidade; limites anti-abuso) em `docs/captacao.md`. |
+| `TRUST_PROXY_HOPS` | Nº de proxies confiáveis na frente do app (Railway = 1; Railway + Cloudflare = 2). **Em `NODE_ENV=production` (padrão do Dockerfile) o servidor não sobe sem ela (>= 1)**, a menos que `CAPTACAO_ALLOW_NO_PROXY=true`. |
 | `ROOM_OCCUPANCY_TIMEOUT_MS` | Fallback do timeout de ocupação de sala (configurável também em `/api/admin/settings`). |
 
 > **Banco:** o PostgreSQL deve rodar com `timezone = 'UTC'` (as consultas de "hoje" e os timestamps assumem UTC).

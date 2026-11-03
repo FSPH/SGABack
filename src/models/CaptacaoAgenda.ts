@@ -1,0 +1,120 @@
+import type { Prisma } from "@prisma/client";
+import { db } from "../lib/prisma.ts";
+import type { AgendaRegraInput, BloqueioInput } from "../shared/captacao.ts";
+
+export type Client = Prisma.TransactionClient;
+
+/** "YYYY-MM-DD" -> Date para colunas @db.Date (meia-noite UTC, como o Prisma devolve). */
+export const dateKeyToDb = (key: string) => new Date(`${key}T00:00:00Z`);
+
+const scheduleInclude = {
+  regras: { orderBy: [{ kind: "asc" }, { weekday: "asc" }, { date: "asc" }, { startTime: "asc" }] },
+  bloqueios: { orderBy: [{ date: "asc" }, { startTime: "asc" }] },
+} satisfies Prisma.CaptacaoAgendaInclude;
+
+export type AgendaWithSchedule = Prisma.CaptacaoAgendaGetPayload<{ include: typeof scheduleInclude }>;
+
+/** Repositório das agendas de captação (e de suas regras/bloqueios, que pertencem ao agregado). */
+export class CaptacaoAgendaModel {
+  static findAll(filter: { unitId?: number; status?: string } = {}) {
+    return db().captacaoAgenda.findMany({
+      where: {
+        ...(filter.unitId ? { unitId: filter.unitId } : {}),
+        ...(filter.status ? { status: filter.status } : {}),
+      },
+      orderBy: { name: "asc" },
+    });
+  }
+
+  static findById(id: number, client: Client = db()): Promise<AgendaWithSchedule | null> {
+    return client.captacaoAgenda.findUnique({ where: { id }, include: scheduleInclude });
+  }
+
+  static findBySlug(slug: string, client: Client = db()): Promise<AgendaWithSchedule | null> {
+    return client.captacaoAgenda.findUnique({ where: { slug }, include: scheduleInclude });
+  }
+
+  /**
+   * Candidatas à vitrine pública: ACTIVE com aviso não vazio (pré-filtro no banco), com os campos de
+   * vitrine e os que a regra de oferta (captacaoBooking.isOffered) precisa para o filtro final.
+   */
+  static listActive() {
+    return db().captacaoAgenda.findMany({
+      where: { status: "ACTIVE", privacyNotice: { not: null }, NOT: { privacyNotice: "" } },
+      select: {
+        id: true,
+        slug: true,
+        name: true,
+        description: true,
+        status: true,
+        privacyNotice: true,
+        publishedQuestionnaireId: true,
+        healthConsentText: true,
+        guardianConsentText: true,
+        minAge: true,
+        maxAge: true,
+        acceptsMinors: true,
+      },
+      orderBy: { name: "asc" },
+    });
+  }
+
+  static create(data: Prisma.CaptacaoAgendaUncheckedCreateInput, client: Client = db()) {
+    return client.captacaoAgenda.create({ data });
+  }
+
+  static update(id: number, data: Prisma.CaptacaoAgendaUncheckedUpdateInput, client: Client = db()) {
+    return client.captacaoAgenda.update({ where: { id }, data });
+  }
+
+  static delete(id: number) {
+    return db().captacaoAgenda.delete({ where: { id } });
+  }
+
+  static countAppointments(agendaId: number) {
+    return db().captacaoAgendamento.count({ where: { agendaId } });
+  }
+
+  /**
+   * `SELECT ... FOR UPDATE` na linha da agenda (padrão de RoomModel.claim): serializa criação de
+   * agendamento, troca de questionário e publicação. Retorna false se a agenda não existe.
+   */
+  static async lockForUpdate(tx: Client, id: number): Promise<boolean> {
+    const rows = await tx.$queryRaw<{ id: number }[]>`SELECT id FROM "captacao_agendas" WHERE id = ${id} FOR UPDATE`;
+    return Array.isArray(rows) && rows.length > 0;
+  }
+
+  /** Substitui o conjunto de regras de atendimento. */
+  static async replaceRegras(tx: Client, agendaId: number, regras: AgendaRegraInput[]) {
+    await tx.captacaoAgendaRegra.deleteMany({ where: { agendaId } });
+    if (!regras.length) return;
+    await tx.captacaoAgendaRegra.createMany({
+      data: regras.map((r) => ({
+        agendaId,
+        kind: r.kind,
+        weekday: r.kind === "WEEKLY" ? r.weekday : null,
+        date: r.kind === "DATE" ? dateKeyToDb(r.date) : null,
+        startTime: r.startTime,
+        endTime: r.endTime,
+        slotIntervalMinutes: r.slotIntervalMinutes ?? null,
+        slotCapacity: r.slotCapacity ?? null,
+        dailyCapacity: r.dailyCapacity ?? null,
+      })),
+    });
+  }
+
+  /** Substitui o conjunto de bloqueios. */
+  static async replaceBloqueios(tx: Client, agendaId: number, bloqueios: BloqueioInput[]) {
+    await tx.captacaoBloqueio.deleteMany({ where: { agendaId } });
+    if (!bloqueios.length) return;
+    await tx.captacaoBloqueio.createMany({
+      data: bloqueios.map((b) => ({
+        agendaId,
+        date: dateKeyToDb(b.date),
+        startTime: b.startTime ?? null,
+        endTime: b.endTime ?? null,
+        reason: b.reason ?? null,
+      })),
+    });
+  }
+}

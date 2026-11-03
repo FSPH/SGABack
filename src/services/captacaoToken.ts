@@ -1,0 +1,92 @@
+/**
+ * Segredos/identificadores do agendamento público.
+ * - Token de acesso do doador: 32 bytes aleatórios em base64url; no banco só vai o sha256 (tokenHash).
+ * - personKey: HMAC-SHA256 com CAPTACAO_PEPPER sobre CPF (se houver) ou e-mail canônico (canonicalEmail:
+ *   sem +tag, sem pontos no Gmail). Serve para "uma vez por pessoa/dia" sem indexar o dado pessoal em claro.
+ * - recipientHash: HMAC do e-mail canônico, usado só no teto de e-mails por destinatário (captacao_email_quota);
+ *   sobrevive à anonimização do agendamento, então apagar/anonimizar não zera o teto.
+ * - ipHash: HMAC da rede do cliente (IPv4 /32, IPv6 /64; utils/ipNetwork.ts). sha256 puro de IPv4 seria
+ *   revertível por força bruta.
+ */
+import { createHash, createHmac, randomBytes } from "crypto";
+import { canonicalEmail, onlyDigits } from "../shared/captacao.ts";
+import { networkKey } from "../utils/ipNetwork.ts";
+import { CaptacaoError } from "./captacaoErrors.ts";
+
+export const TOKEN_BYTES = 32;
+/** 32 bytes em base64url sem padding = 43 caracteres. */
+const TOKEN_RE = /^[A-Za-z0-9_-]{43}$/;
+const MIN_PEPPER_LENGTH = 32;
+
+export class CaptacaoPepperError extends Error {
+  constructor() {
+    super(`CAPTACAO_PEPPER ausente ou curto (mínimo ${MIN_PEPPER_LENGTH} caracteres)`);
+    this.name = "CaptacaoPepperError";
+  }
+}
+
+export function generateToken(): string {
+  return randomBytes(TOKEN_BYTES).toString("base64url");
+}
+
+/** Formato válido de token: evita consulta ao banco com lixo (o chamador responde 404 genérico). */
+export function isWellFormedToken(token: unknown): token is string {
+  return typeof token === "string" && TOKEN_RE.test(token);
+}
+
+export function hashToken(token: string): string {
+  return createHash("sha256").update(token, "utf8").digest("hex");
+}
+
+export type PersonIdentity = { cpf?: string | null; email: string };
+
+export type CaptacaoHasher = {
+  personKey(identity: PersonIdentity): string;
+  recipientHash(email: string): string;
+  ipHash(ip: string | null | undefined): string | null;
+};
+
+/** Hasher com pepper injetado (DIP: testes e chamadores não dependem de process.env). */
+export function createCaptacaoHasher(pepper: string | undefined): CaptacaoHasher {
+  if (!pepper || pepper.length < MIN_PEPPER_LENGTH) throw new CaptacaoPepperError();
+  const hmac = (value: string) => createHmac("sha256", pepper).update(value, "utf8").digest("hex");
+
+  return {
+    personKey({ cpf, email }) {
+      const digits = cpf ? onlyDigits(cpf) : "";
+      // Prefixo separa os espaços de identidade (um CPF nunca colide com um e-mail).
+      return hmac(digits ? `cpf:${digits}` : `email:${canonicalEmail(email)}`);
+    },
+    recipientHash(email) {
+      return hmac(`rcpt:${canonicalEmail(email)}`);
+    },
+    ipHash(ip) {
+      const value = networkKey(ip);
+      return value ? hmac(`ip:${value}`) : null;
+    },
+  };
+}
+
+let cached: { pepper: string; hasher: CaptacaoHasher } | null = null;
+
+/** Hasher a partir de CAPTACAO_PEPPER. Sem fallback: falha explícita se o segredo não estiver configurado. */
+export function captacaoHasherFromEnv(env: NodeJS.ProcessEnv = process.env): CaptacaoHasher {
+  const pepper = env.CAPTACAO_PEPPER;
+  if (cached && cached.pepper === pepper) return cached.hasher;
+  const hasher = createCaptacaoHasher(pepper);
+  cached = { pepper: pepper!, hasher };
+  return hasher;
+}
+
+/** Hasher do env para os fluxos HTTP: segredo ausente/curto => 503 (sem fallback inseguro), log sem valor. */
+export function requireCaptacaoHasher(env: NodeJS.ProcessEnv = process.env): CaptacaoHasher {
+  try {
+    return captacaoHasherFromEnv(env);
+  } catch (err) {
+    if (err instanceof CaptacaoPepperError) {
+      console.error("[captacao] CAPTACAO_PEPPER ausente ou curto: operação indisponível");
+      throw new CaptacaoError(503, "SERVICE_UNAVAILABLE", "Agendamento indisponível no momento");
+    }
+    throw err;
+  }
+}

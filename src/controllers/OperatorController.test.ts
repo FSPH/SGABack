@@ -20,7 +20,8 @@ const directory = { remember: vi.fn(async (_id: number, _name?: string) => true)
 const recorder = { record: vi.fn(async (_input: any) => {}) };
 const ticketModelMock = { findById: vi.fn(), updateStatus: vi.fn() };
 const prismaMock: any = {
-  ticket: { count: vi.fn(), findMany: vi.fn(), update: vi.fn(), findUnique: vi.fn() },
+  ticket: { count: vi.fn(), findMany: vi.fn(), update: vi.fn(), updateMany: vi.fn(), findUnique: vi.fn() },
+  serviceRoom: { findMany: vi.fn(async () => [{ serviceId: 5 }]) },
   $queryRawUnsafe: vi.fn(),
   roomCancelReason: { findUnique: vi.fn() },
   roomOccupancy: { create: vi.fn() },
@@ -311,6 +312,49 @@ describe("POST /call-next — exige ocupação, nunca ocupa implicitamente", () 
     expect(res.status).toBe(404);
     expect((await res.json()).error).toBe("No tickets in queue");
     expect(roomModelMock.claim).not.toHaveBeenCalled();
+  });
+
+  it("sala sem serviços vinculados não chama nada (404) e nem consulta a fila", async () => {
+    roomModelMock.findById.mockResolvedValue({ id: 1, maxCapacity: 1, priorityAlternationCount: 0 });
+    roomModelMock.isOccupant.mockResolvedValue(true);
+    prismaMock.ticket.count.mockResolvedValue(0);
+    prismaMock.ticket.findMany.mockClear();
+    prismaMock.serviceRoom.findMany.mockResolvedValueOnce([]);
+
+    const res = await post("/call-next", { room_id: 1 });
+
+    expect(res.status).toBe(404);
+    expect((await res.json()).error).toBe("Sala sem serviços vinculados");
+    expect(prismaMock.ticket.findMany).not.toHaveBeenCalled();
+    expect(prismaMock.ticket.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("filtra a fila pelos serviços da sala e reivindica com updateMany condicional", async () => {
+    roomModelMock.findById.mockResolvedValue({ id: 1, maxCapacity: 1, priorityAlternationCount: 0 });
+    roomModelMock.isOccupant.mockResolvedValue(true);
+    prismaMock.ticket.count.mockResolvedValue(0);
+    prismaMock.ticket.findMany.mockResolvedValue([{ id: 10, isPriority: false }]);
+    prismaMock.ticket.updateMany.mockResolvedValue({ count: 1 });
+    prismaMock.ticket.findUnique.mockResolvedValue({ id: 10, ticketNumber: "A001", createdAt: new Date() });
+
+    const res = await post("/call-next", { room_id: 1 });
+
+    expect(res.status).toBe(200);
+    expect(prismaMock.ticket.findMany.mock.calls.at(-1)?.[0].where.serviceId).toEqual({ in: [5] });
+    expect(prismaMock.ticket.updateMany.mock.calls.at(-1)?.[0].where).toEqual({ id: 10, status: "waiting" });
+  });
+
+  it("perdeu a corrida pela senha: tenta a próxima; se todas perdidas => 409", async () => {
+    roomModelMock.findById.mockResolvedValue({ id: 1, maxCapacity: 1, priorityAlternationCount: 0 });
+    roomModelMock.isOccupant.mockResolvedValue(true);
+    prismaMock.ticket.count.mockResolvedValue(0);
+    prismaMock.ticket.findMany.mockResolvedValue([{ id: 10, isPriority: false }]);
+    prismaMock.ticket.updateMany.mockResolvedValue({ count: 0 });
+
+    const res = await post("/call-next", { room_id: 1 });
+
+    expect(res.status).toBe(409);
+    expect(prismaMock.ticket.updateMany).toHaveBeenCalledTimes(3);
   });
 });
 

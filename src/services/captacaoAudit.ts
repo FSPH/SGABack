@@ -1,0 +1,31 @@
+/**
+ * Auditoria persistente (LGPD: registro das operações de tratamento) do acesso e das ações sobre
+ * agendamentos. Só ids e ação: o registro nunca contém nome, e-mail, CPF ou resposta.
+ * Falha ao gravar a auditoria propaga (fail-closed: sem trilha, sem acesso ao dado).
+ */
+import type { Client } from "../models/CaptacaoAgenda.ts";
+import { CaptacaoAuditLogModel } from "../models/CaptacaoAuditLog.ts";
+
+/** Mesmo conjunto da CHECK em prisma/migrations/20261029000003_captacao_lgpd_hardening. */
+export const AUDIT_ACTIONS = [
+  "LIST_APPOINTMENTS",
+  "VIEW_APPOINTMENT",
+  "CANCEL_APPOINTMENT",
+  "BULK_CANCEL_BY_IP",
+  "SET_ATTENDANCE",
+  "RESEND_EMAIL",
+  "ANONYMIZE_APPOINTMENT",
+  "PERSON_SEARCH",
+  "SELF_ERASE",
+] as const;
+export type AuditAction = (typeof AUDIT_ACTIONS)[number];
+
+export type AuditTarget = { agendaId?: number | null; agendamentoId?: number | null };
+
+export async function audit(action: AuditAction, userId: number | null, now: Date, targets: AuditTarget[] = [{}], client?: Client) {
+  const list = targets.length ? targets : [{}];
+  await CaptacaoAuditLogModel.record(
+    list.map((t) => ({ userId, action, agendaId: t.agendaId ?? null, agendamentoId: t.agendamentoId ?? null, at: now })),
+    client,
+  );
+}

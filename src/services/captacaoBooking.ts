@@ -1,0 +1,745 @@
+/**
+ * Fluxo público da Captação: vitrine da agenda, disponibilidade, criação, confirmação por e-mail
+ * (double opt-in) e cancelamento de agendamento. Regras de negócio aqui; persistência nos models; HTTP no controller.
+ *
+ * Invariantes:
+ * - Inelegível (questionário ou faixa etária) => nada é persistido (minimização LGPD) e a regra que casou
+ *   nunca é revelada (422 INELIGIBLE genérico).
+ * - Double opt-in: o POST cria PENDENTE_CONFIRMACAO, que segura a vaga por CAPTACAO_CONFIRM_TTL_MINUTES
+ *   (nunca além do início do horário). O token só sai no e-mail (não na resposta do POST): confirmar prova
+ *   que quem agendou controla o endereço. O e-mail inicial leva SÓ o link; as instruções vão no e-mail
+ *   CONFIRMATION, enfileirado ao confirmar. Sem como enfileirar o e-mail (SMTP desligado / links públicos
+ *   não configurados / teto por destinatário ou por rede) o pedido é recusado sem gravar nada: não há vaga
+ *   presa a um agendamento que nunca poderá ser confirmado.
+ * - Pendente vencido libera a vaga: é marcado EXPIRADO com a agenda travada antes de contar vagas (e pela
+ *   varredura de captacaoRetention, que também apaga os dados pessoais dele).
+ * - Criação serializada por agenda (`SELECT ... FOR UPDATE`): vagas do bloco e do dia são conferidas
+ *   com a agenda travada, então N+1 pedidos paralelos para N vagas geram exatamente N agendamentos.
+ * - Mesma pessoa (personKey HMAC) só tem um agendamento ativo (AGENDADO ou pendente) por agenda/dia
+ *   (checagem + índice parcial). Resposta UNIFORME: a tentativa duplicada recebe o mesmo 201 "verifique seu
+ *   e-mail" de um pedido novo (sem criar registro e sem token), depois das mesmas checagens (vaga, teto por
+ *   rede, orçamento de e-mail), para que ninguém descubra pelo CPF/e-mail se a pessoa já agendou naquele
+ *   dia. O titular recebe um aviso (DUPLICATE_ATTEMPT) no e-mail do agendamento existente, dentro dos tetos.
+ * - Teto persistente de agendamentos ativos por ipHash por agenda/dia (CAPTACAO_MAX_PER_IP_DAY), conferido
+ *   com a agenda travada (o rate limit em memória não sobrevive a restart nem vale entre réplicas).
+ * - Agenda sem aviso de privacidade (ou sem os textos de consentimento que ela exige) nunca é oferecida (404).
+ * - O agendamento guarda versão + sha256 de cada texto aceito: aviso, dados de saúde (se há questionário)
+ *   e autorização do responsável (doador menor de 18).
+ * - Cancelamento apaga as respostas do questionário e o corpo dos e-mails com o link do token.
+ * - O e-mail entra no outbox na mesma transação; falha de envio nunca desfaz o agendamento.
+ *   O corpo é renderizado aqui porque o token só existe em claro na criação e na confirmação;
+ *   a tentativa de envio imediata só é disparada depois do commit.
+ */
+import type { CaptacaoAgendamento } from "@prisma/client";
+import { db } from "../lib/prisma.ts";
+import { CaptacaoAgendaModel, dateKeyToDb, type AgendaWithSchedule, type Client } from "../models/CaptacaoAgenda.ts";
+import { CaptacaoAgendamentoModel } from "../models/CaptacaoAgendamento.ts";
+import { CaptacaoEmailOutboxModel } from "../models/CaptacaoEmailOutbox.ts";
+import { CaptacaoQuestionarioModel, type QuestionarioFull } from "../models/CaptacaoQuestionario.ts";
+import {
+  LIMITS,
+  PublicAvailabilityQuerySchema,
+  RequiredFieldsSchema,
+  ageOn,
+  allowsMinors,
+  buildPublicAppointmentSchema,
+  canonicalEmail,
+  consentTextErrors,
+  effectiveAgeRange,
+  effectiveRequiredFields,
+  hasAgePolicy,
+  hasPrivacyNotice,
+  type AgePolicy,
+  type PublicAppointmentInput,
+  type RequiredFields,
+} from "../shared/captacao.ts";
+import { audit } from "./captacaoAudit.ts";
+import { getCachedAvailability, invalidateAvailability, setCachedAvailability } from "./captacaoAvailabilityCache.ts";
+import { captacaoSetting, publicLinksProblem } from "./captacaoConfig.ts";
+import { noticeSha256 } from "./captacaoConsent.ts";
+import { IP_CAP, enqueueCaptacaoEmail, reserveEmailBudget } from "./captacaoEmailQueue.ts";
+import { checkEligibility, type ValidatedAnswer } from "./captacaoEligibility.ts";
+import { CaptacaoError, notFound, parseOrThrow, prismaCode, validationError } from "./captacaoErrors.ts";
+import {
+  checkSlot,
+  computeAvailability,
+  toDateKey,
+  toLocal,
+  type AvailabilityInput,
+  type SlotBooking,
+} from "./captacaoSlots.ts";
+import { generateToken, hashToken, isWellFormedToken, type CaptacaoHasher } from "./captacaoToken.ts";
+import {
+  buildManageUrl,
+  renderCancellation,
+  renderConfirmation,
+  renderConfirmationRequest,
+  renderDuplicateAttempt,
+} from "./emailTemplates.ts";
+import { anonymizeInTx } from "./captacaoRetention.ts";
+import { notifyEmailQueued } from "./emailWorker.ts";
+import { isMailerEnabled } from "./mailer.ts";
+
+const SLUG_PARAM_RE = /^[a-z0-9-]{1,80}$/;
+const AGENDA_NOT_FOUND = "Agenda não encontrada";
+const APPOINTMENT_NOT_FOUND = "Agendamento não encontrado";
+const MINUTE_MS = 60_000;
+
+const SLOT_FULL = () => new CaptacaoError(409, "SLOT_FULL", "Este horário acabou de esgotar; escolha outro");
+const AGENDA_CHANGED = () => new CaptacaoError(409, "AGENDA_CHANGED", "A agenda foi atualizada; recarregue a página");
+const IP_DAILY_LIMIT = () =>
+  new CaptacaoError(429, "IP_DAILY_LIMIT", "Limite de agendamentos a partir desta rede atingido para este dia");
+const CONSENT_OUTDATED = () =>
+  new CaptacaoError(409, "CONSENT_OUTDATED", "O aviso de privacidade foi atualizado; recarregue a página", {
+    consentVersion: "Versão do aviso desatualizada",
+  });
+const INELIGIBLE = () =>
+  new CaptacaoError(
+    422,
+    "INELIGIBLE",
+    "Com base nas respostas, não é possível agendar neste momento. Procure a unidade para orientação.",
+  );
+const GUARDIAN_REQUIRED = () =>
+  validationError({ guardianConsent: "Menor de 18 anos: é necessária a autorização do responsável legal" });
+const MAILER_UNAVAILABLE = () =>
+  new CaptacaoError(503, "MAILER_DISABLED", "Não é possível agendar agora: envio de e-mail indisponível");
+const EMAIL_RECIPIENT_LIMIT = () =>
+  new CaptacaoError(429, "EMAIL_RECIPIENT_LIMIT", "Limite de e-mails para este endereço atingido hoje; tente amanhã");
+const EMAIL_IP_LIMIT = () =>
+  new CaptacaoError(429, "EMAIL_IP_LIMIT", "Muitos pedidos de agendamento a partir desta rede; tente novamente mais tarde");
+const PUBLIC_LINKS_UNAVAILABLE = () =>
+  new CaptacaoError(503, "SERVICE_UNAVAILABLE", "Agendamento indisponível no momento");
+const CONFIRMATION_EXPIRED = () =>
+  new CaptacaoError(410, "CONFIRMATION_EXPIRED", "O prazo para confirmar terminou e o horário foi liberado; agende novamente");
+const NOT_CONFIRMABLE = () => new CaptacaoError(409, "NOT_CONFIRMABLE", "Este agendamento não pode ser confirmado");
+
+// ─── Helpers de agregado ────────────────────────────────────────────────────
+
+type AgeFields = { minAge?: number | null; maxAge?: number | null; acceptsMinors?: boolean | null };
+
+export function agendaAgePolicy(agenda: AgeFields): AgePolicy {
+  return { minAge: agenda.minAge ?? null, maxAge: agenda.maxAge ?? null, acceptsMinors: agenda.acceptsMinors === true };
+}
+
+/** Campos do doador efetivos (com política de idade, data de nascimento sempre REQUIRED). */
+export function agendaRequiredFields(agenda: { requiredFields: unknown } & AgeFields): RequiredFields {
+  const parsed = RequiredFieldsSchema.safeParse(agenda.requiredFields ?? {});
+  return effectiveRequiredFields(parsed.success ? parsed.data : {}, agendaAgePolicy(agenda));
+}
+
+/** Entrada do cálculo de slots a partir da agenda (com regras e bloqueios) e dos agendamentos ativos. */
+export function scheduleInput(agenda: AgendaWithSchedule, bookings: SlotBooking[], now: Date): AvailabilityInput {
+  return {
+    config: {
+      timezone: agenda.timezone,
+      slotIntervalMinutes: agenda.slotIntervalMinutes,
+      slotCapacity: agenda.slotCapacity,
+      dailyCapacity: agenda.dailyCapacity,
+      minAdvanceMinutes: agenda.minAdvanceMinutes,
+      maxAdvanceDays: agenda.maxAdvanceDays,
+    },
+    rules: agenda.regras,
+    blocks: agenda.bloqueios,
+    bookings,
+    now,
+  };
+}
+
+type HoldingRow = Pick<CaptacaoAgendamento, "status" | "slotStart"> & { confirmExpiresAt?: Date | null };
+
+/** Pendente cujo prazo de confirmação já venceu (ainda não varrido). */
+const pendingExpired = (row: HoldingRow, now: Date) =>
+  row.status === "PENDENTE_CONFIRMACAO" && (!row.confirmExpiresAt || row.confirmExpiresAt.getTime() <= now.getTime());
+
+/** Status visto de fora: pendente vencido já é EXPIRADO, mesmo antes da varredura. */
+export function effectiveStatus(row: HoldingRow, now: Date): string {
+  return pendingExpired(row, now) ? "EXPIRADO" : row.status;
+}
+
+/** Ocupa vaga agora (AGENDADO ou pendente no prazo). */
+export function holdsSlot(row: HoldingRow, now: Date): boolean {
+  const status = effectiveStatus(row, now);
+  return status === "AGENDADO" || status === "PENDENTE_CONFIRMACAO";
+}
+
+/** Campos que decidem se a agenda pode ser oferecida ao público. */
+export type OfferFields = {
+  id: number;
+  status: string;
+  privacyNotice: string | null;
+  publishedQuestionnaireId: number | null;
+  healthConsentText: string | null;
+  guardianConsentText: string | null;
+} & AgeFields;
+
+/**
+ * Por que a agenda NÃO pode ser oferecida ao público (vazio = pode): precisa estar ACTIVE, com aviso de
+ * privacidade e com os textos de consentimento que ela exige. Fonte única da vitrine, da listagem e da criação.
+ */
+export function offerProblems(agenda: OfferFields): string[] {
+  if (agenda.status !== "ACTIVE") return ["status"];
+  if (!hasPrivacyNotice(agenda.privacyNotice)) return ["privacyNotice"];
+  return Object.keys(consentTextErrors({ ...agenda, ...agendaAgePolicy(agenda) }));
+}
+
+/** offerProblems com aviso no log (agenda ACTIVE incompleta é dado inconsistente que o admin precisa ver). */
+function isOffered(agenda: OfferFields): boolean {
+  const problems = offerProblems(agenda);
+  if (problems.length && agenda.status === "ACTIVE") {
+    console.warn(`[captacao] agenda id=${agenda.id} ACTIVE sem ${problems.join(", ")}: fora do ar no público`);
+  }
+  return problems.length === 0;
+}
+
+/**
+ * Agenda ACTIVE (com aviso de privacidade) pelo slug; qualquer outra coisa (inexistente, rascunho,
+ * inativa, sem aviso, slug lixo) => 404.
+ */
+export async function loadActiveAgenda(slug: string): Promise<AgendaWithSchedule> {
+  if (!SLUG_PARAM_RE.test(slug)) throw notFound(AGENDA_NOT_FOUND);
+  const agenda = await CaptacaoAgendaModel.findBySlug(slug);
+  if (!agenda || !isOffered(agenda)) throw notFound(AGENDA_NOT_FOUND);
+  return agenda;
+}
+
+async function publishedQuestionnaire(agenda: { publishedQuestionnaireId: number | null }) {
+  return agenda.publishedQuestionnaireId ? CaptacaoQuestionarioModel.findById(agenda.publishedQuestionnaireId) : null;
+}
+
+// ─── Vitrine (whitelist explícita: regras de inelegibilidade NUNCA saem daqui) ─
+
+export function toPublicAgenda(agenda: AgendaWithSchedule, questionnaire: QuestionarioFull | null) {
+  const policy = agendaAgePolicy(agenda);
+  const range = hasAgePolicy(policy) ? effectiveAgeRange(policy) : null;
+  const minors = hasAgePolicy(policy) && allowsMinors(policy);
+  return {
+    slug: agenda.slug,
+    name: agenda.name,
+    description: agenda.description,
+    timezone: agenda.timezone,
+    instructions: agenda.instructions,
+    privacyNotice: agenda.privacyNotice,
+    consentVersion: agenda.consentVersion,
+    slotIntervalMinutes: agenda.slotIntervalMinutes,
+    minAdvanceMinutes: agenda.minAdvanceMinutes,
+    maxAdvanceDays: agenda.maxAdvanceDays,
+    /** Prazo (minutos) para o doador confirmar pelo e-mail. */
+    confirmTtlMinutes: captacaoSetting("confirmTtlMinutes"),
+    fields: { name: "REQUIRED", email: "REQUIRED", ...agendaRequiredFields(agenda) },
+    /** Faixa etária efetiva (anos completos no dia do horário); null = sem limite. */
+    minAge: range?.min ?? null,
+    maxAge: range?.max ?? null,
+    /** Menor de 18 pode agendar com `guardianConsent: true` (texto em guardianConsentText). */
+    acceptsMinors: minors,
+    guardianConsentText: minors ? agenda.guardianConsentText : null,
+    /** Há questionário: o POST exige `healthConsent: true` (texto em healthConsentText). */
+    requiresHealthConsent: questionnaire != null,
+    healthConsentText: questionnaire ? agenda.healthConsentText : null,
+    questionario: questionnaire
+      ? {
+          version: questionnaire.version,
+          title: questionnaire.title,
+          perguntas: questionnaire.perguntas.map((p) => ({
+            key: p.key,
+            text: p.text,
+            helpText: p.helpText,
+            type: p.type,
+            required: p.required,
+            opcoes: p.opcoes.map((o) => ({ value: o.value, label: o.label })),
+          })),
+        }
+      : null,
+  };
+}
+
+export async function getPublicAgenda(slug: string) {
+  const agenda = await loadActiveAgenda(slug);
+  return toPublicAgenda(agenda, await publishedQuestionnaire(agenda));
+}
+
+/** Vitrine: mesma regra de oferta da página da agenda e da criação (sem aviso no log a cada listagem). */
+export async function listPublicAgendas() {
+  const candidates = await CaptacaoAgendaModel.listActive();
+  return candidates
+    .filter((a) => offerProblems(a).length === 0)
+    .map((a) => ({ slug: a.slug, name: a.name, description: a.description }));
+}
+
+type PublicAvailability = {
+  timezone: string;
+  from: string;
+  to: string;
+  days: { date: string; slots: { start: string; end: string; time: string; remaining: number }[] }[];
+};
+
+/**
+ * Disponibilidade pública: só horário e vagas restantes (sem contagem de ocupação). Pendentes no prazo ocupam
+ * vaga. Intervalo de até LIMITS.publicAvailabilityRangeDays dias; resposta em cache curto por agenda+intervalo
+ * (captacaoAvailabilityCache), invalidado nas mudanças de agenda e de agendamento.
+ */
+export async function getPublicAvailability(slug: string, query: unknown, now: Date): Promise<PublicAvailability> {
+  const { from, to } = parseOrThrow(PublicAvailabilityQuerySchema, query);
+  const cached = getCachedAvailability<PublicAvailability>(slug, from, to);
+  if (cached) return cached;
+  const agenda = await loadActiveAgenda(slug);
+  const bookings = await CaptacaoAgendamentoModel.activeInRange(agenda.id, from, to, now);
+  const days = computeAvailability(scheduleInput(agenda, bookings, now), from, to);
+  const result: PublicAvailability = {
+    timezone: agenda.timezone,
+    from,
+    to,
+    days: days.map((d) => ({
+      date: d.date,
+      slots: d.slots.map((s) => ({ start: s.start, end: s.end, time: s.time, remaining: s.remaining })),
+    })),
+  };
+  setCachedAvailability(slug, from, to, agenda.id, result);
+  return result;
+}
+
+// ─── Criação ────────────────────────────────────────────────────────────────
+
+/** Honeypot: campo `website` invisível; humano deixa vazio. */
+export function isHoneypotTriggered(body: unknown): boolean {
+  const website = (body as { website?: unknown } | null)?.website;
+  return website !== undefined && website !== null && String(website).trim() !== "";
+}
+
+type PublicAgendaRef = { slug: string; name: string; timezone: string; instructions: string | null };
+
+type PublicRow = Pick<CaptacaoAgendamento, "status" | "slotStart" | "slotDate"> & { confirmExpiresAt?: Date | null };
+
+function toPublicAppointment(row: PublicRow, agenda: PublicAgendaRef, now: Date) {
+  const status = effectiveStatus(row, now);
+  const pending = status === "PENDENTE_CONFIRMACAO";
+  return {
+    status,
+    slotStart: row.slotStart.toISOString(),
+    slotDate: toDateKey(row.slotDate),
+    /** Prazo para confirmar pelo link do e-mail (só em PENDENTE_CONFIRMACAO). */
+    confirmExpiresAt: pending && row.confirmExpiresAt ? row.confirmExpiresAt.toISOString() : null,
+    confirmable: pending,
+    cancelable: (status === "AGENDADO" || pending) && row.slotStart.getTime() > now.getTime(),
+    agenda: { slug: agenda.slug, name: agenda.name, timezone: agenda.timezone, instructions: agenda.instructions },
+  };
+}
+
+/** Prazo de confirmação: TTL configurado, nunca depois do início do horário. */
+export function confirmDeadline(slotStart: Date, now: Date): Date {
+  const ttl = new Date(now.getTime() + captacaoSetting("confirmTtlMinutes") * MINUTE_MS);
+  return ttl.getTime() < slotStart.getTime() ? ttl : slotStart;
+}
+
+/**
+ * Resposta de sucesso do POST ("verifique seu e-mail"): pendente, sem token. A MESMA para pedido novo,
+ * tentativa duplicada e honeypot, montada só com o que o cliente enviou + agenda + relógio.
+ */
+export function pendingAppointmentResponse(agenda: PublicAgendaRef, slotStart: Date, now: Date) {
+  const slotDate = dateKeyToDb(toLocal(slotStart, agenda.timezone).date);
+  const confirmExpiresAt = confirmDeadline(slotStart, now);
+  return {
+    appointment: toPublicAppointment({ status: "PENDENTE_CONFIRMACAO", slotStart, slotDate, confirmExpiresAt }, agenda, now),
+    emailStatus: "PENDING" as const,
+  };
+}
+
+/** Resposta do honeypot: mesmo formato do sucesso (pendente, sem token), nada gravado. */
+export function fakeAppointmentResponse(agenda: AgendaWithSchedule, body: unknown, now: Date) {
+  const raw = (body as { slotStart?: unknown } | null)?.slotStart;
+  const slotStart = typeof raw === "string" && !Number.isNaN(Date.parse(raw)) ? new Date(raw) : now;
+  return pendingAppointmentResponse(agenda, slotStart, now);
+}
+
+/**
+ * Links dos e-mails configurados (CAPTACAO_PUBLIC_BASE_URL / CONFIRM_URL). Sem eles o pedido nunca poderia
+ * ser confirmado: 503 genérico antes de ler o corpo (detalhe só no log, sem valores).
+ */
+export function assertPublicLinksConfigured(env: NodeJS.ProcessEnv = process.env): void {
+  const problem = publicLinksProblem(env);
+  if (!problem) return;
+  console.error(`[captacao] ${problem}: agendamento público indisponível`);
+  throw PUBLIC_LINKS_UNAVAILABLE();
+}
+
+export type ParsedAppointment = {
+  input: PublicAppointmentInput;
+  personKey: string;
+  slotStart: Date;
+};
+
+export type PreparedAppointment = ParsedAppointment & {
+  answers: ValidatedAnswer[];
+  questionarioId: number | null;
+  /** Doador menor de 18 em agenda que aceita menores: grava a autorização do responsável. */
+  guardianConsent: boolean;
+};
+
+/**
+ * Valida o corpo (campos que a agenda pede; `healthConsent` se há questionário) e o consentimento;
+ * calcula a personKey. Sem I/O.
+ */
+export function parseAppointmentRequest(agenda: AgendaWithSchedule, body: unknown, hasher: CaptacaoHasher): ParsedAppointment {
+  const schema = buildPublicAppointmentSchema(agendaRequiredFields(agenda), {
+    requiresHealthConsent: agenda.publishedQuestionnaireId != null,
+  });
+  const input = parseOrThrow(schema, body);
+  if (input.consentVersion !== agenda.consentVersion) throw CONSENT_OUTDATED();
+  const donor = input.donor as { email: string; cpf?: string };
+  return {
+    input,
+    personKey: hasher.personKey({ cpf: donor.cpf, email: donor.email }),
+    slotStart: new Date(input.slotStart),
+  };
+}
+
+export type AgeDecision = { ok: true; guardianConsent: boolean } | { ok: false; reason: "INELIGIBLE" | "GUARDIAN_REQUIRED" };
+
+/**
+ * Faixa etária da agenda (pura). Idade em anos completos no dia LOCAL do horário (fuso da agenda).
+ * Sem política de idade => sempre ok. Fora da faixa => INELIGIBLE; menor de 18 sem `guardianConsent: true`
+ * => GUARDIAN_REQUIRED.
+ */
+export function checkAge(
+  agenda: { timezone: string } & AgeFields,
+  birthDate: string | undefined,
+  slotStart: Date,
+  guardianConsent: boolean | undefined,
+): AgeDecision {
+  const policy = agendaAgePolicy(agenda);
+  if (!hasAgePolicy(policy)) return { ok: true, guardianConsent: false };
+  // birthDate é REQUIRED pelo schema efetivo; ausente aqui é dado inconsistente => inelegível (fail closed).
+  if (!birthDate) return { ok: false, reason: "INELIGIBLE" };
+  const age = ageOn(birthDate, toLocal(slotStart, agenda.timezone).date);
+  const { min, max } = effectiveAgeRange(policy);
+  if (age < min || (max != null && age > max)) return { ok: false, reason: "INELIGIBLE" };
+  if (age < LIMITS.adultAge) {
+    return guardianConsent === true ? { ok: true, guardianConsent: true } : { ok: false, reason: "GUARDIAN_REQUIRED" };
+  }
+  return { ok: true, guardianConsent: false };
+}
+
+function assertAge(agenda: AgendaWithSchedule, parsed: ParsedAppointment): boolean {
+  const donor = parsed.input.donor as { birthDate?: string };
+  const decision = checkAge(agenda, donor.birthDate, parsed.slotStart, parsed.input.guardianConsent);
+  if (decision.ok === false) throw decision.reason === "INELIGIBLE" ? INELIGIBLE() : GUARDIAN_REQUIRED();
+  return decision.guardianConsent;
+}
+
+/**
+ * Valida as respostas e avalia a elegibilidade (questionário publicado + faixa etária).
+ * Inelegível => 422 INELIGIBLE (sem detalhe da regra) e nada é persistido.
+ */
+export async function evaluateAppointment(agenda: AgendaWithSchedule, parsed: ParsedAppointment): Promise<PreparedAppointment> {
+  const questionnaire = await publishedQuestionnaire(agenda);
+  const result = checkEligibility(questionnaire, parsed.input.answers);
+  if (result.status === "invalid") throw new CaptacaoError(400, "VALIDATION_ERROR", "Dados inválidos", result.fields);
+  if (result.status === "ineligible") throw INELIGIBLE();
+  const guardianConsent = assertAge(agenda, parsed);
+
+  return { ...parsed, answers: result.answers, questionarioId: questionnaire?.id ?? null, guardianConsent };
+}
+
+type Donor = { name: string; email: string; phone?: string; cpf?: string; birthDate?: string };
+
+type PersistContext = { ipHash: string | null; now: Date };
+
+/**
+ * Grava o agendamento PENDENTE_CONFIRMACAO com a agenda travada. Toda checagem de vaga acontece dentro
+ * da transação. A tentativa imediata de envio do e-mail só acontece depois do commit.
+ */
+export async function persistAppointment(agenda: AgendaWithSchedule, prepared: PreparedAppointment, ctx: PersistContext) {
+  let committed: Awaited<ReturnType<typeof createAppointmentTx>>;
+  try {
+    committed = await createAppointmentTx(agenda.id, prepared, ctx, generateToken());
+  } catch (err) {
+    // Índice parcial (agenda, pessoa, dia) ativo: corrida de duplicidade que escapou da checagem. Mesma
+    // resposta uniforme do caminho normal (a transação foi desfeita: nada gravado, nenhum e-mail).
+    if (prismaCode(err) === "P2002") return pendingAppointmentResponse(agenda, prepared.slotStart, ctx.now);
+    throw err;
+  }
+  invalidateAvailability(agenda.id);
+  notifyEmailQueued(committed.emailId);
+  return committed.response;
+}
+
+type ActiveForPerson = { id: number; status: string; slotStart: Date; donorEmail: string | null };
+
+/**
+ * Aviso de tentativa duplicada para o e-mail do agendamento EXISTENTE (sem token). Mesmo endereço do pedido:
+ * o orçamento já foi reservado para ele; outro endereço (mesmo CPF): passa pelo teto daquele destinatário
+ * (sem contar para a rede, que já pagou pelo pedido). Teto estourado => SKIPPED, sem mudar a resposta.
+ */
+async function enqueueDuplicateNotice(
+  tx: Client,
+  existing: ActiveForPerson,
+  agenda: AgendaWithSchedule,
+  requestedEmail: string,
+  now: Date,
+): Promise<number | null> {
+  if (!existing.donorEmail) return null;
+  const sameAddress = canonicalEmail(existing.donorEmail) === canonicalEmail(requestedEmail);
+  const email = await enqueueCaptacaoEmail(
+    tx,
+    existing,
+    "DUPLICATE_ATTEMPT",
+    () =>
+      renderDuplicateAttempt({
+        agendaName: agenda.name,
+        slotStart: existing.slotStart,
+        timezone: agenda.timezone,
+        pendingConfirmation: existing.status === "PENDENTE_CONFIRMACAO",
+      }),
+    now,
+    sameAddress ? { reserved: true } : {},
+  );
+  return email?.status === "PENDING" ? email.id : null;
+}
+
+/** Link do e-mail de confirmação: CAPTACAO_PUBLIC_CONFIRM_URL (se houver) ou a mesma página de consulta. */
+function buildConfirmUrl(token: string) {
+  return buildManageUrl(process.env.CAPTACAO_PUBLIC_CONFIRM_URL || process.env.CAPTACAO_PUBLIC_BASE_URL, token);
+}
+
+function createAppointmentTx(agendaId: number, prepared: PreparedAppointment, ctx: PersistContext, token: string) {
+  const { now } = ctx;
+  return db().$transaction(async (tx) => {
+    if (!(await CaptacaoAgendaModel.lockForUpdate(tx, agendaId))) throw notFound(AGENDA_NOT_FOUND);
+    const agenda = await CaptacaoAgendaModel.findById(agendaId, tx);
+    if (!agenda || !isOffered(agenda)) throw notFound(AGENDA_NOT_FOUND);
+    // A agenda pode ter mudado entre a validação e o lock (questionário publicado, novo aviso, faixa etária).
+    if ((agenda.publishedQuestionnaireId ?? null) !== prepared.questionarioId) throw AGENDA_CHANGED();
+    if (agenda.consentVersion !== prepared.input.consentVersion) throw CONSENT_OUTDATED();
+    const guardianConsent = assertAge(agenda, prepared);
+
+    // Pendentes vencidos liberam a vaga (e a chave pessoa/dia do índice parcial) antes da contagem.
+    await CaptacaoAgendamentoModel.expirePending(tx, now, agenda.id);
+    const date = toLocal(prepared.slotStart, agenda.timezone).date;
+    const bookings = await CaptacaoAgendamentoModel.activeInRange(agenda.id, date, date, now, tx);
+    // A duplicidade só é decidida DEPOIS das mesmas checagens de um pedido novo (resposta uniforme).
+    const ipCap = captacaoSetting("maxPerIpDay");
+    if (ctx.ipHash && ipCap > 0 && bookings.filter((b) => b.ipHash === ctx.ipHash).length >= ipCap) throw IP_DAILY_LIMIT();
+
+    const check = checkSlot(scheduleInput(agenda, bookings, now), prepared.slotStart);
+    if (check.ok === false) {
+      if (check.reason === "SLOT_FULL") throw SLOT_FULL();
+      throw new CaptacaoError(400, "INVALID_SLOT", "Horário indisponível", { slotStart: "Horário fora da agenda" });
+    }
+
+    // Sem como enfileirar o e-mail não há como confirmar: recusa antes de gravar (rollback desfaz a reserva).
+    const donor = prepared.input.donor as Donor;
+    if (!isMailerEnabled()) throw MAILER_UNAVAILABLE();
+    const exceeded = await reserveEmailBudget(tx, donor.email, { ipHash: ctx.ipHash, enforceIpBudget: true }, now);
+    if (exceeded) throw exceeded === IP_CAP ? EMAIL_IP_LIMIT() : EMAIL_RECIPIENT_LIMIT();
+
+    const response = pendingAppointmentResponse(agenda, prepared.slotStart, now);
+    if (bookings.some((b) => b.personKey === prepared.personKey)) {
+      const existing = await CaptacaoAgendamentoModel.findActiveForPerson(tx, agenda.id, prepared.personKey, date, now);
+      return { response, emailId: existing ? await enqueueDuplicateNotice(tx, existing, agenda, donor.email, now) : null };
+    }
+
+    const confirmExpiresAt = confirmDeadline(prepared.slotStart, now);
+    const withHealth = prepared.questionarioId != null;
+    const created = await CaptacaoAgendamentoModel.create(tx, {
+      agendaId: agenda.id,
+      questionarioId: prepared.questionarioId,
+      slotStart: prepared.slotStart,
+      slotDate: dateKeyToDb(date),
+      status: "PENDENTE_CONFIRMACAO",
+      confirmExpiresAt,
+      tokenHash: hashToken(token),
+      personKey: prepared.personKey,
+      donorName: donor.name,
+      donorEmail: donor.email,
+      donorPhone: donor.phone ?? null,
+      donorCpf: donor.cpf ?? null,
+      donorBirthDate: donor.birthDate ? dateKeyToDb(donor.birthDate) : null,
+      consentVersion: prepared.input.consentVersion,
+      consentNoticeSha256: noticeSha256(agenda.privacyNotice!),
+      consentAt: now,
+      healthConsentAt: withHealth ? now : null,
+      healthConsentSha256: withHealth ? noticeSha256(agenda.healthConsentText!) : null,
+      guardianConsentAt: guardianConsent ? now : null,
+      guardianConsentSha256: guardianConsent ? noticeSha256(agenda.guardianConsentText!) : null,
+      ipHash: ctx.ipHash,
+      respostas: { create: prepared.answers.map((a) => ({ perguntaId: a.perguntaId, value: a.value })) },
+    });
+    const email = await enqueueCaptacaoEmail(
+      tx,
+      created,
+      "CONFIRMATION_REQUEST",
+      () =>
+        renderConfirmationRequest({
+          agendaName: agenda.name,
+          slotStart: prepared.slotStart,
+          timezone: agenda.timezone,
+          expiresAt: confirmExpiresAt,
+          confirmUrl: buildConfirmUrl(token),
+        }),
+      now,
+      { reserved: true },
+    );
+    // Sem o e-mail não há como confirmar: desfaz tudo em vez de prender a vaga até expirar.
+    if (email?.status !== "PENDING") throw MAILER_UNAVAILABLE();
+
+    return { response, emailId: email.id };
+  });
+}
+
+// ─── Consulta, confirmação e cancelamento ───────────────────────────────────
+
+async function findByToken(token: string) {
+  if (!isWellFormedToken(token)) throw notFound(APPOINTMENT_NOT_FOUND);
+  const row = await CaptacaoAgendamentoModel.findByTokenHash(hashToken(token));
+  if (!row || row.anonymizedAt) throw notFound(APPOINTMENT_NOT_FOUND);
+  return row;
+}
+
+export async function getAppointmentByToken(token: string, now: Date) {
+  const row = await findByToken(token);
+  return toPublicAppointment(row, row.agenda, now);
+}
+
+/**
+ * Confirmação pelo link do e-mail (double opt-in). PENDENTE_CONFIRMACAO no prazo -> AGENDADO, o pedido de
+ * confirmação perde o corpo e o e-mail CONFIRMATION (com instruções e link de consulta/cancelamento) entra no
+ * outbox. Idempotente: já confirmado (ou com presença registrada) => 200 sem novo e-mail.
+ * Prazo vencido => 410 CONFIRMATION_EXPIRED (a vaga já foi liberada); cancelado => 409 NOT_CONFIRMABLE.
+ */
+export async function confirmByToken(token: string, now: Date) {
+  const row = await findByToken(token);
+  if (row.status === "EXPIRADO") throw CONFIRMATION_EXPIRED();
+  if (row.status === "CANCELADO") throw NOT_CONFIRMABLE();
+  if (row.status !== "PENDENTE_CONFIRMACAO") {
+    return { appointment: toPublicAppointment(row, row.agenda, now), alreadyConfirmed: true, emailStatus: null };
+  }
+  if (pendingExpired(row, now)) {
+    await CaptacaoAgendamentoModel.expirePending(db(), now, row.agendaId);
+    invalidateAvailability(row.agendaId);
+    throw CONFIRMATION_EXPIRED();
+  }
+
+  const outcome = await db().$transaction(async (tx) => {
+    if (!(await CaptacaoAgendamentoModel.confirmPending(tx, row.id, now))) return { confirmed: false as const };
+    await CaptacaoEmailOutboxModel.clearConfirmations(tx, [row.id], now, "CONFIRMED", ["CONFIRMATION_REQUEST"]);
+    const email = await enqueueCaptacaoEmail(
+      tx,
+      row,
+      "CONFIRMATION",
+      () =>
+        renderConfirmation({
+          donorName: row.donorName ?? "",
+          agendaName: row.agenda.name,
+          slotStart: row.slotStart,
+          timezone: row.agenda.timezone,
+          instructions: row.agenda.instructions,
+          manageUrl: buildManageUrl(process.env.CAPTACAO_PUBLIC_BASE_URL, token),
+        }),
+      now,
+    );
+    return { confirmed: true as const, emailId: email?.status === "PENDING" ? email.id : null };
+  });
+
+  if (!outcome.confirmed) {
+    // Perdeu a corrida: outra confirmação (idempotente) ou a expiração/cancelamento chegou antes.
+    const current = await CaptacaoAgendamentoModel.findByIdWithAgenda(row.id);
+    if (current?.status === "AGENDADO") {
+      return { appointment: toPublicAppointment(current, current.agenda, now), alreadyConfirmed: true, emailStatus: null };
+    }
+    throw current?.status === "CANCELADO" ? NOT_CONFIRMABLE() : CONFIRMATION_EXPIRED();
+  }
+  notifyEmailQueued(outcome.emailId);
+  return {
+    appointment: toPublicAppointment({ ...row, status: "AGENDADO" }, row.agenda, now),
+    alreadyConfirmed: false,
+    emailStatus: outcome.emailId ? ("PENDING" as const) : ("SKIPPED" as const),
+  };
+}
+
+export type CancelOutcome = "cancelled" | "already" | "not_cancellable" | "not_found";
+
+export type CancelOptions = {
+  /** Só cancela se o horário ainda não começou (condição no UPDATE). Rotas públicas. */
+  onlyFuture?: boolean;
+  /** Enfileira o e-mail de cancelamento (padrão true; nunca para pendente: endereço não verificado). */
+  notify?: boolean;
+};
+
+/**
+ * Cancelamento dentro de uma transação: AGENDADO/pendente no prazo -> CANCELADO, apaga as respostas do
+ * questionário (dado de saúde sem finalidade após o cancelamento), tira o corpo dos e-mails com o link do
+ * token e enfileira o e-mail de cancelamento (só se estava confirmado). Devolve o resultado e o id do
+ * e-mail a disparar pós-commit.
+ */
+async function cancelInTx(tx: Client, id: number, now: Date, opts: CancelOptions) {
+  const from = await CaptacaoAgendamentoModel.markCancelled(tx, id, now, { onlyFuture: opts.onlyFuture });
+  const row = await CaptacaoAgendamentoModel.findByIdWithAgenda(id, tx);
+  if (!row) return { outcome: "not_found" as const, emailId: null, agendaId: null };
+  if (!from) {
+    const outcome = row.status === "CANCELADO" ? ("already" as const) : ("not_cancellable" as const);
+    return { outcome, emailId: null, agendaId: row.agendaId };
+  }
+  await CaptacaoAgendamentoModel.deleteRespostas(tx, [id]);
+  await CaptacaoEmailOutboxModel.clearConfirmations(tx, [id], now, "CANCELLED");
+  if (opts.notify === false || from !== "AGENDADO") return { outcome: "cancelled" as const, emailId: null, agendaId: row.agendaId };
+  const email = await enqueueCaptacaoEmail(
+    tx,
+    row,
+    "CANCELLATION",
+    () =>
+      renderCancellation({
+        donorName: row.donorName,
+        agendaName: row.agenda.name,
+        slotStart: row.slotStart,
+        timezone: row.agenda.timezone,
+      }),
+    now,
+  );
+  return { outcome: "cancelled" as const, emailId: email?.status === "PENDING" ? email.id : null, agendaId: row.agendaId };
+}
+
+/**
+ * AGENDADO/pendente -> CANCELADO (com a limpeza de cancelInTx) e e-mail de cancelamento, na mesma transação.
+ * Idempotente: já cancelado => "already" (sem novo e-mail). Usado pelo público e pelo admin.
+ */
+export async function cancelAppointment(id: number, now: Date, opts: CancelOptions = {}): Promise<CancelOutcome> {
+  const { outcome, emailId, agendaId } = await db().$transaction((tx) => cancelInTx(tx, id, now, opts));
+  // Vaga liberada: a disponibilidade em cache cai depois do commit.
+  if (outcome === "cancelled") invalidateAvailability(agendaId);
+  notifyEmailQueued(emailId);
+  return outcome;
+}
+
+const NOT_CANCELLABLE = (message = "Este agendamento não pode mais ser cancelado") =>
+  new CaptacaoError(409, "NOT_CANCELLABLE", message);
+
+export async function cancelByToken(token: string, now: Date) {
+  const row = await findByToken(token);
+  if (holdsSlot(row, now)) {
+    if (row.slotStart.getTime() <= now.getTime()) throw NOT_CANCELLABLE("O horário deste agendamento já passou");
+    const outcome = await cancelAppointment(row.id, now, { onlyFuture: true });
+    if (outcome === "not_found") throw notFound(APPOINTMENT_NOT_FOUND);
+    if (outcome === "not_cancellable") throw NOT_CANCELLABLE();
+  } else if (row.status !== "CANCELADO") {
+    throw NOT_CANCELLABLE();
+  }
+  return toPublicAppointment({ ...row, status: "CANCELADO" }, row.agenda, now);
+}
+
+/**
+ * Exclusão pelo titular (LGPD art. 18, VI) com o token do e-mail: cancela se ainda for futuro (sem e-mail
+ * de cancelamento: o titular pediu para apagar o contato) e anonimiza, tudo numa transação, com registro
+ * de auditoria SELF_ERASE (só ids). Vale também para pendente. Idempotente no efeito: depois da exclusão
+ * o token deixa de existir (token_hash anonimizado), então repetir responde 404 genérico sem mudar nada.
+ */
+export async function eraseByToken(token: string, now: Date) {
+  const row = await findByToken(token);
+  await db().$transaction(async (tx) => {
+    if (holdsSlot(row, now) && row.slotStart.getTime() > now.getTime()) {
+      await cancelInTx(tx, row.id, now, { onlyFuture: true, notify: false });
+    }
+    await anonymizeInTx(tx, [row.id], now);
+    await audit("SELF_ERASE", null, now, [{ agendaId: row.agendaId, agendamentoId: row.id }], tx);
+  });
+  invalidateAvailability(row.agendaId);
+  return { deleted: true as const };
+}

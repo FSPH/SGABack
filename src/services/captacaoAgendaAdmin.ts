@@ -1,0 +1,593 @@
+/**
+ * Regras de negócio do admin da Captação: agendas (com validação unidade/serviço), regras de atendimento,
+ * bloqueios, preview, questionário versionado e gestão de agendamentos.
+ *
+ * LGPD: agenda ACTIVE exige aviso de privacidade, consentimento de saúde (se há questionário publicado) e
+ * autorização do responsável (se aceita menores), sempre no estado final; mudar qualquer desses textos muda
+ * a versão (gravada, imutável, em captacao_consent_versions); todo acesso/ação sobre agendamentos vai para a
+ * auditoria. Com faixa etária / menores, a data de nascimento passa a ser REQUIRED (normalizado ao gravar).
+ */
+import type { CaptacaoAgenda, CaptacaoAgendaRegra, CaptacaoBloqueio, Prisma } from "@prisma/client";
+import { db } from "../lib/prisma.ts";
+import { CaptacaoAgendaModel, type AgendaWithSchedule } from "../models/CaptacaoAgenda.ts";
+import { CaptacaoAgendamentoModel, type AppointmentDetail, type AppointmentListRow } from "../models/CaptacaoAgendamento.ts";
+import { CaptacaoEmailOutboxModel } from "../models/CaptacaoEmailOutbox.ts";
+import { CaptacaoQuestionarioModel, type QuestionarioFull } from "../models/CaptacaoQuestionario.ts";
+import { ServiceModel } from "../models/Service.ts";
+import { UnitModel } from "../models/Unit.ts";
+import {
+  AdminAppointmentsQuerySchema,
+  AgendaInputSchema,
+  AgendaRegrasPutSchema,
+  AgendaUpdateSchema,
+  AppointmentStatusPatchSchema,
+  AvailabilityQuerySchema,
+  BloqueiosPutSchema,
+  LIMITS,
+  PersonSearchSchema,
+  QuestionarioInputSchema,
+  RequiredFieldsSchema,
+  consentTextErrors,
+  effectiveRequiredFields,
+  maskCpf,
+  privacyNoticeError,
+  type AgendaUpdate,
+  type RequiredFields,
+} from "../shared/captacao.ts";
+import { audit } from "./captacaoAudit.ts";
+import { invalidateAvailability } from "./captacaoAvailabilityCache.ts";
+import { agendaAgePolicy, cancelAppointment, effectiveStatus, holdsSlot, scheduleInput } from "./captacaoBooking.ts";
+import { consentTextsChanged, recordConsentBundle, resolveConsentVersion } from "./captacaoConsent.ts";
+import { CaptacaoError, notFound, parseOrThrow, prismaCode, validationError } from "./captacaoErrors.ts";
+import { anonymizeAppointmentNow } from "./captacaoRetention.ts";
+import { addDays, computeAvailability, toDateKey, toLocal } from "./captacaoSlots.ts";
+import { requireCaptacaoHasher } from "./captacaoToken.ts";
+import { notifyEmailQueued } from "./emailWorker.ts";
+import { isMailerEnabled } from "./mailer.ts";
+
+const AGENDA_NOT_FOUND = "Agenda não encontrada";
+const APPOINTMENT_NOT_FOUND = "Agendamento não encontrado";
+const DEFAULT_PREVIEW_DAYS = 14;
+/** Teto do cancelamento em lote por ipHash (uma chamada). */
+const BULK_CANCEL_MAX = 200;
+
+// ─── DTOs ───────────────────────────────────────────────────────────────────
+
+const toRegraDto = (r: CaptacaoAgendaRegra) => ({
+  id: r.id,
+  kind: r.kind,
+  weekday: r.weekday,
+  date: r.date ? toDateKey(r.date) : null,
+  startTime: r.startTime,
+  endTime: r.endTime,
+  slotIntervalMinutes: r.slotIntervalMinutes,
+  slotCapacity: r.slotCapacity,
+  dailyCapacity: r.dailyCapacity,
+});
+
+const toBloqueioDto = (b: CaptacaoBloqueio) => ({
+  id: b.id,
+  date: toDateKey(b.date),
+  startTime: b.startTime,
+  endTime: b.endTime,
+  reason: b.reason,
+});
+
+export function toAgendaDto(a: CaptacaoAgenda & Partial<Pick<AgendaWithSchedule, "regras" | "bloqueios">>) {
+  return {
+    id: a.id,
+    slug: a.slug,
+    name: a.name,
+    description: a.description,
+    unitId: a.unitId,
+    serviceId: a.serviceId,
+    status: a.status,
+    timezone: a.timezone,
+    slotIntervalMinutes: a.slotIntervalMinutes,
+    slotCapacity: a.slotCapacity,
+    dailyCapacity: a.dailyCapacity,
+    minAdvanceMinutes: a.minAdvanceMinutes,
+    maxAdvanceDays: a.maxAdvanceDays,
+    instructions: a.instructions,
+    requiredFields: a.requiredFields,
+    privacyNotice: a.privacyNotice,
+    consentVersion: a.consentVersion,
+    minAge: a.minAge,
+    maxAge: a.maxAge,
+    acceptsMinors: a.acceptsMinors,
+    healthConsentText: a.healthConsentText,
+    guardianConsentText: a.guardianConsentText,
+    publishedQuestionnaireId: a.publishedQuestionnaireId,
+    createdAt: a.createdAt,
+    updatedAt: a.updatedAt,
+    ...(a.regras ? { regras: a.regras.map(toRegraDto) } : {}),
+    ...(a.bloqueios ? { bloqueios: a.bloqueios.map(toBloqueioDto) } : {}),
+  };
+}
+
+/** Questionário completo para o editor (inclui as regras, que só o admin vê). */
+export function toQuestionarioDto(q: QuestionarioFull | null) {
+  if (!q) return null;
+  const keyById = new Map(q.perguntas.map((p) => [p.id, p.key]));
+  return {
+    id: q.id,
+    version: q.version,
+    status: q.status,
+    title: q.title,
+    publishedAt: q.publishedAt,
+    perguntas: q.perguntas.map((p) => ({
+      key: p.key,
+      text: p.text,
+      helpText: p.helpText,
+      type: p.type,
+      required: p.required,
+      opcoes: p.opcoes.map((o) => ({ value: o.value, label: o.label })),
+    })),
+    regras: q.regras.map((r) => ({
+      perguntaKey: keyById.get(r.perguntaId) ?? null,
+      operator: r.operator,
+      value: r.value,
+      description: r.description,
+    })),
+  };
+}
+
+/** Status mostrado: pendente vencido (ainda não varrido) já aparece como EXPIRADO. */
+const shownStatus = (r: { status: string; slotStart: Date; confirmExpiresAt: Date | null }) => effectiveStatus(r, new Date());
+
+const toAppointmentListDto = (r: AppointmentListRow) => ({
+  id: r.id,
+  agendaId: r.agendaId,
+  slotStart: r.slotStart,
+  slotDate: toDateKey(r.slotDate),
+  status: shownStatus(r),
+  donorName: r.donorName,
+  donorEmail: r.donorEmail,
+  donorPhone: r.donorPhone,
+  donorCpf: maskCpf(r.donorCpf),
+  createdAt: r.createdAt,
+  confirmExpiresAt: r.confirmExpiresAt,
+  confirmedAt: r.confirmedAt,
+  cancelledAt: r.cancelledAt,
+  anonymized: r.anonymizedAt != null,
+});
+
+const toAppointmentDetailDto = (r: AppointmentDetail, sameIpActive: number) => ({
+  id: r.id,
+  agendaId: r.agendaId,
+  slotStart: r.slotStart,
+  slotDate: toDateKey(r.slotDate),
+  status: shownStatus(r),
+  donorName: r.donorName,
+  donorEmail: r.donorEmail,
+  donorPhone: r.donorPhone,
+  donorCpf: r.donorCpf,
+  donorBirthDate: r.donorBirthDate ? toDateKey(r.donorBirthDate) : null,
+  consentVersion: r.consentVersion,
+  consentNoticeSha256: r.consentNoticeSha256,
+  consentAt: r.consentAt,
+  healthConsentAt: r.healthConsentAt,
+  healthConsentSha256: r.healthConsentSha256,
+  guardianConsentAt: r.guardianConsentAt,
+  guardianConsentSha256: r.guardianConsentSha256,
+  createdAt: r.createdAt,
+  confirmExpiresAt: r.confirmExpiresAt,
+  confirmedAt: r.confirmedAt,
+  cancelledAt: r.cancelledAt,
+  anonymized: r.anonymizedAt != null,
+  questionarioVersion: r.questionario?.version ?? null,
+  /** Outros agendamentos ativos futuros da mesma agenda vindos da mesma rede (sinal de abuso; sem expor o ipHash). */
+  sameIpActive,
+  respostas: r.respostas.map((a) => ({ key: a.pergunta.key, text: a.pergunta.text, type: a.pergunta.type, value: a.value })),
+  /** Status dos e-mails (sem destinatário nem corpo). */
+  emails: r.emails.map((e) => ({
+    id: e.id,
+    kind: e.kind,
+    status: e.status,
+    attempts: e.attempts,
+    lastError: e.lastError,
+    nextAttemptAt: e.nextAttemptAt,
+    sentAt: e.sentAt,
+    createdAt: e.createdAt,
+  })),
+});
+
+// ─── Agendas ────────────────────────────────────────────────────────────────
+
+/** Unidade existe e está ativa; serviço existe, está ativo e pertence à unidade (sem FK no banco). */
+export async function assertServiceBelongsToUnit(unitId: number, serviceId: number) {
+  const [unit, service] = await Promise.all([UnitModel.findById(unitId), ServiceModel.findById(serviceId)]);
+  const fields: Record<string, string> = {};
+  if (!unit) fields.unitId = "Unidade não encontrada";
+  else if (!unit.isActive) fields.unitId = "Unidade inativa";
+  if (!service) fields.serviceId = "Serviço não encontrado";
+  else if (!service.isActive) fields.serviceId = "Serviço inativo";
+  else if (service.unitId !== unitId) fields.serviceId = "Serviço não pertence à unidade";
+  if (Object.keys(fields).length) throw validationError(fields);
+}
+
+const SLUG_TAKEN = () => new CaptacaoError(409, "SLUG_TAKEN", "Já existe uma agenda com este endereço", { slug: "Em uso" });
+
+async function requireAgenda(id: number): Promise<AgendaWithSchedule> {
+  const agenda = await CaptacaoAgendaModel.findById(id);
+  if (!agenda) throw notFound(AGENDA_NOT_FOUND);
+  return agenda;
+}
+
+export async function listAgendas(query: { unitId?: string; status?: string }) {
+  const unitId = query.unitId && /^\d{1,9}$/.test(query.unitId) ? Number(query.unitId) : undefined;
+  const rows = await CaptacaoAgendaModel.findAll({ unitId, status: query.status?.toUpperCase() });
+  return rows.map((a) => toAgendaDto(a));
+}
+
+export async function getAgenda(id: number) {
+  return toAgendaDto(await requireAgenda(id));
+}
+
+/** Estado final relevante para as regras de consentimento/idade. */
+type AgendaFinalState = {
+  status?: string;
+  privacyNotice?: string | null;
+  publishedQuestionnaireId?: number | null;
+  healthConsentText?: string | null;
+  guardianConsentText?: string | null;
+  minAge?: number | null;
+  maxAge?: number | null;
+  acceptsMinors?: boolean | null;
+};
+
+/**
+ * Estado final inválido => 400 com `fields`: aviso (ACTIVE), faixa etária (min <= max) e textos de
+ * consentimento de saúde/responsável exigidos em ACTIVE.
+ */
+function assertAgendaFinalState(a: AgendaFinalState) {
+  const fields: Record<string, string> = {};
+  const status = a.status ?? "DRAFT";
+  const noticeError = privacyNoticeError(status, a.privacyNotice);
+  if (noticeError) fields.privacyNotice = noticeError;
+  if (a.minAge != null && a.maxAge != null && a.minAge > a.maxAge) fields.maxAge = "Idade mínima deve ser menor ou igual à máxima";
+  Object.assign(
+    fields,
+    consentTextErrors({
+      status,
+      publishedQuestionnaireId: a.publishedQuestionnaireId ?? null,
+      healthConsentText: a.healthConsentText,
+      guardianConsentText: a.guardianConsentText,
+      ...agendaAgePolicy(a),
+    }),
+  );
+  if (Object.keys(fields).length) throw validationError(fields);
+}
+
+/** Com faixa etária / menores, a data de nascimento é gravada como REQUIRED (nunca "não pedir"). */
+function normalizedRequiredFields(requiredFields: unknown, a: Pick<AgendaFinalState, "minAge" | "maxAge" | "acceptsMinors">): RequiredFields {
+  const parsed = RequiredFieldsSchema.safeParse(requiredFields ?? {});
+  return effectiveRequiredFields(parsed.success ? parsed.data : {}, agendaAgePolicy(a));
+}
+
+export async function createAgenda(body: unknown, now: Date) {
+  const input = parseOrThrow(AgendaInputSchema, body);
+  assertAgendaFinalState({ ...input, publishedQuestionnaireId: null });
+  await assertServiceBelongsToUnit(input.unitId, input.serviceId);
+  try {
+    const requiredFields = normalizedRequiredFields(input.requiredFields, input) as Prisma.InputJsonValue;
+    // tsconfig sem strict: o zod infere tudo opcional; o parse acima garante os obrigatórios.
+    const data = { ...input, requiredFields } as Prisma.CaptacaoAgendaUncheckedCreateInput;
+    const created = await db().$transaction(async (tx) => {
+      const agenda = await CaptacaoAgendaModel.create(data, tx);
+      await recordConsentBundle(tx, agenda.id, agenda.consentVersion, agenda, now);
+      return agenda;
+    });
+    return toAgendaDto(created);
+  } catch (err) {
+    if (prismaCode(err) === "P2002") throw SLUG_TAKEN();
+    throw err;
+  }
+}
+
+/**
+ * Atualização com a agenda travada (serializa com a criação de agendamento): valida o estado final
+ * (aviso/textos de consentimento obrigatórios se ACTIVE, faixa etária), sobe a versão do consentimento se
+ * algum texto mudou e grava a versão nova (todos os textos sob a mesma versão).
+ */
+export async function updateAgenda(id: number, body: unknown, now: Date) {
+  const patch = parseOrThrow(AgendaUpdateSchema, body);
+  const current = await requireAgenda(id);
+  if (patch.unitId !== undefined || patch.serviceId !== undefined) {
+    await assertServiceBelongsToUnit(patch.unitId ?? current.unitId, patch.serviceId ?? current.serviceId);
+  }
+  try {
+    const updated = await withLockedAgenda(id, async (tx) => {
+      const locked = await CaptacaoAgendaModel.findById(id, tx);
+      if (!locked) throw notFound(AGENDA_NOT_FOUND);
+      const final = finalAgendaState(locked, patch);
+      assertAgendaFinalState(final);
+
+      const consentVersion = await resolveConsentVersion(tx, id, locked, patch);
+      if (consentVersion !== locked.consentVersion || consentTextsChanged(locked, patch)) {
+        await recordConsentBundle(tx, id, consentVersion, final, now);
+      }
+      const { requiredFields, ...rest } = patch;
+      const finalFields = normalizedRequiredFields(requiredFields !== undefined ? requiredFields : locked.requiredFields, final);
+      const fieldsChanged = requiredFields !== undefined || JSON.stringify(finalFields) !== JSON.stringify(locked.requiredFields ?? {});
+      return CaptacaoAgendaModel.update(
+        id,
+        {
+          ...rest,
+          ...(consentVersion !== (patch.consentVersion ?? locked.consentVersion) ? { consentVersion } : {}),
+          ...(fieldsChanged ? { requiredFields: finalFields as Prisma.InputJsonValue } : {}),
+        },
+        tx,
+      );
+    });
+    invalidateAvailability(id);
+    return toAgendaDto(updated);
+  } catch (err) {
+    if (prismaCode(err) === "P2002") throw SLUG_TAKEN();
+    if (prismaCode(err) === "P2025") throw notFound(AGENDA_NOT_FOUND);
+    throw err;
+  }
+}
+
+/** Patch mesclado com a agenda atual (campo ausente no patch = mantém o atual). */
+function finalAgendaState(locked: CaptacaoAgenda, patch: AgendaUpdate): AgendaFinalState {
+  const pick = <K extends keyof AgendaUpdate & keyof CaptacaoAgenda>(key: K) =>
+    (patch[key] !== undefined ? patch[key] : locked[key]) as CaptacaoAgenda[K];
+  return {
+    status: pick("status"),
+    privacyNotice: pick("privacyNotice"),
+    publishedQuestionnaireId: locked.publishedQuestionnaireId,
+    healthConsentText: pick("healthConsentText"),
+    guardianConsentText: pick("guardianConsentText"),
+    minAge: pick("minAge"),
+    maxAge: pick("maxAge"),
+    acceptsMinors: pick("acceptsMinors"),
+  };
+}
+
+const HAS_APPOINTMENTS = () =>
+  new CaptacaoError(409, "HAS_APPOINTMENTS", "A agenda tem agendamentos; inative-a em vez de excluir");
+
+export async function deleteAgenda(id: number) {
+  await requireAgenda(id);
+  if ((await CaptacaoAgendaModel.countAppointments(id)) > 0) throw HAS_APPOINTMENTS();
+  try {
+    await CaptacaoAgendaModel.delete(id);
+  } catch (err) {
+    if (prismaCode(err) === "P2003") throw HAS_APPOINTMENTS();
+    if (prismaCode(err) === "P2025") throw notFound(AGENDA_NOT_FOUND);
+    throw err;
+  }
+  invalidateAvailability(id);
+}
+
+/** Executa `fn` com a agenda travada (FOR UPDATE); agenda inexistente => 404. */
+async function withLockedAgenda<T>(id: number, fn: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T> {
+  return db().$transaction(async (tx) => {
+    if (!(await CaptacaoAgendaModel.lockForUpdate(tx, id))) throw notFound(AGENDA_NOT_FOUND);
+    return fn(tx);
+  });
+}
+
+export async function replaceRegras(id: number, body: unknown) {
+  const { regras } = parseOrThrow(AgendaRegrasPutSchema, body);
+  await withLockedAgenda(id, (tx) => CaptacaoAgendaModel.replaceRegras(tx, id, regras));
+  invalidateAvailability(id);
+  return getAgenda(id);
+}
+
+export async function replaceBloqueios(id: number, body: unknown) {
+  const { bloqueios } = parseOrThrow(BloqueiosPutSchema, body);
+  await withLockedAgenda(id, (tx) => CaptacaoAgendaModel.replaceBloqueios(tx, id, bloqueios));
+  invalidateAvailability(id);
+  return getAgenda(id);
+}
+
+/** Preview (qualquer status de agenda) com ocupação; sem from/to, os próximos 14 dias. */
+export async function previewAgenda(id: number, query: { from?: string; to?: string }, now: Date) {
+  const agenda = await requireAgenda(id);
+  const from = query.from ?? toLocal(now, agenda.timezone).date;
+  const to = query.to ?? addDays(from, DEFAULT_PREVIEW_DAYS - 1);
+  const range = parseOrThrow(AvailabilityQuerySchema, { from, to });
+  const bookings = await CaptacaoAgendamentoModel.activeInRange(id, range.from, range.to, now);
+  return {
+    timezone: agenda.timezone,
+    from: range.from,
+    to: range.to,
+    days: computeAvailability(scheduleInput(agenda, bookings, now), range.from, range.to),
+  };
+}
+
+// ─── Questionário ───────────────────────────────────────────────────────────
+
+export async function getQuestionnaire(id: number) {
+  const agenda = await requireAgenda(id);
+  const [draft, published, versions] = await Promise.all([
+    CaptacaoQuestionarioModel.findDraft(id),
+    agenda.publishedQuestionnaireId ? CaptacaoQuestionarioModel.findById(agenda.publishedQuestionnaireId) : null,
+    CaptacaoQuestionarioModel.listVersions(id),
+  ]);
+  return { draft: toQuestionarioDto(draft), published: toQuestionarioDto(published), versions };
+}
+
+/** Marcador "terá questionário publicado" para conferir os textos exigidos antes de publicar. */
+const PUBLISHING = 0;
+
+const QUESTIONNAIRE_CONFLICT = () =>
+  new CaptacaoError(409, "QUESTIONNAIRE_CONFLICT", "O questionário foi alterado por outra pessoa; recarregue");
+
+export async function saveDraftQuestionnaire(id: number, body: unknown) {
+  const input = parseOrThrow(QuestionarioInputSchema, body);
+  try {
+    const draftId = await withLockedAgenda(id, (tx) => CaptacaoQuestionarioModel.saveDraft(tx, id, input));
+    return toQuestionarioDto(await CaptacaoQuestionarioModel.findById(draftId));
+  } catch (err) {
+    if (prismaCode(err) === "P2002") throw QUESTIONNAIRE_CONFLICT();
+    throw err;
+  }
+}
+
+/**
+ * Publica o rascunho como nova versão imutável; a anterior é arquivada. Agenda ACTIVE sem texto de
+ * consentimento de dados de saúde não pode publicar (o público passaria a exigir um aceite sem texto).
+ */
+export async function publishQuestionnaire(id: number, now: Date) {
+  try {
+    const publishedId = await withLockedAgenda(id, async (tx) => {
+      const locked = await CaptacaoAgendaModel.findById(id, tx);
+      if (!locked) throw notFound(AGENDA_NOT_FOUND);
+      const missing = consentTextErrors({ ...locked, ...agendaAgePolicy(locked), publishedQuestionnaireId: PUBLISHING });
+      if (missing.healthConsentText) throw validationError({ healthConsentText: missing.healthConsentText });
+      const draft = await CaptacaoQuestionarioModel.findDraft(id, tx);
+      if (!draft) throw new CaptacaoError(409, "NO_DRAFT", "Não há rascunho para publicar");
+      await CaptacaoQuestionarioModel.promoteDraft(tx, id, draft.id, now);
+      return draft.id;
+    });
+    invalidateAvailability(id);
+    return toQuestionarioDto(await CaptacaoQuestionarioModel.findById(publishedId));
+  } catch (err) {
+    if (prismaCode(err) === "P2002") throw QUESTIONNAIRE_CONFLICT();
+    throw err;
+  }
+}
+
+// ─── Agendamentos ───────────────────────────────────────────────────────────
+
+/** Quem acessa/age (id do operador do barramento; null se desconhecido) e quando. */
+export type Actor = { userId: number | null; now: Date };
+
+export async function listAppointments(agendaId: number, query: unknown, actor: Actor) {
+  const q = parseOrThrow(AdminAppointmentsQuerySchema, query);
+  await requireAgenda(agendaId);
+  const { items, total } = await CaptacaoAgendamentoModel.list(agendaId, q);
+  await audit("LIST_APPOINTMENTS", actor.userId, actor.now, [{ agendaId }]);
+  return { items: items.map(toAppointmentListDto), total, page: q.page, limit: q.limit };
+}
+
+/** Detalhe com respostas. Auditoria de acesso a dado sensível: só ids (log e trilha persistente). */
+export async function getAppointment(id: number, actor: Actor) {
+  const row = await CaptacaoAgendamentoModel.findDetail(id);
+  if (!row) throw notFound(APPOINTMENT_NOT_FOUND);
+  const sameIpActive = row.ipHash
+    ? await CaptacaoAgendamentoModel.countActiveFutureByIpHash(row.agendaId, row.ipHash, actor.now, id)
+    : 0;
+  await audit("VIEW_APPOINTMENT", actor.userId, actor.now, [{ agendaId: row.agendaId, agendamentoId: id }]);
+  console.info(`[captacao] acesso ao agendamento id=${id} por user=${actor.userId ?? "?"}`);
+  return toAppointmentDetailDto(row, sameIpActive);
+}
+
+export async function cancelAppointmentByAdmin(id: number, actor: Actor) {
+  const outcome = await cancelAppointment(id, actor.now);
+  if (outcome === "not_found") throw notFound(APPOINTMENT_NOT_FOUND);
+  if (outcome === "not_cancellable") {
+    throw new CaptacaoError(409, "NOT_CANCELLABLE", "Agendamento com presença registrada não pode ser cancelado");
+  }
+  if (outcome === "cancelled") await audit("CANCEL_APPOINTMENT", actor.userId, actor.now, [{ agendamentoId: id }]);
+  return { id, status: "CANCELADO" as const, alreadyCancelled: outcome === "already" };
+}
+
+/**
+ * Abuso: cancela em lote os agendamentos AGENDADO futuros da mesma agenda vindos do mesmo ipHash do
+ * agendamento `id` (inclusive ele). O ipHash nunca sai da API. Cada cancelamento é auditado.
+ */
+export async function cancelSameIpByAdmin(id: number, actor: Actor) {
+  const row = await CaptacaoAgendamentoModel.findById(id);
+  if (!row) throw notFound(APPOINTMENT_NOT_FOUND);
+  if (!row.ipHash) return { cancelled: 0, ids: [] as number[] };
+  const ids = await CaptacaoAgendamentoModel.activeFutureByIpHash(row.agendaId, row.ipHash, actor.now, BULK_CANCEL_MAX);
+  const cancelled: number[] = [];
+  for (const target of ids) {
+    if ((await cancelAppointment(target, actor.now)) === "cancelled") cancelled.push(target);
+  }
+  await audit(
+    "BULK_CANCEL_BY_IP",
+    actor.userId,
+    actor.now,
+    cancelled.map((agendamentoId) => ({ agendaId: row.agendaId, agendamentoId })),
+  );
+  return { cancelled: cancelled.length, ids: cancelled };
+}
+
+/**
+ * Registro de presença: AGENDADO/COMPARECEU/FALTOU -> COMPARECEU|FALTOU. Cancelado, pendente de
+ * confirmação e expirado não recebem presença.
+ */
+export async function setAttendance(id: number, body: unknown, actor: Actor) {
+  const { status } = parseOrThrow(AppointmentStatusPatchSchema, body);
+  const changed = await CaptacaoAgendamentoModel.updateStatusFrom(id, ["AGENDADO", "COMPARECEU", "FALTOU"], status);
+  if (changed) {
+    // Presença tira o agendamento da contagem de vagas (só AGENDADO/pendente ocupam): agenda não conhecida aqui.
+    invalidateAvailability();
+    await audit("SET_ATTENDANCE", actor.userId, actor.now, [{ agendamentoId: id }]);
+    return { id, status };
+  }
+  const row = await CaptacaoAgendamentoModel.findById(id);
+  if (!row) throw notFound(APPOINTMENT_NOT_FOUND);
+  throw new CaptacaoError(409, "INVALID_TRANSITION", "Só agendamento confirmado pode receber presença");
+}
+
+/**
+ * Busca por titular em todas as agendas (atender pedido de acesso/eliminação). CPF/e-mail chegam no
+ * CORPO (nunca na URL, que vai para o log); o filtro principal é a personKey (HMAC, mesmo hasher do
+ * agendamento). Auditoria PERSON_SEARCH sem o termo buscado.
+ */
+export async function searchByPerson(body: unknown, actor: Actor) {
+  const input = parseOrThrow(PersonSearchSchema, body);
+  const hasher = requireCaptacaoHasher();
+  const personKeys = input.cpf
+    ? [hasher.personKey({ cpf: input.cpf, email: "" })]
+    : [hasher.personKey({ email: input.email! })];
+  const rows = await CaptacaoAgendamentoModel.searchByPerson(
+    { personKeys, donorCpf: input.cpf, donorEmail: input.email },
+    LIMITS.personSearchMax,
+  );
+  await audit(
+    "PERSON_SEARCH",
+    actor.userId,
+    actor.now,
+    rows.length ? rows.map((r) => ({ agendaId: r.agendaId, agendamentoId: r.id })) : [{}],
+  );
+  return {
+    items: rows.map((r) => ({ ...toAppointmentListDto(r), agenda: { slug: r.agenda.slug, name: r.agenda.name } })),
+    limit: LIMITS.personSearchMax,
+  };
+}
+
+/**
+ * Anonimização manual (direito de eliminação). Agendamento futuro ainda ativo precisa ser cancelado
+ * antes (senão a vaga ficaria presa a um registro sem titular). Idempotente. Auditoria só com ids.
+ */
+export async function anonymizeAppointment(id: number, actor: Actor) {
+  const { now, userId } = actor;
+  const row = await CaptacaoAgendamentoModel.findById(id);
+  if (!row) throw notFound(APPOINTMENT_NOT_FOUND);
+  if (holdsSlot(row, now) && row.slotStart.getTime() > now.getTime()) {
+    throw new CaptacaoError(409, "CANCEL_FIRST", "Cancele o agendamento antes de anonimizar");
+  }
+  const { anonymizedNow } = await anonymizeAppointmentNow(id, now);
+  if (anonymizedNow) await audit("ANONYMIZE_APPOINTMENT", userId, now, [{ agendaId: row.agendaId, agendamentoId: id }]);
+  console.info(`[captacao] agendamento id=${id} anonimizado por user=${userId ?? "?"}`);
+  return { id, anonymized: true as const, alreadyAnonymized: !anonymizedNow };
+}
+
+// ─── E-mails ────────────────────────────────────────────────────────────────
+
+/** Reenvio manual: só FAILED com conteúdo ainda guardado (antes da retenção) volta para PENDING. */
+export async function resendEmail(id: number, actor: Actor) {
+  const { now } = actor;
+  if (!isMailerEnabled()) {
+    throw new CaptacaoError(503, "MAILER_DISABLED", "Envio de e-mail não configurado (SMTP)");
+  }
+  if (await CaptacaoEmailOutboxModel.requeueFailed(id, now)) {
+    const email = await CaptacaoEmailOutboxModel.findById(id);
+    await audit("RESEND_EMAIL", actor.userId, now, [{ agendamentoId: email?.agendamentoId ?? null }]);
+    notifyEmailQueued(id);
+    return { id, status: "PENDING" as const };
+  }
+  const row = await CaptacaoEmailOutboxModel.findById(id);
+  if (!row) throw notFound("E-mail não encontrado");
+  if (row.status !== "FAILED") {
+    throw new CaptacaoError(409, "INVALID_TRANSITION", "Só e-mails com falha podem ser reenviados");
+  }
+  throw new CaptacaoError(409, "EMAIL_CONTENT_EXPIRED", "O conteúdo deste e-mail já foi apagado e não pode ser reenviado");
+}

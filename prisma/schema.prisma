@@ -18,7 +18,7 @@ model Unit {
   description String?
   logoUrl     String? @map("logo_url")
   isActive    Boolean @default(true) @map("is_active")
-  
+
   rooms     Room[]
   tickets   Ticket[]
   totems    Totem[]
@@ -29,41 +29,41 @@ model Unit {
 }
 
 model Totem {
-  id        Int     @id @default(autoincrement())
-  name      String
-  unitId    Int     @map("unit_id")
-  isActive  Boolean @default(true) @map("is_active")
-  
-  unit      Unit    @relation(fields: [unitId], references: [id], onDelete: Cascade)
-  tickets   Ticket[]
+  id       Int     @id @default(autoincrement())
+  name     String
+  unitId   Int     @map("unit_id")
+  isActive Boolean @default(true) @map("is_active")
+
+  unit          Unit           @relation(fields: [unitId], references: [id], onDelete: Cascade)
+  tickets       Ticket[]
   totemServices TotemService[]
-  
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  @@map("totems")
   @@index([unitId])
+  @@map("totems")
 }
 
 model Service {
-  id                Int     @id @default(autoincrement())
-  name              String
-  prefix            String
-  color             String?
-  slaMinutes        Int?    @map("sla_minutes")
-  priorityCriteria  String? @map("priority_criteria")
-  unitId            Int?    @map("unit_id")
-  allowNormal       Boolean @default(true) @map("allow_normal")
-  isActive          Boolean @default(true) @map("is_active")
-  
-  tickets           Ticket[]
-  displaySettings   DisplaySettings[]
-  workflows         Workflow[]
-  workflowSteps     WorkflowStep[]
-  serviceRooms      ServiceRoom[]
-  totemServices     TotemService[]
+  id               Int     @id @default(autoincrement())
+  name             String
+  prefix           String
+  color            String?
+  slaMinutes       Int?    @map("sla_minutes")
+  priorityCriteria String? @map("priority_criteria")
+  unitId           Int?    @map("unit_id")
+  allowNormal      Boolean @default(true) @map("allow_normal")
+  isActive         Boolean @default(true) @map("is_active")
+
+  tickets              Ticket[]
+  displaySettings      DisplaySettings[]
+  workflows            Workflow[]
+  workflowSteps        WorkflowStep[]
+  serviceRooms         ServiceRoom[]
+  totemServices        TotemService[]
   displayPanelServices DisplayPanelService[]
-  
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -71,30 +71,30 @@ model Service {
 }
 
 model Room {
-  id          Int     @id @default(autoincrement())
-  unitId      Int     @map("unit_id")
-  name        String
-  roomType    String  @map("room_type")
-  maxCapacity Int     @default(1) @map("max_capacity")
+  id                       Int     @id @default(autoincrement())
+  unitId                   Int     @map("unit_id")
+  name                     String
+  roomType                 String  @map("room_type")
+  maxCapacity              Int     @default(1) @map("max_capacity")
   // null = usa o padrão global (SystemSetting default_max_operators)
-  maxOperators Int?   @map("max_operators")
-  isActive    Boolean @default(true) @map("is_active")
-  canFinalize Boolean @default(false) @map("can_finalize")
-  priorityAlternationCount Int @default(0) @map("priority_alternation_count")
+  maxOperators             Int?    @map("max_operators")
+  isActive                 Boolean @default(true) @map("is_active")
+  canFinalize              Boolean @default(false) @map("can_finalize")
+  priorityAlternationCount Int     @default(0) @map("priority_alternation_count")
 
-  unit                Unit     @relation(fields: [unitId], references: [id], onDelete: Cascade)
-  tickets             Ticket[]
-  workflowStepRooms   WorkflowStepRoom[]
-  serviceRooms        ServiceRoom[]
-  displayPanelRooms   DisplayPanelRoom[]
-  cancelReasons       RoomCancelReason[]
-  occupancies         RoomOccupancy[]
-  
+  unit              Unit               @relation(fields: [unitId], references: [id], onDelete: Cascade)
+  tickets           Ticket[]
+  workflowStepRooms WorkflowStepRoom[]
+  serviceRooms      ServiceRoom[]
+  displayPanelRooms DisplayPanelRoom[]
+  cancelReasons     RoomCancelReason[]
+  occupancies       RoomOccupancy[]
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  @@map("rooms")
   @@index([unitId])
+  @@map("rooms")
 }
 
 model RoomOccupancy {
@@ -112,9 +112,9 @@ model RoomOccupancy {
   updatedAt DateTime @updatedAt
 
   @@unique([roomId, operatorId])
-  @@map("room_occupancies")
   @@index([roomId])
   @@index([operatorId])
+  @@map("room_occupancies")
 }
 
 model RoomCancelReason {
@@ -124,53 +124,52 @@ model RoomCancelReason {
   isActive  Boolean @default(true) @map("is_active")
   sortOrder Int     @default(0) @map("sort_order")
 
-  room      Room    @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  room Room @relation(fields: [roomId], references: [id], onDelete: Cascade)
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  @@map("room_cancel_reasons")
   @@index([roomId])
+  @@map("room_cancel_reasons")
 }
 
 model Ticket {
-  id              Int     @id @default(autoincrement())
-  ticketNumber    String  @map("ticket_number")
-  serviceId       Int     @map("service_id")
-  unitId          Int     @map("unit_id")
-  isPriority      Boolean @default(false) @map("is_priority")
-  priorityType    String? @map("priority_type")
-  status          String  @default("waiting")
-  
-  calledAt        DateTime? @map("called_at")
-  startedAt       DateTime? @map("started_at")
-  pausedAt        DateTime? @map("paused_at")
-  finishedAt      DateTime? @map("finished_at")
-  
-  roomId          Int?    @map("room_id")
-  operatorId      Int?    @map("operator_id")
-  notes           String?
-  rating          Int?
-  calledRooms     String? @default("") @map("called_rooms")
-  
-  workflowId      Int?    @map("workflow_id")
-  currentStep     Int?    @default(1) @map("current_step")
+  id           Int     @id @default(autoincrement())
+  ticketNumber String  @map("ticket_number")
+  serviceId    Int     @map("service_id")
+  unitId       Int     @map("unit_id")
+  isPriority   Boolean @default(false) @map("is_priority")
+  priorityType String? @map("priority_type")
+  status       String  @default("waiting")
+
+  calledAt   DateTime? @map("called_at")
+  startedAt  DateTime? @map("started_at")
+  pausedAt   DateTime? @map("paused_at")
+  finishedAt DateTime? @map("finished_at")
+
+  roomId      Int?    @map("room_id")
+  operatorId  Int?    @map("operator_id")
+  notes       String?
+  rating      Int?
+  calledRooms String? @default("") @map("called_rooms")
+
+  workflowId        Int?    @map("workflow_id")
+  currentStep       Int?    @default(1) @map("current_step")
   workflowCompleted Boolean @default(false) @map("workflow_completed")
-  
-  totemId         Int?    @map("totem_id")
-  customerName    String? @map("customer_name")
-  
-  service         Service  @relation(fields: [serviceId], references: [id], onDelete: Cascade)
-  unit            Unit     @relation(fields: [unitId], references: [id], onDelete: Cascade)
-  room            Room?    @relation(fields: [roomId], references: [id], onDelete: SetNull)
-  workflow        Workflow? @relation(fields: [workflowId], references: [id], onDelete: SetNull)
-  totem           Totem?   @relation(fields: [totemId], references: [id], onDelete: SetNull)
-  events          TicketEvent[]
-  
+
+  totemId      Int?    @map("totem_id")
+  customerName String? @map("customer_name")
+
+  service  Service       @relation(fields: [serviceId], references: [id], onDelete: Cascade)
+  unit     Unit          @relation(fields: [unitId], references: [id], onDelete: Cascade)
+  room     Room?         @relation(fields: [roomId], references: [id], onDelete: SetNull)
+  workflow Workflow?     @relation(fields: [workflowId], references: [id], onDelete: SetNull)
+  totem    Totem?        @relation(fields: [totemId], references: [id], onDelete: SetNull)
+  events   TicketEvent[]
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  @@map("tickets")
   @@index([serviceId])
   @@index([unitId])
   @@index([roomId])
@@ -181,6 +180,7 @@ model Ticket {
   @@index([finishedAt], map: "tickets_finished_at_idx")
   @@index([calledAt], map: "tickets_called_at_idx")
   @@index([operatorId], map: "tickets_operator_id_idx")
+  @@map("tickets")
 }
 
 /// Linha do tempo de um ticket (analytics). Nunca guarda PII (sem nome do cliente/notas).
@@ -198,9 +198,9 @@ model TicketEvent {
 
   ticket Ticket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
 
-  @@map("ticket_events")
   @@index([ticketId, occurredAt], map: "ticket_events_ticket_id_occurred_at_idx")
   @@index([eventType, occurredAt], map: "ticket_events_event_type_occurred_at_idx")
+  @@map("ticket_events")
 }
 
 model Workflow {
@@ -209,116 +209,118 @@ model Workflow {
   description String?
   serviceId   Int?    @map("service_id")
   isActive    Boolean @default(true) @map("is_active")
-  
-  service     Service? @relation(fields: [serviceId], references: [id], onDelete: SetNull)
-  steps       WorkflowStep[]
-  tickets     Ticket[]
-  
+
+  service Service?       @relation(fields: [serviceId], references: [id], onDelete: SetNull)
+  steps   WorkflowStep[]
+  tickets Ticket[]
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  @@map("workflows")
   @@index([serviceId])
+  @@map("workflows")
 }
 
 model WorkflowStep {
-  id          Int     @id @default(autoincrement())
-  workflowId  Int     @map("workflow_id")
-  serviceId   Int     @map("service_id")
-  stepOrder   Int     @map("step_order")
-  name        String?
-  isOptional  Boolean @default(false) @map("is_optional")
-  
-  workflow            Workflow @relation(fields: [workflowId], references: [id], onDelete: Cascade)
-  service             Service  @relation(fields: [serviceId], references: [id], onDelete: Cascade)
-  workflowStepRooms   WorkflowStepRoom[]
-  
+  id         Int     @id @default(autoincrement())
+  workflowId Int     @map("workflow_id")
+  serviceId  Int     @map("service_id")
+  stepOrder  Int     @map("step_order")
+  name       String?
+  isOptional Boolean @default(false) @map("is_optional")
+
+  workflow          Workflow           @relation(fields: [workflowId], references: [id], onDelete: Cascade)
+  service           Service            @relation(fields: [serviceId], references: [id], onDelete: Cascade)
+  workflowStepRooms WorkflowStepRoom[]
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  @@map("workflow_steps")
   @@index([workflowId])
   @@index([workflowId, stepOrder])
+  @@map("workflow_steps")
 }
 
 model WorkflowStepRoom {
-  id              Int     @id @default(autoincrement())
-  workflowStepId  Int     @map("workflow_step_id")
-  roomId          Int     @map("room_id")
-  
-  workflowStep    WorkflowStep @relation(fields: [workflowStepId], references: [id], onDelete: Cascade)
-  room            Room         @relation(fields: [roomId], references: [id], onDelete: Cascade)
-  
+  id             Int @id @default(autoincrement())
+  workflowStepId Int @map("workflow_step_id")
+  roomId         Int @map("room_id")
+
+  workflowStep WorkflowStep @relation(fields: [workflowStepId], references: [id], onDelete: Cascade)
+  room         Room         @relation(fields: [roomId], references: [id], onDelete: Cascade)
+
   createdAt DateTime @default(now())
 
-  @@map("workflow_step_rooms")
   @@index([workflowStepId])
   @@index([roomId])
+  @@map("workflow_step_rooms")
 }
 
 model DisplaySettings {
-  id              Int     @id @default(autoincrement())
-  name            String  @default("Painel")
-  serviceId       Int?    @map("service_id")
-  logoUrl         String? @map("logo_url")
-  mediaType       String  @default("youtube") @map("media_type")
-  mediaUrl        String?  @map("media_url")         // Exclusivo para YouTube embed URL
-  videoPlaylist   String?  @map("video_playlist")    // JSON Array com URLs de vídeos locais em ordem
-  youtubeLoop     Boolean  @default(true) @map("youtube_loop") // Loop no YouTube
-  playMediaAudio  Boolean  @default(false) @map("play_media_audio")
-  
-  priorityText1   String  @default("Pessoas idosas (60 anos ou mais)") @map("priority_text_1")
-  priorityText2   String  @default("Gestantes e lactantes") @map("priority_text_2")
-  priorityText3   String  @default("Pessoas com deficiência") @map("priority_text_3")
-  priorityText4   String  @default("Pessoas com crianças de colo") @map("priority_text_4")
-  
-  priorityEmoji1  String  @default("👴") @map("priority_emoji_1")
-  priorityEmoji2  String  @default("🤰") @map("priority_emoji_2")
-  priorityEmoji3  String  @default("♿") @map("priority_emoji_3")
-  priorityEmoji4  String  @default("👶") @map("priority_emoji_4")
-  
-  service         Service? @relation(fields: [serviceId], references: [id], onDelete: SetNull)
-  panelServices   DisplayPanelService[]
-  panelRooms      DisplayPanelRoom[]
-  
+  id             Int     @id @default(autoincrement())
+  name           String  @default("Painel")
+  serviceId      Int?    @map("service_id")
+  logoUrl        String? @map("logo_url")
+  mediaType      String  @default("youtube") @map("media_type")
+  mediaUrl       String? @map("media_url") // Exclusivo para YouTube embed URL
+  videoPlaylist  String? @map("video_playlist") // JSON Array com URLs de vídeos locais em ordem
+  youtubeLoop    Boolean @default(true) @map("youtube_loop") // Loop no YouTube
+  playMediaAudio Boolean @default(false) @map("play_media_audio")
+
+  priorityText1 String @default("Pessoas idosas (60 anos ou mais)") @map("priority_text_1")
+  priorityText2 String @default("Gestantes e lactantes") @map("priority_text_2")
+  priorityText3 String @default("Pessoas com deficiência") @map("priority_text_3")
+  priorityText4 String @default("Pessoas com crianças de colo") @map("priority_text_4")
+
+  priorityEmoji1 String @default("👴") @map("priority_emoji_1")
+  priorityEmoji2 String @default("🤰") @map("priority_emoji_2")
+  priorityEmoji3 String @default("♿") @map("priority_emoji_3")
+  priorityEmoji4 String @default("👶") @map("priority_emoji_4")
+
+  service       Service?              @relation(fields: [serviceId], references: [id], onDelete: SetNull)
+  panelServices DisplayPanelService[]
+  panelRooms    DisplayPanelRoom[]
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  @@map("display_settings")
   @@index([serviceId])
+  @@map("display_settings")
 }
 
 model DisplayPanelService {
-  id        Int      @id @default(autoincrement())
-  panelId   Int      @map("panel_id")
-  serviceId Int      @map("service_id")
+  id        Int             @id @default(autoincrement())
+  panelId   Int             @map("panel_id")
+  serviceId Int             @map("service_id")
   panel     DisplaySettings @relation(fields: [panelId], references: [id], onDelete: Cascade)
   service   Service         @relation(fields: [serviceId], references: [id], onDelete: Cascade)
-  @@map("display_panel_services")
+
   @@index([panelId])
   @@index([serviceId])
+  @@map("display_panel_services")
 }
 
 model DisplayPanelRoom {
-  id        Int      @id @default(autoincrement())
-  panelId   Int      @map("panel_id")
-  roomId    Int      @map("room_id")
-  panel     DisplaySettings @relation(fields: [panelId], references: [id], onDelete: Cascade)
-  room      Room            @relation(fields: [roomId], references: [id], onDelete: Cascade)
-  @@map("display_panel_rooms")
+  id      Int             @id @default(autoincrement())
+  panelId Int             @map("panel_id")
+  roomId  Int             @map("room_id")
+  panel   DisplaySettings @relation(fields: [panelId], references: [id], onDelete: Cascade)
+  room    Room            @relation(fields: [roomId], references: [id], onDelete: Cascade)
+
   @@index([panelId])
   @@index([roomId])
+  @@map("display_panel_rooms")
 }
 
 model PriorityType {
-  id          Int     @id @default(autoincrement())
-  name        String
-  description String
-  emoji       String
-  code        String  @unique
-  isActive    Boolean @default(true) @map("is_active")
-  displayOrder Int    @default(0) @map("display_order")
-  
+  id           Int     @id @default(autoincrement())
+  name         String
+  description  String
+  emoji        String
+  code         String  @unique
+  isActive     Boolean @default(true) @map("is_active")
+  displayOrder Int     @default(0) @map("display_order")
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -326,34 +328,34 @@ model PriorityType {
 }
 
 model ServiceRoom {
-  id        Int      @id @default(autoincrement())
-  serviceId Int      @map("service_id")
-  roomId    Int      @map("room_id")
+  id        Int @id @default(autoincrement())
+  serviceId Int @map("service_id")
+  roomId    Int @map("room_id")
 
-  service   Service  @relation(fields: [serviceId], references: [id], onDelete: Cascade)
-  room      Room     @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  service Service @relation(fields: [serviceId], references: [id], onDelete: Cascade)
+  room    Room    @relation(fields: [roomId], references: [id], onDelete: Cascade)
 
   createdAt DateTime @default(now())
 
-  @@map("service_rooms")
   @@index([serviceId])
   @@index([roomId])
+  @@map("service_rooms")
 }
 
 model TotemService {
-  id        Int      @id @default(autoincrement())
-  totemId   Int      @map("totem_id")
-  serviceId Int      @map("service_id")
+  id        Int @id @default(autoincrement())
+  totemId   Int @map("totem_id")
+  serviceId Int @map("service_id")
 
-  totem     Totem    @relation(fields: [totemId], references: [id], onDelete: Cascade)
-  service   Service  @relation(fields: [serviceId], references: [id], onDelete: Cascade)
+  totem   Totem   @relation(fields: [totemId], references: [id], onDelete: Cascade)
+  service Service @relation(fields: [serviceId], references: [id], onDelete: Cascade)
 
   createdAt DateTime @default(now())
 
-  @@map("totem_services")
+  @@unique([totemId, serviceId])
   @@index([totemId])
   @@index([serviceId])
-  @@unique([totemId, serviceId])
+  @@map("totem_services")
 }
 
 model SystemSetting {
@@ -372,4 +374,325 @@ model OperatorDirectory {
   updatedAt  DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   @@map("operator_directory")
+}
+
+// ----------------------------- Módulo Captação -----------------------------
+// Slots são calculados a partir das regras (não materializados); só o agendamento é gravado.
+// serviceId/unitId sem FK (como Service.unitId): a aplicação valida que o serviço pertence à unidade.
+// Índices parciais (agendamento único por pessoa/dia; um DRAFT e um PUBLISHED por agenda) e os
+// CHECKs vivem só nas migrations SQL 20261029000001_captacao, 20261029000003_captacao_lgpd_hardening
+// (aviso de privacidade em agenda ACTIVE, ações da auditoria, imutabilidade das versões do aviso) e
+// 20261029000004_captacao_double_optin_idade_saude (status pendente/expirado, faixa etária, textos de
+// consentimento de saúde/responsável obrigatórios em agenda ACTIVE).
+
+/// Agenda de captação. status: DRAFT | ACTIVE | INACTIVE.
+model CaptacaoAgenda {
+  id                       Int     @id @default(autoincrement())
+  slug                     String  @unique
+  name                     String
+  description              String?
+  unitId                   Int     @map("unit_id")
+  serviceId                Int     @map("service_id")
+  status                   String  @default("DRAFT")
+  /// IANA (ex.: America/Sao_Paulo). Todas as regras são horário de parede neste fuso.
+  timezone                 String  @default("America/Sao_Paulo")
+  slotIntervalMinutes      Int     @map("slot_interval_minutes")
+  /// Vagas por bloco.
+  slotCapacity             Int     @map("slot_capacity")
+  /// Vagas por dia (null = só o limite por bloco).
+  dailyCapacity            Int?    @map("daily_capacity")
+  /// Antecedência mínima (minutos) entre agora e o início do bloco.
+  minAdvanceMinutes        Int     @default(0) @map("min_advance_minutes")
+  /// Janela máxima em dias corridos a partir de hoje (no fuso da agenda).
+  maxAdvanceDays           Int     @default(30) @map("max_advance_days")
+  instructions             String?
+  /// Campos do doador pedidos por esta agenda: { campo: "REQUIRED" | "OPTIONAL" } (ver shared/captacao.ts).
+  requiredFields           Json    @default("{}") @map("required_fields")
+  privacyNotice            String? @map("privacy_notice")
+  consentVersion           String  @map("consent_version")
+  publishedQuestionnaireId Int?    @map("published_questionnaire_id")
+  /// Faixa etária aceita (anos completos no dia do horário, fuso da agenda). null = sem limite.
+  minAge                   Int?    @map("min_age")
+  maxAge                   Int?    @map("max_age")
+  /// Aceita menores de 18 (com autorização do responsável). minAge < 18 também implica aceitar.
+  acceptsMinors            Boolean @default(false) @map("accepts_minors")
+  /// Consentimento específico para dados de saúde (obrigatório em ACTIVE com questionário publicado).
+  healthConsentText        String? @map("health_consent_text")
+  /// Texto da autorização do responsável legal (obrigatório em ACTIVE que aceita menores).
+  guardianConsentText      String? @map("guardian_consent_text")
+
+  publishedQuestionnaire CaptacaoQuestionario?    @relation("CaptacaoAgendaPublishedQuestionnaire", fields: [publishedQuestionnaireId], references: [id], onDelete: SetNull)
+  questionarios          CaptacaoQuestionario[]   @relation("CaptacaoAgendaQuestionarios")
+  regras                 CaptacaoAgendaRegra[]
+  bloqueios              CaptacaoBloqueio[]
+  agendamentos           CaptacaoAgendamento[]
+  consentVersions        CaptacaoConsentVersion[]
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@index([status])
+  @@index([unitId])
+  @@map("captacao_agendas")
+}
+
+/// Janela de atendimento. kind WEEKLY (weekday 0=domingo..6) ou DATE (data específica; sobrescreve as WEEKLY do dia).
+/// Horários "HH:MM" no fuso da agenda; overrides nulos herdam da agenda.
+model CaptacaoAgendaRegra {
+  id                  Int       @id @default(autoincrement())
+  agendaId            Int       @map("agenda_id")
+  kind                String
+  weekday             Int?
+  date                DateTime? @db.Date
+  startTime           String    @map("start_time")
+  endTime             String    @map("end_time")
+  slotIntervalMinutes Int?      @map("slot_interval_minutes")
+  slotCapacity        Int?      @map("slot_capacity")
+  dailyCapacity       Int?      @map("daily_capacity")
+
+  agenda CaptacaoAgenda @relation(fields: [agendaId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@index([agendaId])
+  @@map("captacao_agenda_regras")
+}
+
+/// Bloqueio de data (dia inteiro quando startTime/endTime são nulos) ou de faixa de horário.
+model CaptacaoBloqueio {
+  id        Int      @id @default(autoincrement())
+  agendaId  Int      @map("agenda_id")
+  date      DateTime @db.Date
+  startTime String?  @map("start_time")
+  endTime   String?  @map("end_time")
+  reason    String?
+
+  agenda CaptacaoAgenda @relation(fields: [agendaId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@index([agendaId, date])
+  @@map("captacao_bloqueios")
+}
+
+/// Questionário versionado. status: DRAFT | PUBLISHED | ARCHIVED (publicado é imutável).
+model CaptacaoQuestionario {
+  id          Int       @id @default(autoincrement())
+  agendaId    Int       @map("agenda_id")
+  version     Int
+  status      String    @default("DRAFT")
+  title       String?
+  publishedAt DateTime? @map("published_at") @db.Timestamptz(3)
+
+  agenda       CaptacaoAgenda                 @relation("CaptacaoAgendaQuestionarios", fields: [agendaId], references: [id], onDelete: Cascade)
+  publishedFor CaptacaoAgenda[]               @relation("CaptacaoAgendaPublishedQuestionnaire")
+  perguntas    CaptacaoPergunta[]
+  regras       CaptacaoRegraInelegibilidade[]
+  agendamentos CaptacaoAgendamento[]
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@unique([agendaId, version])
+  @@map("captacao_questionarios")
+}
+
+/// type: BOOLEAN | SINGLE_CHOICE | MULTI_CHOICE | NUMBER | TEXT.
+model CaptacaoPergunta {
+  id             Int     @id @default(autoincrement())
+  questionarioId Int     @map("questionario_id")
+  key            String
+  text           String
+  helpText       String? @map("help_text")
+  type           String
+  required       Boolean @default(true)
+  sortOrder      Int     @default(0) @map("sort_order")
+
+  questionario CaptacaoQuestionario           @relation(fields: [questionarioId], references: [id], onDelete: Cascade)
+  opcoes       CaptacaoOpcao[]
+  regras       CaptacaoRegraInelegibilidade[]
+  respostas    CaptacaoResposta[]
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@unique([questionarioId, key])
+  @@map("captacao_perguntas")
+}
+
+model CaptacaoOpcao {
+  id         Int    @id @default(autoincrement())
+  perguntaId Int    @map("pergunta_id")
+  value      String
+  label      String
+  sortOrder  Int    @default(0) @map("sort_order")
+
+  pergunta CaptacaoPergunta @relation(fields: [perguntaId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@unique([perguntaId, value])
+  @@map("captacao_opcoes")
+}
+
+/// Regra de inelegibilidade (nunca exposta na API pública). operator: EQ | NEQ | IN | GT | GTE | LT | LTE.
+model CaptacaoRegraInelegibilidade {
+  id             Int     @id @default(autoincrement())
+  questionarioId Int     @map("questionario_id")
+  perguntaId     Int     @map("pergunta_id")
+  operator       String
+  value          Json
+  description    String?
+
+  questionario CaptacaoQuestionario @relation(fields: [questionarioId], references: [id], onDelete: Cascade)
+  pergunta     CaptacaoPergunta     @relation(fields: [perguntaId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@index([questionarioId])
+  @@map("captacao_regras_inelegibilidade")
+}
+
+/// Agendamento. status: PENDENTE_CONFIRMACAO | AGENDADO | CANCELADO | COMPARECEU | FALTOU | EXPIRADO.
+/// PENDENTE_CONFIRMACAO segura a vaga até confirmExpiresAt (double opt-in por e-mail); vencido => EXPIRADO + anonimizado.
+/// Só guarda os campos que a agenda pede; tokenHash = sha256 do token; personKey = HMAC (CAPTACAO_PEPPER).
+model CaptacaoAgendamento {
+  id                    Int       @id @default(autoincrement())
+  agendaId              Int       @map("agenda_id")
+  questionarioId        Int?      @map("questionario_id")
+  slotStart             DateTime  @map("slot_start") @db.Timestamptz(3)
+  slotDate              DateTime  @map("slot_date") @db.Date
+  status                String    @default("AGENDADO")
+  tokenHash             String    @unique @map("token_hash")
+  personKey             String    @map("person_key")
+  donorName             String?   @map("donor_name")
+  donorEmail            String?   @map("donor_email")
+  donorPhone            String?   @map("donor_phone")
+  donorCpf              String?   @map("donor_cpf")
+  donorBirthDate        DateTime? @map("donor_birth_date") @db.Date
+  consentVersion        String    @map("consent_version")
+  /// sha256 (hex) do texto do aviso de privacidade aceito (prova; o texto fica em captacao_consent_versions).
+  consentNoticeSha256   String?   @map("consent_notice_sha256")
+  consentAt             DateTime  @map("consent_at") @db.Timestamptz(3)
+  ipHash                String?   @map("ip_hash")
+  confirmExpiresAt      DateTime? @map("confirm_expires_at") @db.Timestamptz(3)
+  confirmedAt           DateTime? @map("confirmed_at") @db.Timestamptz(3)
+  /// Consentimento específico de dados de saúde (questionário) e sha256 do texto aceito.
+  healthConsentAt       DateTime? @map("health_consent_at") @db.Timestamptz(3)
+  healthConsentSha256   String?   @map("health_consent_sha256")
+  /// Autorização do responsável legal (doador menor de 18) e sha256 do texto aceito.
+  guardianConsentAt     DateTime? @map("guardian_consent_at") @db.Timestamptz(3)
+  guardianConsentSha256 String?   @map("guardian_consent_sha256")
+  cancelledAt           DateTime? @map("cancelled_at") @db.Timestamptz(3)
+  anonymizedAt          DateTime? @map("anonymized_at") @db.Timestamptz(3)
+
+  agenda       CaptacaoAgenda        @relation(fields: [agendaId], references: [id], onDelete: Restrict)
+  questionario CaptacaoQuestionario? @relation(fields: [questionarioId], references: [id], onDelete: Restrict)
+  respostas    CaptacaoResposta[]
+  emails       CaptacaoEmailOutbox[]
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@index([agendaId, slotDate, status])
+  @@index([agendaId, slotStart])
+  @@index([createdAt])
+  @@index([personKey])
+  @@index([agendaId, ipHash, slotDate])
+  @@map("captacao_agendamentos")
+}
+
+/// Versão imutável de um texto de consentimento de uma agenda (prova de consentimento).
+/// kind: PRIVACY (aviso) | HEALTH (dados de saúde) | GUARDIAN (responsável); todos sob a consentVersion da agenda.
+/// Gravada quando a versão nasce/muda; UPDATE bloqueado por trigger (migration 20261029000003).
+model CaptacaoConsentVersion {
+  id           Int      @id @default(autoincrement())
+  agendaId     Int      @map("agenda_id")
+  kind         String   @default("PRIVACY")
+  version      String
+  noticeText   String   @map("notice_text")
+  noticeSha256 String   @map("notice_sha256")
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  agenda CaptacaoAgenda @relation(fields: [agendaId], references: [id], onDelete: Cascade)
+
+  @@unique([agendaId, kind, version])
+  @@map("captacao_consent_versions")
+}
+
+/// Auditoria de acesso/ação sobre agendamentos (admin e exclusão pelo titular). SEM dado pessoal: só ids
+/// e a ação. Sem FK (sobrevive à anonimização). Retenção própria: CAPTACAO_AUDIT_RETENTION_DAYS.
+model CaptacaoAuditLog {
+  id            Int      @id @default(autoincrement())
+  userId        Int?     @map("user_id")
+  action        String
+  agendaId      Int?     @map("agenda_id")
+  agendamentoId Int?     @map("agendamento_id")
+  at            DateTime @default(now()) @db.Timestamptz(3)
+
+  @@index([at])
+  @@index([agendamentoId])
+  @@map("captacao_audit_log")
+}
+
+/// Resposta ao questionário (apagada pela retenção).
+model CaptacaoResposta {
+  id            Int  @id @default(autoincrement())
+  agendamentoId Int  @map("agendamento_id")
+  perguntaId    Int  @map("pergunta_id")
+  value         Json
+
+  agendamento CaptacaoAgendamento @relation(fields: [agendamentoId], references: [id], onDelete: Cascade)
+  pergunta    CaptacaoPergunta    @relation(fields: [perguntaId], references: [id], onDelete: Restrict)
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@unique([agendamentoId, perguntaId])
+  @@map("captacao_respostas")
+}
+
+/// Outbox de e-mail. kind: CONFIRMATION_REQUEST (só o link de confirmação) | CONFIRMATION | CANCELLATION | DUPLICATE_ATTEMPT (aviso de nova tentativa, sem token). status: PENDING | SENDING | SENT | FAILED | SKIPPED.
+/// Corpo (com o link do token) só até SENT ou até a retenção; SKIPPED = mailer desabilitado, sem corpo.
+model CaptacaoEmailOutbox {
+  id            Int       @id @default(autoincrement())
+  agendamentoId Int?      @map("agendamento_id")
+  kind          String
+  status        String    @default("PENDING")
+  toEmail       String?   @map("to_email")
+  subject       String?
+  htmlBody      String?   @map("html_body")
+  textBody      String?   @map("text_body")
+  attempts      Int       @default(0)
+  nextAttemptAt DateTime  @default(now()) @map("next_attempt_at") @db.Timestamptz(3)
+  lastError     String?   @map("last_error")
+  sentAt        DateTime? @map("sent_at") @db.Timestamptz(3)
+
+  agendamento CaptacaoAgendamento? @relation(fields: [agendamentoId], references: [id], onDelete: SetNull)
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@index([status, nextAttemptAt])
+  @@index([agendamentoId])
+  @@index([toEmail, createdAt])
+  @@map("captacao_email_outbox")
+}
+
+/// Uso do orçamento de e-mail da Captação: uma linha por e-mail enfileirado (ou pedido público aceito).
+/// Só HMACs (recipientHash do e-mail canônico, ipHash da rede /64), SEM vínculo com o agendamento: sobrevive
+/// à anonimização (o teto por destinatário não zera) e é apagado após 48 h pela retenção.
+model CaptacaoEmailQuota {
+  id            Int      @id @default(autoincrement())
+  recipientHash String   @map("recipient_hash")
+  ipHash        String?  @map("ip_hash")
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([recipientHash, createdAt])
+  @@index([ipHash, createdAt])
+  @@index([createdAt])
+  @@map("captacao_email_quota")
 }

@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { Hono } from "hono";
-import authMiddleware from "./authMiddleware.ts";
+import { Buffer } from "buffer";
+import authMiddleware, { REDACTED_BODY } from "./authMiddleware.ts";
 
 function buildApp() {
   const app = new Hono();
@@ -78,6 +79,44 @@ describe("authMiddleware — auditoria (POST barramento)", () => {
       "http://barramento.local/auth/auditoria/confirmar",
       expect.objectContaining({ method: "POST" })
     );
+  });
+
+  it("corpo de /api/admin/captacao/* NUNCA vai ao barramento (x-original-body nem auditoria); demais rotas vão", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(validationResponse());
+    vi.stubGlobal("fetch", fetchMock);
+    const app = new Hono();
+    app.post("/api/admin/captacao/agendamentos/busca", authMiddleware, (c) => c.json({ items: [] }));
+    app.post("/api/admin/captacaox", authMiddleware, (c) => c.json({ ok: true }));
+    const decode = (h: Record<string, string>) => Buffer.from(h["x-original-body"], "base64").toString("utf-8");
+    const secret = JSON.stringify({ cpf: "52998224725", email: "maria@example.com" });
+
+    const res = await app.request("/api/admin/captacao/agendamentos/busca", {
+      method: "POST",
+      headers: { cookie: "auth_token=real-token", "content-type": "application/json" },
+      body: secret,
+    });
+    expect(res.status).toBe(200);
+    await flushMicrotasks();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    const validation = fetchMock.mock.calls[0][1].headers as Record<string, string>;
+    expect(decode(validation)).toBe(REDACTED_BODY);
+    expect(validation.url_api).toBe("/api/admin/captacao/agendamentos/busca");
+    const auditBody = fetchMock.mock.calls[1][1].body as string;
+    expect(JSON.parse(auditBody)).toMatchObject({ originalBody: REDACTED_BODY, method: "POST", finalStatus: 200 });
+    for (const sent of [decode(validation), auditBody]) {
+      expect(sent).not.toContain("52998224725");
+      expect(sent).not.toContain("maria@example.com");
+    }
+
+    // O padrão é por segmento: /api/admin/captacaox (outra rota) mantém o comportamento antigo
+    fetchMock.mockClear();
+    await app.request("/api/admin/captacaox", {
+      method: "POST",
+      headers: { cookie: "auth_token=real-token", "content-type": "application/json" },
+      body: JSON.stringify({ a: 1 }),
+    });
+    await flushMicrotasks();
+    expect(decode(fetchMock.mock.calls[0][1].headers as Record<string, string>)).toBe('{"a":1}');
   });
 
   it("não audita GET, mesmo em rota não excluída", async () => {

@@ -1,0 +1,522 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { Hono } from "hono";
+import { createPrismaMock } from "../test/prismaMock.ts";
+import {
+  HEALTH_CONSENT_TEXT,
+  NOW,
+  PEPPER,
+  PRIVACY_NOTICE,
+  SLOT,
+  agendaRow,
+  appointmentBody,
+  questionarioRow,
+} from "../test/captacaoFixtures.ts";
+
+let prismaMock: any = createPrismaMock();
+vi.mock("../lib/prisma.ts", () => ({ db: () => prismaMock }));
+// A tentativa imediata de envio é do worker (testado em services/emailWorker.test.ts); aqui só o disparo.
+const notifyEmailQueued = vi.fn();
+vi.mock("../services/emailWorker.ts", () => ({ notifyEmailQueued: (id: unknown) => notifyEmailQueued(id) }));
+
+const captacaoPublic = (await import("./captacaoPublic.ts")).default;
+const { resetPublicRateLimits } = await import("./captacaoPublic.ts");
+const { errorHandler } = await import("../utils/errorHandler.ts");
+const { generateToken, hashToken } = await import("../services/captacaoToken.ts");
+const { noticeSha256 } = await import("../services/captacaoConsent.ts");
+const { setTransport } = await import("../services/mailer.ts");
+const fakeTransport = { send: vi.fn(async () => {}) };
+
+const BASE = "/api/public/captacao";
+let ipSeq = 0;
+let ip = "";
+
+function app() {
+  const a = new Hono();
+  a.route(BASE, captacaoPublic);
+  a.onError(errorHandler);
+  return a;
+}
+
+const get = (path: string, headers: Record<string, string> = {}) =>
+  app().request(`${BASE}${path}`, { headers: { "x-forwarded-for": ip, ...headers } });
+
+const post = (path: string, body: unknown, headers: Record<string, string> = {}) =>
+  app().request(`${BASE}${path}`, {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-forwarded-for": ip, ...headers },
+    body: typeof body === "string" ? body : JSON.stringify(body),
+  });
+
+const book = (body: unknown = appointmentBody()) => post("/agendas/doacao-sangue/agendamentos", body);
+
+function appointmentRow(overrides: Record<string, unknown> = {}) {
+  return {
+    id: 5,
+    agendaId: 1,
+    status: "AGENDADO",
+    slotStart: new Date(SLOT),
+    slotDate: new Date("2026-11-03T00:00:00Z"),
+    donorEmail: "maria@example.com",
+    anonymizedAt: null,
+    agenda: { slug: "doacao-sangue", name: "Doação de sangue", timezone: "America/Sao_Paulo", instructions: "Traga documento" },
+    ...overrides,
+  };
+}
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"], now: NOW });
+  prismaMock = createPrismaMock();
+  resetPublicRateLimits();
+  ip = `10.0.0.${++ipSeq}`;
+  process.env.CAPTACAO_PEPPER = PEPPER;
+  process.env.TRUST_PROXY = "true";
+  process.env.CAPTACAO_PUBLIC_BASE_URL = "https://site.example/agendamento/{token}";
+  setTransport(fakeTransport);
+  notifyEmailQueued.mockReset();
+  vi.spyOn(console, "error").mockImplementation(() => {});
+
+  prismaMock.captacaoAgenda.findUnique.mockResolvedValue(agendaRow());
+  prismaMock.captacaoAgenda.findMany.mockResolvedValue([{ ...agendaRow(), description: null }]);
+  prismaMock.captacaoQuestionario.findUnique.mockResolvedValue(questionarioRow());
+  prismaMock.$queryRaw.mockResolvedValue([{ id: 1 }]);
+  prismaMock.captacaoAgendamento.findMany.mockResolvedValue([]);
+  prismaMock.captacaoAgendamento.create.mockImplementation(async ({ data }: any) => ({ id: 5, ...data }));
+  prismaMock.captacaoEmailOutbox.create.mockResolvedValue({ id: 1, status: "PENDING" });
+  prismaMock.captacaoEmailOutbox.updateMany.mockResolvedValue({ count: 0 });
+  prismaMock.captacaoResposta.deleteMany.mockResolvedValue({ count: 0 });
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  delete process.env.TRUST_PROXY;
+  delete process.env.CAPTACAO_PUBLIC_BASE_URL;
+  setTransport(undefined);
+});
+
+describe("GET /agendas e /agendas/:slug", () => {
+  it("lista só agendas ativas, com no-store e sem cookies", async () => {
+    const res = await get("/agendas");
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual([{ slug: "doacao-sangue", name: "Doação de sangue", description: null }]);
+    // Agenda sem aviso de privacidade não é oferecida ao público
+    expect(prismaMock.captacaoAgenda.findMany.mock.calls[0][0].where).toEqual({
+      status: "ACTIVE",
+      privacyNotice: { not: null },
+      NOT: { privacyNotice: "" },
+    });
+    expect(res.headers.get("cache-control")).toBe("no-store");
+    expect(res.headers.get("set-cookie")).toBeNull();
+  });
+
+  it("listagem usa a MESMA regra de oferta da página/criação: some a agenda sem os textos de consentimento exigidos", async () => {
+    prismaMock.captacaoAgenda.findMany.mockResolvedValue([
+      { ...agendaRow({ id: 1, slug: "ok", name: "A" }), description: null },
+      // questionário publicado sem consentimento de saúde
+      { ...agendaRow({ id: 2, slug: "sem-saude", name: "B", healthConsentText: null }), description: null },
+      // aceita menores sem autorização do responsável
+      { ...agendaRow({ id: 3, slug: "sem-responsavel", name: "C", acceptsMinors: true, guardianConsentText: null }), description: null },
+      // aviso só com espaços (o pré-filtro do banco só pega o vazio)
+      { ...agendaRow({ id: 4, slug: "aviso-branco", name: "D", privacyNotice: "   " }), description: null },
+    ]);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const res = await get("/agendas");
+    expect(await res.json()).toEqual([{ slug: "ok", name: "A", description: null }]);
+    // Só campos de vitrine saem; a listagem não polui o log a cada chamada
+    expect(warn).not.toHaveBeenCalled();
+    expect(prismaMock.captacaoAgenda.findMany.mock.calls[0][0].select).toMatchObject({
+      slug: true,
+      healthConsentText: true,
+      guardianConsentText: true,
+      publishedQuestionnaireId: true,
+    });
+  });
+
+  it("detalhe expõe campos, perguntas e aviso, mas NUNCA as regras de inelegibilidade", async () => {
+    const res = await get("/agendas/doacao-sangue");
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.fields).toEqual({ name: "REQUIRED", email: "REQUIRED", cpf: "OPTIONAL" });
+    expect(body.questionario.perguntas).toEqual([
+      { key: "peso_acima_50", text: "Você pesa mais de 50 kg?", helpText: null, type: "BOOLEAN", required: true, opcoes: [] },
+    ]);
+    expect(body.privacyNotice).toBe(PRIVACY_NOTICE);
+    const raw = JSON.stringify(body);
+    expect(raw).not.toMatch(/regras|operator|Peso mínimo|unitId|serviceId|"id"/);
+  });
+
+  it("agenda inexistente, não ativa ou slug lixo: 404 genérico", async () => {
+    prismaMock.captacaoAgenda.findUnique.mockResolvedValueOnce(null);
+    expect((await get("/agendas/nao-existe")).status).toBe(404);
+    prismaMock.captacaoAgenda.findUnique.mockResolvedValueOnce(agendaRow({ status: "DRAFT" }));
+    const res = await get("/agendas/doacao-sangue");
+    expect(res.status).toBe(404);
+    expect(await res.json()).toEqual({ error: "Agenda não encontrada", code: "NOT_FOUND" });
+    expect((await get("/agendas/DROP%20TABLE")).status).toBe(404);
+  });
+});
+
+describe("GET /agendas/:slug/disponibilidade", () => {
+  it("devolve blocos com vagas restantes (sem contagem de ocupação)", async () => {
+    prismaMock.captacaoAgendamento.findMany.mockResolvedValue([{ slotStart: new Date(SLOT), personKey: "x" }]);
+    const res = await get("/agendas/doacao-sangue/disponibilidade?from=2026-11-03&to=2026-11-03");
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.days).toHaveLength(1);
+    expect(body.days[0].slots[0]).toEqual({ start: "2026-11-03T11:00:00.000Z", end: "2026-11-03T11:30:00.000Z", time: "08:00", remaining: 2 });
+    expect(body.days[0].slots.find((s: any) => s.start === SLOT)).toEqual({ start: SLOT, end: "2026-11-03T12:30:00.000Z", time: "09:00", remaining: 1 });
+    expect(JSON.stringify(body)).not.toMatch(/booked|personKey/);
+  });
+
+  it("400 com fields para intervalo > 31 dias (público) ou datas inválidas", async () => {
+    const res = await get("/agendas/doacao-sangue/disponibilidade?from=2026-11-01&to=2026-12-02");
+    expect(res.status).toBe(400);
+    const body = await res.json();
+    expect(body.code).toBe("VALIDATION_ERROR");
+    expect(body.fields.to).toMatch(/31/);
+    expect((await get("/agendas/doacao-sangue/disponibilidade?from=2026-11-01&to=2026-12-01")).status).toBe(200);
+    expect((await get("/agendas/doacao-sangue/disponibilidade?from=x&to=y")).status).toBe(400);
+  });
+});
+
+describe("POST /agendas/:slug/agendamentos", () => {
+  it("201 PENDENTE_CONFIRMACAO sem token na resposta; e-mail só com o link de confirmação (mesma transação)", async () => {
+    const res = await book();
+    expect(res.status).toBe(201);
+    const body = await res.json();
+    // O token só sai no e-mail: confirmar prova o controle do endereço (double opt-in)
+    expect(body).not.toHaveProperty("token");
+    expect(body.emailStatus).toBe("PENDING");
+    expect(body.appointment).toMatchObject({
+      status: "PENDENTE_CONFIRMACAO",
+      slotStart: SLOT,
+      slotDate: "2026-11-03",
+      confirmable: true,
+      cancelable: true,
+      confirmExpiresAt: new Date(NOW.getTime() + 30 * 60_000).toISOString(),
+    });
+
+    expect(prismaMock.$queryRaw).toHaveBeenCalledTimes(1);
+    // Pendentes vencidos da agenda expiram com ela travada, antes da contagem
+    expect(prismaMock.captacaoAgendamento.updateMany.mock.calls[0][0]).toEqual({
+      where: { agendaId: 1, status: "PENDENTE_CONFIRMACAO", confirmExpiresAt: { lte: NOW } },
+      data: { status: "EXPIRADO" },
+    });
+    const data = prismaMock.captacaoAgendamento.create.mock.calls[0][0].data;
+    expect(data).toMatchObject({
+      status: "PENDENTE_CONFIRMACAO",
+      confirmExpiresAt: new Date(NOW.getTime() + 30 * 60_000),
+      healthConsentAt: NOW,
+      healthConsentSha256: noticeSha256(HEALTH_CONSENT_TEXT),
+      guardianConsentAt: null,
+      guardianConsentSha256: null,
+    });
+    expect(data).not.toHaveProperty("token");
+    expect(data.personKey).toMatch(/^[a-f0-9]{64}$/);
+    expect(data.ipHash).toMatch(/^[a-f0-9]{64}$/);
+    expect(data.ipHash).not.toContain(ip);
+    expect(data.respostas.create).toEqual([{ perguntaId: 100, value: true }]);
+    const outbox = prismaMock.captacaoEmailOutbox.create.mock.calls[0][0].data;
+    expect(outbox).toMatchObject({ kind: "CONFIRMATION_REQUEST", status: "PENDING", agendamentoId: 5, toEmail: "maria@example.com" });
+    expect(outbox.subject).toBe("Confirme seu agendamento - Doação de sangue");
+    const token = /https:\/\/site\.example\/agendamento\/([A-Za-z0-9_-]{43})/.exec(outbox.textBody)?.[1];
+    expect(token && hashToken(token)).toBe(data.tokenHash);
+    // Só o link: sem instruções nem nome do doador (o endereço ainda não foi verificado)
+    expect(outbox.htmlBody).not.toContain("Traga documento com foto");
+    expect(outbox.textBody).not.toContain("Maria");
+    expect(outbox.textBody).toContain("terça-feira, 03/11/2026 às 09:00");
+    // Tentativa imediata só depois do commit, com o id do outbox
+    expect(notifyEmailQueued).toHaveBeenCalledWith(1);
+    expect(fakeTransport.send).not.toHaveBeenCalled();
+  });
+
+  it("CAPTACAO_PUBLIC_CONFIRM_URL (opcional) é a base do link de confirmação", async () => {
+    process.env.CAPTACAO_PUBLIC_CONFIRM_URL = "https://site.example/confirmar/{token}";
+    try {
+      expect((await book()).status).toBe(201);
+      expect(prismaMock.captacaoEmailOutbox.create.mock.calls[0][0].data.textBody).toMatch(/https:\/\/site\.example\/confirmar\/[A-Za-z0-9_-]{43}/);
+    } finally {
+      delete process.env.CAPTACAO_PUBLIC_CONFIRM_URL;
+    }
+  });
+
+  it("mailer desabilitado (sem SMTP_HOST): 503 MAILER_DISABLED e nada fica (sem vaga presa a pedido inconfirmável)", async () => {
+    setTransport(null);
+    prismaMock.captacaoEmailOutbox.create.mockImplementation(async ({ data }: any) => ({ id: 1, status: data.status, lastError: null }));
+    const res = await book();
+    expect(res.status).toBe(503);
+    expect((await res.json()).code).toBe("MAILER_DISABLED");
+    expect(notifyEmailQueued).not.toHaveBeenCalled();
+  });
+
+  it("falha na transação (ex.: lotou) não dispara envio", async () => {
+    prismaMock.captacaoAgendamento.findMany.mockResolvedValue([{ slotStart: new Date(SLOT), personKey: "a" }, { slotStart: new Date(SLOT), personKey: "b" }]);
+    expect((await book()).status).toBe(409);
+    expect(notifyEmailQueued).not.toHaveBeenCalled();
+  });
+
+  it("agenda sem questionário publicado e CPF opcional informado: grava CPF só em dígitos, sem respostas", async () => {
+    prismaMock.captacaoAgenda.findUnique.mockResolvedValue(agendaRow({ publishedQuestionnaireId: null }));
+    const res = await book(appointmentBody({ answers: {}, donor: { name: "Maria Silva", email: "maria@example.com", cpf: "123.456.789-09" } }));
+    expect(res.status).toBe(201);
+    const data = prismaMock.captacaoAgendamento.create.mock.calls[0][0].data;
+    expect(data).toMatchObject({ donorCpf: "12345678909", questionarioId: null, donorPhone: null, donorBirthDate: null });
+    expect(data.respostas.create).toEqual([]);
+    expect(prismaMock.captacaoQuestionario.findUnique).not.toHaveBeenCalled();
+  });
+
+  it("sem e-mail para enfileirar o pedido é desfeito (503), nunca um pendente inconfirmável", async () => {
+    prismaMock.captacaoAgendamento.create.mockImplementation(async ({ data }: any) => ({ id: 5, ...data, donorEmail: null }));
+    const res = await book();
+    expect(res.status).toBe(503);
+    expect(prismaMock.captacaoEmailOutbox.create).not.toHaveBeenCalled();
+    expect(notifyEmailQueued).not.toHaveBeenCalled();
+  });
+
+  it("healthConsent: com questionário publicado é obrigatório (true); sem questionário é opcional", async () => {
+    const missing = await book(appointmentBody({ healthConsent: undefined }));
+    expect(missing.status).toBe(400);
+    expect((await missing.json()).fields.healthConsent).toMatch(/dados de saúde/);
+    expect((await book(appointmentBody({ healthConsent: false }))).status).toBe(400);
+    expect(prismaMock.captacaoAgendamento.create).not.toHaveBeenCalled();
+
+    prismaMock.captacaoAgenda.findUnique.mockResolvedValue(agendaRow({ publishedQuestionnaireId: null, healthConsentText: null }));
+    const res = await book(appointmentBody({ answers: {}, healthConsent: undefined }));
+    expect(res.status).toBe(201);
+    expect(prismaMock.captacaoAgendamento.create.mock.calls[0][0].data).toMatchObject({ healthConsentAt: null, healthConsentSha256: null });
+  });
+
+  it("400 com fields: e-mail inválido, consentimento ausente, campo não pedido pela agenda", async () => {
+    const res = await book(appointmentBody({ donor: { name: "M", email: "x", phone: "11999999999" }, consent: false }));
+    expect(res.status).toBe(400);
+    const body = await res.json();
+    expect(body.code).toBe("VALIDATION_ERROR");
+    expect(Object.keys(body.fields)).toEqual(expect.arrayContaining(["donor.email", "consent"]));
+    expect(JSON.stringify(body.fields)).toMatch(/phone|Unrecognized/);
+    expect(prismaMock.captacaoAgendamento.create).not.toHaveBeenCalled();
+  });
+
+  it("400 para resposta faltando e JSON malformado", async () => {
+    const missing = await book(appointmentBody({ answers: {} }));
+    expect(missing.status).toBe(400);
+    expect((await missing.json()).fields).toEqual({ "answers.peso_acima_50": "Resposta obrigatória" });
+    const bad = await book("{nao-e-json");
+    expect(bad.status).toBe(400);
+    expect((await bad.json()).code).toBe("INVALID_JSON");
+  });
+
+  it("422 INELIGIBLE sem persistir nada e sem revelar a regra", async () => {
+    const res = await book(appointmentBody({ answers: { peso_acima_50: false } }));
+    expect(res.status).toBe(422);
+    const body = await res.json();
+    expect(body.code).toBe("INELIGIBLE");
+    expect(JSON.stringify(body)).not.toMatch(/Peso mínimo|peso_acima_50|EQ/);
+    expect(prismaMock.$transaction).not.toHaveBeenCalled();
+    expect(prismaMock.captacaoAgendamento.create).not.toHaveBeenCalled();
+    expect(prismaMock.captacaoEmailOutbox.create).not.toHaveBeenCalled();
+  });
+
+  it("409 SLOT_FULL quando o bloco lotou", async () => {
+    prismaMock.captacaoAgendamento.findMany.mockResolvedValue([
+      { slotStart: new Date(SLOT), personKey: "a" },
+      { slotStart: new Date(SLOT), personKey: "b" },
+    ]);
+    const res = await book();
+    expect(res.status).toBe(409);
+    expect((await res.json()).code).toBe("SLOT_FULL");
+    expect(prismaMock.captacaoAgendamento.create).not.toHaveBeenCalled();
+  });
+
+  it("duplicidade (checagem e corrida pega pelo índice P2002) => MESMO 201 de um pedido novo, sem gravar nem token", async () => {
+    const other = "2026-11-03T13:00:00.000Z";
+    const fresh = await book(appointmentBody({ slotStart: other }));
+    expect(fresh.status).toBe(201);
+    const freshBody = await fresh.json();
+    const personKey = prismaMock.captacaoAgendamento.create.mock.calls[0][0].data.personKey;
+    prismaMock.captacaoAgendamento.create.mockClear();
+
+    prismaMock.captacaoAgendamento.findMany.mockResolvedValue([{ slotStart: new Date(SLOT), personKey }]);
+    prismaMock.captacaoAgendamento.findFirst.mockResolvedValue({
+      id: 9,
+      status: "AGENDADO",
+      slotStart: new Date(SLOT),
+      donorEmail: "maria@example.com",
+    });
+    const dup = await book(appointmentBody({ slotStart: other }));
+    expect(dup.status).toBe(201);
+    expect(await dup.json()).toEqual(freshBody);
+    expect(prismaMock.captacaoAgendamento.create).not.toHaveBeenCalled();
+
+    prismaMock.captacaoAgendamento.findMany.mockResolvedValue([]);
+    prismaMock.captacaoAgendamento.create.mockRejectedValue(
+      Object.assign(new Error("Unique constraint failed on donor_email maria@example.com"), { code: "P2002", name: "PrismaClientKnownRequestError" }),
+    );
+    const race = await book(appointmentBody({ slotStart: other }));
+    expect(race.status).toBe(201);
+    expect(await race.json()).toEqual(freshBody);
+  });
+
+  it("400 INVALID_SLOT para horário fora da agenda; 409 CONSENT_OUTDATED para aviso antigo", async () => {
+    const off = await book(appointmentBody({ slotStart: "2026-11-03T20:00:00.000Z" }));
+    expect(off.status).toBe(400);
+    expect((await off.json()).code).toBe("INVALID_SLOT");
+    const old = await book(appointmentBody({ consentVersion: "v0" }));
+    expect(old.status).toBe(409);
+    expect((await old.json()).code).toBe("CONSENT_OUTDATED");
+  });
+
+  it("409 AGENDA_CHANGED se o questionário publicado mudou entre a validação e o lock", async () => {
+    prismaMock.captacaoAgenda.findUnique
+      .mockResolvedValueOnce(agendaRow())
+      .mockResolvedValueOnce(agendaRow({ publishedQuestionnaireId: 11 }));
+    const res = await book();
+    expect(res.status).toBe(409);
+    expect((await res.json()).code).toBe("AGENDA_CHANGED");
+  });
+
+  it("honeypot preenchido: 201 com formato de sucesso e NADA gravado", async () => {
+    const res = await book(appointmentBody({ website: "http://spam.example", donor: { name: "x", email: "y" } }));
+    expect(res.status).toBe(201);
+    const body = await res.json();
+    expect(body).not.toHaveProperty("token");
+    expect(body.emailStatus).toBe("PENDING");
+    expect(body.appointment).toMatchObject({ status: "PENDENTE_CONFIRMACAO", confirmable: true });
+    expect(prismaMock.$transaction).not.toHaveBeenCalled();
+    expect(prismaMock.captacaoAgendamento.create).not.toHaveBeenCalled();
+    expect(prismaMock.captacaoEmailOutbox.create).not.toHaveBeenCalled();
+  });
+
+  it("413 acima de 16 KB", async () => {
+    const res = await book(appointmentBody({ donor: { name: "x".repeat(17 * 1024), email: "a@b.co" } }));
+    expect(res.status).toBe(413);
+    expect((await res.json()).code).toBe("PAYLOAD_TOO_LARGE");
+  });
+
+  it("429 com Retry-After por IP (10 por 10 min)", async () => {
+    for (let i = 0; i < 10; i++) await book(appointmentBody({ consent: false }));
+    const res = await book();
+    expect(res.status).toBe(429);
+    expect(Number(res.headers.get("retry-after"))).toBeGreaterThan(0);
+    expect((await res.json()).code).toBe("RATE_LIMITED");
+  });
+
+  it("429 por pessoa+rede na mesma agenda (inclui inelegíveis); outra rede não é bloqueada por terceiros", async () => {
+    ip = "10.9.9.1";
+    for (let i = 0; i < 5; i++) {
+      expect((await book(appointmentBody({ answers: { peso_acima_50: false } }))).status).toBe(422);
+    }
+    const res = await book();
+    expect(res.status).toBe(429);
+    expect(res.headers.get("retry-after")).toBeTruthy();
+    // O titular, de outra rede, não fica travado pelo abuso de quem só conhece o e-mail/CPF dele
+    ip = "10.9.9.99";
+    expect((await book()).status).toBe(201);
+  });
+
+  it("limite por pessoa só conta corpos que passaram da validação do schema", async () => {
+    ip = "10.9.8.1";
+    for (let i = 0; i < 8; i++) {
+      expect((await book(appointmentBody({ donor: { name: "Maria Silva", email: "nao-e-email" } }))).status).toBe(400);
+    }
+    expect((await book()).status).toBe(201);
+  });
+
+  it("503 sem CAPTACAO_PEPPER configurado (sem fallback inseguro)", async () => {
+    delete process.env.CAPTACAO_PEPPER;
+    const res = await book();
+    expect(res.status).toBe(503);
+    expect((await res.json()).code).toBe("SERVICE_UNAVAILABLE");
+  });
+
+  it("erro inesperado do Prisma: 500 genérico, sem mensagem/valores na resposta nem no log", async () => {
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    prismaMock.captacaoAgendamento.create.mockRejectedValue(
+      Object.assign(new Error("Invalid `prisma.create()` donorEmail: maria@example.com"), { name: "PrismaClientValidationError" }),
+    );
+    const res = await book();
+    expect(res.status).toBe(500);
+    const raw = JSON.stringify(await res.json());
+    expect(raw).not.toContain("maria@example.com");
+    expect(errorSpy.mock.calls.flat().join(" ")).not.toContain("maria@example.com");
+  });
+});
+
+describe("GET /agendamentos/:token e POST /agendamentos/:token/cancelar", () => {
+  const token = generateToken();
+
+  it("token mal formado ou inexistente: 404 genérico sem consultar com lixo", async () => {
+    const bad = await get("/agendamentos/abc");
+    expect(bad.status).toBe(404);
+    expect(prismaMock.captacaoAgendamento.findUnique).not.toHaveBeenCalled();
+
+    prismaMock.captacaoAgendamento.findUnique.mockResolvedValue(null);
+    const missing = await get(`/agendamentos/${token}`);
+    expect(missing.status).toBe(404);
+    expect(await missing.json()).toEqual({ error: "Agendamento não encontrado", code: "NOT_FOUND" });
+    expect((await post(`/agendamentos/${token}/cancelar`, {})).status).toBe(404);
+  });
+
+  it("consulta pelo hash do token, sem dados pessoais na resposta", async () => {
+    prismaMock.captacaoAgendamento.findUnique.mockResolvedValue(appointmentRow({ donorName: "Maria", donorCpf: "12345678909" }));
+    const res = await get(`/agendamentos/${token}`);
+    expect(res.status).toBe(200);
+    expect(prismaMock.captacaoAgendamento.findUnique.mock.calls[0][0].where).toEqual({ tokenHash: hashToken(token) });
+    const raw = JSON.stringify(await res.json());
+    expect(raw).not.toMatch(/Maria|maria@|12345678909|personKey|tokenHash/);
+  });
+
+  it("anonimizado => 404", async () => {
+    prismaMock.captacaoAgendamento.findUnique.mockResolvedValue(appointmentRow({ anonymizedAt: NOW }));
+    expect((await get(`/agendamentos/${token}`)).status).toBe(404);
+  });
+
+  it("cancela e enfileira CANCELLATION; repetir é idempotente (sem novo e-mail)", async () => {
+    prismaMock.captacaoAgendamento.findUnique.mockResolvedValueOnce(appointmentRow()).mockResolvedValueOnce(appointmentRow({ status: "CANCELADO" }));
+    prismaMock.captacaoAgendamento.updateMany.mockResolvedValue({ count: 1 });
+    const res = await post(`/agendamentos/${token}/cancelar`, {});
+    expect(res.status).toBe(200);
+    expect((await res.json()).status).toBe("CANCELADO");
+    // Condição "ainda no futuro" vai no próprio UPDATE (sem janela de corrida com o horário)
+    expect(prismaMock.captacaoAgendamento.updateMany.mock.calls[0][0].where).toEqual({ id: 5, status: "AGENDADO", slotStart: { gt: NOW } });
+    expect(prismaMock.captacaoResposta.deleteMany).toHaveBeenCalledWith({ where: { agendamentoId: { in: [5] } } });
+    // Os dois e-mails com o link do token (pedido de confirmação e confirmação) perdem o corpo
+    expect(prismaMock.captacaoEmailOutbox.updateMany.mock.calls[0][0].where).toMatchObject({
+      kind: { in: ["CONFIRMATION_REQUEST", "CONFIRMATION"] },
+      status: "PENDING",
+    });
+    const outbox = prismaMock.captacaoEmailOutbox.create.mock.calls[0][0].data;
+    expect(outbox).toMatchObject({ kind: "CANCELLATION", agendamentoId: 5, status: "PENDING" });
+    expect(outbox.subject).toBe("Agendamento cancelado - Doação de sangue");
+    expect(outbox.textBody).not.toContain(token);
+    expect(notifyEmailQueued).toHaveBeenCalledWith(1);
+
+    prismaMock.captacaoAgendamento.findUnique.mockResolvedValue(appointmentRow({ status: "CANCELADO" }));
+    const again = await post(`/agendamentos/${token}/cancelar`, {});
+    expect(again.status).toBe(200);
+    expect(prismaMock.captacaoEmailOutbox.create).toHaveBeenCalledTimes(1);
+  });
+
+  it("409 NOT_CANCELLABLE para horário passado ou presença registrada", async () => {
+    prismaMock.captacaoAgendamento.findUnique.mockResolvedValue(appointmentRow({ slotStart: new Date("2026-11-01T12:00:00Z") }));
+    const past = await post(`/agendamentos/${token}/cancelar`, {});
+    expect(past.status).toBe(409);
+    expect((await past.json()).code).toBe("NOT_CANCELLABLE");
+
+    prismaMock.captacaoAgendamento.findUnique.mockResolvedValue(appointmentRow({ status: "COMPARECEU" }));
+    expect((await post(`/agendamentos/${token}/cancelar`, {})).status).toBe(409);
+  });
+
+  it("corrida: outro processo marcou presença entre a leitura e o update => 409", async () => {
+    prismaMock.captacaoAgendamento.findUnique.mockResolvedValueOnce(appointmentRow()).mockResolvedValueOnce(appointmentRow({ status: "FALTOU" }));
+    prismaMock.captacaoAgendamento.updateMany.mockResolvedValue({ count: 0 });
+    expect((await post(`/agendamentos/${token}/cancelar`, {})).status).toBe(409);
+  });
+
+  it("429 com Retry-After na rota de token", async () => {
+    prismaMock.captacaoAgendamento.findUnique.mockResolvedValue(null);
+    for (let i = 0; i < 30; i++) await get(`/agendamentos/${token}`);
+    const res = await get(`/agendamentos/${token}`);
+    expect(res.status).toBe(429);
+    expect(res.headers.get("retry-after")).toBeTruthy();
+  });
+});

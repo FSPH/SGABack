@@ -72,6 +72,12 @@ function firstName(candidates: unknown[]): string | undefined {
 }
 
 /** Converte falha de `RoomModel.claim` na resposta HTTP correspondente. */
+/** Serviços vinculados à sala. Sala sem serviços não atende (nem lista) nenhuma senha. */
+async function getRoomServiceIds(roomId: number): Promise<number[]> {
+  const links = await db().serviceRoom.findMany({ where: { roomId }, select: { serviceId: true } });
+  return links.map((l: { serviceId: number }) => l.serviceId);
+}
+
 function claimErrorResponse(c: Context, result: Exclude<ClaimResult, { status: "ok" }>) {
   if (result.status === "not_found") {
     return c.json({ error: "Sala não encontrada", code: "ROOM_NOT_FOUND" }, 404);
@@ -258,9 +264,12 @@ export class OperatorController {
       ? await prisma.$queryRawUnsafe<{ avg_seconds: number }[]>(avgQueryBase + ` AND operator_id = $3`, roomId, startOfDay, operatorId)
       : await prisma.$queryRawUnsafe<{ avg_seconds: number }[]>(avgQueryBase, roomId, startOfDay);
 
+    // Fila da sala = só senhas dos serviços vinculados a ela (sem vínculo => fila vazia)
+    const roomServiceIds = await getRoomServiceIds(roomId);
     const queueWhere: any = {
       status: "waiting",
-      createdAt: { gte: startOfDay }
+      createdAt: { gte: startOfDay },
+      serviceId: { in: roomServiceIds },
     };
 
     if (workflowSteps.length > 0) {
@@ -356,16 +365,10 @@ export class OperatorController {
       }));
     }
 
-    const waitingTickets = await prisma.ticket.findMany({
-      where: {
-        status: "waiting",
-        createdAt: { gte: startOfDay },
-        ...workflowFilter
-      },
-      include: { service: true },
-      orderBy: { createdAt: "asc" },
-      take: 100,
-    });
+    const roomServiceIds = await getRoomServiceIds(roomId);
+    if (roomServiceIds.length === 0) {
+      return c.json({ error: "Sala sem serviços vinculados" }, 404);
+    }
 
     let alternationConfig = undefined;
     if (room.priorityAlternationCount > 0) {
@@ -380,14 +383,37 @@ export class OperatorController {
       };
     }
 
-    const nextTicket = getNextTicket(waitingTickets, alternationConfig);
-    if (!nextTicket) return c.json({ error: "No tickets in queue" }, 404);
+    // Reivindicação atômica: outro operador pode pegar a mesma senha entre a leitura e a escrita.
+    // O updateMany condicional (status = waiting) garante um único vencedor; o perdedor tenta a próxima.
+    let updatedTicket: any = null;
+    for (let attempt = 0; attempt < 3 && !updatedTicket; attempt++) {
+      const waitingTickets = await prisma.ticket.findMany({
+        where: {
+          status: "waiting",
+          createdAt: { gte: startOfDay },
+          serviceId: { in: roomServiceIds },
+          ...workflowFilter
+        },
+        include: { service: true },
+        orderBy: { createdAt: "asc" },
+        take: 100,
+      });
 
-    const updatedTicket = await prisma.ticket.update({
-      where: { id: nextTicket.id },
-      data: { status: "called", calledAt: new Date(), roomId, operatorId },
-      include: { service: true, room: true },
-    });
+      const nextTicket = getNextTicket(waitingTickets, alternationConfig);
+      if (!nextTicket) return c.json({ error: "No tickets in queue" }, 404);
+
+      const claimed = await prisma.ticket.updateMany({
+        where: { id: nextTicket.id, status: "waiting" },
+        data: { status: "called", calledAt: new Date(), roomId, operatorId },
+      });
+      if (claimed.count === 1) {
+        updatedTicket = await prisma.ticket.findUnique({
+          where: { id: nextTicket.id },
+          include: { service: true, room: true },
+        });
+      }
+    }
+    if (!updatedTicket) return c.json({ error: "Fila alterada por outro operador, tente novamente" }, 409);
 
     const formatted = {
       ...updatedTicket,
@@ -541,6 +567,12 @@ export class OperatorController {
       return c.json({ error: "Ticket not found or not in waiting status" }, 404);
     }
 
+    // A sala só chama senhas dos serviços vinculados a ela
+    const roomServiceIds = await getRoomServiceIds(roomId);
+    if (!roomServiceIds.includes(existing.serviceId)) {
+      return c.json({ error: "Esta senha não pertence a um serviço atendido por esta sala" }, 403);
+    }
+
     const existingCalledRooms = (existing as any).calledRooms || "";
     const roomsList = existingCalledRooms.split(",").filter(Boolean);
     if (!roomsList.includes(String(roomId))) {
@@ -548,9 +580,15 @@ export class OperatorController {
     }
     const newCalledRooms = roomsList.join(",");
 
-    const updated = await prisma.ticket.update({
+    const claimed = await prisma.ticket.updateMany({
+      where: { id, status: existing.status },
+      data: { status: "called", calledAt: new Date(), roomId, operatorId, calledRooms: newCalledRooms },
+    });
+    if (claimed.count !== 1) {
+      return c.json({ error: "Senha já foi chamada por outro operador" }, 409);
+    }
+    const updated = await prisma.ticket.findUnique({
       where: { id },
-      data: { status: "called", calledAt: new Date(), roomId, calledRooms: newCalledRooms },
       include: { service: true, room: true },
     }) as any;
 

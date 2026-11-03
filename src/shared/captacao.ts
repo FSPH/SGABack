@@ -1,0 +1,571 @@
+// Contratos (zod) do módulo Captação: admin (agenda, regras, bloqueios, questionário) e público (agendamento).
+// Os limites numéricos espelham os CHECKs da migration 20261029000001_captacao.
+import { z } from "zod";
+
+// ─── Domínios fechados ──────────────────────────────────────────────────────
+
+export const AGENDA_STATUSES = ["DRAFT", "ACTIVE", "INACTIVE"] as const;
+export const RULE_KINDS = ["WEEKLY", "DATE"] as const;
+export const QUESTIONNAIRE_STATUSES = ["DRAFT", "PUBLISHED", "ARCHIVED"] as const;
+export const QUESTION_TYPES = ["BOOLEAN", "SINGLE_CHOICE", "MULTI_CHOICE", "NUMBER", "TEXT"] as const;
+export const RULE_OPERATORS = ["EQ", "NEQ", "IN", "GT", "GTE", "LT", "LTE"] as const;
+/**
+ * PENDENTE_CONFIRMACAO: criado pelo público, segura a vaga até o doador clicar no link do e-mail
+ * (double opt-in) ou o prazo vencer (=> EXPIRADO, dados apagados). AGENDADO: confirmado.
+ */
+export const APPOINTMENT_STATUSES = ["PENDENTE_CONFIRMACAO", "AGENDADO", "CANCELADO", "COMPARECEU", "FALTOU", "EXPIRADO"] as const;
+/** Status que ocupam vaga (o pendente só enquanto não vencer). */
+export const SLOT_HOLDING_STATUSES = ["AGENDADO", "PENDENTE_CONFIRMACAO"] as const;
+/** Campos do doador configuráveis por agenda. Nome e e-mail são sempre obrigatórios (confirmação por e-mail). */
+export const CONFIGURABLE_DONOR_FIELDS = ["phone", "cpf", "birthDate"] as const;
+export const FIELD_MODES = ["REQUIRED", "OPTIONAL"] as const;
+
+export type AgendaStatus = (typeof AGENDA_STATUSES)[number];
+export type RuleKind = (typeof RULE_KINDS)[number];
+export type QuestionType = (typeof QUESTION_TYPES)[number];
+export type RuleOperator = (typeof RULE_OPERATORS)[number];
+export type AppointmentStatus = (typeof APPOINTMENT_STATUSES)[number];
+export type ConfigurableDonorField = (typeof CONFIGURABLE_DONOR_FIELDS)[number];
+
+/** Operadores aceitos por tipo de pergunta (fonte única para validação do admin e avaliação). */
+export const OPERATORS_BY_TYPE: Record<QuestionType, readonly RuleOperator[]> = {
+  BOOLEAN: ["EQ", "NEQ"],
+  SINGLE_CHOICE: ["EQ", "NEQ", "IN"],
+  MULTI_CHOICE: ["EQ", "NEQ", "IN"],
+  NUMBER: ["EQ", "NEQ", "IN", "GT", "GTE", "LT", "LTE"],
+  TEXT: ["EQ", "NEQ", "IN"],
+};
+
+export const CHOICE_TYPES: readonly QuestionType[] = ["SINGLE_CHOICE", "MULTI_CHOICE"];
+
+export const LIMITS = {
+  slotIntervalMinutes: { min: 5, max: 720 },
+  maxAdvanceDays: { min: 1, max: 365 },
+  /** Máximo de dias por consulta de disponibilidade (preview do admin). */
+  availabilityRangeDays: 62,
+  /** Máximo de dias por consulta de disponibilidade pública. */
+  publicAvailabilityRangeDays: 31,
+  textAnswerMax: 500,
+  questionsMax: 50,
+  optionsMax: 30,
+  rulesMax: 100,
+  agendaRulesMax: 100,
+  bloqueiosMax: 500,
+  /** Página máxima da listagem de agendamentos no admin. */
+  appointmentsPageMax: 100,
+  /** Mínimo de caracteres do aviso de privacidade de uma agenda ACTIVE (LGPD: informação clara e adequada). */
+  privacyNoticeMin: 200,
+  /** Máximo de agendamentos devolvidos na busca por pessoa (todas as agendas). */
+  personSearchMax: 100,
+  /** Faixa etária configurável por agenda (espelha captacao_agendas_age_check). */
+  age: { min: 0, max: 120 },
+  /** Idade da maioridade: abaixo dela exige autorização do responsável. */
+  adultAge: 18,
+} as const;
+
+// ─── Primitivos ─────────────────────────────────────────────────────────────
+
+const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const SLUG_RE = /^[a-z0-9]+(-[a-z0-9]+)*$/;
+const KEY_RE = /^[a-z][a-z0-9_]{0,49}$/;
+
+/** "YYYY-MM-DD" que existe no calendário (rejeita 2026-02-30). */
+export function isValidDateKey(value: string): boolean {
+  if (!DATE_RE.test(value)) return false;
+  const [y, m, d] = value.split("-").map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
+}
+
+export function isValidTimeZone(tz: string): boolean {
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: tz });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Minutos desde 00:00 de um "HH:MM" já validado. */
+export function timeToMinutes(time: string): number {
+  const [h, m] = time.split(":").map(Number);
+  return h * 60 + m;
+}
+
+export const onlyDigits = (value: string) => value.replace(/\D/g, "");
+
+const GMAIL_DOMAINS = new Set(["gmail.com", "googlemail.com"]);
+
+/**
+ * Forma canônica de um e-mail para IDENTIFICAR a caixa de correio (teto por destinatário e personKey),
+ * nunca para enviar: minúsculas; sem o sufixo "+tag" da parte local (vale para todo provedor; quem usa
+ * "+" como caractere literal raro perde só a distinção no teto); no Gmail/Googlemail, sem pontos na parte
+ * local e domínio unificado em gmail.com. Assim "Maria.Silva+x@googlemail.com" e "mariasilva@gmail.com"
+ * contam como o mesmo destinatário. O endereço real de envio continua o digitado.
+ */
+export function canonicalEmail(email: string): string {
+  const value = email.trim().toLowerCase();
+  const at = value.lastIndexOf("@");
+  if (at <= 0) return value;
+  let local = value.slice(0, at);
+  let domain = value.slice(at + 1);
+  const plus = local.indexOf("+");
+  if (plus > 0) local = local.slice(0, plus);
+  if (GMAIL_DOMAINS.has(domain)) {
+    local = local.replace(/\./g, "") || local;
+    domain = "gmail.com";
+  }
+  return `${local}@${domain}`;
+}
+
+/** CPF com dígitos verificadores válidos (aceita com ou sem máscara). */
+export function isValidCpf(value: string): boolean {
+  const cpf = onlyDigits(value);
+  if (cpf.length !== 11 || /^(\d)\1{10}$/.test(cpf)) return false;
+  const digit = (len: number) => {
+    let sum = 0;
+    for (let i = 0; i < len; i++) sum += Number(cpf[i]) * (len + 1 - i);
+    const rest = (sum * 10) % 11;
+    return rest === 10 ? 0 : rest;
+  };
+  return digit(9) === Number(cpf[9]) && digit(10) === Number(cpf[10]);
+}
+
+export const TimeSchema = z.string().regex(TIME_RE, "Horário deve estar no formato HH:MM");
+export const DateKeySchema = z.string().refine(isValidDateKey, "Data deve estar no formato AAAA-MM-DD");
+export const TimeZoneSchema = z.string().min(1).max(64).refine(isValidTimeZone, "Fuso horário inválido");
+
+const positiveInt = z.number().int().min(1);
+const intervalSchema = z
+  .number()
+  .int()
+  .min(LIMITS.slotIntervalMinutes.min)
+  .max(LIMITS.slotIntervalMinutes.max);
+const optionalText = (max: number) => z.string().trim().max(max).nullable().optional();
+
+// ─── Agenda ─────────────────────────────────────────────────────────────────
+
+export const RequiredFieldsSchema = z
+  .object({
+    phone: z.enum(FIELD_MODES).optional(),
+    cpf: z.enum(FIELD_MODES).optional(),
+    birthDate: z.enum(FIELD_MODES).optional(),
+  })
+  .strict();
+export type RequiredFields = z.infer<typeof RequiredFieldsSchema>;
+
+const ageSchema = z.number().int().min(LIMITS.age.min).max(LIMITS.age.max);
+
+const AgendaBaseSchema = z.object({
+  slug: z.string().trim().min(2).max(80).regex(SLUG_RE, "Use letras minúsculas, números e hífens"),
+  name: z.string().trim().min(2).max(120),
+  description: optionalText(2000),
+  unitId: positiveInt,
+  serviceId: positiveInt,
+  status: z.enum(AGENDA_STATUSES).default("DRAFT"),
+  timezone: TimeZoneSchema.default("America/Sao_Paulo"),
+  slotIntervalMinutes: intervalSchema,
+  slotCapacity: positiveInt,
+  dailyCapacity: positiveInt.nullable().optional(),
+  minAdvanceMinutes: z.number().int().min(0).max(60 * 24 * 60).default(0),
+  maxAdvanceDays: z.number().int().min(LIMITS.maxAdvanceDays.min).max(LIMITS.maxAdvanceDays.max).default(30),
+  instructions: optionalText(5000),
+  requiredFields: RequiredFieldsSchema.default({}),
+  privacyNotice: optionalText(10000),
+  consentVersion: z.string().trim().min(1).max(40),
+  minAge: ageSchema.nullable().optional(),
+  maxAge: ageSchema.nullable().optional(),
+  acceptsMinors: z.boolean().default(false),
+  healthConsentText: optionalText(5000),
+  guardianConsentText: optionalText(5000),
+});
+
+const ageRangeRefine = (a: { minAge?: number | null; maxAge?: number | null }) =>
+  a.minAge == null || a.maxAge == null || a.minAge <= a.maxAge;
+const AGE_RANGE_ISSUE = { message: "Idade mínima deve ser menor ou igual à máxima", path: ["maxAge"] };
+
+export const AgendaInputSchema = AgendaBaseSchema.refine(ageRangeRefine, AGE_RANGE_ISSUE);
+export type AgendaInput = z.infer<typeof AgendaInputSchema>;
+
+/** Sem defaults no patch (campo ausente = não muda); faixa etária final é conferida no service. */
+export const AgendaUpdateSchema = AgendaBaseSchema.extend({ acceptsMinors: z.boolean().optional() })
+  .partial()
+  .refine(ageRangeRefine, AGE_RANGE_ISSUE);
+export type AgendaUpdate = z.infer<typeof AgendaUpdateSchema>;
+
+/**
+ * Agenda ACTIVE exige aviso de privacidade com ao menos LIMITS.privacyNoticeMin caracteres (avaliado no
+ * estado FINAL: patch mesclado com o atual). Devolve a mensagem de erro do campo, ou null se ok.
+ */
+export function privacyNoticeError(status: string, privacyNotice: string | null | undefined): string | null {
+  if (status !== "ACTIVE") return null;
+  const length = privacyNotice?.trim().length ?? 0;
+  if (length >= LIMITS.privacyNoticeMin) return null;
+  return length === 0
+    ? "Agenda ativa exige aviso de privacidade"
+    : `Aviso de privacidade deve ter ao menos ${LIMITS.privacyNoticeMin} caracteres`;
+}
+
+/** Aviso presente (não vazio): condição mínima para a agenda ser oferecida ao público. */
+export const hasPrivacyNotice = (privacyNotice: string | null | undefined) => (privacyNotice?.trim().length ?? 0) > 0;
+/** Texto não vazio (consentimento de saúde / autorização do responsável). */
+export const hasText = hasPrivacyNotice;
+
+// ─── Faixa etária / menores ─────────────────────────────────────────────────
+
+export type AgePolicy = { minAge: number | null; maxAge: number | null; acceptsMinors: boolean };
+
+/** Agenda aceita menores de 18: explicitamente ou por minAge < 18. */
+export const allowsMinors = (a: AgePolicy) => a.acceptsMinors || (a.minAge != null && a.minAge < LIMITS.adultAge);
+
+/** Há política de idade (exige data de nascimento): algum limite ou aceite de menores. */
+export const hasAgePolicy = (a: AgePolicy) => a.minAge != null || a.maxAge != null || a.acceptsMinors;
+
+/**
+ * Faixa efetiva. Sem aceitar menores, o mínimo é 18 (menor precisa ser aceito explicitamente);
+ * aceitando, o mínimo é minAge (ou 0).
+ */
+export function effectiveAgeRange(a: AgePolicy): { min: number; max: number | null } {
+  return { min: allowsMinors(a) ? (a.minAge ?? 0) : (a.minAge ?? LIMITS.adultAge), max: a.maxAge };
+}
+
+/** Idade em anos completos em `onDate` (ambos "YYYY-MM-DD"); aniversário de 29/02 conta em 01/03. */
+export function ageOn(birthDate: string, onDate: string): number {
+  const [by, bmd] = [Number(birthDate.slice(0, 4)), birthDate.slice(5)];
+  const [oy, omd] = [Number(onDate.slice(0, 4)), onDate.slice(5)];
+  return oy - by - (omd < bmd ? 1 : 0);
+}
+
+/**
+ * Campos do doador efetivos: com política de idade, a data de nascimento é sempre REQUIRED (não pode
+ * ser "não pedir" nem opcional), qualquer que seja o configurado.
+ */
+export function effectiveRequiredFields(requiredFields: RequiredFields, policy: AgePolicy): RequiredFields {
+  return hasAgePolicy(policy) ? { ...requiredFields, birthDate: "REQUIRED" } : requiredFields;
+}
+
+/**
+ * Textos de consentimento obrigatórios no estado final de uma agenda ACTIVE (mensagens por campo):
+ * saúde quando há questionário publicado; responsável quando aceita menores.
+ */
+export function consentTextErrors(a: {
+  status: string;
+  publishedQuestionnaireId: number | null;
+  healthConsentText: string | null | undefined;
+  guardianConsentText: string | null | undefined;
+} & AgePolicy): Record<string, string> {
+  const errors: Record<string, string> = {};
+  if (a.status !== "ACTIVE") return errors;
+  if (a.publishedQuestionnaireId != null && !hasText(a.healthConsentText)) {
+    errors.healthConsentText = "Agenda ativa com questionário exige o texto do consentimento de dados de saúde";
+  }
+  if (allowsMinors(a) && !hasText(a.guardianConsentText)) {
+    errors.guardianConsentText = "Agenda que aceita menores exige o texto de autorização do responsável";
+  }
+  return errors;
+}
+
+// ─── Regras de atendimento ──────────────────────────────────────────────────
+
+const ruleOverrides = {
+  startTime: TimeSchema,
+  endTime: TimeSchema,
+  slotIntervalMinutes: intervalSchema.nullable().optional(),
+  slotCapacity: positiveInt.nullable().optional(),
+  dailyCapacity: positiveInt.nullable().optional(),
+};
+
+export const AgendaRegraSchema = z
+  .discriminatedUnion("kind", [
+    z.object({ kind: z.literal("WEEKLY"), weekday: z.number().int().min(0).max(6), ...ruleOverrides }),
+    z.object({ kind: z.literal("DATE"), date: DateKeySchema, ...ruleOverrides }),
+  ])
+  .refine((r) => r.startTime < r.endTime, { message: "Início deve ser antes do fim", path: ["endTime"] });
+export type AgendaRegraInput = z.infer<typeof AgendaRegraSchema>;
+
+type TimeRange = { startTime?: string; endTime?: string };
+const overlaps = (a: TimeRange, b: TimeRange) => a.startTime! < b.endTime! && b.startTime! < a.endTime!;
+
+/** PUT /agendas/:id/regras: substitui o conjunto inteiro. Janelas do mesmo dia não podem se sobrepor. */
+export const AgendaRegrasPutSchema = z
+  .object({ regras: z.array(AgendaRegraSchema).max(LIMITS.agendaRulesMax) })
+  .superRefine(({ regras }, ctx) => {
+    regras.forEach((r, i) => {
+      for (let j = 0; j < i; j++) {
+        const o = regras[j];
+        const sameDay =
+          r.kind === o.kind &&
+          (r.kind === "WEEKLY" ? r.weekday === (o as typeof r).weekday : r.date === (o as typeof r).date);
+        if (sameDay && overlaps(r, o)) {
+          ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["regras", i], message: "Janela sobreposta a outra do mesmo dia" });
+          return;
+        }
+      }
+    });
+  });
+
+// ─── Bloqueios ──────────────────────────────────────────────────────────────
+
+export const BloqueioSchema = z
+  .object({
+    date: DateKeySchema,
+    startTime: TimeSchema.nullable().optional(),
+    endTime: TimeSchema.nullable().optional(),
+    reason: optionalText(200),
+  })
+  .superRefine((b, ctx) => {
+    const hasStart = b.startTime != null;
+    const hasEnd = b.endTime != null;
+    if (hasStart !== hasEnd) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: [hasStart ? "endTime" : "startTime"], message: "Informe início e fim, ou nenhum (dia inteiro)" });
+    } else if (hasStart && b.startTime! >= b.endTime!) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["endTime"], message: "Início deve ser antes do fim" });
+    }
+  });
+export type BloqueioInput = z.infer<typeof BloqueioSchema>;
+
+/** PUT /agendas/:id/bloqueios: substitui o conjunto inteiro. */
+export const BloqueiosPutSchema = z.object({ bloqueios: z.array(BloqueioSchema).max(LIMITS.bloqueiosMax) });
+
+// ─── Questionário ───────────────────────────────────────────────────────────
+
+export const OpcaoSchema = z.object({
+  value: z.string().trim().min(1).max(100),
+  label: z.string().trim().min(1).max(200),
+});
+
+export const PerguntaSchema = z.object({
+  key: z.string().regex(KEY_RE, "Chave: minúsculas, números e _ (começando por letra)"),
+  text: z.string().trim().min(1).max(500),
+  helpText: optionalText(1000),
+  type: z.enum(QUESTION_TYPES),
+  required: z.boolean().default(true),
+  opcoes: z.array(OpcaoSchema).max(LIMITS.optionsMax).default([]),
+});
+export type PerguntaInput = z.infer<typeof PerguntaSchema>;
+
+const ruleScalar = z.union([z.string().max(LIMITS.textAnswerMax), z.number().finite(), z.boolean()]);
+
+export const RegraInelegibilidadeSchema = z.object({
+  perguntaKey: z.string().regex(KEY_RE),
+  operator: z.enum(RULE_OPERATORS),
+  value: z.union([ruleScalar, z.array(z.union([z.string().max(LIMITS.textAnswerMax), z.number().finite()])).min(1).max(LIMITS.optionsMax)]),
+  description: optionalText(300),
+});
+export type RegraInelegibilidadeInput = z.infer<typeof RegraInelegibilidadeSchema>;
+
+/** Valor de regra compatível com o tipo da pergunta e o operador (ex.: GT só em NUMBER, IN exige lista). */
+function ruleValueError(type: QuestionType, operator: RuleOperator, value: unknown, options: Set<string>): string | null {
+  if (!OPERATORS_BY_TYPE[type].includes(operator)) return `Operador ${operator} não se aplica a ${type}`;
+  const isList = Array.isArray(value);
+  if ((operator === "IN") !== isList) return operator === "IN" ? "IN exige uma lista de valores" : "Valor deve ser único (não lista)";
+  const items = (isList ? value : [value]) as unknown[];
+  for (const item of items) {
+    if (type === "BOOLEAN" && typeof item !== "boolean") return "Valor deve ser verdadeiro/falso";
+    if (type === "NUMBER" && typeof item !== "number") return "Valor deve ser numérico";
+    if ((type === "TEXT" || CHOICE_TYPES.includes(type)) && typeof item !== "string") return "Valor deve ser texto";
+    if (CHOICE_TYPES.includes(type) && !options.has(item as string)) return `Valor "${String(item)}" não é uma opção da pergunta`;
+  }
+  return null;
+}
+
+/** PUT /agendas/:id/questionario (rascunho). Regras referenciam perguntas pela `key`. */
+export const QuestionarioInputSchema = z
+  .object({
+    title: optionalText(200),
+    perguntas: z.array(PerguntaSchema).min(1).max(LIMITS.questionsMax),
+    regras: z.array(RegraInelegibilidadeSchema).max(LIMITS.rulesMax).default([]),
+  })
+  .superRefine((q, ctx) => {
+    const byKey = new Map<string, PerguntaInput>();
+    q.perguntas.forEach((p, i) => {
+      if (byKey.has(p.key)) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["perguntas", i, "key"], message: "Chave repetida" });
+      byKey.set(p.key, p);
+      const isChoice = CHOICE_TYPES.includes(p.type);
+      if (isChoice && p.opcoes.length < 2) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["perguntas", i, "opcoes"], message: "Perguntas de escolha exigem ao menos 2 opções" });
+      }
+      if (!isChoice && p.opcoes.length > 0) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["perguntas", i, "opcoes"], message: "Somente perguntas de escolha têm opções" });
+      }
+      const values = p.opcoes.map((o) => o.value);
+      if (new Set(values).size !== values.length) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["perguntas", i, "opcoes"], message: "Valores de opção repetidos" });
+      }
+    });
+    q.regras.forEach((r, i) => {
+      const p = byKey.get(r.perguntaKey);
+      if (!p) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["regras", i, "perguntaKey"], message: "Pergunta inexistente" });
+        return;
+      }
+      const err = ruleValueError(p.type, r.operator, r.value, new Set(p.opcoes.map((o) => o.value)));
+      if (err) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["regras", i, "value"], message: err });
+    });
+  });
+export type QuestionarioInput = z.infer<typeof QuestionarioInputSchema>;
+
+// ─── Público: disponibilidade e agendamento ─────────────────────────────────
+
+const availabilityQuerySchema = (maxDays: number) =>
+  z.object({ from: DateKeySchema, to: DateKeySchema }).superRefine(({ from, to }, ctx) => {
+    if (to < from) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["to"], message: "Fim antes do início" });
+      return;
+    }
+    const days = (Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000 + 1;
+    if (days > maxDays) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["to"], message: `Intervalo máximo de ${maxDays} dias` });
+    }
+  });
+
+/** Preview do admin (até LIMITS.availabilityRangeDays dias). */
+export const AvailabilityQuerySchema = availabilityQuerySchema(LIMITS.availabilityRangeDays);
+/** Disponibilidade pública: intervalo menor (cada consulta anônima custa uma leitura do dia inteiro). */
+export const PublicAvailabilityQuerySchema = availabilityQuerySchema(LIMITS.publicAvailabilityRangeDays);
+
+const EmailSchema = z.string().trim().toLowerCase().max(254).email("E-mail inválido");
+
+const donorFieldSchemas = {
+  phone: z
+    .string()
+    .trim()
+    .transform(onlyDigits)
+    .refine((d) => d.length >= 10 && d.length <= 13, "Telefone inválido"),
+  cpf: z.string().trim().refine(isValidCpf, "CPF inválido").transform(onlyDigits),
+  birthDate: DateKeySchema.refine((d) => {
+    const year = Number(d.slice(0, 4));
+    return d <= new Date().toISOString().slice(0, 10) && year >= new Date().getUTCFullYear() - 130;
+  }, "Data de nascimento inválida"),
+} satisfies Record<ConfigurableDonorField, z.ZodTypeAny>;
+
+/**
+ * Nome do doador: letras Unicode (com marcas/acentos), espaço, apóstrofo, ponto e hífen; 2 a 120.
+ * Sem dígitos, "/", ":" ou "@": o nome vai no e-mail e não pode carregar URL/e-mail (phishing via
+ * confirmação enviada para terceiro).
+ */
+const DONOR_NAME_RE = /^[\p{L}\p{M}' .\-’]+$/u;
+export const DonorNameSchema = z
+  .string()
+  .trim()
+  .min(2)
+  .max(120)
+  .regex(DONOR_NAME_RE, "Nome deve conter só letras, espaços, apóstrofo, ponto ou hífen")
+  .refine((v) => /\p{L}/u.test(v), "Nome deve conter letras");
+
+/**
+ * Schema do doador conforme os campos que a agenda pede. Campo não pedido é rejeitado (`strict`):
+ * a API não recebe dado pessoal que a agenda não usa (minimização LGPD).
+ */
+export function buildDonorSchema(requiredFields: RequiredFields) {
+  const shape: Record<string, z.ZodTypeAny> = {
+    name: DonorNameSchema,
+    email: EmailSchema,
+  };
+  for (const field of CONFIGURABLE_DONOR_FIELDS) {
+    const mode = requiredFields[field];
+    if (!mode) continue;
+    const base = donorFieldSchemas[field];
+    shape[field] =
+      mode === "REQUIRED"
+        ? base
+        : z.preprocess((v) => (v === "" || v === null ? undefined : v), base.optional());
+  }
+  return z.object(shape).strict();
+}
+
+/** Resposta crua do questionário; tipo/opções/obrigatoriedade são validados em services/captacaoEligibility. */
+export const AnswerValueSchema = z.union([
+  z.string().max(LIMITS.textAnswerMax),
+  z.number().finite(),
+  z.boolean(),
+  z.array(z.string().max(100)).max(LIMITS.optionsMax),
+  z.null(),
+]);
+export type AnswerValue = z.infer<typeof AnswerValueSchema>;
+
+export type PublicAppointmentOptions = {
+  /** Agenda com questionário publicado: exige `healthConsent: true` (consentimento específico de saúde). */
+  requiresHealthConsent?: boolean;
+};
+
+/**
+ * POST /agendas/:slug/agendamentos. `website` é o honeypot (humanos deixam vazio).
+ * `guardianConsent` só é exigido (no service) quando o doador tem menos de 18 anos no dia do horário.
+ */
+export function buildPublicAppointmentSchema(requiredFields: RequiredFields, opts: PublicAppointmentOptions = {}) {
+  return z.object({
+    slotStart: z.string().datetime({ offset: true }),
+    donor: buildDonorSchema(requiredFields),
+    answers: z
+      .record(z.string().max(50), AnswerValueSchema)
+      .refine((a) => Object.keys(a).length <= LIMITS.questionsMax, "Respostas demais")
+      .default({}),
+    consent: z.literal(true, { errorMap: () => ({ message: "É necessário aceitar o aviso de privacidade" }) }),
+    consentVersion: z.string().trim().min(1).max(40),
+    healthConsent: opts.requiresHealthConsent
+      ? z.literal(true, { errorMap: () => ({ message: "É necessário consentir com o uso dos dados de saúde" }) })
+      : z.boolean().optional(),
+    guardianConsent: z.boolean().optional(),
+    website: z.string().max(200).optional(),
+  });
+}
+export type PublicAppointmentInput = z.infer<ReturnType<typeof buildPublicAppointmentSchema>>;
+
+// ─── Admin: agendamentos ────────────────────────────────────────────────────
+
+const queryInt = (min: number, max: number, fallback: number) =>
+  z
+    .string()
+    .regex(/^\d{1,6}$/, "Deve ser um inteiro")
+    .transform(Number)
+    .pipe(z.number().int().min(min).max(max))
+    .optional()
+    .transform((v) => v ?? fallback);
+
+/** GET /agendas/:id/agendamentos (query string). */
+export const AdminAppointmentsQuerySchema = z
+  .object({
+    from: DateKeySchema.optional(),
+    to: DateKeySchema.optional(),
+    status: z.enum(APPOINTMENT_STATUSES).optional(),
+    page: queryInt(1, 100_000, 1),
+    limit: queryInt(1, LIMITS.appointmentsPageMax, 20),
+  })
+  .refine((q) => !q.from || !q.to || q.from <= q.to, { message: "Fim antes do início", path: ["to"] });
+export type AdminAppointmentsQuery = z.infer<typeof AdminAppointmentsQuerySchema>;
+
+/** PATCH /agendamentos/:id/status: presença. Cancelamento tem endpoint próprio (enfileira e-mail). */
+export const ATTENDANCE_STATUSES = ["COMPARECEU", "FALTOU"] as const;
+export const AppointmentStatusPatchSchema = z.object({ status: z.enum(ATTENDANCE_STATUSES) });
+
+/**
+ * POST /agendamentos/busca (admin): titular por CPF OU e-mail (no corpo, nunca na URL/log).
+ * O filtro usa a personKey (HMAC) calculada com o mesmo hasher do agendamento.
+ */
+export const PersonSearchSchema = z
+  .object({
+    cpf: z.string().trim().refine(isValidCpf, "CPF inválido").transform(onlyDigits).optional(),
+    email: EmailSchema.optional(),
+  })
+  .strict()
+  .refine((v) => (v.cpf === undefined) !== (v.email === undefined), { message: "Informe CPF ou e-mail (um dos dois)", path: ["cpf"] });
+export type PersonSearchInput = z.infer<typeof PersonSearchSchema>;
+
+/** CPF mascarado para listagens (LGPD): só os 6 dígitos centrais ficam visíveis. */
+export function maskCpf(value: string | null | undefined): string | null {
+  const d = value ? onlyDigits(value) : "";
+  if (d.length !== 11) return d ? "***" : null;
+  return `***.${d.slice(3, 6)}.${d.slice(6, 9)}-**`;
+}
+
+/** Converte erros do zod em `{ campo: mensagem }` (formato `fields` das respostas 400). */
+export function zodFieldErrors(error: z.ZodError): Record<string, string> {
+  const fields: Record<string, string> = {};
+  for (const issue of error.issues) {
+    const path = issue.path.join(".") || "_";
+    if (!fields[path]) fields[path] = issue.message;
+  }
+  return fields;
+}
