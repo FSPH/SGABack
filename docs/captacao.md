@@ -3,14 +3,53 @@
 Decisões do controlador (instituição) que definem o comportamento do módulo. Variáveis de ambiente
 estão em `.env.example`.
 
-## Escopo do admin: todo admin vê tudo
+## Perfis e guard: gestão e atendimento
 
-Todo usuário com perfil admin no SGA (`authMiddleware` + `requireAdmin`, ver `src/routes/captacaoAdmin.ts`)
-vê e gerencia **todas** as agendas e agendamentos de **todas** as unidades, inclusive dados pessoais e
-respostas de triagem. **Não há** escopo por unidade: o `unitId` da agenda é só classificação. O controlador
-tomou e aceitou essa decisão. A mitigação é a trilha de auditoria (`captacao_audit_log`, só ids) de toda
-leitura de detalhe, listagem, busca por titular, cancelamento, presença, reenvio e anonimização.
-Para restringir por unidade, é preciso antes um requisito novo de escopo no sistema de autorização externo.
+O acesso vem dos links da aplicação (id 9) cadastrados no barramento, via `authMiddleware` +
+`requireCaptacaoByLevel` (`src/utils/requireAdmin.ts`, `src/routes/captacaoAdmin.ts`). O guard grava o nível
+em `c.get("captacaoLevel")` (`"gestao"` | `"atendimento"`). Igualdade exata de rota, fail-closed (dúvida ou
+barramento fora do ar: 403/503).
+
+| Nível | Rotas do barramento a cadastrar | O que pode |
+|---|---|---|
+| Gestão | `/captacao` (alias `/capitacao`), `/admin`, `/administrador` | Tudo no módulo (e também o check-in) |
+| Atendimento | `/captacao/atendimento` (alias `/capitacao/atendimento`) | SOMENTE: `GET /agendamentos`, `POST /agendamentos/dia/busca`, `PATCH /agendamentos/:id/status` |
+
+O atendimento nunca alcança agendas, regras, bloqueios, questionário, preview, `GET /agendas/:id/agendamentos`,
+detalhe `GET /agendamentos/:id`, busca por titular `POST /agendamentos/busca`, cancelar, cancelar-mesmo-ip,
+`DELETE` (anonimizar) nem `emails/:id/reenviar` (403). Rota nova nasce só-gestão (a allowlist do atendimento
+é a única exceção).
+
+**Escopo da gestão: todo gestor vê tudo.** O perfil de gestão vê e gerencia **todas** as agendas e
+agendamentos de **todas** as unidades, inclusive dados pessoais (nome, e-mail, telefone, CPF no detalhe) e
+respostas de triagem (saúde). **Não há** escopo por unidade: o `unitId` da agenda é só classificação.
+**O controlador deve aceitar formalmente** que o perfil de gestão acessa PII de todas as unidades (registrar
+o aceite). A mitigação é a trilha de auditoria (`captacao_audit_log`, só ids). Para restringir por unidade,
+é preciso antes um requisito novo de escopo no sistema de autorização externo.
+
+## Lista do dia e check-in (atendimento)
+
+- **Dia atual**: para o nível atendimento, `date` (GET e POST) só pode ser hoje em America/Sao_Paulo (omitido =
+  hoje); outro valor => `403 ATTENDANCE_DAY_ONLY`. A gestão consulta qualquer data.
+- **Campos** (`AdminDayAppointmentItem`, minimização): `id`, `agendaId`, `slotStart`, `slotDate`, `status`,
+  `donorName`, `donorCpf` (mascarado), `createdAt`, `confirmExpiresAt`, `confirmedAt`, `cancelledAt`,
+  `anonymized`, `agendaName`, `agendaTimezone`, `unitId`, `serviceId`. **Sem `donorEmail` nem `donorPhone`**
+  (nem lidos do banco). A busca por e-mail casa no servidor, sem devolver o e-mail. A lista por agenda
+  (gestão) e o detalhe não mudam.
+- **Retenção**: os dados pessoais seguem a retenção de 90 dias após o horário (`CAPTACAO_RETENTION_DAYS`);
+  depois, anonimização automática.
+- **Check-in** (`PATCH /agendamentos/:id/status`): atendimento só marca `COMPARECEU`/`FALTOU` a partir de
+  `AGENDADO` e só se `slotDate` é hoje no fuso da agenda (senão `409 OUTSIDE_ATTENDANCE_DAY`; já marcado ou
+  outro status: `409 INVALID_TRANSITION`). Gestão corrige qualquer data e reverte a presença.
+
+## Auditoria
+
+Toda leitura/ação grava em `captacao_audit_log` (só ids, nunca nome, e-mail, CPF ou termo buscado):
+`LIST_APPOINTMENTS` (lista do dia sem busca e por agenda), `PERSON_SEARCH` (qualquer busca: nome, CPF ou
+e-mail, em `dia/busca` e em `agendamentos/busca`), `VIEW_APPOINTMENT`, `CANCEL_APPOINTMENT`,
+`BULK_CANCEL_BY_IP`, `SET_ATTENDANCE`, `RESEND_EMAIL`, `ANONYMIZE_APPOINTMENT`. `SET_ATTENDANCE` grava
+`agendaId` e roda na mesma transação do update de status (sem presença sem trilha). Falha de auditoria
+propaga (fail-closed).
 
 ## Confirmação por e-mail (double opt-in)
 

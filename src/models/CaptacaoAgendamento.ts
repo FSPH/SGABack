@@ -37,6 +37,23 @@ const listSelect = {
   anonymizedAt: true,
 } satisfies Prisma.CaptacaoAgendamentoSelect;
 
+/** Lista do dia (atendimento): sem e-mail e telefone (a busca por e-mail casa no WHERE, sem devolver o dado). */
+const daySelect = {
+  id: true,
+  agendaId: true,
+  slotStart: true,
+  slotDate: true,
+  status: true,
+  donorName: true,
+  donorCpf: true,
+  createdAt: true,
+  confirmExpiresAt: true,
+  confirmedAt: true,
+  cancelledAt: true,
+  anonymizedAt: true,
+  agenda: { select: { name: true, unitId: true, serviceId: true, timezone: true } },
+} satisfies Prisma.CaptacaoAgendamentoSelect;
+
 const detailInclude = {
   questionario: { select: { id: true, version: true } },
   respostas: {
@@ -48,6 +65,30 @@ const detailInclude = {
 
 export type AppointmentListRow = Prisma.CaptacaoAgendamentoGetPayload<{ select: typeof listSelect }>;
 export type AppointmentDetail = Prisma.CaptacaoAgendamentoGetPayload<{ include: typeof detailInclude }>;
+
+/** Termo de busca já classificado pelo service: por nome, ou por CPF/e-mail (personKey HMAC + valor exato). */
+export type DaySearch = { name: string } | { cpf: string; personKey: string } | { email: string; personKey: string };
+
+export type DayListFilter = {
+  date: string;
+  unitId?: number;
+  serviceId?: number;
+  status?: string;
+  search?: DaySearch;
+  page: number;
+  limit: number;
+};
+
+export type DayListRow = Prisma.CaptacaoAgendamentoGetPayload<{ select: typeof daySelect }>;
+
+/** Prisma não escapa curingas do LIKE: `\`, `%` e `_` do termo do operador viram literais. */
+const escapeLike = (v: string) => v.replace(/[\\%_]/g, "\\$&");
+
+function searchConditions(s: DaySearch): Prisma.CaptacaoAgendamentoWhereInput[] {
+  if ("name" in s) return [{ donorName: { contains: escapeLike(s.name), mode: "insensitive" } }];
+  if ("cpf" in s) return [{ personKey: s.personKey }, { donorCpf: s.cpf }];
+  return [{ personKey: s.personKey }, { donorEmail: s.email }];
+}
 
 export class CaptacaoAgendamentoModel {
   /** Agendamentos que ocupam vaga (AGENDADO + pendentes não vencidos) entre duas datas locais, inclusive. */
@@ -119,6 +160,34 @@ export class CaptacaoAgendamentoModel {
         orderBy: [{ slotStart: "asc" }, { id: "asc" }],
         skip: (q.page - 1) * q.limit,
         take: q.limit,
+      }),
+      db().captacaoAgendamento.count({ where }),
+    ]);
+    return { items, total };
+  }
+
+  /**
+   * Agendamentos de TODAS as agendas num dia local (`slotDate` já é o dia no fuso da agenda), por horário.
+   * `search` (texto do operador) NUNCA entra em log; anonimizados ficam fora da busca (o nome vira "Anonimizado").
+   */
+  static async listByDay(f: DayListFilter): Promise<{ items: DayListRow[]; total: number }> {
+    const agenda: Prisma.CaptacaoAgendaWhereInput = {
+      ...(f.unitId !== undefined ? { unitId: f.unitId } : {}),
+      ...(f.serviceId !== undefined ? { serviceId: f.serviceId } : {}),
+    };
+    const where: Prisma.CaptacaoAgendamentoWhereInput = {
+      slotDate: dateKeyToDb(f.date),
+      ...(f.status ? { status: f.status } : {}),
+      ...(Object.keys(agenda).length ? { agenda } : {}),
+      ...(f.search ? { anonymizedAt: null, OR: searchConditions(f.search) } : {}),
+    };
+    const [items, total] = await Promise.all([
+      db().captacaoAgendamento.findMany({
+        where,
+        select: daySelect,
+        orderBy: [{ slotStart: "asc" }, { id: "asc" }],
+        skip: (f.page - 1) * f.limit,
+        take: f.limit,
       }),
       db().captacaoAgendamento.count({ where }),
     ]);
@@ -206,8 +275,8 @@ export class CaptacaoAgendamentoModel {
   }
 
   /** Troca de status condicionada ao status atual (evita sobrescrever cancelamento concorrente). */
-  static async updateStatusFrom(id: number, from: readonly string[], status: string): Promise<boolean> {
-    const { count } = await db().captacaoAgendamento.updateMany({
+  static async updateStatusFrom(id: number, from: readonly string[], status: string, client: Client = db()): Promise<boolean> {
+    const { count } = await client.captacaoAgendamento.updateMany({
       where: { id, status: { in: [...from] } },
       data: { status },
     });

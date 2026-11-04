@@ -81,17 +81,55 @@ describe("/api/admin/captacao RBAC (authMiddleware + requireAdmin)", () => {
     for (const [m, p] of [["GET", "/captacao/agendas"], ["POST", "/captacao/agendas"], ["GET", "/captacao/agendamentos/1"]]) {
       const res = await call(m, p, { body: validAgenda });
       expect(res.status, `${m} ${p}`).toBe(403);
-      expect((await res.json()).error).toBe("Acesso restrito a administradores");
+      expect((await res.json()).error).toBe("Acesso restrito à Captação");
     }
     expect(prismaMock.captacaoAgenda.create).not.toHaveBeenCalled();
   });
 
-  it("menor privilégio: acesso à aplicação SEM /admin => 403 também nas LEITURAS (PII e dados de saúde)", async () => {
+  it("perfil só com /captacao (sem /admin): passa nas rotas da captação, inclusive o endpoint do dia", async () => {
     stubBarramento(appAccessLinks);
+    prismaMock.captacaoAgendamento.findMany.mockResolvedValue([]);
+    prismaMock.captacaoAgendamento.count.mockResolvedValue(0);
+    expect((await call("GET", "/captacao/agendas")).status).toBe(200);
+    expect((await call("GET", "/captacao/agendas/1")).status).toBe(200);
+    expect((await call("GET", "/captacao/agendamentos?date=2026-11-03")).status).toBe(200);
+    expect((await call("POST", "/captacao/agendamentos/dia/busca", { body: { q: "maria" } })).status).toBe(200);
+    expect((await call("POST", "/captacao/agendas", { body: validAgenda })).status).toBe(201);
+  });
+
+  it("alias /capitacao também passa", async () => {
+    stubBarramento([{ id_application: 9, path: "/capitacao" }]);
+    expect((await call("GET", "/captacao/agendas")).status).toBe(200);
+  });
+
+  it("perfil só /captacao NÃO abre o resto de /api/admin (guard requireAdmin intacto)", async () => {
+    stubBarramento(appAccessLinks);
+    expect((await call("GET", "/settings")).status).toBe(403);
+    expect((await call("POST", "/units")).status).toBe(403);
+  });
+
+  it("barramento fora do ar => 503 (fail-closed), inclusive no endpoint do dia", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (String(url).includes("/auth/validar")) return json({ user: { id: 7, groups_ids: [3] } });
+        return json({}, 503);
+      }),
+    );
+    expect((await call("GET", "/captacao/agendas")).status).toBe(503);
+    expect((await call("GET", "/captacao/agendamentos")).status).toBe(503);
+    expect((await call("POST", "/captacao/agendamentos/dia/busca", { body: { q: "maria" } })).status).toBe(503);
+    expect(prismaMock.captacaoAgendamento.findMany).not.toHaveBeenCalled();
+  });
+
+  it("menor privilégio: link de outra rota da aplicação (sem /captacao nem /admin) => 403 também nas LEITURAS (PII e dados de saúde)", async () => {
+    stubBarramento([{ id_application: 9, path: "/operador" }]);
     const routes: Array<[string, string]> = [
       ["GET", "/captacao/agendas"],
       ["GET", "/captacao/agendas/1"],
       ["GET", "/captacao/agendas/1/agendamentos"],
+      ["GET", "/captacao/agendamentos"],
+      ["POST", "/captacao/agendamentos/dia/busca"],
       ["GET", "/captacao/agendamentos/1"],
       ["POST", "/captacao/agendas"],
       ["DELETE", "/captacao/agendamentos/1"],
@@ -114,7 +152,7 @@ describe("/api/admin/captacao RBAC (authMiddleware + requireAdmin)", () => {
   });
 
   it("regressão: montar a captação antes não abre o resto de /api/admin para quem não é admin", async () => {
-    stubBarramento(appAccessLinks);
+    stubBarramento([{ id_application: 9, path: "/operador" }]);
     expect((await call("GET", "/settings")).status).toBe(403);
     expect((await call("POST", "/units")).status).toBe(403);
     // Path inexistente na captação cai na cadeia do admin (requireAdmin), não vaza 404 antes da auth
@@ -130,3 +168,150 @@ describe("/api/admin/captacao RBAC (authMiddleware + requireAdmin)", () => {
     expect(prismaMock.captacaoAgenda.create).not.toHaveBeenCalled();
   });
 });
+
+describe("/api/admin/captacao: dois níveis (gestão x atendimento)", () => {
+  const atendimentoLinks = [{ id_application: 9, path: "/captacao/atendimento" }];
+  const PERMITTED: Array<[string, string]> = [
+    ["GET", "/captacao/agendamentos"],
+    ["POST", "/captacao/agendamentos/dia/busca"],
+    ["PATCH", "/captacao/agendamentos/5/status"],
+  ];
+  const GESTAO_ONLY: Array<[string, string]> = [
+    ["GET", "/captacao/agendas"],
+    ["POST", "/captacao/agendas"],
+    ["GET", "/captacao/agendas/1"],
+    ["PUT", "/captacao/agendas/1"],
+    ["DELETE", "/captacao/agendas/1"],
+    ["PUT", "/captacao/agendas/1/regras"],
+    ["PUT", "/captacao/agendas/1/bloqueios"],
+    ["GET", "/captacao/agendas/1/preview"],
+    ["GET", "/captacao/agendas/1/questionario"],
+    ["PUT", "/captacao/agendas/1/questionario"],
+    ["POST", "/captacao/agendas/1/questionario/publicar"],
+    ["GET", "/captacao/agendas/1/agendamentos"],
+    ["POST", "/captacao/agendamentos/busca"],
+    ["GET", "/captacao/agendamentos/5"],
+    ["POST", "/captacao/agendamentos/5/cancelar"],
+    ["POST", "/captacao/agendamentos/5/cancelar-mesmo-ip"],
+    ["DELETE", "/captacao/agendamentos/5"],
+    ["POST", "/captacao/emails/9/reenviar"],
+  ];
+  const body = { q: "maria" };
+
+  beforeEach(() => {
+    prismaMock.captacaoAgendamento.findMany.mockResolvedValue([]);
+    prismaMock.captacaoAgendamento.count.mockResolvedValue(0);
+    prismaMock.captacaoAgendamento.findUnique.mockResolvedValue(null);
+  });
+
+  it("atendimento passa nas 3 rotas do check-in (nunca 401/403/503)", async () => {
+    stubBarramento(atendimentoLinks);
+    for (const [m, p] of PERMITTED) {
+      const res = await call(m, p, { body: m === "PATCH" ? { status: "COMPARECEU" } : body });
+      expect([200, 404], `${m} ${p}`).toContain(res.status);
+    }
+  });
+
+  it("atendimento: alias /capitacao/atendimento também passa", async () => {
+    stubBarramento([{ id_application: 9, path: "/capitacao/atendimento" }]);
+    expect((await call("GET", "/captacao/agendamentos")).status).toBe(200);
+  });
+
+  it("atendimento: 403 em TODO o resto (agendas, detalhe, titular, cancelar, anonimizar, e-mails), sem tocar no banco", async () => {
+    stubBarramento(atendimentoLinks);
+    for (const [m, p] of GESTAO_ONLY) {
+      const res = await call(m, p, { body: validAgenda });
+      expect(res.status, `${m} ${p}`).toBe(403);
+    }
+    expect(prismaMock.captacaoAgenda.findMany).not.toHaveBeenCalled();
+    expect(prismaMock.captacaoAgenda.create).not.toHaveBeenCalled();
+    expect(prismaMock.captacaoAgendamento.findUnique).not.toHaveBeenCalled();
+    expect(prismaMock.captacaoAgendamento.findMany).not.toHaveBeenCalled();
+  });
+
+  it("atendimento: método errado nas rotas do check-in também é negado (POST /agendamentos, GET /status, DELETE)", async () => {
+    stubBarramento(atendimentoLinks);
+    for (const [m, p] of [["POST", "/captacao/agendamentos"], ["GET", "/captacao/agendamentos/5/status"], ["DELETE", "/captacao/agendamentos/5/status"]]) {
+      expect((await call(m, p, { body })).status, `${m} ${p}`).toBe(403);
+    }
+  });
+
+  it("atendimento não alcança o resto de /api/admin", async () => {
+    stubBarramento(atendimentoLinks);
+    expect((await call("GET", "/settings")).status).toBe(403);
+  });
+
+  it("o link /captacao/atendimento NÃO concede gestão, e gestão (/captacao ou /admin) passa em tudo, inclusive no check-in", async () => {
+    for (const links of [appAccessLinks, adminLinks]) {
+      clearAdminCache();
+      stubBarramento(links);
+      for (const [m, p] of PERMITTED) {
+        const res = await call(m, p, { body: m === "PATCH" ? { status: "COMPARECEU" } : body });
+        expect([200, 404], `${m} ${p}`).toContain(res.status);
+      }
+      expect((await call("GET", "/captacao/agendas")).status).toBe(200);
+      expect((await call("GET", "/captacao/agendas/1/agendamentos")).status).toBe(200);
+      expect((await call("POST", "/captacao/agendas", { body: validAgenda })).status).toBe(201);
+    }
+  });
+
+  it("link de atendimento de OUTRA aplicação não vale", async () => {
+    stubBarramento([{ id_application: 1, path: "/captacao/atendimento" }]);
+    expect((await call("GET", "/captacao/agendamentos")).status).toBe(403);
+  });
+
+  it("barramento fora do ar => 503 nas rotas de atendimento e nas de gestão", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (String(url).includes("/auth/validar")) return json({ user: { id: 7, groups_ids: [3] } });
+        return json({}, 503);
+      }),
+    );
+    for (const [m, p] of [...PERMITTED, ["GET", "/captacao/agendas"]]) {
+      expect((await call(m, p, { body })).status, `${m} ${p}`).toBe(503);
+    }
+  });
+
+  it("sufixo forjado no path nunca passa no guard de atendimento (nem alcança o banco)", async () => {
+    stubBarramento(atendimentoLinks);
+    for (const [m, p] of [
+      ["GET", "/captacao/agendas/captacao/agendamentos"],
+      ["PATCH", "/captacao/agendas/1/captacao/agendamentos/5/status"],
+      ["POST", "/captacao/agendamentos/5/captacao/agendamentos/dia/busca"],
+    ]) {
+      expect((await call(m, p, { body: { status: "COMPARECEU", q: "maria" } })).status, `${m} ${p}`).toBe(403);
+    }
+    expect(prismaMock.captacaoAgendamento.findMany).not.toHaveBeenCalled();
+    expect(prismaMock.captacaoAgendamento.findUnique).not.toHaveBeenCalled();
+    expect(prismaMock.captacaoAgenda.findMany).not.toHaveBeenCalled();
+  });
+
+  it("HEAD /captacao/agendamentos com atendimento => 403 (método fora da allowlist)", async () => {
+    stubBarramento(atendimentoLinks);
+    expect((await call("HEAD", "/captacao/agendamentos")).status).toBe(403);
+  });
+
+  it("caracterização: trailing slash, caixa e encoding nunca viram gestão", async () => {
+    stubBarramento(atendimentoLinks);
+    // Resultado real: o guard de atendimento só libera o que casa a allowlist; variantes que o router
+    // não resolve para uma rota de gestão caem em 403 (ou 404 de rota inexistente), nunca em dado de gestão.
+    for (const p of [
+      "/captacao/AGENDAS",
+      "/captacao/agendas/",
+      "/captacao/%61gendas",
+      "/captacao/agendas%2F1",
+      "/captacao/agendamentos/5",
+      "/captacao/agendamentos/5/",
+    ]) {
+      const res = await call("GET", p);
+      expect([403, 404], p).toContain(res.status);
+    }
+    expect(prismaMock.captacaoAgenda.findMany).not.toHaveBeenCalled();
+    expect(prismaMock.captacaoAgendamento.findUnique).not.toHaveBeenCalled();
+    // Resultado real: trailing slash na rota permitida também dá 403 para atendimento (o router não casa a
+    // rota com "/" e cai na cadeia requireAdmin de /api/admin); nunca 200.
+    expect((await call("GET", "/captacao/agendamentos/")).status).toBe(403);
+  });
+});
+

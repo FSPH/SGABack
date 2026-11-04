@@ -13,7 +13,14 @@ vi.mock("../utils/authMiddleware.ts", () => ({
     await next();
   },
 }));
-vi.mock("../utils/requireAdmin.ts", () => ({ default: async (_c: any, next: any) => next() }));
+vi.mock("../utils/requireAdmin.ts", () => ({
+  default: async (_c: any, next: any) => next(),
+  requireCaptacao: async (_c: any, next: any) => next(),
+  requireCaptacaoByLevel: () => async (c: any, next: any) => {
+    c.set("captacaoLevel", "gestao");
+    await next();
+  },
+}));
 const notifyEmailQueued = vi.fn();
 vi.mock("../services/emailWorker.ts", () => ({ notifyEmailQueued: (id: unknown) => notifyEmailQueued(id) }));
 

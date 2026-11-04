@@ -12,7 +12,14 @@ vi.mock("../utils/authMiddleware.ts", () => ({
     await next();
   },
 }));
-vi.mock("../utils/requireAdmin.ts", () => ({ default: async (_c: any, next: any) => next() }));
+vi.mock("../utils/requireAdmin.ts", () => ({
+  default: async (_c: any, next: any) => next(),
+  requireCaptacao: async (_c: any, next: any) => next(),
+  requireCaptacaoByLevel: () => async (c: any, next: any) => {
+    c.set("captacaoLevel", "gestao");
+    await next();
+  },
+}));
 
 const notifyEmailQueued = vi.fn();
 vi.mock("../services/emailWorker.ts", () => ({ notifyEmailQueued: (id: unknown) => notifyEmailQueued(id) }));
@@ -510,6 +517,7 @@ describe("agendamentos", () => {
   });
 
   it("PATCH status: presença ok; cancelado 409; inexistente 404; inválido 400", async () => {
+    prismaMock.captacaoAgendamento.findUnique.mockResolvedValueOnce(listRow);
     prismaMock.captacaoAgendamento.updateMany.mockResolvedValueOnce({ count: 1 });
     const ok = await call("PATCH", "/agendamentos/5/status", { status: "COMPARECEU" });
     expect(ok.status).toBe(200);
@@ -517,14 +525,17 @@ describe("agendamentos", () => {
       where: { id: 5, status: { in: ["AGENDADO", "COMPARECEU", "FALTOU"] } },
       data: { status: "COMPARECEU" },
     });
+    // Gestão corrige qualquer data (listRow é de 03/11, hoje é 02/11) e a auditoria leva o agendaId
+    expect(prismaMock.captacaoAuditLog.createMany.mock.calls.at(-1)![0].data).toEqual([
+      { userId: 42, action: "SET_ATTENDANCE", agendaId: 1, agendamentoId: 5, at: NOW },
+    ]);
 
-    prismaMock.captacaoAgendamento.updateMany.mockResolvedValueOnce({ count: 0 });
     prismaMock.captacaoAgendamento.findUnique.mockResolvedValueOnce({ ...listRow, status: "CANCELADO" });
+    prismaMock.captacaoAgendamento.updateMany.mockResolvedValueOnce({ count: 0 });
     const cancelled = await call("PATCH", "/agendamentos/5/status", { status: "FALTOU" });
     expect(cancelled.status).toBe(409);
     expect((await cancelled.json()).code).toBe("INVALID_TRANSITION");
 
-    prismaMock.captacaoAgendamento.updateMany.mockResolvedValueOnce({ count: 0 });
     prismaMock.captacaoAgendamento.findUnique.mockResolvedValueOnce(null);
     expect((await call("PATCH", "/agendamentos/5/status", { status: "FALTOU" })).status).toBe(404);
 

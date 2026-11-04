@@ -13,7 +13,14 @@ vi.mock("../utils/authMiddleware.ts", () => ({
     await next();
   },
 }));
-vi.mock("../utils/requireAdmin.ts", () => ({ default: async (_c: any, next: any) => next() }));
+vi.mock("../utils/requireAdmin.ts", () => ({
+  default: async (_c: any, next: any) => next(),
+  requireCaptacao: async (_c: any, next: any) => next(),
+  requireCaptacaoByLevel: () => async (c: any, next: any) => {
+    c.set("captacaoLevel", "gestao");
+    await next();
+  },
+}));
 const notifyEmailQueued = vi.fn();
 vi.mock("../services/emailWorker.ts", () => ({ notifyEmailQueued: (id: unknown) => notifyEmailQueued(id) }));
 
@@ -234,6 +241,7 @@ describe("auditoria persistente (só ids, sem PII)", () => {
   });
 
   it("presença, anonimização e reenvio também auditam", async () => {
+    prismaMock.captacaoAgendamento.findUnique.mockResolvedValueOnce(listRow);
     prismaMock.captacaoAgendamento.updateMany.mockResolvedValueOnce({ count: 1 });
     expect((await call("PATCH", "/agendamentos/5/status", { status: "FALTOU" })).status).toBe(200);
 
@@ -253,6 +261,7 @@ describe("auditoria persistente (só ids, sem PII)", () => {
       ["ANONYMIZE_APPOINTMENT", 5],
       ["RESEND_EMAIL", 5],
     ]);
+    expect(auditRows()[0].agendaId).toBe(1);
   });
 });
 

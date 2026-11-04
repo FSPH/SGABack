@@ -425,7 +425,7 @@ export const AvailabilityQuerySchema = availabilityQuerySchema(LIMITS.availabili
 /** Disponibilidade pública: intervalo menor (cada consulta anônima custa uma leitura do dia inteiro). */
 export const PublicAvailabilityQuerySchema = availabilityQuerySchema(LIMITS.publicAvailabilityRangeDays);
 
-const EmailSchema = z.string().trim().toLowerCase().max(254).email("E-mail inválido");
+export const EmailSchema = z.string().trim().toLowerCase().max(254).email("E-mail inválido");
 
 const donorFieldSchemas = {
   phone: z
@@ -535,6 +535,98 @@ export const AdminAppointmentsQuerySchema = z
   })
   .refine((q) => !q.from || !q.to || q.from <= q.to, { message: "Fim antes do início", path: ["to"] });
 export type AdminAppointmentsQuery = z.infer<typeof AdminAppointmentsQuerySchema>;
+
+const queryId = z
+  .string()
+  .regex(/^\d{1,9}$/, "Deve ser um inteiro")
+  .transform(Number)
+  .pipe(z.number().int().min(1))
+  .optional();
+
+/** Fuso usado para "hoje" quando `date` é omitido em GET /agendamentos (o dia de cada agenda já vem em `slotDate`). */
+export const DAY_APPOINTMENTS_DEFAULT_TZ = "America/Sao_Paulo";
+
+/** Teto de `page` no endpoint do dia (limita o OFFSET). */
+export const DAY_APPOINTMENTS_PAGE_MAX = 1000;
+/** Busca por nome: mínimo de caracteres (evita varredura com termos curtos). */
+export const DAY_SEARCH_NAME_MIN = 3;
+
+const dayFilters = {
+  date: DateKeySchema.optional(),
+  status: z.enum(APPOINTMENT_STATUSES).optional(),
+};
+
+/**
+ * GET /agendamentos (query string): agendamentos de TODAS as agendas num dia ("Agendados do dia"), só com
+ * filtros NÃO sensíveis. `date` omitido = hoje em America/Sao_Paulo. Parâmetro desconhecido (inclusive `q`)
+ * => 400: texto de busca (pode ser CPF/e-mail) vai no CORPO de POST /agendamentos/dia/busca, nunca na URL.
+ * Resposta: `AdminDayAppointmentsResponse` (mesmo envelope paginado de GET /agendas/:id/agendamentos).
+ */
+export const AdminDayAppointmentsQuerySchema = z
+  .object({
+    ...dayFilters,
+    unitId: queryId,
+    serviceId: queryId,
+    page: queryInt(1, DAY_APPOINTMENTS_PAGE_MAX, 1),
+    limit: queryInt(1, LIMITS.appointmentsPageMax, 20),
+  })
+  .strict();
+export type AdminDayAppointmentsQuery = z.infer<typeof AdminDayAppointmentsQuerySchema>;
+
+const bodyId = z.number().int().min(1).max(999_999_999).optional();
+
+/**
+ * POST /agendamentos/dia/busca (corpo JSON): os mesmos filtros + `q` OBRIGATÓRIO (nome, CPF de 11 dígitos
+ * com ou sem máscara, ou e-mail). Nome exige no mínimo DAY_SEARCH_NAME_MIN caracteres (checado no service,
+ * após classificar o termo). Mesma resposta de GET /agendamentos.
+ */
+export const AdminDayAppointmentsSearchSchema = z
+  .object({
+    ...dayFilters,
+    unitId: bodyId,
+    serviceId: bodyId,
+    q: z.string().trim().min(1, "Informe o termo de busca").max(100, "Busca muito longa"),
+    page: z.number().int().min(1).max(DAY_APPOINTMENTS_PAGE_MAX).default(1),
+    limit: z.number().int().min(1).max(LIMITS.appointmentsPageMax).default(20),
+  })
+  .strict();
+export type AdminDayAppointmentsSearch = z.infer<typeof AdminDayAppointmentsSearchSchema>;
+
+/** Item da listagem do admin (CPF mascarado; sem respostas do questionário). */
+export type AppointmentListItem = {
+  id: number;
+  agendaId: number;
+  slotStart: string;
+  slotDate: string;
+  status: (typeof APPOINTMENT_STATUSES)[number];
+  donorName: string;
+  donorEmail: string | null;
+  donorPhone: string | null;
+  donorCpf: string | null;
+  createdAt: string;
+  confirmExpiresAt: string | null;
+  confirmedAt: string | null;
+  cancelledAt: string | null;
+  anonymized: boolean;
+};
+
+/**
+ * Item de GET /agendamentos e POST /agendamentos/dia/busca (minimização LGPD: SEM e-mail e telefone, que
+ * só a gestão vê no detalhe/lista por agenda): a listagem por agenda + a identificação da agenda.
+ */
+export type AdminDayAppointmentItem = Omit<AppointmentListItem, "donorEmail" | "donorPhone"> & {
+  agendaName: string;
+  agendaTimezone: string;
+  unitId: number;
+  serviceId: number;
+};
+
+export type AdminDayAppointmentsResponse = {
+  items: AdminDayAppointmentItem[];
+  total: number;
+  page: number;
+  limit: number;
+};
 
 /** PATCH /agendamentos/:id/status: presença. Cancelamento tem endpoint próprio (enfileira e-mail). */
 export const ATTENDANCE_STATUSES = ["COMPARECEU", "FALTOU"] as const;

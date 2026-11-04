@@ -1,12 +1,17 @@
 import type { Context } from "hono";
+import type { CaptacaoLevel } from "../utils/requireAdmin.ts";
 import { getOperatorId } from "../lib/utils.ts";
 import * as service from "../services/captacaoAgendaAdmin.ts";
 import { readJson, withCaptacaoErrors } from "../services/captacaoErrors.ts";
 
 /** `:id` já validado por requireNumericId na rota. */
 const idParam = (c: Context) => Number(c.req.param("id"));
-/** Quem age e quando (auditoria). */
-const actor = (c: Context) => ({ userId: getOperatorId(c), now: new Date() });
+/** Quem age, com que nível e quando (auditoria). Nível ausente => atendimento (o mais restrito). */
+const actor = (c: Context): service.Actor => ({
+  userId: getOperatorId(c),
+  now: new Date(),
+  level: (c.get("captacaoLevel") as CaptacaoLevel | undefined) ?? "atendimento",
+});
 
 /** Controller fino do admin da Captação: lê HTTP, delega ao service, devolve JSON. */
 export const CaptacaoAdminController = {
@@ -39,7 +44,13 @@ export const CaptacaoAdminController = {
 
   listAppointments: withCaptacaoErrors(async (c) => c.json(await service.listAppointments(idParam(c), c.req.query(), actor(c)))),
 
-  searchByPerson: withCaptacaoErrors(async (c) => c.json(await service.searchByPerson(await readJson(c), actor(c)))),
+  listDayAppointments: withCaptacaoErrors(async (c) => c.json(await service.listDayAppointments(c.req.query(), actor(c)))),
+
+  searchDayAppointments: withCaptacaoErrors(async (c) =>
+    c.json(await service.searchDayAppointments(await readJson(c), actor(c))),
+  ),
+
+  searchByPerson:withCaptacaoErrors(async (c) => c.json(await service.searchByPerson(await readJson(c), actor(c)))),
 
   getAppointment: withCaptacaoErrors(async (c) => c.json(await service.getAppointment(idParam(c), actor(c)))),
 

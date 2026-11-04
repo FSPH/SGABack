@@ -13,7 +13,10 @@ type Json = any;
 
 export class BarramentoUnavailableError extends Error {}
 
-export type AdminCheck = { admin: boolean; reason?: string };
+/** Nível de acesso à Captação: gestão (tudo) ou atendimento (só check-in do dia). */
+export type CaptacaoLevel = "gestao" | "atendimento";
+
+export type AdminCheck = { admin: boolean; reason?: string; level?: CaptacaoLevel };
 
 /** Links de permissão do usuário no barramento (união dos grupos) + motivo quando incompleto. */
 type Permissions = { links: Json[]; reason?: string };
@@ -159,13 +162,38 @@ async function getPermissions(token: string, user: Json, userAgent?: string): Pr
  * Fail-closed: qualquer dúvida => `admin: false` com o motivo.
  */
 export async function isAdminUser(token: string, user: Json, userAgent?: string): Promise<AdminCheck> {
+  return hasAnyRoute(ADMIN_ROUTES, token, user, userAgent);
+}
+
+/** Algum grupo do usuário tem, na aplicação APP_ID, um dos links de `routes` (cache e fail-closed compartilhados). */
+async function hasAnyRoute(routes: readonly string[], token: string, user: Json, userAgent?: string): Promise<AdminCheck> {
   const perms = await getPermissions(token, user, userAgent);
   const hit = perms.links.some((item) => {
     const route = normalizeRoute(item);
-    return extractApplicationId(item) === APP_ID && route !== null && ADMIN_ROUTES.includes(route);
+    return extractApplicationId(item) === APP_ID && route !== null && routes.includes(route);
   });
-  return hit ? { admin: true } : { admin: false, reason: perms.reason ?? "nenhum grupo concede /admin" };
+  return hit ? { admin: true } : { admin: false, reason: perms.reason ?? `nenhum grupo concede ${routes[0]}` };
 }
+
+/** Rotas de menu que dão acesso ao módulo Captação (admins mantêm acesso). */
+export const CAPTACAO_ROUTES = ["/captacao", "/capitacao", ...ADMIN_ROUTES];
+
+/** Rotas de menu do nível atendimento (check-in do dia): cadastradas no barramento como links da aplicação. */
+export const CAPTACAO_ATENDIMENTO_ROUTES = ["/captacao/atendimento", "/capitacao/atendimento"];
+
+/** Gestão: acesso completo ao módulo Captação (`/captacao`, alias `/capitacao`) ou administrador. */
+export const hasCaptacaoAccess: Check = async (token, user, userAgent) => {
+  const r = await hasAnyRoute(CAPTACAO_ROUTES, token, user, userAgent);
+  return r.admin ? { ...r, level: "gestao" } : r;
+};
+
+/** Atendimento: gestão (que também atende) ou o link `/captacao/atendimento`. O nível devolvido é o mais alto. */
+export const hasCaptacaoAtendimentoAccess: Check = async (token, user, userAgent) => {
+  const gestao = await hasCaptacaoAccess(token, user, userAgent);
+  if (gestao.admin) return gestao;
+  const atendimento = await hasAnyRoute(CAPTACAO_ATENDIMENTO_ROUTES, token, user, userAgent);
+  return atendimento.admin ? { ...atendimento, level: "atendimento" } : atendimento;
+};
 
 /** O usuário tem ao menos um link da aplicação APP_ID em algum grupo? Fail-closed. */
 export async function hasAppAccess(token: string, user: Json, userAgent?: string): Promise<AdminCheck> {
@@ -197,6 +225,7 @@ function guard(label: string, check: Check, deniedMessage: string) {
       console.warn(`[${label}] acesso negado user=${getUserIdFromUser(user) ?? "?"}: ${result.reason ?? deniedMessage}`);
       return c.json({ error: deniedMessage, message: deniedMessage }, 403);
     }
+    if (result.level) c.set("captacaoLevel", result.level);
     return next();
   };
 }
@@ -204,6 +233,30 @@ function guard(label: string, check: Check, deniedMessage: string) {
 /** Middleware: exige administrador. Deve vir após o authMiddleware. */
 const requireAdmin = guard("requireAdmin", isAdminUser, "Acesso restrito a administradores");
 export default requireAdmin;
+
+/** Middleware: exige acesso ao módulo Captação (ou administrador). Deve vir após o authMiddleware. */
+export const requireCaptacao = guard("requireCaptacao", hasCaptacaoAccess, "Acesso restrito à Captação");
+
+/** Middleware: exige ao menos o nível atendimento (gestão também passa). Grava `captacaoLevel` no contexto. */
+export const requireCaptacaoAtendimento = guard(
+  "requireCaptacaoAtendimento",
+  hasCaptacaoAtendimentoAccess,
+  "Acesso restrito à Captação",
+);
+
+/** Rota (método + path) liberada ao nível atendimento. */
+export type AttendanceRoute = { method: string; path: RegExp };
+
+/**
+ * Middleware fail-closed da Captação com dois níveis: só as rotas da allowlist exigem apenas o nível
+ * atendimento; QUALQUER outra (inclusive rotas futuras) exige gestão.
+ */
+export function requireCaptacaoByLevel(attendanceRoutes: readonly AttendanceRoute[]) {
+  return async (c: Context, next: Next) => {
+    const allowed = attendanceRoutes.some((r) => r.method === c.req.method && r.path.test(c.req.path));
+    return (allowed ? requireCaptacaoAtendimento : requireCaptacao)(c, next);
+  };
+}
 
 /** Middleware: exige acesso à aplicação (link da APP_ID em algum grupo). Após o authMiddleware. */
 export const requireAppAccess = guard("requireAppAccess", hasAppAccess, "Sem acesso a esta aplicação");

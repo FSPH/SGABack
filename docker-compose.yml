@@ -45,6 +45,12 @@ services:
       # Origens (front) autorizadas a chamar a API diretamente (cross-origin, ex.: Vite dev em :5173).
       # Same-host (via nginx/proxy) já é aceito sem listar. CSV; sobrescreva no .env se o front mudar.
       CORS_ORIGINS: ${CORS_ORIGINS:-http://172.23.84.102:5173,http://localhost:5173}
+      # Captação: em produção o boot exige declarar quantos proxies confiáveis ficam na frente (veja .env.example).
+      # Sem padrão de propósito: valor maior que o real deixa o cliente forjar o IP (rate limit/ipHash).
+      TRUST_PROXY_HOPS: ${TRUST_PROXY_HOPS:-}
+      CAPTACAO_ALLOW_NO_PROXY: ${CAPTACAO_ALLOW_NO_PROXY:-}
+      # Segredo (>= 32 chars) do HMAC de personKey/ipHash; sem ele a busca por CPF/e-mail devolve 503.
+      CAPTACAO_PEPPER: ${CAPTACAO_PEPPER:-}
 
     depends_on:
       postgres:

@@ -10,19 +10,24 @@
 import type { CaptacaoAgenda, CaptacaoAgendaRegra, CaptacaoBloqueio, Prisma } from "@prisma/client";
 import { db } from "../lib/prisma.ts";
 import { CaptacaoAgendaModel, type AgendaWithSchedule } from "../models/CaptacaoAgenda.ts";
-import { CaptacaoAgendamentoModel, type AppointmentDetail, type AppointmentListRow } from "../models/CaptacaoAgendamento.ts";
+import { CaptacaoAgendamentoModel, type AppointmentDetail, type AppointmentListRow, type DayListRow, type DaySearch } from "../models/CaptacaoAgendamento.ts";
 import { CaptacaoEmailOutboxModel } from "../models/CaptacaoEmailOutbox.ts";
 import { CaptacaoQuestionarioModel, type QuestionarioFull } from "../models/CaptacaoQuestionario.ts";
 import { ServiceModel } from "../models/Service.ts";
 import { UnitModel } from "../models/Unit.ts";
 import {
   AdminAppointmentsQuerySchema,
+  AdminDayAppointmentsQuerySchema,
+  AdminDayAppointmentsSearchSchema,
   AgendaInputSchema,
   AgendaRegrasPutSchema,
   AgendaUpdateSchema,
   AppointmentStatusPatchSchema,
   AvailabilityQuerySchema,
   BloqueiosPutSchema,
+  DAY_APPOINTMENTS_DEFAULT_TZ,
+  DAY_SEARCH_NAME_MIN,
+  EmailSchema,
   LIMITS,
   PersonSearchSchema,
   QuestionarioInputSchema,
@@ -30,10 +35,13 @@ import {
   consentTextErrors,
   effectiveRequiredFields,
   maskCpf,
+  onlyDigits,
   privacyNoticeError,
+  type AdminDayAppointmentItem,
   type AgendaUpdate,
   type RequiredFields,
 } from "../shared/captacao.ts";
+import type { CaptacaoLevel } from "../utils/requireAdmin.ts";
 import { audit } from "./captacaoAudit.ts";
 import { invalidateAvailability } from "./captacaoAvailabilityCache.ts";
 import { agendaAgePolicy, cancelAppointment, effectiveStatus, holdsSlot, scheduleInput } from "./captacaoBooking.ts";
@@ -150,6 +158,26 @@ const toAppointmentListDto = (r: AppointmentListRow) => ({
   confirmedAt: r.confirmedAt,
   cancelledAt: r.cancelledAt,
   anonymized: r.anonymizedAt != null,
+});
+
+/** Item da lista do dia: SEM e-mail e telefone (minimização; ver AdminDayAppointmentItem). */
+const toDayItemDto = (r: DayListRow): AdminDayAppointmentItem => ({
+  id: r.id,
+  agendaId: r.agendaId,
+  slotStart: r.slotStart.toISOString(),
+  slotDate: toDateKey(r.slotDate),
+  status: shownStatus(r) as AdminDayAppointmentItem["status"],
+  donorName: r.donorName,
+  donorCpf: maskCpf(r.donorCpf),
+  createdAt: r.createdAt.toISOString(),
+  confirmExpiresAt: r.confirmExpiresAt?.toISOString() ?? null,
+  confirmedAt: r.confirmedAt?.toISOString() ?? null,
+  cancelledAt: r.cancelledAt?.toISOString() ?? null,
+  anonymized: r.anonymizedAt != null,
+  agendaName: r.agenda.name,
+  agendaTimezone: r.agenda.timezone,
+  unitId: r.agenda.unitId,
+  serviceId: r.agenda.serviceId,
 });
 
 const toAppointmentDetailDto = (r: AppointmentDetail, sameIpActive: number) => ({
@@ -454,7 +482,10 @@ export async function publishQuestionnaire(id: number, now: Date) {
 // ─── Agendamentos ───────────────────────────────────────────────────────────
 
 /** Quem acessa/age (id do operador do barramento; null se desconhecido) e quando. */
-export type Actor = { userId: number | null; now: Date };
+export type Actor = { userId: number | null; now: Date; level?: CaptacaoLevel };
+
+/** Nível atendimento: só o dia de hoje e só check-in (AGENDADO -> COMPARECEU|FALTOU). Gestão (ou ausente no service) é livre. */
+const isAttendanceOnly = (actor: Actor) => actor.level === "atendimento";
 
 export async function listAppointments(agendaId: number, query: unknown, actor: Actor) {
   const q = parseOrThrow(AdminAppointmentsQuerySchema, query);
@@ -462,6 +493,65 @@ export async function listAppointments(agendaId: number, query: unknown, actor: 
   const { items, total } = await CaptacaoAgendamentoModel.list(agendaId, q);
   await audit("LIST_APPOINTMENTS", actor.userId, actor.now, [{ agendaId }]);
   return { items: items.map(toAppointmentListDto), total, page: q.page, limit: q.limit };
+}
+
+/**
+ * Classifica o texto de busca do operador: CPF (11 dígitos, com ou sem máscara), e-mail ou nome. CPF/e-mail
+ * casam pela personKey (HMAC, mesmo hasher do agendamento) e pelo valor exato, como a busca por titular.
+ */
+function classifySearch(q: string): DaySearch {
+  if (/^[\d.\-\s]+$/.test(q) && onlyDigits(q).length === 11) {
+    const cpf = onlyDigits(q);
+    return { cpf, personKey: requireCaptacaoHasher().personKey({ cpf, email: "" }) };
+  }
+  const email = EmailSchema.safeParse(q);
+  if (email.success) return { email: email.data, personKey: requireCaptacaoHasher().personKey({ email: email.data }) };
+  return { name: q };
+}
+
+type DayFilters = { date?: string; unitId?: number; serviceId?: number; status?: string; page?: number; limit?: number };
+
+async function runDayList(f: DayFilters, search: DaySearch | undefined, actor: Actor) {
+  const today = toLocal(actor.now, DAY_APPOINTMENTS_DEFAULT_TZ).date;
+  if (isAttendanceOnly(actor) && f.date !== undefined && f.date !== today) {
+    throw new CaptacaoError(403, "ATTENDANCE_DAY_ONLY", "O perfil de atendimento só acessa os agendamentos de hoje");
+  }
+  const date = f.date ?? today;
+  const page = f.page ?? 1;
+  const limit = f.limit ?? 20;
+  const { items, total } = await CaptacaoAgendamentoModel.listByDay({ ...f, date, search, page, limit });
+  // Qualquer busca (nome, CPF ou e-mail) é busca por titular (PERSON_SEARCH); o termo nunca é gravado, só ids de agenda.
+  const action = search ? "PERSON_SEARCH" : "LIST_APPOINTMENTS";
+  const agendaIds = [...new Set(items.map((r) => r.agendaId))];
+  await audit(action, actor.userId, actor.now, agendaIds.length ? agendaIds.map((agendaId) => ({ agendaId })) : [{}]);
+  return {
+    items: items.map(toDayItemDto),
+    total,
+    page,
+    limit,
+  };
+}
+
+/**
+ * "Agendados do dia" (GET): agendamentos de todas as agendas num dia (padrão: hoje em America/Sao_Paulo),
+ * por horário, só com filtros não sensíveis. CPF mascarado na lista.
+ */
+export async function listDayAppointments(query: unknown, actor: Actor) {
+  const q = parseOrThrow(AdminDayAppointmentsQuerySchema, query);
+  return runDayList(q, undefined, actor);
+}
+
+/**
+ * "Agendados do dia" com busca (POST, termo no CORPO): nome (mín. 3 caracteres), CPF ou e-mail do titular.
+ * O termo nunca é logado nem auditado.
+ */
+export async function searchDayAppointments(body: unknown, actor: Actor) {
+  const { q, ...filters } = parseOrThrow(AdminDayAppointmentsSearchSchema, body);
+  const search = classifySearch(q);
+  if ("name" in search && search.name.length < DAY_SEARCH_NAME_MIN) {
+    throw validationError({ q: `Informe ao menos ${DAY_SEARCH_NAME_MIN} caracteres` });
+  }
+  return runDayList(filters, search, actor);
 }
 
 /** Detalhe com respostas. Auditoria de acesso a dado sensível: só ids (log e trilha persistente). */
@@ -509,21 +599,31 @@ export async function cancelSameIpByAdmin(id: number, actor: Actor) {
 }
 
 /**
- * Registro de presença: AGENDADO/COMPARECEU/FALTOU -> COMPARECEU|FALTOU. Cancelado, pendente de
- * confirmação e expirado não recebem presença.
+ * Registro de presença. Gestão: AGENDADO/COMPARECEU/FALTOU -> COMPARECEU|FALTOU (corrige qualquer data).
+ * Atendimento: só AGENDADO -> COMPARECEU|FALTOU e só no dia do horário (fuso da agenda; senão 409
+ * OUTSIDE_ATTENDANCE_DAY). Cancelado, pendente de confirmação e expirado não recebem presença.
+ * Atualização e auditoria (com agendaId) na MESMA transação.
  */
 export async function setAttendance(id: number, body: unknown, actor: Actor) {
   const { status } = parseOrThrow(AppointmentStatusPatchSchema, body);
-  const changed = await CaptacaoAgendamentoModel.updateStatusFrom(id, ["AGENDADO", "COMPARECEU", "FALTOU"], status);
-  if (changed) {
-    // Presença tira o agendamento da contagem de vagas (só AGENDADO/pendente ocupam): agenda não conhecida aqui.
-    invalidateAvailability();
-    await audit("SET_ATTENDANCE", actor.userId, actor.now, [{ agendamentoId: id }]);
-    return { id, status };
-  }
-  const row = await CaptacaoAgendamentoModel.findById(id);
+  const row = await CaptacaoAgendamentoModel.findByIdWithAgenda(id);
   if (!row) throw notFound(APPOINTMENT_NOT_FOUND);
-  throw new CaptacaoError(409, "INVALID_TRANSITION", "Só agendamento confirmado pode receber presença");
+  const attendanceOnly = isAttendanceOnly(actor);
+  if (attendanceOnly && toDateKey(row.slotDate) !== toLocal(actor.now, row.agenda.timezone).date) {
+    throw new CaptacaoError(409, "OUTSIDE_ATTENDANCE_DAY", "O perfil de atendimento só registra presença no dia do agendamento");
+  }
+  const from = attendanceOnly ? ["AGENDADO"] : ["AGENDADO", "COMPARECEU", "FALTOU"];
+  const changed = await db().$transaction(async (tx) => {
+    const ok = await CaptacaoAgendamentoModel.updateStatusFrom(id, from, status, tx);
+    if (ok) await audit("SET_ATTENDANCE", actor.userId, actor.now, [{ agendaId: row.agendaId, agendamentoId: id }], tx);
+    return ok;
+  });
+  if (!changed) {
+    throw new CaptacaoError(409, "INVALID_TRANSITION", "Só agendamento confirmado pode receber presença");
+  }
+  // Presença tira o agendamento da contagem de vagas (só AGENDADO/pendente ocupam).
+  invalidateAvailability(row.agendaId);
+  return { id, status };
 }
 
 /**

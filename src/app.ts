@@ -67,8 +67,8 @@ export function createApp() {
   app.route("/api/operator", operator);
   app.route("/api/display", display);
   app.route("/api/workflows", workflows);
-  // Captação ANTES de /api/admin: a cadeia de auth dela (authMiddleware + requireAdmin) responde
-  // primeiro e não herda o requireAdminUnlessPublicRead/allowlist do router admin.
+  // Captação ANTES de /api/admin: a cadeia de auth dela (authMiddleware + requireCaptacao: link
+  // /captacao ou /admin) responde primeiro e não herda o requireAdminUnlessPublicRead/allowlist do router admin.
   app.route("/api/admin/captacao", captacaoAdmin);
   app.route("/api/admin", admin);
   app.route("/api/dashboard", dashboard);

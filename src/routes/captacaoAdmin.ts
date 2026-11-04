@@ -3,19 +3,31 @@ import { bodyLimit } from "hono/body-limit";
 import { CaptacaoAdminController as ctl } from "../controllers/captacaoAdmin.ts";
 import authMiddleware from "../utils/authMiddleware.ts";
 import { requireNumericId } from "../utils/params.ts";
-import requireAdmin from "../utils/requireAdmin.ts";
+import { requireCaptacaoByLevel, type AttendanceRoute } from "../utils/requireAdmin.ts";
 
 /**
  * Admin da Captação, montado em /api/admin/captacao ANTES do router /api/admin (ver app.ts): a cadeia
- * de autorização é só esta (authMiddleware + requireAdmin) e não herda a allowlist de leitura de
- * routes/admin.ts. requireAdmin em TUDO (inclusive leituras): o módulo expõe dados pessoais e de saúde
- * (respostas da triagem), então vale o menor privilégio. O csrfOriginGuard de /api/admin/* cobre as mutações.
+ * de autorização é só esta (authMiddleware + requireCaptacao) e não herda a allowlist de leitura de
+ * routes/admin.ts. requireCaptacaoByLevel em TUDO (inclusive leituras): exige o link `/captacao` (ou `/admin`) no
+ * barramento (gestão), ou `/captacao/atendimento` só nas 3 rotas de check-in; o módulo expõe dados pessoais e de saúde (respostas da triagem), então nada é aberto a quem
+ * só tem acesso à aplicação. O csrfOriginGuard de /api/admin/* cobre as mutações.
  *
  * Escopo (decisão do controlador, registrada em docs/captacao.md): TODO admin vê e gerencia TODAS as
  * agendas e agendamentos, de qualquer unidade. Não há filtro por unidade do operador; o `unitId` da
  * agenda é só classificação. Mudar isso exige um requisito novo (escopo por unidade no authz externo).
  */
 const captacaoAdmin = new Hono();
+
+/**
+ * Dois níveis de perfil (barramento): GESTÃO (`/captacao`|`/capitacao`|`/admin`|`/administrador`) acessa tudo;
+ * ATENDIMENTO (`/captacao/atendimento`|`/capitacao/atendimento`) alcança SOMENTE estas três rotas (check-in do
+ * dia). Regex ANCORADAS no prefixo de montagem (sufixo forjado nunca casa). A allowlist é a única exceção; qualquer outra rota (inclusive futura) exige gestão (fail-closed).
+ */
+const ATTENDANCE_ROUTES: readonly AttendanceRoute[] = [
+  { method: "GET", path: /^\/api\/admin\/captacao\/agendamentos\/?$/ },
+  { method: "POST", path: /^\/api\/admin\/captacao\/agendamentos\/dia\/busca\/?$/ },
+  { method: "PATCH", path: /^\/api\/admin\/captacao\/agendamentos\/\d+\/status\/?$/ },
+];
 
 /** Maior corpo legítimo: questionário com 50 perguntas x 30 opções + regras (bem abaixo de 256 KB). */
 const MAX_BODY_BYTES = 256 * 1024;
@@ -27,7 +39,7 @@ captacaoAdmin.use(
   }),
 );
 captacaoAdmin.use(authMiddleware);
-captacaoAdmin.use(requireAdmin);
+captacaoAdmin.use(requireCaptacaoByLevel(ATTENDANCE_ROUTES));
 
 // ── Agendas ───────────────────────────────────────────────────────────────────
 captacaoAdmin.get("/agendas", ctl.listAgendas);
@@ -46,6 +58,10 @@ captacaoAdmin.post("/agendas/:id/questionario/publicar", requireNumericId, ctl.p
 
 // ── Agendamentos ──────────────────────────────────────────────────────────────
 captacaoAdmin.get("/agendas/:id/agendamentos", requireNumericId, ctl.listAppointments);
+/** "Agendados do dia": todas as agendas, filtrado por data/unidade/serviço/status/busca. Antes de /agendamentos/:id. */
+captacaoAdmin.get("/agendamentos", ctl.listDayAppointments);
+/** Mesma listagem com busca por nome/CPF/e-mail: `q` no CORPO (nunca na URL, que vai para o log). */
+captacaoAdmin.post("/agendamentos/dia/busca", ctl.searchDayAppointments);
 /** Busca por titular (CPF/e-mail no corpo, nunca na URL) em todas as agendas. */
 captacaoAdmin.post("/agendamentos/busca", ctl.searchByPerson);
 captacaoAdmin.get("/agendamentos/:id", requireNumericId, ctl.getAppointment);
