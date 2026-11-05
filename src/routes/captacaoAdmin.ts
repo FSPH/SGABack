@@ -3,7 +3,7 @@ import { bodyLimit } from "hono/body-limit";
 import { CaptacaoAdminController as ctl } from "../controllers/captacaoAdmin.ts";
 import authMiddleware from "../utils/authMiddleware.ts";
 import { requireNumericId } from "../utils/params.ts";
-import { requireCaptacaoByLevel, type AttendanceRoute } from "../utils/requireAdmin.ts";
+import requireAdmin, { requireCaptacaoByLevel, type AttendanceRoute } from "../utils/requireAdmin.ts";
 
 /**
  * Admin da Captação, montado em /api/admin/captacao ANTES do router /api/admin (ver app.ts): a cadeia
@@ -39,6 +39,16 @@ captacaoAdmin.use(
   }),
 );
 captacaoAdmin.use(authMiddleware);
+
+// ── Consentimento global (Admin > Configurações) ──────────────────────────────
+// SÓ administrador (requireAdmin: link /admin ou /administrador). Registrado ANTES do guard por nível da
+// Captação: em Hono o handler que responde encerra a cadeia, então gestão (/captacao) e atendimento NUNCA
+// alcançam estas rotas (403), e o guard por nível não é consultado. Qualquer outro método neste path também
+// exige admin (o `use` cobre todos) e cai em 404. Barramento fora do ar => 503 (fail-closed).
+captacaoAdmin.use("/consent-config", requireAdmin);
+captacaoAdmin.get("/consent-config", ctl.getConsentConfig);
+captacaoAdmin.put("/consent-config", ctl.updateConsentConfig);
+
 captacaoAdmin.use(requireCaptacaoByLevel(ATTENDANCE_ROUTES));
 
 // ── Agendas ───────────────────────────────────────────────────────────────────

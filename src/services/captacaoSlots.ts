@@ -4,7 +4,7 @@
  *
  * Regras de negócio:
  * - Regras DATE de um dia sobrescrevem todas as WEEKLY daquele dia.
- * - Blocos de `slotIntervalMinutes` dentro de [startTime, endTime); o último bloco precisa caber inteiro.
+ * - Blocos de `slotIntervalMinutes` (sempre da regra; a agenda não tem intervalo próprio) dentro de [startTime, endTime); o último bloco precisa caber inteiro.
  * - Bloqueio sem horário fecha o dia; com horário remove os blocos que intersectam a faixa.
  * - Janela: início >= agora + minAdvanceMinutes, e data <= hoje (no fuso da agenda) + maxAdvanceDays.
  * - Vagas restantes = min(vagas do bloco - ocupadas no bloco, vagas do dia - ocupadas no dia).
@@ -15,7 +15,6 @@ import { timeToMinutes } from "../shared/captacao.ts";
 
 export type SlotAgendaConfig = {
   timezone: string;
-  slotIntervalMinutes: number;
   slotCapacity: number;
   dailyCapacity: number | null;
   minAdvanceMinutes: number;
@@ -31,7 +30,8 @@ export type SlotRule = {
   date?: DateLike | null;
   startTime: string;
   endTime: string;
-  slotIntervalMinutes?: number | null;
+  /** Obrigatório: o intervalo de bloco vive só na regra. */
+  slotIntervalMinutes: number;
   slotCapacity?: number | null;
   dailyCapacity?: number | null;
 };
@@ -192,7 +192,7 @@ export function generateDaySlots(config: SlotAgendaConfig, rules: SlotRule[], bl
   const slots = new Map<number, Slot>();
 
   for (const rule of rulesForDate(rules, dateKey)) {
-    const interval = rule.slotIntervalMinutes ?? config.slotIntervalMinutes;
+    const interval = rule.slotIntervalMinutes;
     const capacity = rule.slotCapacity ?? config.slotCapacity;
     if (!(interval > 0) || !(capacity > 0)) continue;
     const ruleEnd = timeToMinutes(rule.endTime);

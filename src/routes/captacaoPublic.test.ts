@@ -1,7 +1,9 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { Hono } from "hono";
-import { createPrismaMock } from "../test/prismaMock.ts";
+import { createPrismaMock, setGlobalConsent } from "../test/prismaMock.ts";
+import { invalidateGlobalConsentCache } from "../services/captacaoConsentCache.ts";
 import {
+  GUARDIAN_CONSENT_TEXT,
   HEALTH_CONSENT_TEXT,
   NOW,
   PEPPER,
@@ -99,37 +101,65 @@ describe("GET /agendas e /agendas/:slug", () => {
     const res = await get("/agendas");
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual([{ slug: "doacao-sangue", name: "Doação de sangue", description: null }]);
-    // Agenda sem aviso de privacidade não é oferecida ao público
-    expect(prismaMock.captacaoAgenda.findMany.mock.calls[0][0].where).toEqual({
-      status: "ACTIVE",
-      privacyNotice: { not: null },
-      NOT: { privacyNotice: "" },
-    });
+    expect(prismaMock.captacaoAgenda.findMany.mock.calls[0][0].where).toEqual({ status: "ACTIVE" });
     expect(res.headers.get("cache-control")).toBe("no-store");
     expect(res.headers.get("set-cookie")).toBeNull();
   });
 
-  it("listagem usa a MESMA regra de oferta da página/criação: some a agenda sem os textos de consentimento exigidos", async () => {
-    prismaMock.captacaoAgenda.findMany.mockResolvedValue([
-      { ...agendaRow({ id: 1, slug: "ok", name: "A" }), description: null },
-      // questionário publicado sem consentimento de saúde
-      { ...agendaRow({ id: 2, slug: "sem-saude", name: "B", healthConsentText: null }), description: null },
-      // aceita menores sem autorização do responsável
-      { ...agendaRow({ id: 3, slug: "sem-responsavel", name: "C", acceptsMinors: true, guardianConsentText: null }), description: null },
-      // aviso só com espaços (o pré-filtro do banco só pega o vazio)
-      { ...agendaRow({ id: 4, slug: "aviso-branco", name: "D", privacyNotice: "   " }), description: null },
-    ]);
+  it("listagem usa a MESMA regra de oferta da página/criação, agora sobre o consentimento GLOBAL", async () => {
+    const candidates = [
+      { ...agendaRow({ id: 1, slug: "ok", name: "A", publishedQuestionnaireId: null }), description: null },
+      // questionário publicado exige o consentimento de saúde global
+      { ...agendaRow({ id: 2, slug: "com-saude", name: "B" }), description: null },
+      // aceita menores exige a autorização do responsável global
+      { ...agendaRow({ id: 3, slug: "com-menores", name: "C", publishedQuestionnaireId: null, acceptsMinors: true }), description: null },
+    ];
+    prismaMock.captacaoAgenda.findMany.mockResolvedValue(candidates);
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    const res = await get("/agendas");
-    expect(await res.json()).toEqual([{ slug: "ok", name: "A", description: null }]);
-    // Só campos de vitrine saem; a listagem não polui o log a cada chamada
+    const names = async () => (await (await get("/agendas")).json()).map((a: any) => a.slug);
+    const full = { PRIVACY: PRIVACY_NOTICE, HEALTH: HEALTH_CONSENT_TEXT, GUARDIAN: GUARDIAN_CONSENT_TEXT };
+
+    expect(await names()).toEqual(["ok", "com-saude", "com-menores"]);
+    for (const [texts, expected] of [
+      [{ ...full, HEALTH: null }, ["ok", "com-menores"]],
+      [{ ...full, GUARDIAN: null }, ["ok", "com-saude"]],
+      [{ ...full, HEALTH: null, GUARDIAN: null }, ["ok"]],
+      [{ ...full, PRIVACY: "a".repeat(199) }, []], // abaixo do mínimo de 200
+      [{ ...full, PRIVACY: null }, []], // global vazio de aviso: tudo fora do ar (fail-closed)
+    ] as const) {
+      setGlobalConsent(prismaMock, texts);
+      invalidateGlobalConsentCache();
+      expect(await names()).toEqual(expected);
+    }
+    setGlobalConsent(prismaMock, null);
+    invalidateGlobalConsentCache();
+    expect(await names()).toEqual([]);
+    // A listagem não polui o log a cada chamada; só campos de vitrine e de oferta são lidos
     expect(warn).not.toHaveBeenCalled();
-    expect(prismaMock.captacaoAgenda.findMany.mock.calls[0][0].select).toMatchObject({
-      slug: true,
-      healthConsentText: true,
-      guardianConsentText: true,
-      publishedQuestionnaireId: true,
-    });
+    expect(prismaMock.captacaoAgenda.findMany.mock.calls[0][0].select).toMatchObject({ slug: true, publishedQuestionnaireId: true, acceptsMinors: true });
+    expect(prismaMock.captacaoAgenda.findMany.mock.calls[0][0].select).not.toHaveProperty("privacyNotice");
+  });
+
+  it("global vazio tira a agenda do ar: 404 na página, na disponibilidade e no agendamento (fail-closed)", async () => {
+    setGlobalConsent(prismaMock, null);
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    expect((await get("/agendas/doacao-sangue")).status).toBe(404);
+    expect((await get("/agendas/doacao-sangue/disponibilidade?from=2026-11-03&to=2026-11-03")).status).toBe(404);
+    expect((await book()).status).toBe(404);
+    expect(prismaMock.captacaoAgendamento.create).not.toHaveBeenCalled();
+  });
+
+  it("os GETs públicos usam cache de 30 s do global; o POST sempre lê o banco", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const reads = () => prismaMock.captacaoGlobalConsentVersion.findMany.mock.calls.length;
+    expect((await get("/agendas/doacao-sangue")).status).toBe(200);
+    expect((await get("/agendas/doacao-sangue")).status).toBe(200);
+    expect(reads()).toBe(1);
+    // O admin esvazia o global; o GET em cache ainda mostra (até o TTL), mas o POST NÃO usa o cache
+    setGlobalConsent(prismaMock, null);
+    expect((await get("/agendas/doacao-sangue")).status).toBe(200);
+    expect((await book()).status).toBe(404);
+    expect(warn).toHaveBeenCalled();
   });
 
   it("detalhe expõe campos, perguntas e aviso, mas NUNCA as regras de inelegibilidade", async () => {
@@ -140,9 +170,25 @@ describe("GET /agendas e /agendas/:slug", () => {
     expect(body.questionario.perguntas).toEqual([
       { key: "peso_acima_50", text: "Você pesa mais de 50 kg?", helpText: null, type: "BOOLEAN", required: true, opcoes: [] },
     ]);
-    expect(body.privacyNotice).toBe(PRIVACY_NOTICE);
+    // Mesmos campos de antes, agora vindos do consentimento global
+    expect(body).toMatchObject({
+      privacyNotice: PRIVACY_NOTICE,
+      consentVersion: "G-1",
+      requiresHealthConsent: true,
+      healthConsentText: HEALTH_CONSENT_TEXT,
+      acceptsMinors: false,
+      guardianConsentText: null,
+    });
     const raw = JSON.stringify(body);
     expect(raw).not.toMatch(/regras|operator|Peso mínimo|unitId|serviceId|"id"/);
+  });
+
+  it("slotIntervalMinutes público é DERIVADO: o menor intervalo entre as regras; sem regras = null", async () => {
+    const rule = (id: number, slotIntervalMinutes: number) => ({ ...agendaRow().regras[0], id, slotIntervalMinutes });
+    prismaMock.captacaoAgenda.findUnique.mockResolvedValue(agendaRow({ regras: [rule(1, 60), rule(2, 20), rule(3, 45)] }));
+    expect((await (await get("/agendas/doacao-sangue")).json()).slotIntervalMinutes).toBe(20);
+    prismaMock.captacaoAgenda.findUnique.mockResolvedValue(agendaRow({ regras: [] }));
+    expect((await (await get("/agendas/doacao-sangue")).json()).slotIntervalMinutes).toBeNull();
   });
 
   it("agenda inexistente, não ativa ou slug lixo: 404 genérico", async () => {
@@ -360,9 +406,10 @@ describe("POST /agendas/:slug/agendamentos", () => {
     const off = await book(appointmentBody({ slotStart: "2026-11-03T20:00:00.000Z" }));
     expect(off.status).toBe(400);
     expect((await off.json()).code).toBe("INVALID_SLOT");
-    const old = await book(appointmentBody({ consentVersion: "v0" }));
+    const old = await book(appointmentBody({ consentVersion: "G-0" }));
     expect(old.status).toBe(409);
-    expect((await old.json()).code).toBe("CONSENT_OUTDATED");
+    // A versão vigente vem no corpo para o site recarregar o aviso novo
+    expect(await old.json()).toMatchObject({ code: "CONSENT_OUTDATED", currentVersion: "G-1", fields: { consentVersion: expect.any(String) } });
   });
 
   it("409 AGENDA_CHANGED se o questionário publicado mudou entre a validação e o lock", async () => {

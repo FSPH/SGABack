@@ -65,7 +65,7 @@ afterEach(() => {
 });
 
 const validAgenda = {
-  slug: "doacao", name: "Doação", unitId: 1, serviceId: 2, slotIntervalMinutes: 30, slotCapacity: 2, consentVersion: "v1",
+  slug: "doacao", name: "Doação", unitId: 1, serviceId: 2, slotCapacity: 2,
 };
 
 describe("/api/admin/captacao RBAC (authMiddleware + requireAdmin)", () => {
@@ -315,3 +315,81 @@ describe("/api/admin/captacao: dois níveis (gestão x atendimento)", () => {
   });
 });
 
+
+describe("/api/admin/captacao/consent-config: SÓ administrador", () => {
+  const putBody = { privacyNotice: null, healthConsentText: null, guardianConsentText: null, ifVersion: "G-1" };
+  const gestaoLinks = [{ id_application: 9, path: "/captacao" }];
+  const atendimentoLinks = [{ id_application: 9, path: "/captacao/atendimento" }];
+  const ROUTES: Array<[string, unknown]> = [
+    ["GET", undefined],
+    ["PUT", putBody],
+  ];
+
+  beforeEach(() => {
+    prismaMock.captacaoAgenda.findMany.mockResolvedValue([]);
+  });
+
+  it("gestão (/captacao) e atendimento recebem 403 no GET e no PUT, sem tocar no banco", async () => {
+    for (const links of [gestaoLinks, atendimentoLinks, [{ id_application: 9, path: "/operador" }]]) {
+      stubBarramento(links);
+      clearAdminCache();
+      for (const [method, body] of ROUTES) {
+        const res = await call(method, "/captacao/consent-config", { body });
+        expect(res.status, `${method} ${JSON.stringify(links)}`).toBe(403);
+        expect((await res.json()).error).toBe("Acesso restrito a administradores");
+      }
+    }
+    expect(prismaMock.captacaoGlobalConsentVersion.createMany).not.toHaveBeenCalled();
+    expect(prismaMock.captacaoGlobalConsentHead.update).not.toHaveBeenCalled();
+    expect(prismaMock.$transaction).not.toHaveBeenCalled();
+  });
+
+  it("outros métodos no path (POST/DELETE) também exigem admin: gestão leva 403, não 404", async () => {
+    stubBarramento(gestaoLinks);
+    for (const method of ["POST", "DELETE", "PATCH"]) {
+      expect((await call(method, "/captacao/consent-config", { body: {} })).status, method).toBe(403);
+    }
+  });
+
+  it("sem token: 401; barramento fora do ar: 503 (fail-closed)", async () => {
+    stubBarramento(adminLinks);
+    expect((await call("GET", "/captacao/consent-config", { token: null })).status).toBe(401);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (String(url).includes("/auth/validar")) return json({ user: { id: 7, groups_ids: [3] } });
+        return json({}, 503);
+      }),
+    );
+    clearAdminCache();
+    for (const [method, body] of ROUTES) {
+      expect((await call(method, "/captacao/consent-config", { body })).status, method).toBe(503);
+    }
+    expect(prismaMock.$transaction).not.toHaveBeenCalled();
+  });
+
+  it("administrador (/admin): GET 200 com o estado, PUT 200; o gate de gestão NÃO é consultado", async () => {
+    stubBarramento(adminLinks);
+    const get = await call("GET", "/captacao/consent-config");
+    expect(get.status).toBe(200);
+    expect(await get.json()).toMatchObject({ consentVersion: "G-1", impact: { activeAgendas: 0 } });
+    // PUT sem mudança: no-op 200 (mesmos textos do global de teste)
+    const same = await call("PUT", "/captacao/consent-config", {
+      body: {
+        privacyNotice: prismaMock.globalConsent.rows[0].noticeText,
+        healthConsentText: prismaMock.globalConsent.rows[1].noticeText,
+        guardianConsentText: prismaMock.globalConsent.rows[2].noticeText,
+        ifVersion: "G-1",
+      },
+    });
+    expect(same.status).toBe(200);
+  });
+
+  it("o PUT passa pelo csrfOriginGuard (Origin estranha => 403)", async () => {
+    stubBarramento(adminLinks);
+    process.env.CORS_ORIGINS = "https://admin.example";
+    const res = await call("PUT", "/captacao/consent-config", { origin: "https://evil.example", body: putBody });
+    expect(res.status).toBe(403);
+    expect(prismaMock.$transaction).not.toHaveBeenCalled();
+  });
+});

@@ -12,6 +12,7 @@ import {
   isHoneypotTriggered,
   listPublicAgendas,
   loadActiveAgenda,
+  loadFreshConsent,
   parseAppointmentRequest,
   persistAppointment,
 } from "../services/captacaoBooking.ts";
@@ -40,20 +41,22 @@ export const CaptacaoPublicController = {
   ),
 
   /**
-   * Ordem: agenda -> links públicos configurados (503) -> corpo -> honeypot (201 falso, nada gravado) ->
+   * Ordem: consentimento global (sem cache) + agenda -> links públicos configurados (503) -> corpo -> honeypot (201 falso, nada gravado) ->
    * validação/consentimento -> limite por pessoa+rede -> elegibilidade/idade (422 sem persistir) -> transação
    * com a agenda travada (cria PENDENTE_CONFIRMACAO, ou, se a pessoa já tem agendamento no dia, a mesma
    * resposta sem gravar; o token vai só no e-mail).
    */
   createAppointment: withCaptacaoErrors(async (c) => {
-    const agenda = await loadActiveAgenda(slugParam(c));
+    // Consentimento global SEM cache: a versão aceita tem que ser a vigente no banco (confirmada de novo na transação).
+    const consent = await loadFreshConsent();
+    const agenda = await loadActiveAgenda(slugParam(c), consent);
     assertPublicLinksConfigured();
     const body = await readJson(c);
     const now = new Date();
     if (isHoneypotTriggered(body)) return c.json(fakeAppointmentResponse(agenda, body, now), 201);
 
     const hasher = requireCaptacaoHasher();
-    const parsed = parseAppointmentRequest(agenda, body, hasher);
+    const parsed = parseAppointmentRequest(agenda, body, hasher, consent);
     const ipHash = hasher.ipHash(clientIp(c));
     const decision = personLimiter.hit(`${agenda.id}:${parsed.personKey}:${ipHash ?? "unknown"}`);
     if (decision.allowed === false) return tooManyRequests(c, decision.retryAfterSeconds);

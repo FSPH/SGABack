@@ -22,9 +22,15 @@
  *   dia. O titular recebe um aviso (DUPLICATE_ATTEMPT) no e-mail do agendamento existente, dentro dos tetos.
  * - Teto persistente de agendamentos ativos por ipHash por agenda/dia (CAPTACAO_MAX_PER_IP_DAY), conferido
  *   com a agenda travada (o rate limit em memória não sobrevive a restart nem vale entre réplicas).
- * - Agenda sem aviso de privacidade (ou sem os textos de consentimento que ela exige) nunca é oferecida (404).
- * - O agendamento guarda versão + sha256 de cada texto aceito: aviso, dados de saúde (se há questionário)
- *   e autorização do responsável (doador menor de 18).
+ * - Consentimento é GLOBAL (captacaoConsentGlobal). Global sem aviso de privacidade (ou sem os textos que a agenda
+ *   exige: saúde se há questionário, responsável se aceita menores) => agenda nunca é oferecida (404, fail-closed).
+ * - O agendamento guarda a versão global ("G-<n>") + o sha256 de cada texto aceito (aviso, saúde se há questionário,
+ *   responsável se menor de 18), lidos da coluna notice_sha256 da versão (não recalculados do texto corrente),
+ *   consent_source = GLOBAL e consent_global_version_id (linha PRIVACY).
+ * - ORDEM DE LOCK na criação: head do consentimento global FOR SHARE -> agenda FOR UPDATE (mesma ordem do PUT
+ *   global e da ativação de agenda; ver captacaoConsentGlobal). A comparação de versão e a gravação dos shas
+ *   acontecem sob o head travado, então o PUT global nunca se intercala. A confirmação por token NUNCA
+ *   reavalia a versão: o pendente guarda o que o titular viu e aceitou.
  * - Cancelamento apaga as respostas do questionário e o corpo dos e-mails com o link do token.
  * - O e-mail entra no outbox na mesma transação; falha de envio nunca desfaz o agendamento.
  *   O corpo é renderizado aqui porque o token só existe em claro na criação e na confirmação;
@@ -44,11 +50,12 @@ import {
   allowsMinors,
   buildPublicAppointmentSchema,
   canonicalEmail,
-  consentTextErrors,
+  agendaAgePolicy,
   effectiveAgeRange,
   effectiveRequiredFields,
   hasAgePolicy,
-  hasPrivacyNotice,
+  privacyNoticeError,
+  consentTextErrors,
   type AgePolicy,
   type PublicAppointmentInput,
   type RequiredFields,
@@ -56,7 +63,13 @@ import {
 import { audit } from "./captacaoAudit.ts";
 import { getCachedAvailability, invalidateAvailability, setCachedAvailability } from "./captacaoAvailabilityCache.ts";
 import { captacaoSetting, publicLinksProblem } from "./captacaoConfig.ts";
-import { noticeSha256 } from "./captacaoConsent.ts";
+import { CaptacaoGlobalConsentModel } from "../models/CaptacaoGlobalConsent.ts";
+import {
+  freshGlobalConsent,
+  publicGlobalConsent,
+  resolveGlobalConsent,
+  type GlobalConsent,
+} from "./captacaoConsentGlobal.ts";
 import { IP_CAP, enqueueCaptacaoEmail, reserveEmailBudget } from "./captacaoEmailQueue.ts";
 import { checkEligibility, type ValidatedAnswer } from "./captacaoEligibility.ts";
 import { CaptacaoError, notFound, parseOrThrow, prismaCode, validationError } from "./captacaoErrors.ts";
@@ -89,10 +102,15 @@ const SLOT_FULL = () => new CaptacaoError(409, "SLOT_FULL", "Este horário acabo
 const AGENDA_CHANGED = () => new CaptacaoError(409, "AGENDA_CHANGED", "A agenda foi atualizada; recarregue a página");
 const IP_DAILY_LIMIT = () =>
   new CaptacaoError(429, "IP_DAILY_LIMIT", "Limite de agendamentos a partir desta rede atingido para este dia");
-const CONSENT_OUTDATED = () =>
-  new CaptacaoError(409, "CONSENT_OUTDATED", "O aviso de privacidade foi atualizado; recarregue a página", {
-    consentVersion: "Versão do aviso desatualizada",
-  });
+/** `currentVersion` (pública) deixa o front recarregar o aviso novo sem adivinhar. */
+const CONSENT_OUTDATED = (currentVersion: string | null) =>
+  new CaptacaoError(
+    409,
+    "CONSENT_OUTDATED",
+    "O aviso de privacidade foi atualizado; recarregue a página",
+    { consentVersion: "Versão do aviso desatualizada" },
+    { currentVersion },
+  );
 const INELIGIBLE = () =>
   new CaptacaoError(
     422,
@@ -117,10 +135,6 @@ const NOT_CONFIRMABLE = () => new CaptacaoError(409, "NOT_CONFIRMABLE", "Este ag
 
 type AgeFields = { minAge?: number | null; maxAge?: number | null; acceptsMinors?: boolean | null };
 
-export function agendaAgePolicy(agenda: AgeFields): AgePolicy {
-  return { minAge: agenda.minAge ?? null, maxAge: agenda.maxAge ?? null, acceptsMinors: agenda.acceptsMinors === true };
-}
-
 /** Campos do doador efetivos (com política de idade, data de nascimento sempre REQUIRED). */
 export function agendaRequiredFields(agenda: { requiredFields: unknown } & AgeFields): RequiredFields {
   const parsed = RequiredFieldsSchema.safeParse(agenda.requiredFields ?? {});
@@ -132,7 +146,6 @@ export function scheduleInput(agenda: AgendaWithSchedule, bookings: SlotBooking[
   return {
     config: {
       timezone: agenda.timezone,
-      slotIntervalMinutes: agenda.slotIntervalMinutes,
       slotCapacity: agenda.slotCapacity,
       dailyCapacity: agenda.dailyCapacity,
       minAdvanceMinutes: agenda.minAdvanceMinutes,
@@ -162,45 +175,57 @@ export function holdsSlot(row: HoldingRow, now: Date): boolean {
   return status === "AGENDADO" || status === "PENDENTE_CONFIRMACAO";
 }
 
-/** Campos que decidem se a agenda pode ser oferecida ao público. */
+/** Campos da agenda que decidem se ela pode ser oferecida ao público (os textos vêm do consentimento global). */
 export type OfferFields = {
   id: number;
   status: string;
-  privacyNotice: string | null;
   publishedQuestionnaireId: number | null;
-  healthConsentText: string | null;
-  guardianConsentText: string | null;
 } & AgeFields;
 
+type OfferConsent = Pick<GlobalConsent, "privacyNotice" | "healthConsentText" | "guardianConsentText">;
+
 /**
- * Por que a agenda NÃO pode ser oferecida ao público (vazio = pode): precisa estar ACTIVE, com aviso de
- * privacidade e com os textos de consentimento que ela exige. Fonte única da vitrine, da listagem e da criação.
+ * Por que a agenda NÃO pode ser oferecida ao público (vazio = pode): precisa estar ACTIVE e o consentimento
+ * GLOBAL precisa ter o aviso de privacidade (mínimo LIMITS.privacyNoticeMin) e os textos que a agenda exige
+ * (saúde se há questionário, responsável se aceita menores). Fonte única da vitrine, da listagem e da criação.
  */
-export function offerProblems(agenda: OfferFields): string[] {
+export function offerProblems(agenda: OfferFields, consent: OfferConsent): string[] {
   if (agenda.status !== "ACTIVE") return ["status"];
-  if (!hasPrivacyNotice(agenda.privacyNotice)) return ["privacyNotice"];
-  return Object.keys(consentTextErrors({ ...agenda, ...agendaAgePolicy(agenda) }));
+  if (privacyNoticeError("ACTIVE", consent.privacyNotice)) return ["privacyNotice"];
+  return Object.keys(
+    consentTextErrors({
+      status: agenda.status,
+      publishedQuestionnaireId: agenda.publishedQuestionnaireId,
+      healthConsentText: consent.healthConsentText,
+      guardianConsentText: consent.guardianConsentText,
+      ...agendaAgePolicy(agenda),
+    }),
+  );
 }
 
 /** offerProblems com aviso no log (agenda ACTIVE incompleta é dado inconsistente que o admin precisa ver). */
-function isOffered(agenda: OfferFields): boolean {
-  const problems = offerProblems(agenda);
+function isOffered(agenda: OfferFields, consent: OfferConsent): boolean {
+  const problems = offerProblems(agenda, consent);
   if (problems.length && agenda.status === "ACTIVE") {
-    console.warn(`[captacao] agenda id=${agenda.id} ACTIVE sem ${problems.join(", ")}: fora do ar no público`);
+    console.warn(`[captacao] agenda id=${agenda.id} ACTIVE sem consentimento global (${problems.join(", ")}): fora do ar no público`);
   }
   return problems.length === 0;
 }
 
 /**
- * Agenda ACTIVE (com aviso de privacidade) pelo slug; qualquer outra coisa (inexistente, rascunho,
- * inativa, sem aviso, slug lixo) => 404.
+ * Agenda ACTIVE e oferecida (consentimento global completo) pelo slug; qualquer outra coisa (inexistente,
+ * rascunho, inativa, global vazio, slug lixo) => 404. `consent` omitido = global em cache curto (GETs
+ * públicos); o POST passa o global lido SEM cache (loadFreshConsent).
  */
-export async function loadActiveAgenda(slug: string): Promise<AgendaWithSchedule> {
+export async function loadActiveAgenda(slug: string, consent?: GlobalConsent): Promise<AgendaWithSchedule> {
   if (!SLUG_PARAM_RE.test(slug)) throw notFound(AGENDA_NOT_FOUND);
   const agenda = await CaptacaoAgendaModel.findBySlug(slug);
-  if (!agenda || !isOffered(agenda)) throw notFound(AGENDA_NOT_FOUND);
+  if (!agenda || !isOffered(agenda, consent ?? (await publicGlobalConsent()))) throw notFound(AGENDA_NOT_FOUND);
   return agenda;
 }
+
+/** Global lido do banco, sem cache: entrada do POST de agendamento. */
+export const loadFreshConsent = freshGlobalConsent;
 
 async function publishedQuestionnaire(agenda: { publishedQuestionnaireId: number | null }) {
   return agenda.publishedQuestionnaireId ? CaptacaoQuestionarioModel.findById(agenda.publishedQuestionnaireId) : null;
@@ -208,7 +233,15 @@ async function publishedQuestionnaire(agenda: { publishedQuestionnaireId: number
 
 // ─── Vitrine (whitelist explícita: regras de inelegibilidade NUNCA saem daqui) ─
 
-export function toPublicAgenda(agenda: AgendaWithSchedule, questionnaire: QuestionarioFull | null) {
+/**
+ * Menor intervalo de bloco entre as regras da agenda (o intervalo vive só nas regras). Agenda sem regras
+ * não gera horário algum: devolve null (o front trata como "sem horários").
+ */
+export function smallestSlotInterval(regras: { slotIntervalMinutes: number }[]): number | null {
+  return regras.length ? Math.min(...regras.map((r) => r.slotIntervalMinutes)) : null;
+}
+
+export function toPublicAgenda(agenda: AgendaWithSchedule, questionnaire: QuestionarioFull | null, consent: GlobalConsent) {
   const policy = agendaAgePolicy(agenda);
   const range = hasAgePolicy(policy) ? effectiveAgeRange(policy) : null;
   const minors = hasAgePolicy(policy) && allowsMinors(policy);
@@ -218,9 +251,10 @@ export function toPublicAgenda(agenda: AgendaWithSchedule, questionnaire: Questi
     description: agenda.description,
     timezone: agenda.timezone,
     instructions: agenda.instructions,
-    privacyNotice: agenda.privacyNotice,
-    consentVersion: agenda.consentVersion,
-    slotIntervalMinutes: agenda.slotIntervalMinutes,
+    privacyNotice: consent.privacyNotice,
+    consentVersion: consent.version,
+    /** Derivado: o menor intervalo entre as regras (null = agenda sem regras/horários). */
+    slotIntervalMinutes: smallestSlotInterval(agenda.regras),
     minAdvanceMinutes: agenda.minAdvanceMinutes,
     maxAdvanceDays: agenda.maxAdvanceDays,
     /** Prazo (minutos) para o doador confirmar pelo e-mail. */
@@ -231,10 +265,10 @@ export function toPublicAgenda(agenda: AgendaWithSchedule, questionnaire: Questi
     maxAge: range?.max ?? null,
     /** Menor de 18 pode agendar com `guardianConsent: true` (texto em guardianConsentText). */
     acceptsMinors: minors,
-    guardianConsentText: minors ? agenda.guardianConsentText : null,
+    guardianConsentText: minors ? consent.guardianConsentText : null,
     /** Há questionário: o POST exige `healthConsent: true` (texto em healthConsentText). */
     requiresHealthConsent: questionnaire != null,
-    healthConsentText: questionnaire ? agenda.healthConsentText : null,
+    healthConsentText: questionnaire ? consent.healthConsentText : null,
     questionario: questionnaire
       ? {
           version: questionnaire.version,
@@ -253,15 +287,17 @@ export function toPublicAgenda(agenda: AgendaWithSchedule, questionnaire: Questi
 }
 
 export async function getPublicAgenda(slug: string) {
-  const agenda = await loadActiveAgenda(slug);
-  return toPublicAgenda(agenda, await publishedQuestionnaire(agenda));
+  const consent = await publicGlobalConsent();
+  const agenda = await loadActiveAgenda(slug, consent);
+  return toPublicAgenda(agenda, await publishedQuestionnaire(agenda), consent);
 }
 
 /** Vitrine: mesma regra de oferta da página da agenda e da criação (sem aviso no log a cada listagem). */
 export async function listPublicAgendas() {
+  const consent = await publicGlobalConsent();
   const candidates = await CaptacaoAgendaModel.listActive();
   return candidates
-    .filter((a) => offerProblems(a).length === 0)
+    .filter((a) => offerProblems(a, consent).length === 0)
     .map((a) => ({ slug: a.slug, name: a.name, description: a.description }));
 }
 
@@ -375,15 +411,20 @@ export type PreparedAppointment = ParsedAppointment & {
 };
 
 /**
- * Valida o corpo (campos que a agenda pede; `healthConsent` se há questionário) e o consentimento;
- * calcula a personKey. Sem I/O.
+ * Valida o corpo (campos que a agenda pede; `healthConsent` se há questionário) e a versão do consentimento
+ * contra o global informado; calcula a personKey. Sem I/O.
  */
-export function parseAppointmentRequest(agenda: AgendaWithSchedule, body: unknown, hasher: CaptacaoHasher): ParsedAppointment {
+export function parseAppointmentRequest(
+  agenda: AgendaWithSchedule,
+  body: unknown,
+  hasher: CaptacaoHasher,
+  consent: Pick<GlobalConsent, "version">,
+): ParsedAppointment {
   const schema = buildPublicAppointmentSchema(agendaRequiredFields(agenda), {
     requiresHealthConsent: agenda.publishedQuestionnaireId != null,
   });
   const input = parseOrThrow(schema, body);
-  if (input.consentVersion !== agenda.consentVersion) throw CONSENT_OUTDATED();
+  if (input.consentVersion !== consent.version) throw CONSENT_OUTDATED(consent.version);
   const donor = input.donor as { email: string; cpf?: string };
   return {
     input,
@@ -503,12 +544,17 @@ function buildConfirmUrl(token: string) {
 function createAppointmentTx(agendaId: number, prepared: PreparedAppointment, ctx: PersistContext, token: string) {
   const { now } = ctx;
   return db().$transaction(async (tx) => {
+    // ORDEM DE LOCK: head do consentimento global (FOR SHARE) ANTES da agenda (FOR UPDATE). Sob o head
+    // travado o PUT global espera; a versão vigente lida aqui é a que será gravada.
+    const head = await CaptacaoGlobalConsentModel.lockShared(tx);
     if (!(await CaptacaoAgendaModel.lockForUpdate(tx, agendaId))) throw notFound(AGENDA_NOT_FOUND);
+    const consent = await resolveGlobalConsent(tx, head);
     const agenda = await CaptacaoAgendaModel.findById(agendaId, tx);
-    if (!agenda || !isOffered(agenda)) throw notFound(AGENDA_NOT_FOUND);
-    // A agenda pode ter mudado entre a validação e o lock (questionário publicado, novo aviso, faixa etária).
+    if (!agenda || !isOffered(agenda, consent)) throw notFound(AGENDA_NOT_FOUND);
+    // A agenda pode ter mudado entre a validação e o lock (questionário publicado, faixa etária) e o global,
+    // entre a validação e o head travado.
     if ((agenda.publishedQuestionnaireId ?? null) !== prepared.questionarioId) throw AGENDA_CHANGED();
-    if (agenda.consentVersion !== prepared.input.consentVersion) throw CONSENT_OUTDATED();
+    if (consent.version !== prepared.input.consentVersion) throw CONSENT_OUTDATED(consent.version);
     const guardianConsent = assertAge(agenda, prepared);
 
     // Pendentes vencidos liberam a vaga (e a chave pessoa/dia do índice parcial) antes da contagem.
@@ -553,13 +599,16 @@ function createAppointmentTx(agendaId: number, prepared: PreparedAppointment, ct
       donorPhone: donor.phone ?? null,
       donorCpf: donor.cpf ?? null,
       donorBirthDate: donor.birthDate ? dateKeyToDb(donor.birthDate) : null,
-      consentVersion: prepared.input.consentVersion,
-      consentNoticeSha256: noticeSha256(agenda.privacyNotice!),
+      consentVersion: consent.version!,
+      consentSource: "GLOBAL",
+      consentGlobalVersionId: consent.proofs.PRIVACY!.id,
+      // sha256 gravado na própria versão (prova imutável), nunca recalculado do texto corrente.
+      consentNoticeSha256: consent.proofs.PRIVACY!.sha256,
       consentAt: now,
       healthConsentAt: withHealth ? now : null,
-      healthConsentSha256: withHealth ? noticeSha256(agenda.healthConsentText!) : null,
+      healthConsentSha256: withHealth ? consent.proofs.HEALTH!.sha256 : null,
       guardianConsentAt: guardianConsent ? now : null,
-      guardianConsentSha256: guardianConsent ? noticeSha256(agenda.guardianConsentText!) : null,
+      guardianConsentSha256: guardianConsent ? consent.proofs.GUARDIAN!.sha256 : null,
       ipHash: ctx.ipHash,
       respostas: { create: prepared.answers.map((a) => ({ perguntaId: a.perguntaId, value: a.value })) },
     });

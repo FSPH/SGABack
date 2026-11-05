@@ -1,4 +1,6 @@
 import { vi } from "vitest";
+import { invalidateGlobalConsentCache } from "../services/captacaoConsentCache.ts";
+import { GLOBAL_VERSION, GUARDIAN_CONSENT_TEXT, HEALTH_CONSENT_TEXT, NOW, PRIVACY_NOTICE, globalConsentRows, type GlobalConsentTexts } from "./captacaoFixtures.ts";
 
 /** Delegate genérico com as operações usadas pelos models (unit/service/captacao*). */
 function crud() {
@@ -24,6 +26,20 @@ function crud() {
  * assim os testes podem configurar as mesmas fns (room.*, roomOccupancy.*)
  * independente de estarem "dentro" ou "fora" da transação.
  */
+/** Texto SQL de uma chamada de tagged template ($queryRaw`...`). */
+const sqlText = (strings: unknown) => (Array.isArray(strings) ? strings.join("?") : String(strings));
+
+/**
+ * Estado simulado do consentimento global (por mock): ponteiro (head) e linhas das versões. Padrão: global
+ * configurado (versão G-1 com aviso, saúde e responsável). `setGlobalConsent(mock, ...)` altera; `null` = vazio.
+ * `mock.lockLog` registra a ordem dos locks ("head:SHARE" | "head:UPDATE" | "head:READ" | "agenda:UPDATE").
+ */
+export function setGlobalConsent(mock: any, texts: GlobalConsentTexts | null, version = GLOBAL_VERSION) {
+  mock.globalConsent = texts
+    ? { head: { current_version: version, updated_at: NOW, updated_by: 7 }, rows: globalConsentRows(version, texts) }
+    : { head: { current_version: null, updated_at: null, updated_by: null }, rows: [] };
+}
+
 export function createPrismaMock() {
   const mock: any = {
     room: {
@@ -54,6 +70,7 @@ export function createPrismaMock() {
     },
     operatorDirectory: {
       upsert: vi.fn(),
+      findUnique: vi.fn(),
     },
     roomCancelReason: {
       findMany: vi.fn(),
@@ -74,12 +91,46 @@ export function createPrismaMock() {
     // deleteMany como o Prisma devolve ({ count }): a varredura de pendentes limpa o orçamento a cada rodada
     captacaoEmailQuota: { ...crud(), deleteMany: vi.fn(async () => ({ count: 0 })) },
     captacaoConsentVersion: crud(),
+    captacaoGlobalConsentVersion: crud(),
+    captacaoGlobalConsentHead: crud(),
     // createMany como o Prisma devolve ({ count }): a auditoria grava em quase toda rota admin
     captacaoAuditLog: { ...crud(), createMany: vi.fn(async ({ data }: { data: unknown[] }) => ({ count: data.length })) },
-    $queryRaw: vi.fn(),
+    $queryRaw: undefined,
     $executeRaw: vi.fn(),
     $queryRawUnsafe: vi.fn(),
     $transaction: vi.fn(async (cb: (tx: any) => any) => cb(mock)),
   };
+  // $queryRaw: consultas do consentimento global (head) são atendidas pelo estado simulado e NÃO entram em
+  // `$queryRaw.mock.calls` (os testes antigos contam só o lock da agenda e o claim do outbox).
+  invalidateGlobalConsentCache(); // cache público de 30 s por processo: cada mock começa limpo
+  const rawFn = vi.fn();
+  mock.lockLog = [] as string[];
+  setGlobalConsent(mock, { PRIVACY: PRIVACY_NOTICE, HEALTH: HEALTH_CONSENT_TEXT, GUARDIAN: GUARDIAN_CONSENT_TEXT });
+  mock.$queryRaw = new Proxy(rawFn, {
+    apply(target, thisArg, args) {
+      const text = sqlText(args[0]);
+      if (text.includes("captacao_global_consent_head")) {
+        mock.lockLog.push(`head:${text.includes("FOR SHARE") ? "SHARE" : text.includes("FOR UPDATE") ? "UPDATE" : "READ"}`);
+        return Promise.resolve(mock.globalConsent.head ? [mock.globalConsent.head] : []);
+      }
+      if (text.includes('"captacao_agendas"') && text.includes("FOR UPDATE")) mock.lockLog.push("agenda:UPDATE");
+      return Reflect.apply(target, thisArg, args);
+    },
+  });
+  mock.captacaoGlobalConsentVersion.findMany.mockImplementation(async ({ where }: any) =>
+    mock.globalConsent.rows.filter((r: any) => r.version === where.version),
+  );
+  mock.captacaoGlobalConsentVersion.createMany.mockImplementation(async ({ data }: any) => {
+    data.forEach((d: any, i: number) => mock.globalConsent.rows.push({ id: 1000 + mock.globalConsent.rows.length + i, createdAt: NOW, ...d }));
+    return { count: data.length };
+  });
+  mock.captacaoGlobalConsentHead.update.mockImplementation(async ({ data }: any) => {
+    mock.globalConsent.head = {
+      current_version: data.currentVersion,
+      updated_at: data.updatedAt,
+      updated_by: data.updatedBy,
+    };
+    return mock.globalConsent.head;
+  });
   return mock;
 }

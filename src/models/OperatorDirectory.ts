@@ -17,6 +17,16 @@ export function recordableName(operatorId: number, name: string | null | undefin
 }
 
 export class OperatorDirectoryModel {
+  /** Nome conhecido do operador (best-effort: falha ou ausência => null; nunca lança). */
+  static async findName(operatorId: number): Promise<string | null> {
+    try {
+      const row = await db().operatorDirectory.findUnique({ where: { operatorId }, select: { name: true } });
+      return row?.name ?? null;
+    } catch {
+      return null;
+    }
+  }
+
   /**
    * Best-effort: nunca lança (falha só gera warn, sem o nome) para não quebrar o fluxo de ocupação da sala.
    * Retorna true quando gravou.

@@ -1,3 +1,4 @@
+import type { Prisma } from "@prisma/client";
 import { db } from "../lib/prisma.ts";
 import type { Client } from "./CaptacaoAgenda.ts";
 
@@ -6,6 +7,8 @@ export type AuditEntry = {
   action: string;
   agendaId?: number | null;
   agendamentoId?: number | null;
+  /** Metadados da ação (JSON); nunca dado pessoal nem texto de consentimento. */
+  details?: Record<string, unknown>;
   at: Date;
 };
 
@@ -19,6 +22,7 @@ export class CaptacaoAuditLogModel {
         action: e.action,
         agendaId: e.agendaId ?? null,
         agendamentoId: e.agendamentoId ?? null,
+        ...(e.details ? { details: e.details as Prisma.InputJsonObject } : {}),
         at: e.at,
       })),
     });

@@ -47,7 +47,8 @@ o aceite). A mitigação é a trilha de auditoria (`captacao_audit_log`, só ids
 Toda leitura/ação grava em `captacao_audit_log` (só ids, nunca nome, e-mail, CPF ou termo buscado):
 `LIST_APPOINTMENTS` (lista do dia sem busca e por agenda), `PERSON_SEARCH` (qualquer busca: nome, CPF ou
 e-mail, em `dia/busca` e em `agendamentos/busca`), `VIEW_APPOINTMENT`, `CANCEL_APPOINTMENT`,
-`BULK_CANCEL_BY_IP`, `SET_ATTENDANCE`, `RESEND_EMAIL`, `ANONYMIZE_APPOINTMENT`. `SET_ATTENDANCE` grava
+`BULK_CANCEL_BY_IP`, `SET_ATTENDANCE`, `RESEND_EMAIL`, `ANONYMIZE_APPOINTMENT`, `UPDATE_GLOBAL_CONSENT` (consentimento
+global; `details` com versões e sha256, nunca o texto). `SET_ATTENDANCE` grava
 `agendaId` e roda na mesma transação do update de status (sem presença sem trilha). Falha de auditoria
 propaga (fail-closed).
 
@@ -99,7 +100,7 @@ já agendou naquele dia.
   bloqueios, questionário) e de agendamento (criação, confirmação, cancelamento, presença, expiração,
   exclusão). O cache é por processo; a criação sempre reconfere as vagas com a agenda travada.
 - Vitrine (`GET /agendas`) usa a mesma regra de oferta da página da agenda e da criação: some a agenda ACTIVE
-  sem aviso de privacidade ou sem os textos de consentimento que ela exige.
+  sem o consentimento global exigido (aviso; saúde se há questionário; responsável se aceita menores).
 
 ## Orçamento de e-mail
 
@@ -145,11 +146,118 @@ há mudança de comportamento: é decisão de configuração do controlador por 
 - Sem `acceptsMinors` (e com `minAge` nulo ou >= 18), o mínimo efetivo é 18 sempre que existe alguma
   política de idade. Agenda sem nenhum limite e sem `acceptsMinors` não faz checagem de idade.
 - Havendo política de idade, a data de nascimento é sempre `REQUIRED`.
-- Agenda que aceita menores (`acceptsMinors` ou `minAge < 18`) exige `guardianConsentText` quando ACTIVE.
-  Doador menor de 18 precisa enviar `guardianConsent: true`. O agendamento grava `guardian_consent_at`
-  e o sha256 do texto.
-- Agenda com questionário publicado exige `healthConsentText` quando ACTIVE. O doador envia
+- Agenda que aceita menores (`acceptsMinors` ou `minAge < 18`) exige a **autorização do responsável global**
+  quando ACTIVE. Doador menor de 18 precisa enviar `guardianConsent: true`. O agendamento grava
+  `guardian_consent_at` e o sha256 do texto.
+- Agenda com questionário publicado exige o **consentimento de saúde global** quando ACTIVE. O doador envia
   `healthConsent: true`, e o agendamento grava `health_consent_at` e o sha256 do texto.
-- Aviso de privacidade, consentimento de saúde e autorização do responsável ficam sob a mesma
-  `consentVersion`. Mudar qualquer um deles sobe a versão, que é gravada (imutável) em
-  `captacao_consent_versions` com `kind` = PRIVACY | HEALTH | GUARDIAN.
+
+## Consentimento global (Admin > Configurações)
+
+O aviso de privacidade, o consentimento de dados de saúde e a autorização do responsável são configuração
+**global** (não há override por agenda; texto fixo, sem placeholders). Tabelas: `captacao_global_consent_versions`
+(versões imutáveis: UPDATE e DELETE barrados por trigger; `UNIQUE(kind, version)`; uma linha por tipo não vazio) e
+`captacao_global_consent_head` (linha única com a versão vigente; alvo de lock). A versão é `G-<n>`, gerada pelo
+servidor, **uma só para os três tipos**. O global nasce **vazio** (sem seed na migration; ver "Ordem de deploy") e **global sem aviso (mín. 200
+caracteres) tira todas as agendas do ar** (404 em vitrine, página, disponibilidade e POST: fail-closed).
+
+- `GET /api/admin/captacao/consent-config` (só administrador) devolve `consentVersion`, `privacyNotice`,
+  `healthConsentText`, `guardianConsentText`, `updatedAt`, `updatedBy {id, name}`, `impact {activeAgendas,
+  activeWithQuestionnaire, activeAcceptingMinors}` e `limits {privacyNoticeMin, textMax}`.
+- `PUT` (mesma rota) recebe `{privacyNotice, healthConsentText, guardianConsentText, ifVersion, approvalRef?}` (textos
+  `string|null`, máx. 20 000; `healthConsentText` e `guardianConsentText`, quando preenchidos (não vazios após trim),
+  exigem **mínimo de 20 caracteres** (`400 VALIDATION_ERROR` com `fields`); `approvalRef` opcional (string, máx. 200,
+  ex.: ticket/data da aprovação jurídica) vai para `details.approvalRef` da auditoria, só quando há mudança; sem trim/normalização: o sha256 é do texto exato; vazio/branco vira null; o cliente **não** envia
+  versão). `ifVersion` é a versão que o cliente viu (`null` se vazio): divergente => `409 CONSENT_CONFIG_CONFLICT`.
+  Nenhum texto mudou => no-op `200` (sem versão nova, sem auditoria). Esvaziar/encurtar o que uma agenda ACTIVE
+  exige (aviso < 200 caracteres; saúde com questionário publicado; responsável se aceita menores) =>
+  `422 CONSENT_REQUIRED_BY_ACTIVE_AGENDAS` com `fields` por texto. Mudou => grava a versão `G-(n+1)`, move o
+  ponteiro e audita `UPDATE_GLOBAL_CONSENT` (`user_id`, `details`: tipos alterados, versão anterior/nova e sha256
+  anterior/novo; **nunca o texto**).
+- Operador não identificável (sem id numérico > 0 no barramento): `403 OPERATOR_NOT_IDENTIFIED` no PUT (fail-closed:
+  sem como auditar quem mudou, não muda).
+- Autorização: **só administrador** (`/admin` ou `/administrador` no barramento). A rota é montada antes do guard
+  por nível da Captação; gestão (`/captacao`) e atendimento recebem 403; barramento fora do ar, 503.
+- Agenda: criar/atualizar com `privacyNotice`, `healthConsentText`, `guardianConsentText` ou `consentVersion` no
+  corpo => `400` explícito (não é ignorado). O DTO da agenda não expõe mais esses campos. Colunas legadas
+  (`privacy_notice`, `consent_version`, `health_consent_text`, `guardian_consent_text`) ficam no banco, sem uso.
+- Público: mesmos campos do JSON (`consentVersion`, `privacyNotice`, `requiresHealthConsent`, `healthConsentText`
+  só com questionário, `guardianConsentText` só se aceita menores), agora lidos do global. Os GETs usam cache de
+  30 s por processo; o POST **nunca** usa cache.
+- Agendamento: grava `consent_source = 'GLOBAL'`, `consent_global_version_id` (linha PRIVACY da versão),
+  `consent_version = G-<n>` e os sha256 lidos da coluna `notice_sha256` da versão (não recalculados). Versão
+  diferente da vigente => `409 CONSENT_OUTDATED` (com `currentVersion` no corpo). A confirmação por token **nunca**
+  reavalia a versão: o pendente guarda o que o titular aceitou.
+
+### Ordem de lock (sempre head -> agenda)
+
+| Operação | Locks |
+|---|---|
+| PUT do global | `head FOR UPDATE` (não trava agendas) |
+| POST de agendamento | `head FOR SHARE`, depois `agenda FOR UPDATE` |
+| Criar/atualizar agenda, publicar questionário | `head FOR SHARE`, depois `agenda FOR UPDATE` |
+
+Assim o PUT espera os POSTs em andamento (e vice-versa): nenhum agendamento grava uma versão que acabou de mudar e
+nenhuma agenda é ativada contra um global que está sendo esvaziado. Não há ciclo, logo não há deadlock.
+
+### Intervalo do bloco
+
+O intervalo de bloco vive **só nas regras** (`slotIntervalMinutes` obrigatório, 5..720, em cada janela). A agenda
+não tem mais intervalo (a coluna legada `captacao_agendas.slot_interval_minutes` fica com `DEFAULT 15`, sem uso).
+O JSON público mantém `slotIntervalMinutes`, derivado: o menor intervalo entre as regras (`null` se a agenda não
+tem regras). Agenda sem regras não gera horários.
+
+### Ordem de deploy
+
+1. Migrations SQL `20261030000001` (intervalo), `20261030000002` (consentimento global) e `20261030000003`
+   (auditoria), antes do código novo. (A `...0001` tem backfill e um trigger de ponte para o código antigo.)
+2. **Deploy do código novo.** Enquanto o global estiver vazio, todas as agendas ficam fora do ar (404 público,
+   fail-closed): é a janela offline, e ela vai do start do container até o passo 3.
+3. **Seed do global imediatamente** (o texto escolhido pelo jurídico), por uma destas vias:
+   - script (recomendado, rastreável pelo sha256 aprovado), **no container novo, antes de abrir tráfego**:
+     `npm run captacao:consent-seed -- --privacy-file X --health-file Y --guardian-file Z --approved-sha256 <sha256 do aviso de privacidade> [--ref "ticket/data jurídico"]`
+     (na imagem de produção não há `tsx`: use `npm run captacao:consent-seed:prod -- <mesmos argumentos>`, que roda
+     `dist/captacao-consent-seed.js`, gerado pelo `npm run build`). O script **exige o código novo**: chama o mesmo
+     `updateConsentConfig` do Admin e usa as tabelas criadas pelo `db push` do container novo; não funciona contra o
+     código antigo. Os arquivos precisam estar acessíveis dentro do container (volume/`cp`). `--health-file` e
+     `--guardian-file` são opcionais (a validação contra as agendas ACTIVE continua valendo: 422 se faltar texto que
+     elas exigem);
+   - ou Admin > Configurações, logado como administrador.
+4. Migrations SQL `20261030000004` (remove os 3 CHECKs de consentimento por agenda) e `20261030000005`
+   (endurecimento: triggers de imutabilidade/monotonicidade e CHECK de origem do consentimento). Só depois do
+   código: até a `...0004`, ativar uma agenda **nova** falha no banco (a agenda não tem `privacy_notice`); nesse caso
+   a API responde `503 CONSENT_MIGRATION_PENDING` (não 500). A `...0005` não depende da `...0004` e pode ser aplicada
+   antes ou depois do seed (a regra do INSERT aceita G-1 com o global vazio). Reversão SQL comentada nos arquivos.
+
+O script de seed: só grava com o global **vazio** (`ifVersion: null`; global preenchido => `409
+CONSENT_CONFIG_CONFLICT`); **recusa** se o sha256 do arquivo de privacidade (texto exato, byte a byte, inclusive
+quebra de linha final: confira com `sha256sum arquivo`) diverge do `--approved-sha256` aprovado pelo jurídico; grava
+`--ref` em `details.approvalRef` da auditoria `UPDATE_GLOBAL_CONSENT` (`user_id` nulo: execução fora do Admin).
+Nunca imprime nem audita o texto, só versão e sha256.
+
+O deploy usa `prisma db push` (Dockerfile): como ele cria as tabelas mas **não** CHECKs/triggers/índices parciais,
+essas migrations SQL precisam ser aplicadas manualmente no banco (`psql -f prisma/migrations/<nome>/migration.sql`),
+como as anteriores. Sem elas a prova de consentimento deixa de ser imutável.
+
+#### Verificação no boot
+
+Com `NODE_ENV=production` o processo confere, via consulta ao catálogo, se as tabelas `captacao_global_consent_head` e
+`captacao_global_consent_versions` e os triggers das migrations `...0002` e `...0005` existem. Se faltar algo, loga
+`[captacao] CRITICAL: ...` (um por problema, com as migrations pendentes) e **segue de pé** (o resto do SGA não pode
+cair por causa de um módulo opcional). Alerte nesse log. Correção: aplicar as migrations SQL acima.
+
+#### Garantias no banco (migration `...0005`)
+
+- `captacao_global_consent_versions`: UPDATE, DELETE e TRUNCATE barrados; INSERT só da versão `G-(n+1)` (n = ponteiro
+  vigente; `G-1` se vazio), sem repetir `kind`+`version` e sem abrir versão já publicada. O PUT insere as linhas da
+  nova versão **antes** de mover o ponteiro (por isso a regra compara com o ponteiro ainda em `G-n`).
+- `captacao_global_consent_head`: o ponteiro só avança (versão nova existente em `versions` e numericamente maior;
+  nunca volta a vazio); DELETE e TRUNCATE barrados.
+- `captacao_agendamentos`: `consent_source = 'AGENDA'` exige `consent_global_version_id` nulo; `'GLOBAL'` exige a
+  versão global **e** `consent_notice_sha256` (constraint `NOT VALID`: vale para escritas novas).
+
+### Relatório para o jurídico (somente leitura)
+
+`npm run captacao:consent-report` (`-- --full` imprime o texto inteiro) lista os textos distintos por sha256 de
+`privacyNotice`/`healthConsentText`/`guardianConsentText` entre as agendas, com a contagem de agendas (total e
+ACTIVE) e de agendamentos. Só SELECT.

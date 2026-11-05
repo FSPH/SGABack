@@ -1,7 +1,19 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { Hono } from "hono";
-import { createPrismaMock } from "../test/prismaMock.ts";
-import { NOW, PEPPER, PRIVACY_NOTICE, SLOT, agendaRow, appointmentBody, questionarioRow } from "../test/captacaoFixtures.ts";
+import { createPrismaMock, setGlobalConsent } from "../test/prismaMock.ts";
+import {
+  GUARDIAN_CONSENT_TEXT,
+  HEALTH_CONSENT_TEXT,
+  NOW,
+  PEPPER,
+  PRIVACY_NOTICE,
+  SLOT,
+  agendaRow,
+  appointmentBody,
+  globalConsentRows,
+  questionarioRow,
+  sha256Hex,
+} from "../test/captacaoFixtures.ts";
 
 // Correções LGPD/segurança nas rotas públicas: aviso obrigatório, prova de consentimento, nome restrito,
 // teto por IP, teto de e-mail por destinatário e exclusão pelo titular.
@@ -83,27 +95,65 @@ afterEach(() => {
   setTransport(undefined);
 });
 
-describe("agenda sem aviso de privacidade não é oferecida", () => {
-  it("ACTIVE sem aviso (dado legado): 404 na vitrine, na disponibilidade e no agendamento", async () => {
-    prismaMock.captacaoAgenda.findUnique.mockResolvedValue(agendaRow({ privacyNotice: "  " }));
-    expect((await request("GET", "/agendas/doacao-sangue")).status).toBe(404);
-    expect((await request("GET", "/agendas/doacao-sangue/disponibilidade?from=2026-11-03&to=2026-11-03")).status).toBe(404);
-    expect((await book()).status).toBe(404);
+describe("global sem aviso de privacidade: nenhuma agenda é oferecida", () => {
+  it("global vazio ou aviso em branco/curto: 404 na vitrine, na disponibilidade e no agendamento", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    for (const texts of [null, { PRIVACY: "  ", HEALTH: HEALTH_CONSENT_TEXT }, { PRIVACY: "curto" }]) {
+      setGlobalConsent(prismaMock, texts);
+      expect((await request("GET", "/agendas/doacao-sangue")).status).toBe(404);
+      expect((await request("GET", "/agendas/doacao-sangue/disponibilidade?from=2026-11-03&to=2026-11-03")).status).toBe(404);
+      expect((await book()).status).toBe(404);
+    }
     expect(prismaMock.captacaoAgendamento.create).not.toHaveBeenCalled();
   });
 
-  it("aviso removido entre a validação e o lock: 404 dentro da transação", async () => {
-    prismaMock.captacaoAgenda.findUnique.mockResolvedValueOnce(agendaRow()).mockResolvedValueOnce(agendaRow({ privacyNotice: null }));
+  it("global esvaziado entre a validação e o lock: 404 dentro da transação (nada gravado)", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const versions = prismaMock.captacaoGlobalConsentVersion.findMany;
+    versions.mockReset();
+    // 1ª leitura (controller, fora da transação): completo; 2ª (sob o head travado): sem aviso
+    versions.mockResolvedValueOnce(globalConsentRows()).mockResolvedValueOnce([]);
     expect((await book()).status).toBe(404);
     expect(prismaMock.captacaoAgendamento.create).not.toHaveBeenCalled();
   });
 });
 
 describe("prova de consentimento e nome do doador", () => {
-  it("agendamento grava a versão e o sha256 do aviso aceito", async () => {
+  it("agendamento grava a versão global, a origem e o sha256 vindo da coluna notice_sha256 da versão", async () => {
     expect((await book()).status).toBe(201);
     const data = prismaMock.captacaoAgendamento.create.mock.calls[0][0].data;
-    expect(data).toMatchObject({ consentVersion: "v1", consentNoticeSha256: noticeSha256(PRIVACY_NOTICE) });
+    const privacy = prismaMock.globalConsent.rows.find((r: any) => r.kind === "PRIVACY");
+    expect(data).toMatchObject({
+      consentVersion: "G-1",
+      consentSource: "GLOBAL",
+      consentGlobalVersionId: privacy.id,
+      consentNoticeSha256: privacy.noticeSha256,
+      healthConsentSha256: sha256Hex(HEALTH_CONSENT_TEXT),
+      guardianConsentSha256: null,
+    });
+    expect(data.consentNoticeSha256).toBe(noticeSha256(PRIVACY_NOTICE));
+    // Ordem de lock: head (FOR SHARE) antes da agenda (FOR UPDATE)
+    expect(prismaMock.lockLog).toEqual(["head:READ", "head:SHARE", "agenda:UPDATE"]);
+  });
+
+  it("o sha gravado é o da VERSÃO aceita (coluna), não um recálculo do texto: coluna é a prova", async () => {
+    const rows = globalConsentRows();
+    rows[0] = { ...rows[0], noticeSha256: "f".repeat(64) }; // sha "histórico" distinto do hash do texto corrente
+    prismaMock.captacaoGlobalConsentVersion.findMany.mockResolvedValue(rows);
+    expect((await book()).status).toBe(201);
+    expect(prismaMock.captacaoAgendamento.create.mock.calls[0][0].data.consentNoticeSha256).toBe("f".repeat(64));
+  });
+
+  it("menor com autorização do responsável grava o sha do texto GLOBAL do responsável", async () => {
+    prismaMock.captacaoAgenda.findUnique.mockResolvedValue(agendaRow({ minAge: 16, maxAge: 69 }));
+    const res = await book(
+      appointmentBody({ donor: { name: "Maria Silva", email: "maria@example.com", birthDate: "2009-06-01" }, guardianConsent: true }),
+    );
+    expect(res.status).toBe(201);
+    expect(prismaMock.captacaoAgendamento.create.mock.calls[0][0].data).toMatchObject({
+      guardianConsentSha256: sha256Hex(GUARDIAN_CONSENT_TEXT),
+      healthConsentSha256: sha256Hex(HEALTH_CONSENT_TEXT),
+    });
   });
 
   it("nome com URL/e-mail/dígitos => 400 em donor.name, nada gravado", async () => {

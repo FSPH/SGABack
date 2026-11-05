@@ -15,6 +15,7 @@ import { RoomOccupancySweeper } from "./services/RoomOccupancySweeper.ts";
 import { startEmailWorker } from "./services/emailWorker.ts";
 import { startRetentionJob } from "./services/captacaoRetention.ts";
 import { warnCaptacaoBootConfig } from "./services/captacaoConfig.ts";
+import { checkConsentIntegrityAtBoot } from "./services/captacaoReadiness.ts";
 import { assertProxyConfig } from "./utils/rateLimit.ts";
 
 // IP do cliente atrás de proxy (rate limit / teto por rede da Captação): em produção sem TRUST_PROXY_HOPS
@@ -22,6 +23,8 @@ import { assertProxyConfig } from "./utils/rateLimit.ts";
 assertProxyConfig();
 // Links dos e-mails da Captação (CAPTACAO_PUBLIC_BASE_URL/CONFIRM_URL): só avisa (o POST público responde 503).
 warnCaptacaoBootConfig();
+// Tabelas/triggers do consentimento global (db push nao cria triggers): so loga CRITICAL em producao, nao derruba.
+void checkConsentIntegrityAtBoot();
 
 const app = createApp();
 

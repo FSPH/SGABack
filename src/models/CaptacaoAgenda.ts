@@ -35,22 +35,19 @@ export class CaptacaoAgendaModel {
   }
 
   /**
-   * Candidatas à vitrine pública: ACTIVE com aviso não vazio (pré-filtro no banco), com os campos de
-   * vitrine e os que a regra de oferta (captacaoBooking.isOffered) precisa para o filtro final.
+   * Candidatas à vitrine pública: ACTIVE, com os campos de vitrine e os que a regra de oferta
+   * (captacaoBooking.offerProblems, que também depende do consentimento global) precisa para o filtro final.
    */
   static listActive() {
     return db().captacaoAgenda.findMany({
-      where: { status: "ACTIVE", privacyNotice: { not: null }, NOT: { privacyNotice: "" } },
+      where: { status: "ACTIVE" },
       select: {
         id: true,
         slug: true,
         name: true,
         description: true,
         status: true,
-        privacyNotice: true,
         publishedQuestionnaireId: true,
-        healthConsentText: true,
-        guardianConsentText: true,
         minAge: true,
         maxAge: true,
         acceptsMinors: true,
@@ -96,7 +93,7 @@ export class CaptacaoAgendaModel {
         date: r.kind === "DATE" ? dateKeyToDb(r.date) : null,
         startTime: r.startTime,
         endTime: r.endTime,
-        slotIntervalMinutes: r.slotIntervalMinutes ?? null,
+        slotIntervalMinutes: r.slotIntervalMinutes,
         slotCapacity: r.slotCapacity ?? null,
         dailyCapacity: r.dailyCapacity ?? null,
       })),

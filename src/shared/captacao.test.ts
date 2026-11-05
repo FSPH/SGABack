@@ -25,6 +25,10 @@ import {
   effectiveAgeRange,
   effectiveRequiredFields,
   hasAgePolicy,
+  agendaAgePolicy,
+  legacyConsentFieldErrors,
+  normalizeGlobalConsentText,
+  GlobalConsentPutSchema,
 } from "./captacao.ts";
 
 const fieldsOf = (r: { success: boolean; error?: ZodError }) => (r.success ? {} : zodFieldErrors(r.error));
@@ -59,7 +63,7 @@ describe("primitivos", () => {
 });
 
 describe("AgendaInputSchema", () => {
-  const base = { slug: "doacao-sangue", name: "Doação de sangue", unitId: 1, serviceId: 2, slotIntervalMinutes: 30, slotCapacity: 4, consentVersion: "v1" };
+  const base = { slug: "doacao-sangue", name: "Doação de sangue", unitId: 1, serviceId: 2, slotCapacity: 4 };
 
   it("aplica defaults (status, fuso, antecedência, campos)", () => {
     const r = AgendaInputSchema.parse(base);
@@ -67,8 +71,8 @@ describe("AgendaInputSchema", () => {
   });
 
   it("rejeita slug, fuso, intervalo e capacidade inválidos", () => {
-    const r = AgendaInputSchema.safeParse({ ...base, slug: "Doação!", timezone: "X/Y", slotIntervalMinutes: 3, slotCapacity: 0, dailyCapacity: 0, maxAdvanceDays: 400 });
-    expect(Object.keys(fieldsOf(r)).sort()).toEqual(["dailyCapacity", "maxAdvanceDays", "slotCapacity", "slotIntervalMinutes", "slug", "timezone"]);
+    const r = AgendaInputSchema.safeParse({ ...base, slug: "Doação!", timezone: "X/Y", slotCapacity: 0, dailyCapacity: 0, maxAdvanceDays: 400 });
+    expect(Object.keys(fieldsOf(r)).sort()).toEqual(["dailyCapacity", "maxAdvanceDays", "slotCapacity", "slug", "timezone"]);
   });
 
   it("requiredFields só aceita campos configuráveis com modo válido", () => {
@@ -85,24 +89,24 @@ describe("AgendaInputSchema", () => {
 
 describe("regras de atendimento", () => {
   it("WEEKLY exige weekday 0..6; DATE exige data válida", () => {
-    expect(AgendaRegraSchema.safeParse({ kind: "WEEKLY", weekday: 1, startTime: "08:00", endTime: "12:00" }).success).toBe(true);
-    expect(AgendaRegraSchema.safeParse({ kind: "WEEKLY", weekday: 7, startTime: "08:00", endTime: "12:00" }).success).toBe(false);
-    expect(AgendaRegraSchema.safeParse({ kind: "DATE", date: "2026-11-02", startTime: "08:00", endTime: "12:00", dailyCapacity: 10 }).success).toBe(true);
-    expect(AgendaRegraSchema.safeParse({ kind: "DATE", date: "2026-02-30", startTime: "08:00", endTime: "12:00" }).success).toBe(false);
-    expect(AgendaRegraSchema.safeParse({ kind: "MONTHLY", startTime: "08:00", endTime: "12:00" }).success).toBe(false);
+    expect(AgendaRegraSchema.safeParse({ kind: "WEEKLY", weekday: 1, startTime: "08:00", endTime: "12:00", slotIntervalMinutes: 30 }).success).toBe(true);
+    expect(AgendaRegraSchema.safeParse({ kind: "WEEKLY", weekday: 7, startTime: "08:00", endTime: "12:00", slotIntervalMinutes: 30 }).success).toBe(false);
+    expect(AgendaRegraSchema.safeParse({ kind: "DATE", date: "2026-11-02", startTime: "08:00", endTime: "12:00", slotIntervalMinutes: 30, dailyCapacity: 10 }).success).toBe(true);
+    expect(AgendaRegraSchema.safeParse({ kind: "DATE", date: "2026-02-30", startTime: "08:00", endTime: "12:00", slotIntervalMinutes: 30 }).success).toBe(false);
+    expect(AgendaRegraSchema.safeParse({ kind: "MONTHLY", startTime: "08:00", endTime: "12:00", slotIntervalMinutes: 30 }).success).toBe(false);
   });
 
   it("horário HH:MM e início antes do fim", () => {
-    expect(fieldsOf(AgendaRegraSchema.safeParse({ kind: "WEEKLY", weekday: 1, startTime: "12:00", endTime: "08:00" }))).toEqual({ endTime: "Início deve ser antes do fim" });
-    expect(AgendaRegraSchema.safeParse({ kind: "WEEKLY", weekday: 1, startTime: "8:00", endTime: "24:00" }).success).toBe(false);
+    expect(fieldsOf(AgendaRegraSchema.safeParse({ kind: "WEEKLY", weekday: 1, startTime: "12:00", endTime: "08:00", slotIntervalMinutes: 30 }))).toEqual({ endTime: "Início deve ser antes do fim" });
+    expect(AgendaRegraSchema.safeParse({ kind: "WEEKLY", weekday: 1, startTime: "8:00", endTime: "24:00", slotIntervalMinutes: 30 }).success).toBe(false);
   });
 
   it("PUT rejeita janelas sobrepostas no mesmo dia, aceita em dias diferentes ou encostadas", () => {
-    const w = (weekday: number, startTime: string, endTime: string) => ({ kind: "WEEKLY" as const, weekday, startTime, endTime });
+    const w = (weekday: number, startTime: string, endTime: string) => ({ kind: "WEEKLY" as const, weekday, startTime, endTime, slotIntervalMinutes: 30 });
     expect(AgendaRegrasPutSchema.safeParse({ regras: [w(1, "08:00", "12:00"), w(1, "12:00", "17:00"), w(2, "08:00", "12:00")] }).success).toBe(true);
     const bad = AgendaRegrasPutSchema.safeParse({ regras: [w(1, "08:00", "12:00"), w(1, "11:00", "13:00")] });
     expect(fieldsOf(bad)).toEqual({ "regras.1": "Janela sobreposta a outra do mesmo dia" });
-    const d = (date: string, startTime: string, endTime: string) => ({ kind: "DATE" as const, date, startTime, endTime });
+    const d = (date: string, startTime: string, endTime: string) => ({ kind: "DATE" as const, date, startTime, endTime, slotIntervalMinutes: 30 });
     expect(AgendaRegrasPutSchema.safeParse({ regras: [d("2026-11-02", "08:00", "12:00"), d("2026-11-02", "09:00", "10:00")] }).success).toBe(false);
     expect(AgendaRegrasPutSchema.safeParse({ regras: [d("2026-11-02", "08:00", "12:00"), w(1, "08:00", "12:00")] }).success).toBe(true);
   });
@@ -304,7 +308,7 @@ describe("faixa etária, menores e consentimentos (decisões B/C)", () => {
   });
 
   it("AgendaInputSchema/UpdateSchema: idades 0..120 inteiras e min <= max; update sem default de acceptsMinors", () => {
-    const base = { slug: "a-b", name: "Agenda", unitId: 1, serviceId: 1, slotIntervalMinutes: 30, slotCapacity: 1, consentVersion: "v1" };
+    const base = { slug: "a-b", name: "Agenda", unitId: 1, serviceId: 1, slotCapacity: 1 };
     expect(AgendaInputSchema.safeParse({ ...base, minAge: 18, maxAge: 69 }).success).toBe(true);
     expect(fieldsOf(AgendaInputSchema.safeParse({ ...base, minAge: 70, maxAge: 69 }))).toHaveProperty("maxAge");
     expect(AgendaInputSchema.safeParse({ ...base, maxAge: 121 }).success).toBe(false);
@@ -354,5 +358,56 @@ describe("PublicAvailabilityQuerySchema (público: até 31 dias; admin segue com
     const r = PublicAvailabilityQuerySchema.safeParse({ from: "2026-11-01", to: "2026-12-02" });
     expect(fieldsOf(r).to).toMatch(/31/);
     expect(AvailabilityQuerySchema.safeParse({ from: "2026-11-01", to: "2026-12-31" }).success).toBe(true);
+  });
+});
+
+describe("parte B: intervalo só na regra", () => {
+  it("AgendaInputSchema/UpdateSchema não têm mais slotIntervalMinutes (campo enviado é descartado)", () => {
+    const base = { slug: "doacao", name: "Doação", unitId: 1, serviceId: 2, slotCapacity: 4 };
+    expect("slotIntervalMinutes" in AgendaInputSchema.parse({ ...base, slotIntervalMinutes: 30 })).toBe(false);
+    expect("slotIntervalMinutes" in AgendaUpdateSchema.parse({ slotIntervalMinutes: 30 })).toBe(false);
+  });
+
+  it("regra exige slotIntervalMinutes inteiro 5..720 (sem null nem ausente)", () => {
+    const rule = { kind: "WEEKLY" as const, weekday: 1, startTime: "08:00", endTime: "12:00" };
+    expect(Object.keys(fieldsOf(AgendaRegraSchema.safeParse(rule)))).toEqual(["slotIntervalMinutes"]);
+    expect(AgendaRegraSchema.safeParse({ ...rule, slotIntervalMinutes: null }).success).toBe(false);
+    expect(AgendaRegraSchema.safeParse({ ...rule, slotIntervalMinutes: 4 }).success).toBe(false);
+    expect(AgendaRegraSchema.safeParse({ ...rule, slotIntervalMinutes: 721 }).success).toBe(false);
+    expect(AgendaRegraSchema.safeParse({ ...rule, slotIntervalMinutes: 5 }).success).toBe(true);
+    expect(AgendaRegraSchema.safeParse({ ...rule, slotIntervalMinutes: 720 }).success).toBe(true);
+  });
+});
+
+describe("parte C: consentimento global", () => {
+  it("legacyConsentFieldErrors aponta cada campo de consentimento por agenda presente no corpo", () => {
+    expect(legacyConsentFieldErrors({ name: "x" })).toEqual({});
+    expect(legacyConsentFieldErrors(null)).toEqual({});
+    expect(Object.keys(legacyConsentFieldErrors({ privacyNotice: null, consentVersion: "v1", healthConsentText: "a", guardianConsentText: "b" })).sort()).toEqual([
+      "consentVersion",
+      "guardianConsentText",
+      "healthConsentText",
+      "privacyNotice",
+    ]);
+  });
+
+  it("normalizeGlobalConsentText: vazio/branco vira null; texto é preservado SEM trim", () => {
+    expect(normalizeGlobalConsentText(null)).toBeNull();
+    expect(normalizeGlobalConsentText(" \t \n ")).toBeNull();
+    expect(normalizeGlobalConsentText("  texto  ")).toBe("  texto  ");
+  });
+
+  it("GlobalConsentPutSchema: três textos + ifVersion obrigatórios; sem versão nova do cliente; teto 20k", () => {
+    const ok = { privacyNotice: " a ", healthConsentText: null, guardianConsentText: null, ifVersion: null };
+    expect(GlobalConsentPutSchema.parse(ok).privacyNotice).toBe(" a ");
+    expect(Object.keys(fieldsOf(GlobalConsentPutSchema.safeParse({ ...ok, consentVersion: "G-9" })))).toEqual(["_"]);
+    expect(GlobalConsentPutSchema.safeParse({ ...ok, ifVersion: undefined }).success).toBe(false);
+    expect(GlobalConsentPutSchema.safeParse({ ...ok, privacyNotice: "a".repeat(20001) }).success).toBe(false);
+    expect(GlobalConsentPutSchema.safeParse({ ...ok, privacyNotice: "a".repeat(20000), ifVersion: "G-1" }).success).toBe(true);
+  });
+
+  it("agendaAgePolicy: campos ausentes = sem limite e não aceita menores", () => {
+    expect(agendaAgePolicy({})).toEqual({ minAge: null, maxAge: null, acceptsMinors: false });
+    expect(agendaAgePolicy({ minAge: 16, acceptsMinors: true })).toEqual({ minAge: 16, maxAge: null, acceptsMinors: true });
   });
 });

@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { Hono } from "hono";
-import { createPrismaMock } from "../test/prismaMock.ts";
+import { createPrismaMock, setGlobalConsent } from "../test/prismaMock.ts";
 import { NOW, PEPPER, PRIVACY_NOTICE, agendaRow } from "../test/captacaoFixtures.ts";
 
 // Correções LGPD/segurança no admin: aviso obrigatório, versão do consentimento, auditoria persistente,
@@ -48,9 +48,7 @@ const validAgenda = {
   name: "Doação de sangue",
   unitId: 1,
   serviceId: 2,
-  slotIntervalMinutes: 30,
   slotCapacity: 2,
-  consentVersion: "v1",
 };
 
 const auditRows = () => prismaMock.captacaoAuditLog.createMany.mock.calls.flatMap((c: any) => c[0].data);
@@ -82,16 +80,7 @@ beforeEach(() => {
   prismaMock.service.findUnique.mockResolvedValue({ id: 2, unitId: 1, isActive: true });
   prismaMock.captacaoAgenda.findUnique.mockResolvedValue(agendaRow());
   prismaMock.captacaoAgenda.update.mockImplementation(async ({ data }: any) => ({ ...agendaRow(), ...data }));
-  // Como o banco: coluna não informada nasce null
-  prismaMock.captacaoAgenda.create.mockImplementation(async ({ data }: any) => ({
-    ...agendaRow(),
-    id: 3,
-    privacyNotice: null,
-    healthConsentText: null,
-    ...data,
-  }));
-  prismaMock.captacaoConsentVersion.findUnique.mockResolvedValue(null);
-  prismaMock.captacaoConsentVersion.findMany.mockResolvedValue([{ version: "v1" }]);
+  prismaMock.captacaoAgenda.create.mockImplementation(async ({ data }: any) => ({ ...agendaRow(), id: 3, ...data }));
   prismaMock.$queryRaw.mockResolvedValue([{ id: 1 }]);
   prismaMock.captacaoResposta.deleteMany.mockResolvedValue({ count: 0 });
   prismaMock.captacaoEmailOutbox.updateMany.mockResolvedValue({ count: 0 });
@@ -103,91 +92,67 @@ afterEach(() => {
   setTransport(undefined);
 });
 
-describe("aviso de privacidade obrigatório em agenda ACTIVE (estado final)", () => {
-  it("criar ACTIVE sem aviso ou com aviso curto => 400 fields.privacyNotice, nada gravado", async () => {
+describe("ACTIVE exige o consentimento GLOBAL (avaliado no estado final)", () => {
+  const privacyOnly = { PRIVACY: PRIVACY_NOTICE };
+
+  it("criar ACTIVE com global vazio ou aviso curto => 400 fields.privacyNotice, nada gravado", async () => {
+    setGlobalConsent(prismaMock, null);
     const none = await call("POST", "/agendas", { ...validAgenda, status: "ACTIVE" });
     expect(none.status).toBe(400);
-    expect((await none.json()).fields.privacyNotice).toMatch(/exige aviso/);
-    const short = await call("POST", "/agendas", { ...validAgenda, status: "ACTIVE", privacyNotice: "Curto demais" });
+    expect((await none.json()).fields.privacyNotice).toMatch(/global/);
+    setGlobalConsent(prismaMock, { PRIVACY: "Curto demais" });
+    const short = await call("POST", "/agendas", { ...validAgenda, status: "ACTIVE" });
     expect(short.status).toBe(400);
     expect((await short.json()).fields.privacyNotice).toMatch(/200/);
     expect(prismaMock.captacaoAgenda.create).not.toHaveBeenCalled();
   });
 
-  it("criar ACTIVE com aviso: agenda e 1ª versão do consentimento na MESMA transação", async () => {
-    const res = await call("POST", "/agendas", { ...validAgenda, status: "ACTIVE", privacyNotice: PRIVACY_NOTICE });
+  it("criar ACTIVE com global completo: 201, head travado FOR SHARE antes de gravar, sem escrita de versão por agenda", async () => {
+    const res = await call("POST", "/agendas", { ...validAgenda, status: "ACTIVE" });
     expect(res.status).toBe(201);
-    expect(prismaMock.$transaction).toHaveBeenCalledTimes(1);
-    expect(prismaMock.captacaoConsentVersion.create.mock.calls[0][0].data).toEqual({
-      agendaId: 3,
-      kind: "PRIVACY",
-      version: "v1",
-      noticeText: PRIVACY_NOTICE,
-      noticeSha256: noticeSha256(PRIVACY_NOTICE),
-      createdAt: NOW,
-    });
-  });
-
-  it("criar DRAFT sem aviso é permitido (sem versão gravada)", async () => {
-    expect((await call("POST", "/agendas", validAgenda)).status).toBe(201);
+    expect(prismaMock.lockLog).toEqual(["head:SHARE"]);
     expect(prismaMock.captacaoConsentVersion.create).not.toHaveBeenCalled();
+    const data = prismaMock.captacaoAgenda.create.mock.calls[0][0].data;
+    for (const gone of ["privacyNotice", "consentVersion", "healthConsentText", "guardianConsentText", "slotIntervalMinutes"]) {
+      expect(data, gone).not.toHaveProperty(gone);
+    }
   });
 
-  it("atualizar: ativar rascunho sem aviso, ou apagar o aviso de uma ACTIVE => 400; inativar com aviso curto ok", async () => {
-    prismaMock.captacaoAgenda.findUnique.mockResolvedValue(agendaRow({ status: "DRAFT", privacyNotice: null }));
+  it("criar DRAFT sem global é permitido", async () => {
+    setGlobalConsent(prismaMock, null);
+    expect((await call("POST", "/agendas", validAgenda)).status).toBe(201);
+  });
+
+  it("atualizar: ativar sem global => 400; com global ok; inativar com global vazio ok", async () => {
+    setGlobalConsent(prismaMock, null);
+    prismaMock.captacaoAgenda.findUnique.mockResolvedValue(agendaRow({ status: "DRAFT", publishedQuestionnaireId: null }));
     const activate = await call("PUT", "/agendas/1", { status: "ACTIVE" });
     expect(activate.status).toBe(400);
-    expect((await activate.json()).fields).toEqual({ privacyNotice: expect.stringMatching(/exige aviso/) });
-
-    prismaMock.captacaoAgenda.findUnique.mockResolvedValue(agendaRow());
-    const wipe = await call("PUT", "/agendas/1", { privacyNotice: null });
-    expect(wipe.status).toBe(400);
+    expect((await activate.json()).fields).toEqual({ privacyNotice: expect.stringMatching(/exige o aviso/) });
     expect(prismaMock.captacaoAgenda.update).not.toHaveBeenCalled();
 
-    prismaMock.captacaoAgenda.findUnique.mockResolvedValue(agendaRow({ privacyNotice: "legado curto" }));
+    expect((await call("PUT", "/agendas/1", { name: "Rascunho" })).status).toBe(200);
+    prismaMock.captacaoAgenda.findUnique.mockResolvedValue(agendaRow());
     expect((await call("PUT", "/agendas/1", { status: "INACTIVE" })).status).toBe(200);
+
+    setGlobalConsent(prismaMock, privacyOnly);
+    prismaMock.captacaoAgenda.findUnique.mockResolvedValue(agendaRow({ status: "DRAFT", publishedQuestionnaireId: null }));
+    expect((await call("PUT", "/agendas/1", { status: "ACTIVE" })).status).toBe(200);
   });
 
-  it("atualização roda com a agenda travada (FOR UPDATE) e relê o estado dentro da transação", async () => {
+  it("ativar com questionário publicado exige a saúde GLOBAL; que aceita menores exige o responsável GLOBAL", async () => {
+    setGlobalConsent(prismaMock, privacyOnly);
+    prismaMock.captacaoAgenda.findUnique.mockResolvedValue(agendaRow({ status: "DRAFT", acceptsMinors: true }));
+    const res = await call("PUT", "/agendas/1", { status: "ACTIVE" });
+    expect(res.status).toBe(400);
+    expect(Object.keys((await res.json()).fields).sort()).toEqual(["guardianConsentText", "healthConsentText"]);
+  });
+
+  it("atualização trava o head (FOR SHARE) ANTES da agenda (FOR UPDATE) e relê o estado dentro da transação", async () => {
     expect((await call("PUT", "/agendas/1", { name: "Outro nome" })).status).toBe(200);
+    expect(prismaMock.lockLog).toEqual(["head:SHARE", "agenda:UPDATE"]);
     expect(prismaMock.$queryRaw).toHaveBeenCalledTimes(1);
     expect(prismaMock.captacaoAgenda.update.mock.calls[0][0]).toEqual({ where: { id: 1 }, data: { name: "Outro nome" } });
-    expect(prismaMock.captacaoConsentVersion.create).not.toHaveBeenCalled();
-  });
-});
-
-describe("prova de consentimento: texto mudou => versão sobe", () => {
-  const NEW_NOTICE = `${PRIVACY_NOTICE} Atualizado.`;
-
-  it("mudou o texto sem trocar a versão: v1 -> v2 automático e versão nova gravada (imutável)", async () => {
-    const res = await call("PUT", "/agendas/1", { privacyNotice: NEW_NOTICE });
-    expect(res.status).toBe(200);
-    expect((await res.json()).consentVersion).toBe("v2");
-    expect(prismaMock.captacaoAgenda.update.mock.calls[0][0].data).toEqual({ privacyNotice: NEW_NOTICE, consentVersion: "v2" });
-    expect(prismaMock.captacaoConsentVersion.create.mock.calls[0][0].data).toMatchObject({
-      agendaId: 1,
-      version: "v2",
-      noticeText: NEW_NOTICE,
-      noticeSha256: noticeSha256(NEW_NOTICE),
-    });
-  });
-
-  it("mesmo texto: sem bump; versão explícita nova: respeitada e gravada", async () => {
-    await call("PUT", "/agendas/1", { privacyNotice: PRIVACY_NOTICE });
-    expect(prismaMock.captacaoAgenda.update.mock.calls[0][0].data).toEqual({ privacyNotice: PRIVACY_NOTICE });
-    expect(prismaMock.captacaoConsentVersion.create).not.toHaveBeenCalled();
-
-    await call("PUT", "/agendas/1", { privacyNotice: NEW_NOTICE, consentVersion: "2026-11" });
-    expect(prismaMock.captacaoAgenda.update.mock.calls[1][0].data).toEqual({ privacyNotice: NEW_NOTICE, consentVersion: "2026-11" });
-    expect(prismaMock.captacaoConsentVersion.create.mock.calls[0][0].data.version).toBe("2026-11");
-  });
-
-  it("versão já usada com outro texto => 409 CONSENT_VERSION_TAKEN, agenda intacta", async () => {
-    prismaMock.captacaoConsentVersion.findUnique.mockResolvedValue({ version: "v0", noticeSha256: noticeSha256("antigo") });
-    const res = await call("PUT", "/agendas/1", { privacyNotice: NEW_NOTICE, consentVersion: "v0" });
-    expect(res.status).toBe(409);
-    expect((await res.json()).code).toBe("CONSENT_VERSION_TAKEN");
-    expect(prismaMock.captacaoAgenda.update).not.toHaveBeenCalled();
   });
 });
 

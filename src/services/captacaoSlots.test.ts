@@ -20,13 +20,13 @@ import {
 const THU = "2026-10-29";
 const config: SlotAgendaConfig = {
   timezone: "America/Sao_Paulo",
-  slotIntervalMinutes: 30,
   slotCapacity: 3,
   dailyCapacity: null,
   minAdvanceMinutes: 0,
   maxAdvanceDays: 30,
 };
-const weeklyThu: SlotRule = { kind: "WEEKLY", weekday: 4, startTime: "08:00", endTime: "10:00" };
+/** O intervalo vive só na regra (obrigatório). */
+const weeklyThu: SlotRule = { kind: "WEEKLY", weekday: 4, startTime: "08:00", endTime: "10:00", slotIntervalMinutes: 30 };
 const earlyNow = new Date("2026-10-29T03:00:00Z"); // 00:00 local do dia 29
 
 const input = (over: Partial<AvailabilityInput> = {}): AvailabilityInput => ({
@@ -79,7 +79,7 @@ describe("helpers de data", () => {
 });
 
 describe("rulesForDate / dailyCapacityFor", () => {
-  const dateRule: SlotRule = { kind: "DATE", date: THU, startTime: "14:00", endTime: "15:00" };
+  const dateRule: SlotRule = { kind: "DATE", date: THU, startTime: "14:00", endTime: "15:00", slotIntervalMinutes: 30 };
 
   it("regra DATE sobrescreve todas as WEEKLY do dia", () => {
     const rules = [weeklyThu, { ...weeklyThu, startTime: "13:00", endTime: "14:00" }, dateRule];
@@ -118,7 +118,7 @@ describe("generateDaySlots", () => {
     expect(generateDaySlots(config, [{ ...weeklyThu, endTime: "08:20" }], [], THU)).toEqual([]);
   });
 
-  it("aplica overrides de intervalo e capacidade da regra", () => {
+  it("cada regra usa o PRÓPRIO intervalo (a agenda não tem intervalo) e a capacidade da regra", () => {
     const slots = generateDaySlots(config, [{ ...weeklyThu, slotIntervalMinutes: 60, slotCapacity: 10 }], [], THU);
     expect(times(slots)).toEqual(["08:00", "09:00"]);
     expect(slots[0].capacity).toBe(10);
@@ -151,7 +151,7 @@ describe("generateDaySlots", () => {
 
   it("DST spring forward: pula as horas inexistentes", () => {
     const ny = { ...config, timezone: "America/New_York" };
-    const slots = generateDaySlots(ny, [{ kind: "DATE", date: "2026-03-08", startTime: "01:00", endTime: "04:00" }], [], "2026-03-08");
+    const slots = generateDaySlots(ny, [{ kind: "DATE", date: "2026-03-08", startTime: "01:00", endTime: "04:00", slotIntervalMinutes: 30 }], [], "2026-03-08");
     expect(times(slots)).toEqual(["01:00", "01:30", "03:00", "03:30"]);
     expect(slots.map((s) => s.start.toISOString())).toEqual([
       "2026-03-08T06:00:00.000Z",
@@ -163,7 +163,7 @@ describe("generateDaySlots", () => {
 
   it("DST fall back: hora repetida gera um bloco só (primeira ocorrência)", () => {
     const ny = { ...config, timezone: "America/New_York" };
-    const slots = generateDaySlots(ny, [{ kind: "DATE", date: "2026-11-01", startTime: "00:30", endTime: "02:30" }], [], "2026-11-01");
+    const slots = generateDaySlots(ny, [{ kind: "DATE", date: "2026-11-01", startTime: "00:30", endTime: "02:30", slotIntervalMinutes: 30 }], [], "2026-11-01");
     expect(times(slots)).toEqual(["00:30", "01:00", "01:30", "02:00"]);
     expect(slots.map((s) => s.start.toISOString())).toEqual([
       "2026-11-01T04:30:00.000Z",
@@ -252,7 +252,7 @@ describe("computeAvailability", () => {
   });
 
   it("ocupação do dia usa a data local (agendamento 23:00 local conta no dia certo)", () => {
-    const rules: SlotRule[] = [{ kind: "DATE", date: THU, startTime: "22:00", endTime: "23:59" }];
+    const rules: SlotRule[] = [{ kind: "DATE", date: THU, startTime: "22:00", endTime: "23:59", slotIntervalMinutes: 30 }];
     const cfg = { ...config, dailyCapacity: 2 };
     const bookings = [
       at("2026-10-30T01:00:00Z"), // 22:00 local do dia 29
@@ -266,7 +266,7 @@ describe("computeAvailability", () => {
   });
 
   it("override diário da regra DATE vale só naquele dia", () => {
-    const rules: SlotRule[] = [weeklyThu, { kind: "DATE", date: THU, startTime: "08:00", endTime: "10:00", dailyCapacity: 1 }];
+    const rules: SlotRule[] = [weeklyThu, { kind: "DATE", date: THU, startTime: "08:00", endTime: "10:00", slotIntervalMinutes: 30, dailyCapacity: 1 }];
     const days = computeAvailability(input({ rules, config: { ...config, dailyCapacity: 50 } }), THU, "2026-11-05");
     expect(days.map((d) => d.dailyCapacity)).toEqual([1, 50]);
     expect(days[0].slots.every((s) => s.remaining === 1)).toBe(true);

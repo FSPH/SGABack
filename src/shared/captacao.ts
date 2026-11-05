@@ -165,21 +165,30 @@ const AgendaBaseSchema = z.object({
   serviceId: positiveInt,
   status: z.enum(AGENDA_STATUSES).default("DRAFT"),
   timezone: TimeZoneSchema.default("America/Sao_Paulo"),
-  slotIntervalMinutes: intervalSchema,
   slotCapacity: positiveInt,
   dailyCapacity: positiveInt.nullable().optional(),
   minAdvanceMinutes: z.number().int().min(0).max(60 * 24 * 60).default(0),
   maxAdvanceDays: z.number().int().min(LIMITS.maxAdvanceDays.min).max(LIMITS.maxAdvanceDays.max).default(30),
   instructions: optionalText(5000),
   requiredFields: RequiredFieldsSchema.default({}),
-  privacyNotice: optionalText(10000),
-  consentVersion: z.string().trim().min(1).max(40),
   minAge: ageSchema.nullable().optional(),
   maxAge: ageSchema.nullable().optional(),
   acceptsMinors: z.boolean().default(false),
-  healthConsentText: optionalText(5000),
-  guardianConsentText: optionalText(5000),
 });
+
+/**
+ * Campos de consentimento que antes eram por agenda e agora são GLOBAIS (Admin > Configurações). Enviá-los
+ * na agenda é erro explícito (400), nunca ignorado em silêncio.
+ */
+export const LEGACY_AGENDA_CONSENT_FIELDS = ["privacyNotice", "healthConsentText", "guardianConsentText", "consentVersion"] as const;
+const LEGACY_FIELD_MESSAGE = "Consentimento é global: configure em Admin > Configurações (não é mais por agenda)";
+
+/** Rejeita (com mensagem por campo) os campos de consentimento legados no corpo de criar/atualizar agenda. */
+export function legacyConsentFieldErrors(body: unknown): Record<string, string> {
+  if (!body || typeof body !== "object") return {};
+  const present = LEGACY_AGENDA_CONSENT_FIELDS.filter((f) => Object.prototype.hasOwnProperty.call(body, f));
+  return Object.fromEntries(present.map((f) => [f, LEGACY_FIELD_MESSAGE]));
+}
 
 const ageRangeRefine = (a: { minAge?: number | null; maxAge?: number | null }) =>
   a.minAge == null || a.maxAge == null || a.minAge <= a.maxAge;
@@ -203,7 +212,7 @@ export function privacyNoticeError(status: string, privacyNotice: string | null 
   const length = privacyNotice?.trim().length ?? 0;
   if (length >= LIMITS.privacyNoticeMin) return null;
   return length === 0
-    ? "Agenda ativa exige aviso de privacidade"
+    ? "Agenda ativa exige o aviso de privacidade global (Admin > Configurações)"
     : `Aviso de privacidade deve ter ao menos ${LIMITS.privacyNoticeMin} caracteres`;
 }
 
@@ -215,6 +224,11 @@ export const hasText = hasPrivacyNotice;
 // ─── Faixa etária / menores ─────────────────────────────────────────────────
 
 export type AgePolicy = { minAge: number | null; maxAge: number | null; acceptsMinors: boolean };
+
+/** Política de idade a partir de uma agenda (campos ausentes = sem limite / não aceita menores). */
+export function agendaAgePolicy(agenda: { minAge?: number | null; maxAge?: number | null; acceptsMinors?: boolean | null }): AgePolicy {
+  return { minAge: agenda.minAge ?? null, maxAge: agenda.maxAge ?? null, acceptsMinors: agenda.acceptsMinors === true };
+}
 
 /** Agenda aceita menores de 18: explicitamente ou por minAge < 18. */
 export const allowsMinors = (a: AgePolicy) => a.acceptsMinors || (a.minAge != null && a.minAge < LIMITS.adultAge);
@@ -258,20 +272,59 @@ export function consentTextErrors(a: {
   const errors: Record<string, string> = {};
   if (a.status !== "ACTIVE") return errors;
   if (a.publishedQuestionnaireId != null && !hasText(a.healthConsentText)) {
-    errors.healthConsentText = "Agenda ativa com questionário exige o texto do consentimento de dados de saúde";
+    errors.healthConsentText = "Agenda ativa com questionário exige o consentimento de dados de saúde global (Admin > Configurações)";
   }
   if (allowsMinors(a) && !hasText(a.guardianConsentText)) {
-    errors.guardianConsentText = "Agenda que aceita menores exige o texto de autorização do responsável";
+    errors.guardianConsentText = "Agenda que aceita menores exige a autorização do responsável global (Admin > Configurações)";
   }
   return errors;
 }
+
+// ─── Consentimento global (Admin > Configurações) ───────────────────────────
+
+/** Teto de cada texto global (espelha captacao_global_consent_versions_sha_check). */
+export const GLOBAL_CONSENT_TEXT_MAX = 20000;
+
+/** Texto global: SEM trim/normalização (o sha256 da prova é do texto exato); só vazio/branco vira null. */
+export const normalizeGlobalConsentText = (text: string | null | undefined): string | null =>
+  text == null || text.trim().length === 0 ? null : text;
+
+const globalConsentText = z.string().max(GLOBAL_CONSENT_TEXT_MAX).nullable();
+
+/** Mínimo (sem contar espaços nas pontas) de saúde/responsável quando preenchidos: barra texto-lixo ("ok", ".") como prova. */
+export const GLOBAL_CONSENT_OPTIONAL_TEXT_MIN = 20;
+/** Teto da referência de aprovação (ticket/data do jurídico) gravada na auditoria. */
+export const APPROVAL_REF_MAX = 200;
+
+/** Saúde/responsável: vazio/branco/null = sem texto; preenchido => mínimo de GLOBAL_CONSENT_OPTIONAL_TEXT_MIN. */
+const optionalGlobalConsentText = globalConsentText.refine(
+  (t) => t == null || t.trim().length === 0 || t.trim().length >= GLOBAL_CONSENT_OPTIONAL_TEXT_MIN,
+  { message: `Texto muito curto (mínimo ${GLOBAL_CONSENT_OPTIONAL_TEXT_MIN} caracteres)` },
+);
+
+/**
+ * PUT /consent-config. Substituição completa dos três textos (null/vazio = sem texto) + `ifVersion` (versão
+ * global que o cliente viu; null se o global ainda está vazio). O cliente NUNCA envia a versão nova: o servidor a gera.
+ */
+export const GlobalConsentPutSchema = z
+  .object({
+    privacyNotice: globalConsentText,
+    healthConsentText: optionalGlobalConsentText,
+    guardianConsentText: optionalGlobalConsentText,
+    ifVersion: z.string().min(1).max(40).nullable(),
+    /** Referência da aprovação jurídica (ticket/data). Opcional; vai para a auditoria (nunca o texto). */
+    approvalRef: z.string().max(APPROVAL_REF_MAX).optional(),
+  })
+  .strict();
+export type GlobalConsentPut = z.infer<typeof GlobalConsentPutSchema>;
 
 // ─── Regras de atendimento ──────────────────────────────────────────────────
 
 const ruleOverrides = {
   startTime: TimeSchema,
   endTime: TimeSchema,
-  slotIntervalMinutes: intervalSchema.nullable().optional(),
+  /** Obrigatório: o intervalo de bloco vive só na regra (a agenda não tem intervalo próprio). */
+  slotIntervalMinutes: intervalSchema,
   slotCapacity: positiveInt.nullable().optional(),
   dailyCapacity: positiveInt.nullable().optional(),
 };

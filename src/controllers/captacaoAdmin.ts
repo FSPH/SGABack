@@ -2,7 +2,8 @@ import type { Context } from "hono";
 import type { CaptacaoLevel } from "../utils/requireAdmin.ts";
 import { getOperatorId } from "../lib/utils.ts";
 import * as service from "../services/captacaoAgendaAdmin.ts";
-import { readJson, withCaptacaoErrors } from "../services/captacaoErrors.ts";
+import { getConsentConfig, updateConsentConfig } from "../services/captacaoConsentGlobal.ts";
+import { CaptacaoError, readJson, withCaptacaoErrors } from "../services/captacaoErrors.ts";
 
 /** `:id` já validado por requireNumericId na rota. */
 const idParam = (c: Context) => Number(c.req.param("id"));
@@ -17,11 +18,23 @@ const actor = (c: Context): service.Actor => ({
 export const CaptacaoAdminController = {
   listAgendas: withCaptacaoErrors(async (c) => c.json(await service.listAgendas(c.req.query()))),
 
+  /** Consentimento global (rota só-admin; ver routes/captacaoAdmin.ts). */
+  getConsentConfig: withCaptacaoErrors(async (c) => c.json(await getConsentConfig())),
+
+  /** Fail-closed na trilha: sem operador identificado não há como auditar quem mudou o consentimento. */
+  updateConsentConfig: withCaptacaoErrors(async (c) => {
+    const userId = getOperatorId(c);
+    if (userId == null) {
+      throw new CaptacaoError(403, "OPERATOR_NOT_IDENTIFIED", "Operador não identificado; não é possível registrar a alteração");
+    }
+    return c.json(await updateConsentConfig(await readJson(c), { userId, now: new Date() }));
+  }),
+
   getAgenda: withCaptacaoErrors(async (c) => c.json(await service.getAgenda(idParam(c)))),
 
-  createAgenda: withCaptacaoErrors(async (c) => c.json(await service.createAgenda(await readJson(c), new Date()), 201)),
+  createAgenda: withCaptacaoErrors(async (c) => c.json(await service.createAgenda(await readJson(c)), 201)),
 
-  updateAgenda: withCaptacaoErrors(async (c) => c.json(await service.updateAgenda(idParam(c), await readJson(c), new Date()))),
+  updateAgenda: withCaptacaoErrors(async (c) => c.json(await service.updateAgenda(idParam(c), await readJson(c)))),
 
   deleteAgenda: withCaptacaoErrors(async (c) => {
     await service.deleteAgenda(idParam(c));

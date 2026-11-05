@@ -2,16 +2,18 @@
  * Regras de negócio do admin da Captação: agendas (com validação unidade/serviço), regras de atendimento,
  * bloqueios, preview, questionário versionado e gestão de agendamentos.
  *
- * LGPD: agenda ACTIVE exige aviso de privacidade, consentimento de saúde (se há questionário publicado) e
- * autorização do responsável (se aceita menores), sempre no estado final; mudar qualquer desses textos muda
- * a versão (gravada, imutável, em captacao_consent_versions); todo acesso/ação sobre agendamentos vai para a
- * auditoria. Com faixa etária / menores, a data de nascimento passa a ser REQUIRED (normalizado ao gravar).
+ * LGPD: os textos de consentimento são GLOBAIS (captacaoConsentGlobal); agenda ACTIVE exige o global completo
+ * (aviso; saúde se há questionário publicado; responsável se aceita menores), avaliado no estado final e com o
+ * head do global travado FOR SHARE antes da agenda (ordem de lock head -> agenda). Todo acesso/ação sobre
+ * agendamentos vai para a auditoria. Com faixa etária / menores, a data de nascimento passa a ser REQUIRED
+ * (normalizado ao gravar).
  */
 import type { CaptacaoAgenda, CaptacaoAgendaRegra, CaptacaoBloqueio, Prisma } from "@prisma/client";
 import { db } from "../lib/prisma.ts";
 import { CaptacaoAgendaModel, type AgendaWithSchedule } from "../models/CaptacaoAgenda.ts";
 import { CaptacaoAgendamentoModel, type AppointmentDetail, type AppointmentListRow, type DayListRow, type DaySearch } from "../models/CaptacaoAgendamento.ts";
 import { CaptacaoEmailOutboxModel } from "../models/CaptacaoEmailOutbox.ts";
+import { CaptacaoGlobalConsentModel } from "../models/CaptacaoGlobalConsent.ts";
 import { CaptacaoQuestionarioModel, type QuestionarioFull } from "../models/CaptacaoQuestionario.ts";
 import { ServiceModel } from "../models/Service.ts";
 import { UnitModel } from "../models/Unit.ts";
@@ -32,8 +34,10 @@ import {
   PersonSearchSchema,
   QuestionarioInputSchema,
   RequiredFieldsSchema,
+  agendaAgePolicy,
   consentTextErrors,
   effectiveRequiredFields,
+  legacyConsentFieldErrors,
   maskCpf,
   onlyDigits,
   privacyNoticeError,
@@ -44,9 +48,9 @@ import {
 import type { CaptacaoLevel } from "../utils/requireAdmin.ts";
 import { audit } from "./captacaoAudit.ts";
 import { invalidateAvailability } from "./captacaoAvailabilityCache.ts";
-import { agendaAgePolicy, cancelAppointment, effectiveStatus, holdsSlot, scheduleInput } from "./captacaoBooking.ts";
-import { consentTextsChanged, recordConsentBundle, resolveConsentVersion } from "./captacaoConsent.ts";
-import { CaptacaoError, notFound, parseOrThrow, prismaCode, validationError } from "./captacaoErrors.ts";
+import { cancelAppointment, effectiveStatus, holdsSlot, scheduleInput } from "./captacaoBooking.ts";
+import { EMPTY_GLOBAL_CONSENT, resolveGlobalConsent, type GlobalConsent } from "./captacaoConsentGlobal.ts";
+import { CaptacaoError, checkViolation, notFound, parseOrThrow, prismaCode, validationError } from "./captacaoErrors.ts";
 import { anonymizeAppointmentNow } from "./captacaoRetention.ts";
 import { addDays, computeAvailability, toDateKey, toLocal } from "./captacaoSlots.ts";
 import { requireCaptacaoHasher } from "./captacaoToken.ts";
@@ -68,6 +72,7 @@ const toRegraDto = (r: CaptacaoAgendaRegra) => ({
   date: r.date ? toDateKey(r.date) : null,
   startTime: r.startTime,
   endTime: r.endTime,
+  /** Intervalo do bloco desta janela (obrigatório; vive só na regra). */
   slotIntervalMinutes: r.slotIntervalMinutes,
   slotCapacity: r.slotCapacity,
   dailyCapacity: r.dailyCapacity,
@@ -91,20 +96,15 @@ export function toAgendaDto(a: CaptacaoAgenda & Partial<Pick<AgendaWithSchedule,
     serviceId: a.serviceId,
     status: a.status,
     timezone: a.timezone,
-    slotIntervalMinutes: a.slotIntervalMinutes,
     slotCapacity: a.slotCapacity,
     dailyCapacity: a.dailyCapacity,
     minAdvanceMinutes: a.minAdvanceMinutes,
     maxAdvanceDays: a.maxAdvanceDays,
     instructions: a.instructions,
     requiredFields: a.requiredFields,
-    privacyNotice: a.privacyNotice,
-    consentVersion: a.consentVersion,
     minAge: a.minAge,
     maxAge: a.maxAge,
     acceptsMinors: a.acceptsMinors,
-    healthConsentText: a.healthConsentText,
-    guardianConsentText: a.guardianConsentText,
     publishedQuestionnaireId: a.publishedQuestionnaireId,
     createdAt: a.createdAt,
     updatedAt: a.updatedAt,
@@ -192,6 +192,7 @@ const toAppointmentDetailDto = (r: AppointmentDetail, sameIpActive: number) => (
   donorCpf: r.donorCpf,
   donorBirthDate: r.donorBirthDate ? toDateKey(r.donorBirthDate) : null,
   consentVersion: r.consentVersion,
+  consentSource: r.consentSource,
   consentNoticeSha256: r.consentNoticeSha256,
   consentAt: r.consentAt,
   healthConsentAt: r.healthConsentAt,
@@ -255,23 +256,22 @@ export async function getAgenda(id: number) {
 /** Estado final relevante para as regras de consentimento/idade. */
 type AgendaFinalState = {
   status?: string;
-  privacyNotice?: string | null;
   publishedQuestionnaireId?: number | null;
-  healthConsentText?: string | null;
-  guardianConsentText?: string | null;
   minAge?: number | null;
   maxAge?: number | null;
   acceptsMinors?: boolean | null;
 };
 
+type FinalConsent = Pick<GlobalConsent, "privacyNotice" | "healthConsentText" | "guardianConsentText">;
+
 /**
- * Estado final inválido => 400 com `fields`: aviso (ACTIVE), faixa etária (min <= max) e textos de
- * consentimento de saúde/responsável exigidos em ACTIVE.
+ * Estado final inválido => 400 com `fields`: faixa etária (min <= max) e, se ACTIVE, o consentimento GLOBAL
+ * completo (aviso; saúde se há questionário publicado; responsável se aceita menores).
  */
-function assertAgendaFinalState(a: AgendaFinalState) {
+function assertAgendaFinalState(a: AgendaFinalState, consent: FinalConsent) {
   const fields: Record<string, string> = {};
   const status = a.status ?? "DRAFT";
-  const noticeError = privacyNoticeError(status, a.privacyNotice);
+  const noticeError = privacyNoticeError(status, consent.privacyNotice);
   if (noticeError) fields.privacyNotice = noticeError;
   if (a.minAge != null && a.maxAge != null && a.minAge > a.maxAge) fields.maxAge = "Idade mínima deve ser menor ou igual à máxima";
   Object.assign(
@@ -279,12 +279,18 @@ function assertAgendaFinalState(a: AgendaFinalState) {
     consentTextErrors({
       status,
       publishedQuestionnaireId: a.publishedQuestionnaireId ?? null,
-      healthConsentText: a.healthConsentText,
-      guardianConsentText: a.guardianConsentText,
+      healthConsentText: consent.healthConsentText,
+      guardianConsentText: consent.guardianConsentText,
       ...agendaAgePolicy(a),
     }),
   );
   if (Object.keys(fields).length) throw validationError(fields);
+}
+
+/** Corpo de agenda com campo de consentimento legado (agora global) => 400 explícito, nunca ignorado. */
+function assertNoLegacyConsentFields(body: unknown) {
+  const legacy = legacyConsentFieldErrors(body);
+  if (Object.keys(legacy).length) throw validationError(legacy);
 }
 
 /** Com faixa etária / menores, a data de nascimento é gravada como REQUIRED (nunca "não pedir"). */
@@ -293,67 +299,82 @@ function normalizedRequiredFields(requiredFields: unknown, a: Pick<AgendaFinalSt
   return effectiveRequiredFields(parsed.success ? parsed.data : {}, agendaAgePolicy(a));
 }
 
-export async function createAgenda(body: unknown, now: Date) {
+/**
+ * Migration B (20261030000004) pendente: os CHECKs antigos de consentimento por agenda ainda existem e barram
+ * agenda ACTIVE sem `privacy_notice` na linha. Vira 503 claro (problema de implantação, não do cliente) em vez de
+ * 500 genérico. Outras violações de CHECK seguem como erro inesperado.
+ */
+export function mapPendingConsentMigration(err: unknown): never {
+  const violation = checkViolation(err);
+  if (violation && (!violation.constraint || /^captacao_agendas_active_/.test(violation.constraint))) {
+    throw new CaptacaoError(
+      503,
+      "CONSENT_MIGRATION_PENDING",
+      "Configuração do banco pendente (migration 20261030000004); contate o administrador do sistema",
+    );
+  }
+  throw err;
+}
+
+export async function createAgenda(body: unknown) {
+  assertNoLegacyConsentFields(body);
   const input = parseOrThrow(AgendaInputSchema, body);
-  assertAgendaFinalState({ ...input, publishedQuestionnaireId: null });
   await assertServiceBelongsToUnit(input.unitId, input.serviceId);
   try {
     const requiredFields = normalizedRequiredFields(input.requiredFields, input) as Prisma.InputJsonValue;
     // tsconfig sem strict: o zod infere tudo opcional; o parse acima garante os obrigatórios.
     const data = { ...input, requiredFields } as Prisma.CaptacaoAgendaUncheckedCreateInput;
     const created = await db().$transaction(async (tx) => {
-      const agenda = await CaptacaoAgendaModel.create(data, tx);
-      await recordConsentBundle(tx, agenda.id, agenda.consentVersion, agenda, now);
-      return agenda;
+      // ORDEM DE LOCK: head do consentimento global (FOR SHARE) antes de gravar (evita corrida com o PUT global).
+      const consent = await resolveGlobalConsent(tx, await CaptacaoGlobalConsentModel.lockShared(tx));
+      assertAgendaFinalState({ ...input, publishedQuestionnaireId: null }, consent);
+      return CaptacaoAgendaModel.create(data, tx);
     });
     return toAgendaDto(created);
   } catch (err) {
     if (prismaCode(err) === "P2002") throw SLUG_TAKEN();
-    throw err;
+    return mapPendingConsentMigration(err);
   }
 }
 
 /**
- * Atualização com a agenda travada (serializa com a criação de agendamento): valida o estado final
- * (aviso/textos de consentimento obrigatórios se ACTIVE, faixa etária), sobe a versão do consentimento se
- * algum texto mudou e grava a versão nova (todos os textos sob a mesma versão).
+ * Atualização com head do consentimento global (FOR SHARE) e agenda (FOR UPDATE) travados, nessa ordem
+ * (serializa com a criação de agendamento e com o PUT global): valida o estado final (global completo se ACTIVE,
+ * faixa etária). Campos de consentimento no corpo são recusados (o consentimento é global).
  */
-export async function updateAgenda(id: number, body: unknown, now: Date) {
+export async function updateAgenda(id: number, body: unknown) {
+  assertNoLegacyConsentFields(body);
   const patch = parseOrThrow(AgendaUpdateSchema, body);
   const current = await requireAgenda(id);
   if (patch.unitId !== undefined || patch.serviceId !== undefined) {
     await assertServiceBelongsToUnit(patch.unitId ?? current.unitId, patch.serviceId ?? current.serviceId);
   }
   try {
-    const updated = await withLockedAgenda(id, async (tx) => {
-      const locked = await CaptacaoAgendaModel.findById(id, tx);
-      if (!locked) throw notFound(AGENDA_NOT_FOUND);
-      const final = finalAgendaState(locked, patch);
-      assertAgendaFinalState(final);
+    const updated = await withLockedAgenda(
+      id,
+      async (tx, consent) => {
+        const locked = await CaptacaoAgendaModel.findById(id, tx);
+        if (!locked) throw notFound(AGENDA_NOT_FOUND);
+        const final = finalAgendaState(locked, patch);
+        assertAgendaFinalState(final, consent);
 
-      const consentVersion = await resolveConsentVersion(tx, id, locked, patch);
-      if (consentVersion !== locked.consentVersion || consentTextsChanged(locked, patch)) {
-        await recordConsentBundle(tx, id, consentVersion, final, now);
-      }
-      const { requiredFields, ...rest } = patch;
-      const finalFields = normalizedRequiredFields(requiredFields !== undefined ? requiredFields : locked.requiredFields, final);
-      const fieldsChanged = requiredFields !== undefined || JSON.stringify(finalFields) !== JSON.stringify(locked.requiredFields ?? {});
-      return CaptacaoAgendaModel.update(
-        id,
-        {
-          ...rest,
-          ...(consentVersion !== (patch.consentVersion ?? locked.consentVersion) ? { consentVersion } : {}),
-          ...(fieldsChanged ? { requiredFields: finalFields as Prisma.InputJsonValue } : {}),
-        },
-        tx,
-      );
-    });
+        const { requiredFields, ...rest } = patch;
+        const finalFields = normalizedRequiredFields(requiredFields !== undefined ? requiredFields : locked.requiredFields, final);
+        const fieldsChanged = requiredFields !== undefined || JSON.stringify(finalFields) !== JSON.stringify(locked.requiredFields ?? {});
+        return CaptacaoAgendaModel.update(
+          id,
+          { ...rest, ...(fieldsChanged ? { requiredFields: finalFields as Prisma.InputJsonValue } : {}) },
+          tx,
+        );
+      },
+      { withConsent: true },
+    );
     invalidateAvailability(id);
     return toAgendaDto(updated);
   } catch (err) {
     if (prismaCode(err) === "P2002") throw SLUG_TAKEN();
     if (prismaCode(err) === "P2025") throw notFound(AGENDA_NOT_FOUND);
-    throw err;
+    return mapPendingConsentMigration(err);
   }
 }
 
@@ -363,10 +384,7 @@ function finalAgendaState(locked: CaptacaoAgenda, patch: AgendaUpdate): AgendaFi
     (patch[key] !== undefined ? patch[key] : locked[key]) as CaptacaoAgenda[K];
   return {
     status: pick("status"),
-    privacyNotice: pick("privacyNotice"),
     publishedQuestionnaireId: locked.publishedQuestionnaireId,
-    healthConsentText: pick("healthConsentText"),
-    guardianConsentText: pick("guardianConsentText"),
     minAge: pick("minAge"),
     maxAge: pick("maxAge"),
     acceptsMinors: pick("acceptsMinors"),
@@ -389,13 +407,24 @@ export async function deleteAgenda(id: number) {
   invalidateAvailability(id);
 }
 
-/** Executa `fn` com a agenda travada (FOR UPDATE); agenda inexistente => 404. */
-async function withLockedAgenda<T>(id: number, fn: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T> {
+/**
+ * Executa `fn` com a agenda travada (FOR UPDATE); agenda inexistente => 404. Com `withConsent`, trava ANTES o
+ * head do consentimento global (FOR SHARE: ordem head -> agenda, a mesma do POST de agendamento e do PUT global)
+ * e entrega o global vigente a `fn`: ativar agenda/publicar questionário nunca corre contra um global que está
+ * sendo esvaziado.
+ */
+async function withLockedAgenda<T>(
+  id: number,
+  fn: (tx: Prisma.TransactionClient, consent: GlobalConsent) => Promise<T>,
+  opts: { withConsent?: boolean } = {},
+): Promise<T> {
   return db().$transaction(async (tx) => {
+    const head = opts.withConsent ? await CaptacaoGlobalConsentModel.lockShared(tx) : null;
     if (!(await CaptacaoAgendaModel.lockForUpdate(tx, id))) throw notFound(AGENDA_NOT_FOUND);
-    return fn(tx);
+    return fn(tx, head ? await resolveGlobalConsent(tx, head) : EMPTY_GLOBAL_CONSENT);
   });
 }
+
 
 export async function replaceRegras(id: number, body: unknown) {
   const { regras } = parseOrThrow(AgendaRegrasPutSchema, body);
@@ -457,25 +486,35 @@ export async function saveDraftQuestionnaire(id: number, body: unknown) {
 
 /**
  * Publica o rascunho como nova versão imutável; a anterior é arquivada. Agenda ACTIVE sem texto de
- * consentimento de dados de saúde não pode publicar (o público passaria a exigir um aceite sem texto).
+ * consentimento de dados de saúde GLOBAL não pode publicar (o público passaria a exigir um aceite sem texto).
  */
 export async function publishQuestionnaire(id: number, now: Date) {
   try {
-    const publishedId = await withLockedAgenda(id, async (tx) => {
-      const locked = await CaptacaoAgendaModel.findById(id, tx);
-      if (!locked) throw notFound(AGENDA_NOT_FOUND);
-      const missing = consentTextErrors({ ...locked, ...agendaAgePolicy(locked), publishedQuestionnaireId: PUBLISHING });
-      if (missing.healthConsentText) throw validationError({ healthConsentText: missing.healthConsentText });
-      const draft = await CaptacaoQuestionarioModel.findDraft(id, tx);
-      if (!draft) throw new CaptacaoError(409, "NO_DRAFT", "Não há rascunho para publicar");
-      await CaptacaoQuestionarioModel.promoteDraft(tx, id, draft.id, now);
-      return draft.id;
-    });
+    const publishedId = await withLockedAgenda(
+      id,
+      async (tx, consent) => {
+        const locked = await CaptacaoAgendaModel.findById(id, tx);
+        if (!locked) throw notFound(AGENDA_NOT_FOUND);
+        const missing = consentTextErrors({
+          status: locked.status,
+          healthConsentText: consent.healthConsentText,
+          guardianConsentText: consent.guardianConsentText,
+          ...agendaAgePolicy(locked),
+          publishedQuestionnaireId: PUBLISHING,
+        });
+        if (missing.healthConsentText) throw validationError({ healthConsentText: missing.healthConsentText });
+        const draft = await CaptacaoQuestionarioModel.findDraft(id, tx);
+        if (!draft) throw new CaptacaoError(409, "NO_DRAFT", "Não há rascunho para publicar");
+        await CaptacaoQuestionarioModel.promoteDraft(tx, id, draft.id, now);
+        return draft.id;
+      },
+      { withConsent: true },
+    );
     invalidateAvailability(id);
     return toQuestionarioDto(await CaptacaoQuestionarioModel.findById(publishedId));
   } catch (err) {
     if (prismaCode(err) === "P2002") throw QUESTIONNAIRE_CONFLICT();
-    throw err;
+    return mapPendingConsentMigration(err);
   }
 }
 

@@ -30,11 +30,15 @@
   },
   "scripts": {
     "dev": "npx kill-port 3001 && set NODE_OPTIONS=--max-http-header-size=8000000&& tsx watch src/index.ts",
-    "build": "tsup src/index.ts --format esm --clean",
+    "build": "tsup --entry.index src/index.ts --entry.captacao-consent-seed scripts/captacao-consent-seed.ts --format esm --clean",
     "prisma:push": "prisma db push",
     "prisma:migrate": "prisma migrate dev",
     "prisma:seed": "npx prisma db seed",
     "prisma:studio": "prisma studio",
+    "captacao:consent-report": "tsx scripts/captacao-consent-report.ts",
+    "captacao:consent-seed": "tsx scripts/captacao-consent-seed.ts",
+    "captacao:consent-seed:prod": "node dist/captacao-consent-seed.js",
+    "seed:captacao": "tsx prisma/seed-captacao.ts",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage"

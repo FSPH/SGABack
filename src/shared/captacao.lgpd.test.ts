@@ -14,8 +14,8 @@ describe("privacyNoticeError (agenda ACTIVE exige aviso, avaliado no estado fina
     expect(LIMITS.privacyNoticeMin).toBe(200);
     expect(privacyNoticeError("DRAFT", null)).toBeNull();
     expect(privacyNoticeError("INACTIVE", "curto")).toBeNull();
-    expect(privacyNoticeError("ACTIVE", null)).toMatch(/exige aviso/);
-    expect(privacyNoticeError("ACTIVE", "   ")).toMatch(/exige aviso/);
+    expect(privacyNoticeError("ACTIVE", null)).toMatch(/exige o aviso/);
+    expect(privacyNoticeError("ACTIVE", "   ")).toMatch(/exige o aviso/);
     expect(privacyNoticeError("ACTIVE", "a".repeat(199))).toMatch(/200 caracteres/);
     // espaços nas pontas não contam
     expect(privacyNoticeError("ACTIVE", ` ${"a".repeat(199)} `)).toMatch(/200 caracteres/);

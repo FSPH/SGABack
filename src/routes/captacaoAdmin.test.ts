@@ -46,9 +46,7 @@ const validAgenda = {
   name: "Doação de sangue",
   unitId: 1,
   serviceId: 2,
-  slotIntervalMinutes: 30,
   slotCapacity: 2,
-  consentVersion: "v1",
   requiredFields: { cpf: "OPTIONAL" },
 };
 
@@ -113,12 +111,35 @@ describe("agendas", () => {
   });
 
   it("criar: 400 com fields para corpo inválido", async () => {
-    const res = await call("POST", "/agendas", { slug: "Com Espaço", slotIntervalMinutes: 1 });
+    const res = await call("POST", "/agendas", { slug: "Com Espaço", slotCapacity: 0 });
     expect(res.status).toBe(400);
     const body = await res.json();
     expect(body.code).toBe("VALIDATION_ERROR");
-    expect(Object.keys(body.fields)).toEqual(expect.arrayContaining(["slug", "name", "unitId", "serviceId", "slotIntervalMinutes", "consentVersion"]));
+    expect(Object.keys(body.fields)).toEqual(expect.arrayContaining(["slug", "name", "unitId", "serviceId", "slotCapacity"]));
     expect(prismaMock.captacaoAgenda.create).not.toHaveBeenCalled();
+  });
+
+  it("criar/atualizar rejeitam (400, nunca ignoram) os campos de consentimento que agora são globais", async () => {
+    for (const legacy of [
+      { privacyNotice: "x".repeat(300) },
+      { consentVersion: "v2" },
+      { healthConsentText: "saúde" },
+      { guardianConsentText: null },
+    ]) {
+      const [field] = Object.keys(legacy);
+      for (const [method, path, body] of [
+        ["POST", "/agendas", { ...validAgenda, ...legacy }],
+        ["PUT", "/agendas/1", { name: "Novo", ...legacy }],
+      ] as const) {
+        const res = await call(method, path, body);
+        expect(res.status, `${method} ${field}`).toBe(400);
+        const json = await res.json();
+        expect(json.code).toBe("VALIDATION_ERROR");
+        expect(json.fields[field]).toMatch(/global/i);
+      }
+    }
+    expect(prismaMock.captacaoAgenda.create).not.toHaveBeenCalled();
+    expect(prismaMock.captacaoAgenda.update).not.toHaveBeenCalled();
   });
 
   it("criar: serviço precisa existir, estar ativo e pertencer à unidade; unidade precisa existir e estar ativa", async () => {
@@ -173,6 +194,32 @@ describe("agendas", () => {
     expect((await call("PUT", "/agendas/1", { name: "X Y" })).status).toBe(404);
   });
 
+  it("migration B pendente: CHECK do banco ao criar/ativar/publicar vira 503 CONSENT_MIGRATION_PENDING (nunca 500); outro CHECK segue 500", async () => {
+    const pending = () =>
+      Object.assign(new Error('new row for relation "captacao_agendas" violates check constraint "captacao_agendas_active_privacy_notice_check"'), {
+        code: "23514",
+      });
+    prismaMock.captacaoAgenda.create.mockRejectedValueOnce(pending());
+    const created = await call("POST", "/agendas", validAgenda);
+    expect(created.status).toBe(503);
+    expect(await created.json()).toMatchObject({ code: "CONSENT_MIGRATION_PENDING" });
+
+    prismaMock.captacaoAgenda.update.mockRejectedValueOnce(pending());
+    const activated = await call("PUT", "/agendas/1", { status: "ACTIVE" });
+    expect(activated.status).toBe(503);
+    expect(JSON.stringify(await activated.json())).not.toContain("violates");
+
+    // CHECK sem nome (driver sem detalhe) numa operação de agenda: também 503
+    prismaMock.captacaoAgenda.update.mockRejectedValueOnce(Object.assign(new Error("x"), { code: "23514" }));
+    expect((await call("PUT", "/agendas/1", { name: "Outro nome" })).status).toBe(503);
+
+    // Outra constraint CHECK não é "migration pendente": erro inesperado (500 genérico)
+    prismaMock.captacaoAgenda.update.mockRejectedValueOnce(
+      Object.assign(new Error('violates check constraint "captacao_agendas_outra_check"'), { code: "23514" }),
+    );
+    expect((await call("PUT", "/agendas/1", { name: "Outro nome" })).status).toBe(500);
+  });
+
   it("excluir: 409 HAS_APPOINTMENTS com agendamentos; 200 sem", async () => {
     prismaMock.captacaoAgendamento.count.mockResolvedValueOnce(3);
     const res = await call("DELETE", "/agendas/1");
@@ -194,8 +241,8 @@ describe("regras, bloqueios e preview", () => {
   it("PUT regras: sobreposição => 400 com fields; válido substitui o conjunto com a agenda travada", async () => {
     const overlap = await call("PUT", "/agendas/1/regras", {
       regras: [
-        { kind: "WEEKLY", weekday: 1, startTime: "08:00", endTime: "12:00" },
-        { kind: "WEEKLY", weekday: 1, startTime: "11:00", endTime: "13:00" },
+        { kind: "WEEKLY", weekday: 1, startTime: "08:00", endTime: "12:00", slotIntervalMinutes: 30 },
+        { kind: "WEEKLY", weekday: 1, startTime: "11:00", endTime: "13:00", slotIntervalMinutes: 30 },
       ],
     });
     expect(overlap.status).toBe(400);
@@ -203,16 +250,57 @@ describe("regras, bloqueios e preview", () => {
 
     const res = await call("PUT", "/agendas/1/regras", {
       regras: [
-        { kind: "WEEKLY", weekday: 1, startTime: "08:00", endTime: "12:00" },
-        { kind: "DATE", date: "2026-12-24", startTime: "08:00", endTime: "10:00", slotCapacity: 1 },
+        { kind: "WEEKLY", weekday: 1, startTime: "08:00", endTime: "12:00", slotIntervalMinutes: 30 },
+        { kind: "DATE", date: "2026-12-24", startTime: "08:00", endTime: "10:00", slotIntervalMinutes: 15, slotCapacity: 1 },
       ],
     });
     expect(res.status).toBe(200);
     expect(prismaMock.$queryRaw).toHaveBeenCalledTimes(1);
     expect(prismaMock.captacaoAgendaRegra.deleteMany).toHaveBeenCalledWith({ where: { agendaId: 1 } });
     const data = prismaMock.captacaoAgendaRegra.createMany.mock.calls[0][0].data;
-    expect(data[0]).toMatchObject({ kind: "WEEKLY", weekday: 1, date: null });
-    expect(data[1]).toMatchObject({ kind: "DATE", weekday: null, date: new Date("2026-12-24T00:00:00Z"), slotCapacity: 1 });
+    expect(data[0]).toMatchObject({ kind: "WEEKLY", weekday: 1, date: null, slotIntervalMinutes: 30 });
+    expect(data[1]).toMatchObject({ kind: "DATE", weekday: null, date: new Date("2026-12-24T00:00:00Z"), slotIntervalMinutes: 15, slotCapacity: 1 });
+  });
+
+  it("PUT regras: intervalo é obrigatório e 5..720 (sem herdar da agenda)", async () => {
+    for (const interval of [undefined, null, 4, 721]) {
+      const res = await call("PUT", "/agendas/1/regras", {
+        regras: [{ kind: "WEEKLY", weekday: 1, startTime: "08:00", endTime: "12:00", slotIntervalMinutes: interval }],
+      });
+      expect(res.status, String(interval)).toBe(400);
+      expect((await res.json()).fields["regras.0.slotIntervalMinutes"]).toBeTruthy();
+    }
+    expect(prismaMock.captacaoAgendaRegra.createMany).not.toHaveBeenCalled();
+  });
+
+  it("agenda (admin) não expõe mais intervalo próprio nem textos de consentimento; a regra devolve o intervalo", async () => {
+    const dto = await (await call("GET", "/agendas/1")).json();
+    for (const gone of ["slotIntervalMinutes", "privacyNotice", "consentVersion", "healthConsentText", "guardianConsentText"]) {
+      expect(dto, gone).not.toHaveProperty(gone);
+    }
+    expect(dto.regras[0].slotIntervalMinutes).toBe(30);
+  });
+
+  it("preview usa só o intervalo de cada regra (janelas com intervalos diferentes no mesmo dia)", async () => {
+    const rule = (id: number, startTime: string, endTime: string, slotIntervalMinutes: number) => ({
+      ...agendaRow().regras[0],
+      id,
+      weekday: 2, // 03/11/2026 é terça
+      startTime,
+      endTime,
+      slotIntervalMinutes,
+    });
+    prismaMock.captacaoAgenda.findUnique.mockResolvedValue(agendaRow({ regras: [rule(1, "08:00", "09:00", 30), rule(2, "10:00", "12:00", 60)] }));
+    prismaMock.captacaoAgendamento.findMany.mockResolvedValue([]);
+    const body = await (await call("GET", "/agendas/1/preview?from=2026-11-03&to=2026-11-03")).json();
+    expect(body.days[0].slots.map((s: any) => s.time)).toEqual(["08:00", "08:30", "10:00", "11:00"]);
+  });
+
+  it("agenda sem regras não gera horários no preview", async () => {
+    prismaMock.captacaoAgenda.findUnique.mockResolvedValue(agendaRow({ regras: [] }));
+    prismaMock.captacaoAgendamento.findMany.mockResolvedValue([]);
+    const body = await (await call("GET", "/agendas/1/preview?from=2026-11-03&to=2026-11-04")).json();
+    expect(body.days).toEqual([]);
   });
 
   it("PUT regras vazias limpa o conjunto; agenda inexistente (lock vazio) => 404", async () => {

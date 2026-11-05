@@ -383,7 +383,8 @@ model OperatorDirectory {
 // CHECKs vivem só nas migrations SQL 20261029000001_captacao, 20261029000003_captacao_lgpd_hardening
 // (aviso de privacidade em agenda ACTIVE, ações da auditoria, imutabilidade das versões do aviso) e
 // 20261029000004_captacao_double_optin_idade_saude (status pendente/expirado, faixa etária, textos de
-// consentimento de saúde/responsável obrigatórios em agenda ACTIVE).
+// consentimento de saúde/responsável obrigatórios em agenda ACTIVE), e 20261030000001..4 (intervalo só na regra,
+// consentimento global + head + imutabilidade, ação de auditoria UPDATE_GLOBAL_CONSENT, remoção dos CHECKs por agenda).
 
 /// Agenda de captação. status: DRAFT | ACTIVE | INACTIVE.
 model CaptacaoAgenda {
@@ -396,7 +397,8 @@ model CaptacaoAgenda {
   status                   String  @default("DRAFT")
   /// IANA (ex.: America/Sao_Paulo). Todas as regras são horário de parede neste fuso.
   timezone                 String  @default("America/Sao_Paulo")
-  slotIntervalMinutes      Int     @map("slot_interval_minutes")
+  /// LEGADO (intervalo agora vive só nas regras): coluna mantida com default 15 só para INSERTs que a omitem; não é lida.
+  slotIntervalMinutes      Int     @default(15) @map("slot_interval_minutes")
   /// Vagas por bloco.
   slotCapacity             Int     @map("slot_capacity")
   /// Vagas por dia (null = só o limite por bloco).
@@ -408,17 +410,19 @@ model CaptacaoAgenda {
   instructions             String?
   /// Campos do doador pedidos por esta agenda: { campo: "REQUIRED" | "OPTIONAL" } (ver shared/captacao.ts).
   requiredFields           Json    @default("{}") @map("required_fields")
+  /// LEGADO (consentimento agora é global: captacao_global_consent_*): colunas mantidas, não são lidas nem escritas
+  /// pelo código; ficam só para o relatório do jurídico e para a prova dos agendamentos antigos.
   privacyNotice            String? @map("privacy_notice")
-  consentVersion           String  @map("consent_version")
+  consentVersion           String  @default("legacy") @map("consent_version")
   publishedQuestionnaireId Int?    @map("published_questionnaire_id")
   /// Faixa etária aceita (anos completos no dia do horário, fuso da agenda). null = sem limite.
   minAge                   Int?    @map("min_age")
   maxAge                   Int?    @map("max_age")
   /// Aceita menores de 18 (com autorização do responsável). minAge < 18 também implica aceitar.
   acceptsMinors            Boolean @default(false) @map("accepts_minors")
-  /// Consentimento específico para dados de saúde (obrigatório em ACTIVE com questionário publicado).
+  /// LEGADO (ver privacyNotice): consentimento de saúde por agenda.
   healthConsentText        String? @map("health_consent_text")
-  /// Texto da autorização do responsável legal (obrigatório em ACTIVE que aceita menores).
+  /// LEGADO (ver privacyNotice): autorização do responsável por agenda.
   guardianConsentText      String? @map("guardian_consent_text")
 
   publishedQuestionnaire CaptacaoQuestionario?    @relation("CaptacaoAgendaPublishedQuestionnaire", fields: [publishedQuestionnaireId], references: [id], onDelete: SetNull)
@@ -446,7 +450,8 @@ model CaptacaoAgendaRegra {
   date                DateTime? @db.Date
   startTime           String    @map("start_time")
   endTime             String    @map("end_time")
-  slotIntervalMinutes Int?      @map("slot_interval_minutes")
+  /// Intervalo do bloco (min), obrigatório; 5..720 (CHECK). Migration 20261030000001.
+  slotIntervalMinutes Int       @map("slot_interval_minutes")
   slotCapacity        Int?      @map("slot_capacity")
   dailyCapacity       Int?      @map("daily_capacity")
 
@@ -561,39 +566,45 @@ model CaptacaoRegraInelegibilidade {
 /// PENDENTE_CONFIRMACAO segura a vaga até confirmExpiresAt (double opt-in por e-mail); vencido => EXPIRADO + anonimizado.
 /// Só guarda os campos que a agenda pede; tokenHash = sha256 do token; personKey = HMAC (CAPTACAO_PEPPER).
 model CaptacaoAgendamento {
-  id                    Int       @id @default(autoincrement())
-  agendaId              Int       @map("agenda_id")
-  questionarioId        Int?      @map("questionario_id")
-  slotStart             DateTime  @map("slot_start") @db.Timestamptz(3)
-  slotDate              DateTime  @map("slot_date") @db.Date
-  status                String    @default("AGENDADO")
-  tokenHash             String    @unique @map("token_hash")
-  personKey             String    @map("person_key")
-  donorName             String?   @map("donor_name")
-  donorEmail            String?   @map("donor_email")
-  donorPhone            String?   @map("donor_phone")
-  donorCpf              String?   @map("donor_cpf")
-  donorBirthDate        DateTime? @map("donor_birth_date") @db.Date
-  consentVersion        String    @map("consent_version")
-  /// sha256 (hex) do texto do aviso de privacidade aceito (prova; o texto fica em captacao_consent_versions).
-  consentNoticeSha256   String?   @map("consent_notice_sha256")
-  consentAt             DateTime  @map("consent_at") @db.Timestamptz(3)
-  ipHash                String?   @map("ip_hash")
-  confirmExpiresAt      DateTime? @map("confirm_expires_at") @db.Timestamptz(3)
-  confirmedAt           DateTime? @map("confirmed_at") @db.Timestamptz(3)
+  id                     Int       @id @default(autoincrement())
+  agendaId               Int       @map("agenda_id")
+  questionarioId         Int?      @map("questionario_id")
+  slotStart              DateTime  @map("slot_start") @db.Timestamptz(3)
+  slotDate               DateTime  @map("slot_date") @db.Date
+  status                 String    @default("AGENDADO")
+  tokenHash              String    @unique @map("token_hash")
+  personKey              String    @map("person_key")
+  donorName              String?   @map("donor_name")
+  donorEmail             String?   @map("donor_email")
+  donorPhone             String?   @map("donor_phone")
+  donorCpf               String?   @map("donor_cpf")
+  donorBirthDate         DateTime? @map("donor_birth_date") @db.Date
+  /// Versão do aviso aceito: "G-<n>" (global) quando consentSource = GLOBAL; versão por agenda no legado.
+  consentVersion         String    @map("consent_version")
+  /// AGENDA (legado) | GLOBAL. GLOBAL => consentGlobalVersionId aponta a linha PRIVACY da versão global aceita.
+  consentSource          String    @default("AGENDA") @map("consent_source")
+  consentGlobalVersionId Int?      @map("consent_global_version_id")
+  /// sha256 (hex) do texto do aviso de privacidade aceito (prova; o texto fica em captacao_global_consent_versions
+  /// ou, no legado, em captacao_consent_versions). Em GLOBAL vem da coluna notice_sha256 da versão (não é recalculado).
+  consentNoticeSha256    String?   @map("consent_notice_sha256")
+  consentAt              DateTime  @map("consent_at") @db.Timestamptz(3)
+  ipHash                 String?   @map("ip_hash")
+  confirmExpiresAt       DateTime? @map("confirm_expires_at") @db.Timestamptz(3)
+  confirmedAt            DateTime? @map("confirmed_at") @db.Timestamptz(3)
   /// Consentimento específico de dados de saúde (questionário) e sha256 do texto aceito.
-  healthConsentAt       DateTime? @map("health_consent_at") @db.Timestamptz(3)
-  healthConsentSha256   String?   @map("health_consent_sha256")
+  healthConsentAt        DateTime? @map("health_consent_at") @db.Timestamptz(3)
+  healthConsentSha256    String?   @map("health_consent_sha256")
   /// Autorização do responsável legal (doador menor de 18) e sha256 do texto aceito.
-  guardianConsentAt     DateTime? @map("guardian_consent_at") @db.Timestamptz(3)
-  guardianConsentSha256 String?   @map("guardian_consent_sha256")
-  cancelledAt           DateTime? @map("cancelled_at") @db.Timestamptz(3)
-  anonymizedAt          DateTime? @map("anonymized_at") @db.Timestamptz(3)
+  guardianConsentAt      DateTime? @map("guardian_consent_at") @db.Timestamptz(3)
+  guardianConsentSha256  String?   @map("guardian_consent_sha256")
+  cancelledAt            DateTime? @map("cancelled_at") @db.Timestamptz(3)
+  anonymizedAt           DateTime? @map("anonymized_at") @db.Timestamptz(3)
 
-  agenda       CaptacaoAgenda        @relation(fields: [agendaId], references: [id], onDelete: Restrict)
-  questionario CaptacaoQuestionario? @relation(fields: [questionarioId], references: [id], onDelete: Restrict)
-  respostas    CaptacaoResposta[]
-  emails       CaptacaoEmailOutbox[]
+  agenda               CaptacaoAgenda                @relation(fields: [agendaId], references: [id], onDelete: Restrict)
+  questionario         CaptacaoQuestionario?         @relation(fields: [questionarioId], references: [id], onDelete: Restrict)
+  consentGlobalVersion CaptacaoGlobalConsentVersion? @relation(fields: [consentGlobalVersionId], references: [id], onDelete: Restrict)
+  respostas            CaptacaoResposta[]
+  emails               CaptacaoEmailOutbox[]
 
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
@@ -603,6 +614,7 @@ model CaptacaoAgendamento {
   @@index([createdAt])
   @@index([personKey])
   @@index([agendaId, ipHash, slotDate])
+  @@index([consentGlobalVersionId])
   @@map("captacao_agendamentos")
 }
 
@@ -624,6 +636,35 @@ model CaptacaoConsentVersion {
   @@map("captacao_consent_versions")
 }
 
+/// Versão imutável de um texto de consentimento GLOBAL (Admin > Configurações). kind: PRIVACY | HEALTH | GUARDIAN;
+/// os tipos de uma mesma alteração compartilham a version ("G-<n>", gerada pelo servidor). UPDATE e DELETE
+/// bloqueados por trigger (migration 20261030000002). Tipo vazio na versão = sem linha.
+model CaptacaoGlobalConsentVersion {
+  id              Int      @id @default(autoincrement())
+  kind            String
+  version         String
+  noticeText      String   @map("notice_text")
+  noticeSha256    String   @map("notice_sha256")
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  createdByUserId Int?     @map("created_by_user_id")
+
+  agendamentos CaptacaoAgendamento[]
+
+  @@unique([kind, version])
+  @@map("captacao_global_consent_versions")
+}
+
+/// Ponteiro da versão global vigente: linha única (id = 1, CHECK) e alvo de lock (PUT global FOR UPDATE;
+/// POST de agendamento FOR SHARE). currentVersion null = global vazio (nenhuma agenda é oferecida).
+model CaptacaoGlobalConsentHead {
+  id             Int      @id @default(1)
+  currentVersion String?  @map("current_version")
+  updatedAt      DateTime @default(now()) @map("updated_at") @db.Timestamptz(3)
+  updatedBy      Int?     @map("updated_by")
+
+  @@map("captacao_global_consent_head")
+}
+
 /// Auditoria de acesso/ação sobre agendamentos (admin e exclusão pelo titular). SEM dado pessoal: só ids
 /// e a ação. Sem FK (sobrevive à anonimização). Retenção própria: CAPTACAO_AUDIT_RETENTION_DAYS.
 model CaptacaoAuditLog {
@@ -632,6 +673,8 @@ model CaptacaoAuditLog {
   action        String
   agendaId      Int?     @map("agenda_id")
   agendamentoId Int?     @map("agendamento_id")
+  /// Metadados da ação (UPDATE_GLOBAL_CONSENT: tipos, versões, sha256). Nunca texto nem dado pessoal.
+  details       Json?
   at            DateTime @default(now()) @db.Timestamptz(3)
 
   @@index([at])

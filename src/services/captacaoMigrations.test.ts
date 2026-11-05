@@ -1,0 +1,135 @@
+import { describe, it, expect } from "vitest";
+import { readFileSync, readdirSync } from "fs";
+import { join } from "path";
+import { AUDIT_ACTIONS } from "./captacaoAudit.ts";
+
+/**
+ * Revisão estática das migrations SQL da Captação (não há Postgres nos testes): numeração, idempotência e as
+ * garantias do banco que o código assume (backfill do intervalo, imutabilidade das versões globais, CHECK da
+ * auditoria alinhado a AUDIT_ACTIONS, migration B só com DROP ... IF EXISTS).
+ */
+const DIR = join(process.cwd(), "prisma", "migrations");
+const sql = (name: string) => readFileSync(join(DIR, name, "migration.sql"), "utf8");
+const noComments = (text: string) => text.replace(/--.*$/gm, "");
+const A_INTERVALO = "20261030000001_captacao_intervalo_so_na_regra";
+const A_GLOBAL = "20261030000002_captacao_consentimento_global";
+const A_AUDIT = "20261030000003_captacao_audit_consentimento_global";
+const B_DROP = "20261030000004_captacao_drop_agenda_consent_checks";
+const C_HARDENING = "20261030000005_captacao_consent_global_hardening";
+
+describe("migrations 20261030*", () => {
+  it("números livres, sequenciais e logo depois da última migration anterior", () => {
+    const names = readdirSync(DIR).filter((n) => /^\d{14}_/.test(n)).sort();
+    const mine = names.filter((n) => n.startsWith("20261030"));
+    expect(mine).toEqual([A_INTERVALO, A_GLOBAL, A_AUDIT, B_DROP, C_HARDENING]);
+    expect(names.indexOf(mine[0])).toBe(names.indexOf("20261029000005_captacao_pentest_hardening") + 1);
+    expect(names.at(-1)).toBe(C_HARDENING);
+  });
+
+  it("aditivas: nenhuma migration nova dropa tabela ou coluna nem apaga dados", () => {
+    for (const name of [A_INTERVALO, A_GLOBAL, A_AUDIT, B_DROP, C_HARDENING]) {
+      const body = noComments(sql(name));
+      expect(body, name).not.toMatch(/DROP\s+(TABLE|COLUMN)/i);
+      expect(body, name).not.toMatch(/DELETE\s+FROM/i);
+      // TRUNCATE só como evento de trigger de proteção (BEFORE TRUNCATE), nunca como comando
+      expect(body, name).not.toMatch(/^\s*TRUNCATE\b/im);
+    }
+  });
+
+  it("intervalo: backfill só onde NULL a partir da agenda, depois NOT NULL na regra; agenda ganha DEFAULT 15 (coluna não dropada)", () => {
+    const body = sql(A_INTERVALO);
+    expect(body).toMatch(
+      /UPDATE "captacao_agenda_regras" r\s+SET "slot_interval_minutes" = a\."slot_interval_minutes"\s+FROM "captacao_agendas" a\s+WHERE r\."agenda_id" = a\."id" AND r\."slot_interval_minutes" IS NULL/,
+    );
+    expect(body.indexOf("UPDATE")).toBeLessThan(body.indexOf('ALTER TABLE "captacao_agenda_regras" ALTER COLUMN "slot_interval_minutes" SET NOT NULL'));
+    expect(body).toContain('ALTER TABLE "captacao_agendas" ALTER COLUMN "slot_interval_minutes" SET DEFAULT 15');
+    // O CHECK 5..720 da regra não é tocado (continua o override_check da migration original)
+    expect(noComments(body)).not.toContain("override_check");
+  });
+
+  it("global: versões imutáveis (UPDATE e DELETE), UNIQUE(kind, version), CHECK de sha/kind/G-n, head de linha única e FK RESTRICT", () => {
+    const body = sql(A_GLOBAL);
+    expect(body).toMatch(/BEFORE UPDATE OR DELETE ON "captacao_global_consent_versions"/);
+    expect(body).toContain('UNIQUE INDEX IF NOT EXISTS "captacao_global_consent_versions_kind_version_key"');
+    expect(body).toContain("\"notice_sha256\" ~ '^[a-f0-9]{64}$'");
+    expect(body).toContain("CHECK (\"kind\" IN ('PRIVACY', 'HEALTH', 'GUARDIAN'))");
+    expect(body).toContain("\"version\" ~ '^G-[0-9]+$'");
+    expect(body).toContain('CHECK ("id" = 1)');
+    expect(body).toContain('INSERT INTO "captacao_global_consent_head" ("id") VALUES (1) ON CONFLICT DO NOTHING');
+    expect(body).toMatch(/"consent_source" TEXT NOT NULL DEFAULT 'AGENDA'/);
+    expect(body).toMatch(/FOREIGN KEY \("consent_global_version_id"\)[\s\S]*ON DELETE RESTRICT/);
+    // Colunas legadas e a tabela por agenda não são tocadas; sem seed do texto global
+    expect(noComments(body)).not.toMatch(/captacao_consent_versions|privacy_notice|health_consent_text|guardian_consent_text/);
+    expect(body).not.toMatch(/INSERT INTO "captacao_global_consent_versions"/);
+  });
+
+  it("auditoria: CHECK da ação contém exatamente AUDIT_ACTIONS (incl. UPDATE_GLOBAL_CONSENT) e details JSONB", () => {
+    const body = sql(A_AUDIT);
+    const list = /CHECK \("action" IN \(([^)]*)\)\)/.exec(body)![1];
+    const inSql = [...list.matchAll(/'([A-Z_]+)'/g)].map((m) => m[1]);
+    expect([...inSql].sort()).toEqual([...AUDIT_ACTIONS].sort());
+    expect(AUDIT_ACTIONS).toContain("UPDATE_GLOBAL_CONSENT");
+    expect(body).toContain('ADD COLUMN IF NOT EXISTS "details" JSONB');
+  });
+
+  it("migration B: só DROP CONSTRAINT IF EXISTS dos 3 CHECKs por agenda, com reversão comentada", () => {
+    const raw = sql(B_DROP);
+    const statements = noComments(raw)
+      .split(";")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    expect(statements).toEqual([
+      'ALTER TABLE "captacao_agendas" DROP CONSTRAINT IF EXISTS "captacao_agendas_active_privacy_notice_check"',
+      'ALTER TABLE "captacao_agendas" DROP CONSTRAINT IF EXISTS "captacao_agendas_active_health_consent_check"',
+      'ALTER TABLE "captacao_agendas" DROP CONSTRAINT IF EXISTS "captacao_agendas_active_guardian_consent_check"',
+    ]);
+    expect(raw).toMatch(/--\s+ALTER TABLE "captacao_agendas" ADD CONSTRAINT "captacao_agendas_active_privacy_notice_check"/);
+    expect(raw).toMatch(/APLICAR SOMENTE DEPOIS/);
+  });
+
+  it("hardening: TRUNCATE barrado em versions e head; INSERT só da próxima versão; head só avança; sem DELETE", () => {
+    const body = sql(C_HARDENING);
+    const code = noComments(body);
+    expect(code).toMatch(/BEFORE TRUNCATE ON "captacao_global_consent_versions"\s+FOR EACH STATEMENT/);
+    expect(code).toMatch(/BEFORE TRUNCATE ON "captacao_global_consent_head"\s+FOR EACH STATEMENT/);
+    expect(code).toMatch(/BEFORE DELETE ON "captacao_global_consent_head"/);
+    expect(code).toMatch(/BEFORE UPDATE ON "captacao_global_consent_head"/);
+    expect(code).toMatch(/BEFORE INSERT ON "captacao_global_consent_versions"/);
+    // INSERT: versão canônica G-<n>, sem repetir kind+version e == vigente + 1 (head ainda em G-n no PUT)
+    expect(code).toContain("!~ '^G-[1-9][0-9]*$'");
+    expect(code).toMatch(/v\."kind" = NEW\."kind" AND v\."version" = NEW\."version"/);
+    expect(code).toMatch(/substring\(NEW\."version" FROM 3\)::NUMERIC <> head_n \+ 1/);
+    // UPDATE do head: existe em versions e estritamente maior que a atual (numérico, não lexicográfico)
+    expect(code).toMatch(/NOT EXISTS \(SELECT 1 FROM "captacao_global_consent_versions" v WHERE v\."version" = NEW\."current_version"\)/);
+    expect(code).toMatch(/substring\(NEW\."current_version" FROM 3\)::NUMERIC <= substring\(OLD\."current_version" FROM 3\)::NUMERIC/);
+    // Não afrouxa nada nem apaga dado; funções e triggers recriáveis
+    expect(code).not.toMatch(/DROP\s+(FUNCTION|TABLE|COLUMN)/i);
+    expect(code.match(/CREATE TRIGGER/g)!.length).toBe(code.match(/DROP TRIGGER IF EXISTS/g)!.length);
+    expect(code.match(/CREATE FUNCTION/g)).toBeNull();
+  });
+
+  it("hardening: ordem do PUT (INSERT das linhas antes do UPDATE do ponteiro) compatível com os triggers", () => {
+    const src = readFileSync(join(process.cwd(), "src", "services", "captacaoConsentGlobal.ts"), "utf8");
+    expect(src.indexOf("CaptacaoGlobalConsentModel.createVersion(")).toBeGreaterThan(0);
+    expect(src.indexOf("CaptacaoGlobalConsentModel.createVersion(")).toBeLessThan(src.indexOf("CaptacaoGlobalConsentModel.moveHead("));
+  });
+
+  it("hardening: CHECK consent_source (AGENDA sem versão global; GLOBAL com versão e sha256), NOT VALID, recriável", () => {
+    const body = noComments(sql(C_HARDENING));
+    expect(body).toContain('DROP CONSTRAINT IF EXISTS "captacao_agendamentos_consent_source_check"');
+    expect(body).toMatch(/\("consent_source" = 'AGENDA' AND "consent_global_version_id" IS NULL\)/);
+    expect(body).toMatch(
+      /\("consent_source" = 'GLOBAL' AND "consent_global_version_id" IS NOT NULL AND "consent_notice_sha256" IS NOT NULL\)\)\s+NOT VALID/,
+    );
+    expect(body.indexOf("DROP CONSTRAINT IF EXISTS")).toBeLessThan(body.indexOf("ADD CONSTRAINT"));
+  });
+
+  it("idempotência: nenhum CREATE/ADD COLUMN sem guarda", () => {
+    for (const name of [A_INTERVALO, A_GLOBAL, A_AUDIT, C_HARDENING]) {
+      const body = noComments(sql(name));
+      expect(body, name).not.toMatch(/CREATE TABLE (?!IF NOT EXISTS)/);
+      expect(body, name).not.toMatch(/CREATE (UNIQUE )?INDEX (?!IF NOT EXISTS)/);
+      expect(body, name).not.toMatch(/ADD COLUMN (?!IF NOT EXISTS)/);
+    }
+  });
+});

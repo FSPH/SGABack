@@ -1,11 +1,12 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { Hono } from "hono";
-import { createPrismaMock } from "../test/prismaMock.ts";
+import { createPrismaMock, setGlobalConsent } from "../test/prismaMock.ts";
 import {
   GUARDIAN_CONSENT_TEXT,
   HEALTH_CONSENT_TEXT,
   NOW,
   PEPPER,
+  PRIVACY_NOTICE,
   SLOT,
   agendaRow,
   appointmentBody,
@@ -122,6 +123,18 @@ describe("POST /agendamentos/:token/confirmar (double opt-in)", () => {
     expect(outbox.textBody).toContain("Traga documento");
     expect(outbox.textBody).toContain(`https://site.example/agendamento/${token}`);
     expect(notifyEmailQueued).toHaveBeenCalledWith(7);
+  });
+
+  it("pendente confirma MESMO depois de o consentimento global mudar (nunca reavalia/exige a versão corrente)", async () => {
+    // O titular aceitou G-1; o admin publicou G-2 (ou esvaziou o global) antes do clique no e-mail.
+    setGlobalConsent(prismaMock, null);
+    prismaMock.captacaoAgendamento.findUnique.mockResolvedValue(appointmentRow({ consentVersion: "G-1", consentSource: "GLOBAL" }));
+    prismaMock.captacaoAgendamento.updateMany.mockResolvedValueOnce({ count: 1 });
+    const res = await confirm();
+    expect(res.status).toBe(200);
+    expect((await res.json()).appointment).toMatchObject({ status: "AGENDADO" });
+    expect(prismaMock.captacaoGlobalConsentVersion.findMany).not.toHaveBeenCalled();
+    expect(prismaMock.lockLog).toEqual([]);
   });
 
   it("idempotente: já confirmado (ou com presença) => 200 sem novo e-mail", async () => {
@@ -293,7 +306,7 @@ describe("faixa etária por agenda (idade no dia do horário, fuso da agenda)", 
 
 describe("menores de 18 com autorização do responsável", () => {
   const minors = (overrides: Record<string, unknown> = {}) =>
-    agendaRow({ minAge: 16, maxAge: 69, guardianConsentText: GUARDIAN_CONSENT_TEXT, ...overrides });
+    agendaRow({ minAge: 16, maxAge: 69, ...overrides });
 
   it("menor sem guardianConsent => 400 fields.guardianConsent, nada gravado", async () => {
     prismaMock.captacaoAgenda.findUnique.mockResolvedValue(minors());
@@ -320,8 +333,9 @@ describe("menores de 18 com autorização do responsável", () => {
     expect(prismaMock.captacaoAgendamento.create.mock.calls[0][0].data.guardianConsentAt).toBeNull();
   });
 
-  it("agenda ACTIVE que aceita menores sem texto de autorização (dado legado) => 404 no público", async () => {
-    prismaMock.captacaoAgenda.findUnique.mockResolvedValue(minors({ guardianConsentText: null }));
+  it("agenda ACTIVE que aceita menores com global SEM autorização do responsável => 404 no público", async () => {
+    setGlobalConsent(prismaMock, { PRIVACY: PRIVACY_NOTICE, HEALTH: HEALTH_CONSENT_TEXT });
+    prismaMock.captacaoAgenda.findUnique.mockResolvedValue(minors());
     expect((await request("GET", "/agendas/doacao-sangue")).status).toBe(404);
   });
 });
@@ -342,19 +356,20 @@ describe("GET /agendas/:slug: o que o site precisa para idade e consentimentos",
 
   it("faixa efetiva e menores: minAge/maxAge, acceptsMinors, texto do responsável e birthDate REQUIRED", async () => {
     prismaMock.captacaoAgenda.findUnique.mockResolvedValue(
-      agendaRow({ minAge: 16, maxAge: 69, guardianConsentText: GUARDIAN_CONSENT_TEXT, requiredFields: { birthDate: "OPTIONAL" } }),
+      agendaRow({ minAge: 16, maxAge: 69, requiredFields: { birthDate: "OPTIONAL" } }),
     );
     const body = await (await request("GET", "/agendas/doacao-sangue")).json();
     expect(body).toMatchObject({ minAge: 16, maxAge: 69, acceptsMinors: true, guardianConsentText: GUARDIAN_CONSENT_TEXT });
     expect(body.fields.birthDate).toBe("REQUIRED");
 
-    prismaMock.captacaoAgenda.findUnique.mockResolvedValue(agendaRow({ maxAge: 60, publishedQuestionnaireId: null, healthConsentText: null }));
+    prismaMock.captacaoAgenda.findUnique.mockResolvedValue(agendaRow({ maxAge: 60, publishedQuestionnaireId: null }));
     const adultsOnly = await (await request("GET", "/agendas/doacao-sangue")).json();
     expect(adultsOnly).toMatchObject({ minAge: 18, maxAge: 60, acceptsMinors: false, requiresHealthConsent: false, healthConsentText: null });
   });
 
-  it("agenda ACTIVE com questionário e sem texto de saúde (dado legado) => 404", async () => {
-    prismaMock.captacaoAgenda.findUnique.mockResolvedValue(agendaRow({ healthConsentText: "  " }));
+  it("agenda ACTIVE com questionário e global SEM consentimento de saúde (ou em branco) => 404", async () => {
+    setGlobalConsent(prismaMock, { PRIVACY: PRIVACY_NOTICE, HEALTH: "  ", GUARDIAN: GUARDIAN_CONSENT_TEXT });
+    prismaMock.captacaoAgenda.findUnique.mockResolvedValue(agendaRow());
     expect((await request("GET", "/agendas/doacao-sangue")).status).toBe(404);
   });
 });

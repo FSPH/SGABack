@@ -1,3 +1,5 @@
+import { createHash } from "crypto";
+
 /** Fixtures compartilhadas dos testes da Captação (linhas no formato do Prisma). */
 
 /** Segunda, 02/11/2026 09:00 em São Paulo (UTC-3, sem horário de verão). */
@@ -20,6 +22,24 @@ export const HEALTH_CONSENT_TEXT =
   "Autorizo o uso das minhas respostas de saúde da triagem só para avaliar se posso doar e preparar o atendimento.";
 export const GUARDIAN_CONSENT_TEXT = "Declaro ser o responsável legal e autorizo o agendamento do menor.";
 
+/** Versão global vigente nos testes (o consentimento é global: Admin > Configurações). */
+export const GLOBAL_VERSION = "G-1";
+export const sha256Hex = (text: string) => createHash("sha256").update(text, "utf8").digest("hex");
+
+export type GlobalConsentTexts = { PRIVACY?: string | null; HEALTH?: string | null; GUARDIAN?: string | null };
+
+/** Linhas de captacao_global_consent_versions de uma versão (um tipo por texto não vazio; ids estáveis por tipo). */
+export function globalConsentRows(
+  version = GLOBAL_VERSION,
+  texts: GlobalConsentTexts = { PRIVACY: PRIVACY_NOTICE, HEALTH: HEALTH_CONSENT_TEXT, GUARDIAN: GUARDIAN_CONSENT_TEXT },
+) {
+  const ids = { PRIVACY: 901, HEALTH: 902, GUARDIAN: 903 } as const;
+  return (["PRIVACY", "HEALTH", "GUARDIAN"] as const).flatMap((kind) => {
+    const text = texts[kind];
+    return text ? [{ id: ids[kind], kind, version, noticeText: text, noticeSha256: sha256Hex(text), createdAt: NOW, createdByUserId: 7 }] : [];
+  });
+}
+
 export function agendaRow(overrides: Record<string, unknown> = {}) {
   return {
     id: 1,
@@ -30,21 +50,16 @@ export function agendaRow(overrides: Record<string, unknown> = {}) {
     serviceId: 2,
     status: "ACTIVE",
     timezone: "America/Sao_Paulo",
-    slotIntervalMinutes: 30,
     slotCapacity: 2,
     dailyCapacity: null as number | null,
     minAdvanceMinutes: 0,
     maxAdvanceDays: 30,
     instructions: "Traga documento com foto",
     requiredFields: { cpf: "OPTIONAL" },
-    privacyNotice: PRIVACY_NOTICE,
-    consentVersion: "v1",
     publishedQuestionnaireId: 10 as number | null,
     minAge: null as number | null,
     maxAge: null as number | null,
     acceptsMinors: false,
-    healthConsentText: HEALTH_CONSENT_TEXT as string | null,
-    guardianConsentText: null as string | null,
     createdAt: NOW,
     updatedAt: NOW,
     regras: [0, 1, 2, 3, 4, 5, 6].map((weekday) => ({
@@ -55,7 +70,7 @@ export function agendaRow(overrides: Record<string, unknown> = {}) {
       date: null,
       startTime: "08:00",
       endTime: "12:00",
-      slotIntervalMinutes: null,
+      slotIntervalMinutes: 30,
       slotCapacity: null,
       dailyCapacity: null,
       createdAt: NOW,
@@ -101,7 +116,7 @@ export function appointmentBody(overrides: Record<string, unknown> = {}) {
     answers: { peso_acima_50: true },
     consent: true,
     healthConsent: true,
-    consentVersion: "v1",
+    consentVersion: GLOBAL_VERSION,
     ...overrides,
   };
 }

@@ -17,15 +17,17 @@ export const AUDIT_ACTIONS = [
   "ANONYMIZE_APPOINTMENT",
   "PERSON_SEARCH",
   "SELF_ERASE",
+  "UPDATE_GLOBAL_CONSENT",
 ] as const;
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
 
-export type AuditTarget = { agendaId?: number | null; agendamentoId?: number | null };
+/** `details`: metadados NÃO pessoais da ação (ex.: versões e sha256 do consentimento global; nunca o texto). */
+export type AuditTarget = { agendaId?: number | null; agendamentoId?: number | null; details?: Record<string, unknown> };
 
 export async function audit(action: AuditAction, userId: number | null, now: Date, targets: AuditTarget[] = [{}], client?: Client) {
   const list = targets.length ? targets : [{}];
   await CaptacaoAuditLogModel.record(
-    list.map((t) => ({ userId, action, agendaId: t.agendaId ?? null, agendamentoId: t.agendamentoId ?? null, at: now })),
+    list.map((t) => ({ userId, action, agendaId: t.agendaId ?? null, agendamentoId: t.agendamentoId ?? null, details: t.details, at: now })),
     client,
   );
 }

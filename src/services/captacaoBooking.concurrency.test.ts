@@ -1,5 +1,19 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { NOW, PEPPER, SLOT, SLOT_2, SLOT_3, agendaRow, appointmentBody, questionarioRow } from "../test/captacaoFixtures.ts";
+import {
+  GLOBAL_VERSION,
+  GUARDIAN_CONSENT_TEXT,
+  HEALTH_CONSENT_TEXT,
+  NOW,
+  PEPPER,
+  PRIVACY_NOTICE,
+  SLOT,
+  SLOT_2,
+  SLOT_3,
+  agendaRow,
+  appointmentBody,
+  globalConsentRows,
+  questionarioRow,
+} from "../test/captacaoFixtures.ts";
 
 /**
  * Banco em memória no estilo de Room.concurrency.test.ts: o lock da agenda só é adquirido quando a
@@ -7,6 +21,9 @@ import { NOW, PEPPER, SLOT, SLOT_2, SLOT_3, agendaRow, appointmentBody, question
  * leitura/escrita cede o event loop: SEM o lock antes de contar as vagas, criações paralelas passariam
  * todas pela checagem. O índice parcial (agenda, pessoa, dia) WHERE status IN (AGENDADO, PENDENTE) é
  * simulado no create (P2002). Pendentes no prazo ocupam vaga; vencidos viram EXPIRADO (updateMany) antes.
+ *
+ * O ponteiro do consentimento global é um lock leitor/escritor: o POST pede FOR SHARE (vários ao mesmo tempo) e o
+ * PUT global pede FOR UPDATE (espera os leitores e bloqueia novos). A ordem head -> agenda é a de produção.
  */
 type Row = {
   id: number;
@@ -33,6 +50,8 @@ function matchesHolding(r: Row, where: any): boolean {
 
 function createFakeDb(agenda: ReturnType<typeof agendaRow>, seed: Partial<Row>[] = []) {
   const rows: Row[] = [];
+  /** Ordem em que a agenda foi travada em relação ao head do consentimento global. */
+  const order: string[] = [];
   const outbox: { agendamentoId: number; kind: string }[] = [];
   let seq = 1;
   for (const s of seed) {
@@ -50,6 +69,19 @@ function createFakeDb(agenda: ReturnType<typeof agendaRow>, seed: Partial<Row>[]
       ...s,
     });
   }
+  // Consentimento global simulado (versão vigente + linhas) e o lock leitor/escritor do ponteiro.
+  const global = { version: GLOBAL_VERSION, rows: globalConsentRows(GLOBAL_VERSION) };
+  const headLock = { readers: 0, writer: false, waiters: [] as Array<() => void> };
+  const acquireHead = async (mode: "S" | "X") => {
+    while (headLock.writer || (mode === "X" && headLock.readers > 0)) await new Promise<void>((r) => headLock.waiters.push(r));
+    if (mode === "X") headLock.writer = true;
+    else headLock.readers++;
+  };
+  const releaseHead = (mode: "S" | "X") => {
+    if (mode === "X") headLock.writer = false;
+    else headLock.readers--;
+    headLock.waiters.splice(0).forEach((wake) => wake());
+  };
   let locked = false;
   const waiters: Array<() => void> = [];
   const tick = () => new Promise<void>((r) => setImmediate(r));
@@ -69,13 +101,50 @@ function createFakeDb(agenda: ReturnType<typeof agendaRow>, seed: Partial<Row>[]
 
   const makeTx = () => {
     let held = false;
+    let headHeld: "S" | "X" | null = null;
     return {
-      $queryRaw: async () => {
+      $queryRaw: async (strings: TemplateStringsArray) => {
+        if (strings.join("?").includes("captacao_global_consent_head")) {
+          const mode = strings.join("?").includes("FOR UPDATE") ? "X" : "S";
+          await acquireHead(mode);
+          headHeld = mode;
+          await tick();
+          return [{ current_version: global.version, updated_at: NOW, updated_by: 7 }];
+        }
+        // Ordem de produção: o head vem antes da agenda (senão o teste de ordem falharia).
+        order.push(headHeld ? "agenda-after-head" : "agenda-without-head");
         await acquire();
         held = true;
         return [{ id: agenda.id }];
       },
-      captacaoAgenda: { findUnique: async () => { await tick(); return agenda; } },
+      // Caminho do PUT global (updateConsentConfig) sobre o mesmo banco simulado.
+      $executeRaw: async () => 1,
+      captacaoGlobalConsentVersion: {
+        findMany: async ({ where }: any) => {
+          await tick();
+          return global.rows.filter((r) => r.version === where.version);
+        },
+        createMany: async ({ data }: any) => {
+          await tick();
+          data.forEach((d: any, i: number) => global.rows.push({ id: 1000 + global.rows.length + i, createdAt: NOW, ...d }));
+          return { count: data.length };
+        },
+      },
+      captacaoGlobalConsentHead: {
+        update: async ({ data }: any) => {
+          await tick();
+          global.version = data.currentVersion;
+          return {};
+        },
+      },
+      captacaoAuditLog: { createMany: async ({ data }: any) => ({ count: data.length }) },
+      captacaoAgenda: {
+        findUnique: async () => { await tick(); return agenda; },
+        findMany: async () => {
+          await tick();
+          return [{ id: agenda.id, publishedQuestionnaireId: agenda.publishedQuestionnaireId, minAge: agenda.minAge, acceptsMinors: agenda.acceptsMinors }];
+        },
+      },
       captacaoAgendamento: {
         findMany: async ({ where }: any) => {
           await tick();
@@ -137,14 +206,25 @@ function createFakeDb(agenda: ReturnType<typeof agendaRow>, seed: Partial<Row>[]
           return { id: outbox.length, status: "PENDING", lastError: null };
         },
       },
-      __release: () => { if (held) release(); },
+      __release: () => {
+        if (held) release();
+        if (headHeld) releaseHead(headHeld);
+      },
+      __holdsHead: () => headHeld,
     };
   };
 
   return {
     rows,
     outbox,
+    global,
+    order,
     ...readOnly,
+    // Leituras sem lock (GET público/admin, controller do POST).
+    $queryRaw: async () => [{ current_version: global.version, updated_at: NOW, updated_by: 7 }],
+    captacaoGlobalConsentVersion: {
+      findMany: async ({ where }: any) => global.rows.filter((r) => r.version === where.version),
+    },
     $transaction: async (cb: (tx: any) => Promise<any>) => {
       const tx = makeTx();
       try {
@@ -160,7 +240,8 @@ let fake: ReturnType<typeof createFakeDb>;
 vi.mock("../lib/prisma.ts", () => ({ db: () => fake }));
 vi.mock("./emailWorker.ts", () => ({ notifyEmailQueued: () => {} }));
 
-const { parseAppointmentRequest, evaluateAppointment, persistAppointment } = await import("./captacaoBooking.ts");
+const { parseAppointmentRequest, evaluateAppointment, persistAppointment, loadFreshConsent } = await import("./captacaoBooking.ts");
+const { updateConsentConfig } = await import("./captacaoConsentGlobal.ts");
 const { createCaptacaoHasher } = await import("./captacaoToken.ts");
 const { CaptacaoError } = await import("./captacaoErrors.ts");
 const { setTransport } = await import("./mailer.ts");
@@ -169,7 +250,9 @@ const hasher = createCaptacaoHasher(PEPPER);
 const MINUTE = 60_000;
 
 async function book(agenda: ReturnType<typeof agendaRow>, email: string, slotStart = SLOT, ipHash: string | null = null) {
-  const parsed = parseAppointmentRequest(agenda as any, appointmentBody({ slotStart, donor: { name: "Doador", email } }), hasher);
+  // Como o controller: global lido sem cache, validação, e só então a transação (que reconfere sob o head travado).
+  const consent = await loadFreshConsent();
+  const parsed = parseAppointmentRequest(agenda as any, appointmentBody({ slotStart, donor: { name: "Doador", email } }), hasher, consent);
   const prepared = await evaluateAppointment(agenda as any, parsed);
   try {
     await persistAppointment(agenda as any, prepared, { ipHash, now: NOW });
@@ -299,5 +382,75 @@ describe("double opt-in — pendente no prazo segura a vaga, expirado não", () 
     } finally {
       delete process.env.CAPTACAO_MAX_PER_IP_DAY;
     }
+  });
+});
+
+describe("consentimento global — PUT x POST (ordem de lock head -> agenda)", () => {
+  const NEW_TEXTS = {
+    privacyNotice: PRIVACY_NOTICE + " (revisado)",
+    healthConsentText: HEALTH_CONSENT_TEXT,
+    guardianConsentText: GUARDIAN_CONSENT_TEXT,
+  };
+  const putGlobal = (ifVersion: string | null = GLOBAL_VERSION) =>
+    updateConsentConfig({ ...NEW_TEXTS, ifVersion }, { userId: 7, now: NOW });
+
+  it("o POST trava o head ANTES da agenda", async () => {
+    const agenda = agendaRow();
+    fake = createFakeDb(agenda);
+    expect(await book(agenda, "ordem@example.com")).toBe("ok");
+    expect(fake.order).toEqual(["agenda-after-head"]);
+  });
+
+  it("cada agendamento grava a versão e os shas da MESMA versão global, nunca uma mistura, com PUT concorrente", async () => {
+    const agenda = agendaRow({ slotCapacity: 20 });
+    fake = createFakeDb(agenda);
+    const bookings = Array.from({ length: 6 }, (_, i) => book(agenda, `r${i}@example.com`));
+    const put = putGlobal();
+    const results = await Promise.all([...bookings, put.then(() => "put")]);
+
+    expect(results.at(-1)).toBe("put");
+    // Quem passou antes do PUT gravou G-1; quem chegou depois foi barrado com CONSENT_OUTDATED (nunca grava G-2 com corpo G-1)
+    expect(results.slice(0, 6).every((r) => r === "ok" || r === "CONSENT_OUTDATED")).toBe(true);
+    const byVersion = (v: string) => fake.global.rows.find((r) => r.version === v && r.kind === "PRIVACY")!;
+    for (const row of fake.rows as any[]) {
+      expect(row.consentVersion).toBe(GLOBAL_VERSION);
+      expect(row.consentSource).toBe("GLOBAL");
+      expect(row.consentGlobalVersionId).toBe(byVersion(GLOBAL_VERSION).id);
+      expect(row.consentNoticeSha256).toBe(byVersion(GLOBAL_VERSION).noticeSha256);
+    }
+    expect(fake.global.version).toBe("G-2");
+  });
+
+  it("PUT já confirmado: o POST com a versão antiga recebe CONSENT_OUTDATED com a versão vigente; com a nova grava a nova", async () => {
+    const agenda = agendaRow();
+    fake = createFakeDb(agenda);
+    // O cliente carregou a página com G-1; o admin publica G-2 antes de o POST chegar à transação.
+    const consent = await loadFreshConsent();
+    const parsed = parseAppointmentRequest(agenda as any, appointmentBody({ donor: { name: "Doador", email: "velho@example.com" } }), hasher, consent);
+    const prepared = await evaluateAppointment(agenda as any, parsed);
+    await putGlobal();
+    const err = await persistAppointment(agenda as any, prepared, { ipHash: null, now: NOW }).catch((e) => e);
+    expect(err).toBeInstanceOf(CaptacaoError);
+    expect(err).toMatchObject({ status: 409, code: "CONSENT_OUTDATED", extra: { currentVersion: "G-2" } });
+    expect(fake.rows).toHaveLength(0);
+
+    const fresh = await loadFreshConsent();
+    const parsed2 = parseAppointmentRequest(
+      agenda as any,
+      appointmentBody({ consentVersion: "G-2", donor: { name: "Doador", email: "novo@example.com" } }),
+      hasher,
+      fresh,
+    );
+    await persistAppointment(agenda as any, await evaluateAppointment(agenda as any, parsed2), { ipHash: null, now: NOW });
+    const row = fake.rows[0] as any;
+    const g2 = fake.global.rows.find((r) => r.version === "G-2" && r.kind === "PRIVACY")!;
+    expect(row).toMatchObject({ consentVersion: "G-2", consentGlobalVersionId: g2.id, consentNoticeSha256: g2.noticeSha256 });
+  });
+
+  it("dois PUTs concorrentes com a mesma ifVersion: um vence, o outro recebe 409 CONSENT_CONFIG_CONFLICT", async () => {
+    fake = createFakeDb(agendaRow());
+    const results = await Promise.all([putGlobal(), putGlobal()].map((p) => p.then(() => "ok").catch((e) => e.code)));
+    expect(results.sort()).toEqual(["CONSENT_CONFIG_CONFLICT", "ok"]);
+    expect(fake.global.version).toBe("G-2");
   });
 });

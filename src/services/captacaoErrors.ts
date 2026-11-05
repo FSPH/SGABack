@@ -13,6 +13,8 @@ export class CaptacaoError extends Error {
     readonly code: string,
     message: string,
     readonly fields?: Record<string, string>,
+    /** Campos extras e NÃO sensíveis do corpo da resposta (ex.: versão vigente em CONSENT_OUTDATED). */
+    readonly extra?: Record<string, unknown>,
   ) {
     super(message);
     this.name = "CaptacaoError";
@@ -32,6 +34,28 @@ export function prismaCode(err: unknown): string | undefined {
   return typeof code === "string" && /^P\d{4}$/.test(code) ? code : undefined;
 }
 
+/**
+ * Violação de CHECK do Postgres (SQLSTATE 23514), venha como erro do driver, do adapter Prisma ou embrulhado.
+ * Devolve o nome da constraint (se identificável) ou null se não for violação de CHECK.
+ */
+export function checkViolation(err: unknown): { constraint?: string } | null {
+  const parts: string[] = [];
+  let hit = false;
+  let cur: any = err;
+  for (let depth = 0; cur && typeof cur === "object" && depth < 4; depth++) {
+    const codes = [cur.code, cur.originalCode, cur.meta?.code, cur.meta?.driverAdapterError?.cause?.originalCode];
+    if (codes.includes("23514")) hit = true;
+    for (const text of [cur.message, cur.constraint, cur.originalMessage, cur.meta?.message]) {
+      if (typeof text === "string") parts.push(text);
+    }
+    cur = cur.cause;
+  }
+  const joined = parts.join(" ");
+  if (!hit && !/violates check constraint/i.test(joined)) return null;
+  const constraint = /check constraint "([^"]+)"/i.exec(joined)?.[1] ?? parts.find((p) => /^[a-z0-9_]+_check$/.test(p));
+  return constraint ? { constraint } : {};
+}
+
 /** Valida um corpo/query com zod; falha vira 400 com `fields`. */
 export function parseOrThrow<S extends z.ZodTypeAny>(schema: S, value: unknown): z.infer<S> {
   const parsed = schema.safeParse(value);
@@ -49,7 +73,10 @@ export async function readJson(c: Context): Promise<unknown> {
 }
 
 export function errorResponse(c: Context, err: CaptacaoError) {
-  return c.json({ error: err.message, code: err.code, ...(err.fields ? { fields: err.fields } : {}) }, err.status);
+  return c.json(
+    { error: err.message, code: err.code, ...(err.fields ? { fields: err.fields } : {}), ...(err.extra ?? {}) },
+    err.status,
+  );
 }
 
 type Handler = (c: Context) => Promise<Response>;
