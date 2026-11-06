@@ -604,6 +604,8 @@ model CaptacaoAgendamento {
   guardianConsentSha256  String?   @map("guardian_consent_sha256")
   cancelledAt            DateTime? @map("cancelled_at") @db.Timestamptz(3)
   anonymizedAt           DateTime? @map("anonymized_at") @db.Timestamptz(3)
+  /// Senha gerada no check-in (COMPARECEU). Sem FK rígida (índice único parcial na migration 20261106000001).
+  ticketId               Int?      @map("ticket_id")
 
   agenda               CaptacaoAgenda                @relation(fields: [agendaId], references: [id], onDelete: Restrict)
   questionario         CaptacaoQuestionario?         @relation(fields: [questionarioId], references: [id], onDelete: Restrict)

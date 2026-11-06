@@ -42,6 +42,7 @@ import {
   onlyDigits,
   privacyNoticeError,
   type AdminDayAppointmentItem,
+  type AttendanceTicket,
   type AgendaUpdate,
   type RequiredFields,
 } from "../shared/captacao.ts";
@@ -56,6 +57,8 @@ import {
 } from "../shared/captacaoDelivery.ts";
 import type { CaptacaoLevel } from "../utils/requireAdmin.ts";
 import { audit } from "./captacaoAudit.ts";
+import { createTicket } from "./TicketService.ts";
+import { SCHEDULED_PRIORITY_CODE } from "../shared/types.ts";
 import { invalidateAvailability } from "./captacaoAvailabilityCache.ts";
 import { cancelAppointment, effectiveStatus, holdsSlot, scheduleInput } from "./captacaoBooking.ts";
 import { EMPTY_GLOBAL_CONSENT, resolveGlobalConsent, type GlobalConsent } from "./captacaoConsentGlobal.ts";
@@ -702,17 +705,83 @@ export async function setAttendance(id: number, body: unknown, actor: Actor) {
     throw new CaptacaoError(409, "OUTSIDE_ATTENDANCE_DAY", "O perfil de atendimento só registra presença no dia do agendamento");
   }
   const from = attendanceOnly ? ["AGENDADO"] : ["AGENDADO", "COMPARECEU", "FALTOU"];
-  const changed = await db().$transaction(async (tx) => {
+  const outcome = await db().$transaction(async (tx) => {
     const ok = await CaptacaoAgendamentoModel.updateStatusFrom(id, from, status, tx);
-    if (ok) await audit("SET_ATTENDANCE", actor.userId, actor.now, [{ agendaId: row.agendaId, agendamentoId: id }], tx);
-    return ok;
-  });
-  if (!changed) {
+    if (!ok) return null;
+    // Check-in: a senha nasce na MESMA transação do status (se a senha falhar, o check-in não é gravado).
+    const issued = status === "COMPARECEU" ? await issueCheckInTicket(id, row.agenda, tx) : null;
+    await audit(
+      "SET_ATTENDANCE",
+      actor.userId,
+      actor.now,
+      // Auditoria só com ids (nunca nome): o id da senha liga o check-in ao ticket.
+      [{ agendaId: row.agendaId, agendamentoId: id, ...(issued ? { details: { ticketId: issued.ticket.id } } : {}) }],
+      tx,
+    );
+    return { issued };
+  }, { timeout: 10_000 });
+  if (!outcome) {
     throw new CaptacaoError(409, "INVALID_TRANSITION", "Só agendamento confirmado pode receber presença");
   }
   // Presença tira o agendamento da contagem de vagas (só AGENDADO/pendente ocupam).
   invalidateAvailability(row.agendaId);
-  return { id, status };
+  const { issued } = outcome;
+  if (issued?.afterCommit) await issued.afterCommit();
+  return { id, status, ...(issued ? { ticket: issued.ticket } : {}) };
+}
+
+/**
+ * Senha do check-in (dentro da transação). Idempotente: se o agendamento já tem `ticketId` (ex.: gestão
+ * COMPARECEU -> FALTOU -> COMPARECEU) devolve a existente sem criar outra. O UPDATE de status acabou de travar a
+ * linha, então a leitura do vínculo aqui já enxerga o commit de um check-in concorrente.
+ * Serviço da agenda inexistente/inativo => 409 TICKET_SERVICE_UNAVAILABLE (a transação desfaz o check-in).
+ */
+async function issueCheckInTicket(
+  id: number,
+  agenda: { unitId: number; serviceId: number },
+  tx: Prisma.TransactionClient,
+): Promise<{ ticket: AttendanceTicket; afterCommit?: () => Promise<void> }> {
+  const link = await CaptacaoAgendamentoModel.findTicketLink(id, tx);
+  if (link?.ticketId) {
+    const existing = await tx.ticket.findUnique({ where: { id: link.ticketId }, include: { service: { select: { name: true } } } });
+    if (existing) {
+      return {
+        ticket: {
+          id: existing.id,
+          ticketNumber: existing.ticketNumber,
+          isPriority: existing.isPriority,
+          priorityType: existing.priorityType,
+          serviceName: existing.service?.name ?? "",
+        },
+      };
+    }
+    // Vínculo órfão (senha apagada): emite uma nova abaixo e regrava o vínculo.
+  }
+  const svc = await tx.service.findUnique({ where: { id: agenda.serviceId }, select: { isActive: true } });
+  if (!svc || !svc.isActive) {
+    throw new CaptacaoError(409, "TICKET_SERVICE_UNAVAILABLE", "O serviço da agenda está inexistente ou inativo; a senha não pode ser emitida");
+  }
+  const created = await createTicket(
+    {
+      serviceId: agenda.serviceId,
+      unitId: agenda.unitId,
+      isPriority: true,
+      priorityType: SCHEDULED_PRIORITY_CODE,
+      customerName: link?.donorName ?? null,
+    },
+    tx,
+  );
+  await CaptacaoAgendamentoModel.setTicketId(id, created.ticket.id, tx);
+  return {
+    ticket: {
+      id: created.ticket.id,
+      ticketNumber: created.ticketNumber,
+      isPriority: true,
+      priorityType: SCHEDULED_PRIORITY_CODE,
+      serviceName: created.serviceName,
+    },
+    afterCommit: created.afterCommit,
+  };
 }
 
 /**

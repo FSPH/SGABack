@@ -2,6 +2,7 @@ import { PrismaClient } from "@prisma/client";
 import { PrismaPg } from "@prisma/adapter-pg";
 import pg from "pg";
 import dotenv from "dotenv";
+import { SCHEDULED_PRIORITY_CODE } from "../src/shared/types.ts";
 
 dotenv.config();
 
@@ -110,6 +111,8 @@ async function main() {
       { name: "Gestantes", description: "Prioridade legal", emoji: "🤰", code: "pregnant", displayOrder: 2 },
       { name: "PCD", description: "Pessoas com deficiência", emoji: "♿", code: "disabled", displayOrder: 3 },
       { name: "Doador Frequente", description: "Fidelidade Hemocentro", emoji: "🩸", code: "frequent", displayOrder: 4 },
+      // Tipo do sistema: senha gerada no check-in da Captação (mesma linha da migration 20261106000001)
+      { name: "Agendado", description: "Doador com agendamento (check-in da captação)", emoji: "📅", code: SCHEDULED_PRIORITY_CODE, displayOrder: 100 },
     ],
   });
 

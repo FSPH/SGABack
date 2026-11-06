@@ -196,8 +196,15 @@ describe("agendamentos sem e-mail na gestão", () => {
 
     prismaMock.captacaoAgendamento.findUnique.mockResolvedValue({ ...dayRow, donorEmail: null, agenda: { slug: "x", name: "x", timezone: "America/Sao_Paulo", instructions: null } });
     prismaMock.captacaoAgendamento.updateMany.mockResolvedValueOnce({ count: 1 });
+    prismaMock.service.findUnique.mockResolvedValue({ id: 2, prefix: "D", name: "Doação", isActive: true });
+    prismaMock.ticket.count.mockResolvedValue(0);
+    prismaMock.ticket.create.mockImplementation(async ({ data }: any) => ({ id: 77, ...data }));
     const checkIn = await call("PATCH", "/agendamentos/5/status", { status: "COMPARECEU" });
     expect(checkIn.status).toBe(200);
-    expect(await checkIn.json()).toEqual({ id: 5, status: "COMPARECEU" });
+    expect(await checkIn.json()).toEqual({
+      id: 5,
+      status: "COMPARECEU",
+      ticket: { id: 77, ticketNumber: "D001P", isPriority: true, priorityType: "scheduled", serviceName: "Doação" },
+    });
   });
 });

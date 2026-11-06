@@ -10,6 +10,9 @@
  * Prazos próprios, mais curtos/longos:
  * - respostas do questionário (dado de saúde): CAPTACAO_ANSWERS_RETENTION_DAYS (padrão 7) após o horário;
  * - confirmação (link com o token) perde o corpo assim que o horário passa ou o agendamento sai de AGENDADO;
+ * - nome na senha do check-in (tickets.customer_name, só senhas ligadas a agendamento): zerado junto da
+ *   anonimização e, em qualquer caso, CAPTACAO_TICKET_NAME_RETENTION_DAYS (padrão 1) após a criação da senha;
+ *   o vínculo ticket_id é mantido.
  * - trilha de auditoria: CAPTACAO_AUDIT_RETENTION_DAYS (padrão 365).
  * - orçamento de e-mail (captacao_email_quota): EMAIL_QUOTA_RETENTION_HOURS (48 h). NÃO é apagado na
  *   anonimização do agendamento (não tem vínculo com ele): apagar os dados não zera o teto por destinatário.
@@ -57,6 +60,8 @@ export async function anonymizeInTx(tx: Client, ids: number[], now: Date) {
   const anonymized = await CaptacaoAgendamentoModel.anonymize(tx, ids, now);
   const respostas = await CaptacaoAgendamentoModel.deleteRespostas(tx, ids);
   const outbox = await CaptacaoEmailOutboxModel.clearForAppointments(tx, ids, now);
+  // Nome do doador copiado para a senha do check-in: some junto (o vínculo ticket_id é mantido).
+  await CaptacaoAgendamentoModel.clearTicketNames(tx, ids);
   return { anonymized: anonymized.length, respostas, outbox };
 }
 
@@ -84,6 +89,7 @@ export async function runPendingExpiry(now: Date = new Date()): Promise<PendingE
 }
 
 export type RetentionResult = {
+  ticketNamesCleared: number;
   anonymized: number;
   respostasDeleted: number;
   outboxCleared: number;
@@ -91,13 +97,14 @@ export type RetentionResult = {
   auditDeleted: number;
 };
 
-export type RetentionPolicy = { days: number; answersDays: number; auditDays: number };
+export type RetentionPolicy = { days: number; answersDays: number; auditDays: number; ticketNameDays: number };
 
 export function retentionPolicyFromEnv(env: NodeJS.ProcessEnv = process.env): RetentionPolicy {
   return {
     days: retentionDaysFromEnv(env),
     answersDays: captacaoSetting("answersRetentionDays", env),
     auditDays: captacaoSetting("auditRetentionDays", env),
+    ticketNameDays: captacaoSetting("ticketNameRetentionDays", env),
   };
 }
 
@@ -107,7 +114,7 @@ const daysBefore = (now: Date, days: number) => new Date(now.getTime() - days * 
 export async function runRetention(now: Date = new Date(), days?: number, policy: Partial<RetentionPolicy> = {}): Promise<RetentionResult> {
   const p = { ...retentionPolicyFromEnv(), ...(days !== undefined ? { days } : {}), ...policy };
   const cutoff = daysBefore(now, p.days);
-  const result: RetentionResult = { anonymized: 0, respostasDeleted: 0, outboxCleared: 0, outboxDeleted: 0, auditDeleted: 0 };
+  const result: RetentionResult = { ticketNamesCleared: 0, anonymized: 0, respostasDeleted: 0, outboxCleared: 0, outboxDeleted: 0, auditDeleted: 0 };
 
   for (let i = 0; i < MAX_BATCHES_PER_RUN; i++) {
     const ids = await CaptacaoAgendamentoModel.retentionCandidates(cutoff, BATCH_SIZE);
@@ -124,6 +131,7 @@ export async function runRetention(now: Date = new Date(), days?: number, policy
   result.outboxCleared += await CaptacaoEmailOutboxModel.clearContentCreatedBefore(cutoff, now);
   result.outboxDeleted = await CaptacaoEmailOutboxModel.deleteSentBefore(daysBefore(now, SENT_OUTBOX_RETENTION_DAYS));
   result.auditDeleted = await CaptacaoAuditLogModel.deleteBefore(daysBefore(now, p.auditDays));
+  result.ticketNamesCleared = await CaptacaoAgendamentoModel.clearScheduledTicketNamesBefore(daysBefore(now, p.ticketNameDays));
   return result;
 }
 
@@ -161,9 +169,9 @@ export function startRetentionJob(
     if (current) return;
     current = runRetention()
       .then((r) => {
-        if (r.anonymized || r.respostasDeleted || r.outboxCleared || r.outboxDeleted || r.auditDeleted) {
+        if (r.anonymized || r.respostasDeleted || r.outboxCleared || r.outboxDeleted || r.auditDeleted || r.ticketNamesCleared) {
           console.info(
-            `[captacaoRetention] anonimizados=${r.anonymized} respostas=${r.respostasDeleted} outboxLimpos=${r.outboxCleared} outboxApagados=${r.outboxDeleted} auditoriaApagada=${r.auditDeleted}`,
+            `[captacaoRetention] nomesDeSenhaLimpos=${r.ticketNamesCleared} anonimizados=${r.anonymized} respostas=${r.respostasDeleted} outboxLimpos=${r.outboxCleared} outboxApagados=${r.outboxDeleted} auditoriaApagada=${r.auditDeleted}`,
           );
         }
       })

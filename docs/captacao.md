@@ -38,9 +38,64 @@ o aceite). A mitigação é a trilha de auditoria (`captacao_audit_log`, só ids
   (gestão) e o detalhe não mudam.
 - **Retenção**: os dados pessoais seguem a retenção de 90 dias após o horário (`CAPTACAO_RETENTION_DAYS`);
   depois, anonimização automática.
+- **Nome na senha do check-in**: `tickets.customer_name` (cópia do nome do doador) é zerado em duas situações,
+  mantendo o vínculo `ticket_id`: (1) na mesma transação da anonimização (job de retenção, eliminação pelo
+  titular e anonimização pela gestão); (2) pelo job diário, para senhas ligadas a agendamento com mais de
+  `CAPTACAO_TICKET_NAME_RETENTION_DAYS` dias (padrão 1; só tickets presentes em `captacao_agendamentos.ticket_id`).
 - **Check-in** (`PATCH /agendamentos/:id/status`): atendimento só marca `COMPARECEU`/`FALTOU` a partir de
   `AGENDADO` e só se `slotDate` é hoje no fuso da agenda (senão `409 OUTSIDE_ATTENDANCE_DAY`; já marcado ou
-  outro status: `409 INVALID_TRANSITION`). Gestão corrige qualquer data e reverte a presença.
+  outro status: `409 INVALID_TRANSITION`). Gestão corrige qualquer data e reverte a presença. `COMPARECEU` também emite a
+  senha prioritária (ver a seção abaixo).
+
+## Check-in gera a senha prioritária "Agendado"
+
+`PATCH /agendamentos/:id/status` com `COMPARECEU` (com mudança efetiva de status) emite a senha do doador na fila,
+na **mesma transação** do update de status e da auditoria.
+
+- **Senha**: ticket `isPriority=true`, `priorityType="scheduled"` (tipo do sistema "Agendado", 📅), no
+  **serviço e unidade da própria agenda** (`serviceId`/`unitId`). Numeração compartilhada com o totem
+  (`prefixo + contagem do dia + P`, ex.: `D007P`), agora **atômica**: `TicketService.createTicket` toma
+  `pg_advisory_xact_lock(serviço, dia)` antes de contar (vale também para o totem/`POST /api/tickets`). Mesma regra de fila de
+  hoje: todo prioritário é igual, por ordem de chegada (`getNextTicket` não mudou).
+- **Vínculo e idempotência**: `captacao_agendamentos.ticket_id` (índice único parcial, sem FK rígida). Se o agendamento já
+  tem `ticket_id` (ex.: gestão `COMPARECEU -> FALTOU -> COMPARECEU`), a senha existente é devolvida e **nada** é criado. Se a
+  senha vinculada foi apagada, emite uma nova e regrava o vínculo.
+- **Falhas**: serviço da agenda inexistente ou inativo => `409 TICKET_SERVICE_UNAVAILABLE` e o check-in **não** é gravado
+  (rollback). `FALTOU` nunca gera senha. `COMPARECEU -> FALTOU` (gestão) **não** apaga nem cancela a senha emitida.
+- **Pós-commit** (best-effort, nunca falha o check-in): evento `created` do histórico e broadcast `ticket_created`.
+- **Resposta**: `{ id, status, ticket?: { id, ticketNumber, isPriority, priorityType, serviceName } }` (`ticket` só em
+  `COMPARECEU`). Schemas `AttendanceResultSchema`/`AttendanceTicketSchema` em `src/shared/captacao.ts`.
+- **Auditoria**: `SET_ATTENDANCE` ganha `details = { ticketId }` (só o id; sem nome nem outro dado pessoal).
+- **RBAC**: inalterado. Atendimento: só hoje (fuso da agenda) e só de `AGENDADO`; gestão: qualquer data e reverte.
+- **Tipo do sistema**: `scheduled` não pode ser excluído, desativado nem ter o `code` alterado em Admin > Prioridades
+  (`409 PRIORITY_TYPE_PROTECTED`). Criado pela migration e pelo `prisma/seed.ts`.
+
+### Pré-requisito: salas/workflow do serviço da agenda
+
+A senha só aparece para um operador se o serviço da agenda tiver **salas vinculadas** (`service_rooms`) e, se houver, o
+**workflow ativo** com as etapas/salas configuradas. Sem isso o ticket existe (o check-in funciona e o código é
+impresso), mas nenhuma sala o enxerga na fila. O check-in **não** valida isso (apenas serviço existente e ativo).
+
+### Nome completo na senha (LGPD): onde `customerName` aparece
+
+A senha leva o **nome completo** do doador em `customerName` (decisão do controlador). Ele é exposto em:
+
+- **Público, sem autenticação**: `GET /api/display/:panelId?` (`DisplayController.ts`, `mapTicket`, campo `customer_name`
+  de `currentCall`, `lastCalls` e `nextCalls`): o painel/TV exibe o nome completo de quem foi chamado e dos próximos.
+- **Autenticado**: telas do operador (`OperatorController`, `customer_name`), histórico admin (`AdminController`, `GET /api/admin/tickets`)
+  e analytics (`AnalyticsController`, `no-store`). O WebSocket entrega o ticket completo (com `customerName`) só a sockets autenticados;
+  anônimos recebem a versão reduzida (`toPublicMessage`).
+- **Não exposto**: `GET /api/tickets/:id` (acompanhamento público) omite `customerName`; evento de histórico e auditoria não levam nome.
+- Retenção: o `customerName` fica no ticket (fora da anonimização da Captação, que age em `captacao_agendamentos`).
+  O aviso de privacidade da agenda deve citar o uso do nome na chamada de senha.
+
+### Ordem de deploy (migration `20261106000001_captacao_checkin_senha`)
+
+1. **Aplicar a migration ANTES do código novo** (`psql -f prisma/migrations/20261106000001_captacao_checkin_senha/migration.sql`).
+   Aditiva e idempotente: `INSERT ... ON CONFLICT (code) DO NOTHING` do tipo `scheduled`, `ADD COLUMN IF NOT EXISTS ticket_id`
+   e índice único parcial (`prisma db push` cria a coluna, mas **não** o índice parcial). O código antigo ignora a coluna.
+2. Deploy do código. Sem a migration o check-in com `COMPARECEU` falha (coluna `ticket_id` ausente).
+3. Conferir que o serviço de cada agenda tem salas/workflow (pré-requisito acima).
 
 ## Auditoria
 

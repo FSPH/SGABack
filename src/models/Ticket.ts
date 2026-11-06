@@ -1,3 +1,4 @@
+import type { Prisma } from "@prisma/client";
 import { db } from "../lib/prisma.ts";
 import { getStartOfToday } from "../lib/dateUtils";
 
@@ -22,9 +23,9 @@ export class TicketModel {
     });
   }
 
-  static async countByServiceToday(serviceId: number) {
+  static async countByServiceToday(serviceId: number, tx?: Prisma.TransactionClient) {
     const startOfDay = getStartOfToday();
-    return db().ticket.count({
+    return (tx ?? db()).ticket.count({
       where: { 
         serviceId, 
         createdAt: { gte: startOfDay } 
@@ -32,8 +33,8 @@ export class TicketModel {
     });
   }
 
-  static async create(data: any) {
-    return db().ticket.create({
+  static async create(data: any, tx?: Prisma.TransactionClient) {
+    return (tx ?? db()).ticket.create({
       data
     });
   }

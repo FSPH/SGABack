@@ -1,8 +1,8 @@
 import { Context } from "hono";
 import { TicketModel } from "../models/Ticket";
-import { db } from "../lib/prisma.ts";
-import { broadcastUpdate } from "../lib/websocket";
-import { TicketEventRecorder } from "../services/TicketEventRecorder.ts";
+import { createTicket, TicketServiceNotFoundError } from "../services/TicketService.ts";
+import { parsePublicTicketRequest, PublicTicketRequestError } from "../services/PublicTicketRequest.ts";
+import { safeErrorCode } from "../utils/logRedact.ts";
 
 export class TicketController {
   static async getWaiting(c: Context) {
@@ -53,51 +53,21 @@ export class TicketController {
 
   static async create(c: Context) {
     try {
-      const body = await c.req.json();
-      const prisma = db();
+      const body = await c.req.json().catch(() => null);
+      const { ticket, afterCommit } = await createTicket(await parsePublicTicketRequest(body));
+      await afterCommit();
 
-      const service = await prisma.service.findUnique({
-        where: { id: Number(body.service_id) },
-        select: { prefix: true },
-      });
-      
-      if (!service) return c.json({ error: "Service not found" }, 404);
-
-      const workflow = await prisma.workflow.findFirst({
-        where: { serviceId: Number(body.service_id), isActive: true },
-        select: { id: true },
-      });
-
-      const count = await TicketModel.countByServiceToday(Number(body.service_id));
-      const suffix = body.is_priority ? "P" : "";
-      const ticketNumber = `${service.prefix}${String(count + 1).padStart(3, "0")}${suffix}`;
-
-      const ticket = await TicketModel.create({
-        ticketNumber,
-        serviceId: Number(body.service_id),
-        unitId: Number(body.unit_id),
-        isPriority: !!body.is_priority,
-        priorityType: body.priority_type ?? null,
-        status: "waiting",
-        workflowId: workflow?.id ?? null,
-        currentStep: workflow ? 1 : null,
-        totemId: body.totem_id ? Number(body.totem_id) : null,
-        customerName: body.customer_name ?? null,
-      });
-
-      await TicketEventRecorder.record({
-        ticketId: ticket.id, eventType: "created", toStatus: "waiting", step: ticket.currentStep ?? null,
-      });
-      await broadcastUpdate(null, { type: "ticket_created", ticket });
-      
-      return c.json({ 
+      return c.json({
         ticket: {
           ...ticket,
           ticket_number: ticket.ticketNumber
-        } 
+        }
       });
     } catch (error: any) {
-      return c.json({ error: error.message }, 500);
+      if (error instanceof PublicTicketRequestError) return c.json({ error: error.message }, error.status);
+      if (error instanceof TicketServiceNotFoundError) return c.json({ error: "Service not found" }, 404);
+      console.error(`[TicketController] falha ao criar senha: ${safeErrorCode(error)}`);
+      return c.json({ error: "Erro interno ao criar a senha" }, 500);
     }
   }
 }

@@ -13,6 +13,7 @@ import { SettingsService } from "../services/SettingsService.ts";
 import { SettingsController } from "../controllers/SettingsController.ts";
 import * as fs from "fs";
 import * as path from "path";
+import { SCHEDULED_PRIORITY_CODE } from "../shared/types.ts";
 import { bodyLimit } from "hono/body-limit";
 
 const admin = new Hono<{ Bindings: { DATABASE_URL: string } }>();
@@ -351,8 +352,17 @@ admin.get("/priority-types", async (c) => {
   })));
 });
 
+const SCHEDULED_CODE_TAKEN = { error: `O código "${SCHEDULED_PRIORITY_CODE}" é reservado ao tipo Agendado do sistema`, code: "PRIORITY_CODE_RESERVED" };
+const nonEmptyString = (v: unknown) => typeof v === "string" && v.trim().length > 0;
+
 admin.post("/priority-types", async (c) => {
-  const data = await c.req.json();
+  const data = await c.req.json().catch(() => null);
+  if (!data || typeof data !== "object" || !nonEmptyString(data.name) || !nonEmptyString(data.code)) {
+    return c.json({ error: "name e code são obrigatórios" }, 400);
+  }
+  if (data.code === SCHEDULED_PRIORITY_CODE && (await db().priorityType.findUnique({ where: { code: data.code }, select: { id: true } }))) {
+    return c.json(SCHEDULED_CODE_TAKEN, 409);
+  }
   const type = await db().priorityType.create({
     data: {
       name: data.name,
@@ -367,9 +377,17 @@ admin.post("/priority-types", async (c) => {
   return c.json(type);
 });
 
+// Tipo do sistema "Agendado" (senha do check-in da Captação): não pode ser excluído, desativado nem ter o code trocado.
+const SCHEDULED_PROTECTED = { error: `O tipo de prioridade "${SCHEDULED_PRIORITY_CODE}" (Agendado) é do sistema e não pode ser excluído, desativado ou ter o código alterado`, code: "PRIORITY_TYPE_PROTECTED" };
+const isScheduledType = async (id: number) =>
+  (await db().priorityType.findUnique({ where: { id }, select: { code: true } }))?.code === SCHEDULED_PRIORITY_CODE;
+
 admin.put("/priority-types/:id", async (c) => {
   const id = Number(c.req.param("id"));
   const data = await c.req.json();
+  const isScheduled = await isScheduledType(id);
+  if (data.code !== SCHEDULED_PRIORITY_CODE && isScheduled) return c.json(SCHEDULED_PROTECTED, 409);
+  if (data.code === SCHEDULED_PRIORITY_CODE && !isScheduled) return c.json(SCHEDULED_CODE_TAKEN, 409);
   await db().priorityType.update({
     where: { id },
     data: {
@@ -386,6 +404,7 @@ admin.put("/priority-types/:id", async (c) => {
 
 admin.delete("/priority-types/:id", async (c) => {
   const id = Number(c.req.param("id"));
+  if (await isScheduledType(id)) return c.json(SCHEDULED_PROTECTED, 409);
   await db().priorityType.delete({ where: { id } });
   await broadcastUpdate(null, { type: "priorities_updated" });
   return c.json({ success: true });
@@ -393,8 +412,9 @@ admin.delete("/priority-types/:id", async (c) => {
 
 admin.post("/priority-types/:id/toggle", async (c) => {
   const id = Number(c.req.param("id"));
-  const current = await db().priorityType.findUnique({ where: { id }, select: { isActive: true } });
+  const current = await db().priorityType.findUnique({ where: { id }, select: { isActive: true, code: true } });
   if (!current) return c.json({ error: "Priority not found" }, 404);
+  if (current.code === SCHEDULED_PRIORITY_CODE && current.isActive) return c.json(SCHEDULED_PROTECTED, 409);
   await db().priorityType.update({ where: { id }, data: { isActive: !current.isActive } });
   await broadcastUpdate(null, { type: "priorities_updated" });
   return c.json({ success: true });

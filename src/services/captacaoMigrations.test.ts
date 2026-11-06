@@ -17,6 +17,7 @@ const A_AUDIT = "20261030000003_captacao_audit_consentimento_global";
 const B_DROP = "20261030000004_captacao_drop_agenda_consent_checks";
 const C_HARDENING = "20261030000005_captacao_consent_global_hardening";
 const D_POLITICA = "20261105000001_captacao_politica_email";
+const E_CHECKIN = "20261106000001_captacao_checkin_senha";
 
 describe("migrations 20261030*", () => {
   it("números livres, sequenciais e logo depois da última migration anterior", () => {
@@ -24,12 +25,12 @@ describe("migrations 20261030*", () => {
     const mine = names.filter((n) => n.startsWith("20261030"));
     expect(mine).toEqual([A_INTERVALO, A_GLOBAL, A_AUDIT, B_DROP, C_HARDENING]);
     expect(names.indexOf(mine[0])).toBe(names.indexOf("20261029000005_captacao_pentest_hardening") + 1);
-    expect(names.slice(names.indexOf(C_HARDENING))).toEqual([C_HARDENING, D_POLITICA]);
-    expect(names.at(-1)).toBe(D_POLITICA);
+    expect(names.slice(names.indexOf(C_HARDENING))).toEqual([C_HARDENING, D_POLITICA, E_CHECKIN]);
+    expect(names.at(-1)).toBe(E_CHECKIN);
   });
 
   it("aditivas: nenhuma migration nova dropa tabela ou coluna nem apaga dados", () => {
-    for (const name of [A_INTERVALO, A_GLOBAL, A_AUDIT, B_DROP, C_HARDENING, D_POLITICA]) {
+    for (const name of [A_INTERVALO, A_GLOBAL, A_AUDIT, B_DROP, C_HARDENING, D_POLITICA, E_CHECKIN]) {
       const body = noComments(sql(name));
       expect(body, name).not.toMatch(/DROP\s+(TABLE|COLUMN)/i);
       expect(body, name).not.toMatch(/DELETE\s+FROM/i);
@@ -147,11 +148,22 @@ describe("migrations 20261030*", () => {
   });
 
   it("idempotência: nenhum CREATE/ADD COLUMN sem guarda", () => {
-    for (const name of [A_INTERVALO, A_GLOBAL, A_AUDIT, C_HARDENING, D_POLITICA]) {
+    for (const name of [A_INTERVALO, A_GLOBAL, A_AUDIT, C_HARDENING, D_POLITICA, E_CHECKIN]) {
       const body = noComments(sql(name));
       expect(body, name).not.toMatch(/CREATE TABLE (?!IF NOT EXISTS)/);
       expect(body, name).not.toMatch(/CREATE (UNIQUE )?INDEX (?!IF NOT EXISTS)/);
       expect(body, name).not.toMatch(/ADD COLUMN (?!IF NOT EXISTS)/);
     }
+  });
+
+  it("check-in: tipo 'scheduled' idempotente e ticket_id aditivo com índice único parcial, sem FK rígida", () => {
+    const body = noComments(sql(E_CHECKIN));
+    expect(body).toMatch(/INSERT INTO "priority_types"[\s\S]*'Agendado'[\s\S]*'scheduled'[\s\S]*ON CONFLICT \("code"\) DO NOTHING/);
+    expect(body).toContain('ALTER TABLE "captacao_agendamentos" ADD COLUMN IF NOT EXISTS "ticket_id" INTEGER;');
+    expect(body).toMatch(/CREATE UNIQUE INDEX IF NOT EXISTS "captacao_agendamentos_ticket_id_key"\s+ON "captacao_agendamentos" \("ticket_id"\) WHERE "ticket_id" IS NOT NULL/);
+    expect(body).not.toMatch(/FOREIGN KEY|REFERENCES/i);
+    expect(body).not.toMatch(/UPDATE\s|DELETE\s/i);
+    // o code do tipo do sistema é o mesmo da constante compartilhada
+    expect(readFileSync(join(process.cwd(), "src", "shared", "types.ts"), "utf8")).toContain('SCHEDULED_PRIORITY_CODE = "scheduled"');
   });
 });

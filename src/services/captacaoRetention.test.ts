@@ -111,6 +111,7 @@ function fakeDb(rows: Row[], respostas: { agendamentoId: number }[], outbox: Out
     return { count: before - respostas.length };
   });
   mock.captacaoAuditLog.deleteMany.mockResolvedValue({ count: 0 });
+  mock.$executeRaw.mockResolvedValue(0); // tickets.customer_name (verificado por SQL nos testes próprios)
   mock.captacaoEmailOutbox.updateMany.mockImplementation(async ({ where, data }: any) => {
     const hit = outbox.filter((o) => matchOutbox(o, where));
     for (const o of hit) Object.assign(o, data);
@@ -220,7 +221,7 @@ describe("runRetention", () => {
 
     const snapshot = JSON.stringify({ rows, respostas, outbox });
     const second = await runRetention(NOW, 90);
-    expect(second).toEqual({ anonymized: 0, respostasDeleted: 0, outboxCleared: 0, outboxDeleted: 0, auditDeleted: 0 });
+    expect(second).toEqual({ ticketNamesCleared: 0, anonymized: 0, respostasDeleted: 0, outboxCleared: 0, outboxDeleted: 0, auditDeleted: 0 });
     expect(JSON.stringify({ rows, respostas, outbox })).toBe(snapshot);
   });
 
@@ -252,6 +253,42 @@ describe("runRetention", () => {
     const row = person(1, new Date(NOW.getTime() - 11 * DAY));
     prismaMock = fakeDb([row], [], []);
     expect((await runRetention(NOW)).anonymized).toBe(1);
+  });
+});
+
+describe("nome do doador na senha do check-in (tickets.customer_name)", () => {
+  const sqlOf = (call: any[]) => Prisma.sql(call[0], ...call.slice(1));
+
+  it("a anonimização zera o nome da senha vinculada na mesma transação, sem apagar o vínculo", async () => {
+    prismaMock = fakeDb([person(1, new Date(NOW.getTime() - 91 * DAY))], [], []);
+    await runRetention(NOW, 90);
+    const clear = prismaMock.$executeRaw.mock.calls.map(sqlOf).find((q: any) => q.sql.includes('"id" IN (SELECT "ticket_id"'));
+    expect(clear.sql).toMatch(/SET "customer_name" = NULL/);
+    expect(clear.sql).not.toMatch(/SET "ticket_id"/);
+    expect(clear.values).toContain(1);
+    expect(prismaMock.$transaction).toHaveBeenCalledTimes(1);
+  });
+
+  it("anonimização manual (gestão/titular) usa o mesmo caminho", async () => {
+    prismaMock = fakeDb([person(7, new Date(NOW.getTime() + DAY))], [], []);
+    await anonymizeAppointmentNow(7, NOW);
+    expect(prismaMock.$executeRaw.mock.calls.map(sqlOf).some((q: any) => q.sql.includes('"customer_name" = NULL') && q.values.includes(7))).toBe(true);
+  });
+
+  it("limpeza por idade: só tickets de agendados, corte padrão de 1 dia e configurável por env", async () => {
+    prismaMock = fakeDb([], [], []);
+    prismaMock.$executeRaw.mockResolvedValue(3);
+    const r = await runRetention(NOW);
+    expect(r.ticketNamesCleared).toBe(3);
+    const q = sqlOf(prismaMock.$executeRaw.mock.calls[0]);
+    expect(q.sql).toContain('"id" IN (SELECT "ticket_id" FROM "captacao_agendamentos" WHERE "ticket_id" IS NOT NULL)');
+    expect(q.values).toEqual([new Date(NOW.getTime() - DAY)]);
+
+    process.env.CAPTACAO_TICKET_NAME_RETENTION_DAYS = "5";
+    prismaMock.$executeRaw.mockClear();
+    await runRetention(NOW);
+    expect(sqlOf(prismaMock.$executeRaw.mock.calls[0]).values).toEqual([new Date(NOW.getTime() - 5 * DAY)]);
+    delete process.env.CAPTACAO_TICKET_NAME_RETENTION_DAYS;
   });
 });
 

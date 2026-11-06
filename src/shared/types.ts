@@ -1,6 +1,9 @@
 // Shared Zod schemas for validation across frontend and backend
 import { z } from "zod";
 
+/** Code do tipo de prioridade "Agendado" (senha gerada no check-in da Captação). Tipo do sistema: não pode ser excluído, desativado nem ter o code alterado. */
+export const SCHEDULED_PRIORITY_CODE = "scheduled";
+
 export const UnitSchema = z.object({
   id: z.number(),
   name: z.string(),

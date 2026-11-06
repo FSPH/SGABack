@@ -405,7 +405,7 @@ describe("PATCH /agendamentos/:id/status: check-in por nível", () => {
     agendaId: 1,
     slotDate: new Date("2026-11-02T00:00:00Z"), // hoje (NOW = 02/11 09:00 em São Paulo)
     status: "AGENDADO",
-    agenda: { slug: "doacao", name: "Doação", timezone: "America/Sao_Paulo", instructions: null },
+    agenda: { slug: "doacao", name: "Doação", timezone: "America/Sao_Paulo", instructions: null, unitId: 1, serviceId: 2 },
     ...overrides,
   });
 
@@ -413,6 +413,10 @@ describe("PATCH /agendamentos/:id/status: check-in por nível", () => {
     guard.level = "atendimento";
     prismaMock.captacaoAgendamento.findUnique.mockResolvedValue(stored());
     prismaMock.captacaoAgendamento.updateMany.mockResolvedValue({ count: 1 });
+    // COMPARECEU emite a senha (cobertura detalhada em captacaoAdmin.checkin.test.ts)
+    prismaMock.service.findUnique.mockResolvedValue({ id: 2, prefix: "D", name: "Doação", isActive: true });
+    prismaMock.ticket.count.mockResolvedValue(0);
+    prismaMock.ticket.create.mockImplementation(async ({ data }: any) => ({ id: 77, ...data }));
   });
 
   it("atendimento: hoje, só a partir de AGENDADO; update + auditoria (com agendaId) na MESMA transação", async () => {
@@ -423,7 +427,9 @@ describe("PATCH /agendamentos/:id/status: check-in por nível", () => {
       data: { status: "COMPARECEU" },
     });
     expect(prismaMock.$transaction).toHaveBeenCalledTimes(1);
-    expect(auditRows()).toEqual([{ userId: 42, action: "SET_ATTENDANCE", agendaId: 1, agendamentoId: 5, at: NOW }]);
+    expect(auditRows()).toEqual([
+      { userId: 42, action: "SET_ATTENDANCE", agendaId: 1, agendamentoId: 5, details: { ticketId: 77 }, at: NOW },
+    ]);
   });
 
   it("falha da auditoria desfaz a presença (propaga o erro dentro da transação)", async () => {

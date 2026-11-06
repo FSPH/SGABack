@@ -19,6 +19,8 @@ export const holdingWhere = (now: Date) =>
   ({ OR: [{ status: "AGENDADO" }, pendingValid(now)] }) satisfies Prisma.CaptacaoAgendamentoWhereInput;
 
 const agendaRefSelect = { slug: true, name: true, timezone: true, instructions: true } satisfies Prisma.CaptacaoAgendaSelect;
+/** Agenda no check-in: além da referência, unidade/serviço onde a senha será emitida. */
+const agendaCheckInSelect = { ...agendaRefSelect, unitId: true, serviceId: true } satisfies Prisma.CaptacaoAgendaSelect;
 /** Campos da listagem do admin: SEM respostas do questionário (minimização). */
 const listSelect = {
   id: true,
@@ -208,7 +210,7 @@ export class CaptacaoAgendamentoModel {
   }
 
   static findByIdWithAgenda(id: number, client: Client = db()) {
-    return client.captacaoAgendamento.findUnique({ where: { id }, include: { agenda: { select: agendaRefSelect } } });
+    return client.captacaoAgendamento.findUnique({ where: { id }, include: { agenda: { select: agendaCheckInSelect } } });
   }
 
   /** Busca pelo hash do token (o token em claro nunca é gravado). */
@@ -288,6 +290,15 @@ export class CaptacaoAgendamentoModel {
     return count > 0;
   }
 
+  /** Leitura (dentro da transação, depois do UPDATE que trava a linha) do vínculo com a senha e do nome do doador. */
+  static findTicketLink(id: number, client: Client = db()) {
+    return client.captacaoAgendamento.findUnique({ where: { id }, select: { ticketId: true, donorName: true } });
+  }
+
+  static async setTicketId(id: number, ticketId: number, client: Client = db()) {
+    await client.captacaoAgendamento.update({ where: { id }, data: { ticketId } });
+  }
+
   // ─── Retenção / LGPD ──────────────────────────────────────────────────────
 
   /** Ids ainda não anonimizados cujo horário já passou do corte da retenção. */
@@ -311,6 +322,27 @@ export class CaptacaoAgendamentoModel {
   static async deleteRespostasForSlotsBefore(cutoff: Date) {
     const { count } = await db().captacaoResposta.deleteMany({ where: { agendamento: { slotStart: { lt: cutoff } } } });
     return count;
+  }
+
+  /** Zera o nome do doador copiado para a senha (tickets.customer_name) dos agendamentos `ids`; mantém o vínculo ticket_id. */
+  static async clearTicketNames(tx: Client, ids: number[]): Promise<number> {
+    if (ids.length === 0) return 0;
+    return Number(
+      await tx.$executeRaw`
+      UPDATE "tickets" SET "customer_name" = NULL
+      WHERE "customer_name" IS NOT NULL
+        AND "id" IN (SELECT "ticket_id" FROM "captacao_agendamentos" WHERE "id" IN (${Prisma.join(ids)}) AND "ticket_id" IS NOT NULL)`,
+    );
+  }
+
+  /** Zera o nome nas senhas de agendados (ids em captacao_agendamentos.ticket_id) criadas antes do corte. */
+  static async clearScheduledTicketNamesBefore(cutoff: Date): Promise<number> {
+    return Number(
+      await db().$executeRaw`
+      UPDATE "tickets" SET "customer_name" = NULL
+      WHERE "customer_name" IS NOT NULL AND "createdAt" < ${cutoff}
+        AND "id" IN (SELECT "ticket_id" FROM "captacao_agendamentos" WHERE "ticket_id" IS NOT NULL)`,
+    );
   }
 
   /**

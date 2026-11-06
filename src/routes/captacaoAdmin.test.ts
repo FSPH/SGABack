@@ -605,8 +605,11 @@ describe("agendamentos", () => {
   });
 
   it("PATCH status: presença ok; cancelado 409; inexistente 404; inválido 400", async () => {
-    prismaMock.captacaoAgendamento.findUnique.mockResolvedValueOnce(listRow);
+    prismaMock.captacaoAgendamento.findUnique.mockResolvedValueOnce({ ...listRow, agenda: { timezone: "America/Sao_Paulo", unitId: 1, serviceId: 2 } });
     prismaMock.captacaoAgendamento.updateMany.mockResolvedValueOnce({ count: 1 });
+    prismaMock.service.findUnique.mockResolvedValue({ id: 2, prefix: "D", name: "Doação", isActive: true });
+    prismaMock.ticket.count.mockResolvedValue(0);
+    prismaMock.ticket.create.mockImplementation(async ({ data }: any) => ({ id: 77, ...data }));
     const ok = await call("PATCH", "/agendamentos/5/status", { status: "COMPARECEU" });
     expect(ok.status).toBe(200);
     expect(prismaMock.captacaoAgendamento.updateMany.mock.calls[0][0]).toEqual({
@@ -615,7 +618,7 @@ describe("agendamentos", () => {
     });
     // Gestão corrige qualquer data (listRow é de 03/11, hoje é 02/11) e a auditoria leva o agendaId
     expect(prismaMock.captacaoAuditLog.createMany.mock.calls.at(-1)![0].data).toEqual([
-      { userId: 42, action: "SET_ATTENDANCE", agendaId: 1, agendamentoId: 5, at: NOW },
+      { userId: 42, action: "SET_ATTENDANCE", agendaId: 1, agendamentoId: 5, details: { ticketId: 77 }, at: NOW },
     ]);
 
     prismaMock.captacaoAgendamento.findUnique.mockResolvedValueOnce({ ...listRow, status: "CANCELADO" });

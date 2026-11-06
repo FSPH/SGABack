@@ -712,6 +712,23 @@ export type AdminDayAppointmentsResponse = {
 export const ATTENDANCE_STATUSES = ["COMPARECEU", "FALTOU"] as const;
 export const AppointmentStatusPatchSchema = z.object({ status: z.enum(ATTENDANCE_STATUSES) });
 
+/** Senha emitida no check-in (COMPARECEU): prioritária do tipo "Agendado", no serviço da agenda. Sem dado pessoal. */
+export const AttendanceTicketSchema = z.object({
+  id: z.number().int(),
+  ticketNumber: z.string(),
+  isPriority: z.boolean(),
+  priorityType: z.string().nullable(),
+  serviceName: z.string(),
+});
+export type AttendanceTicket = z.infer<typeof AttendanceTicketSchema>;
+/** Resposta do PATCH /agendamentos/:id/status. `ticket` só vem em COMPARECEU. */
+export const AttendanceResultSchema = z.object({
+  id: z.number().int(),
+  status: z.enum(ATTENDANCE_STATUSES),
+  ticket: AttendanceTicketSchema.optional(),
+});
+export type AttendanceResult = z.infer<typeof AttendanceResultSchema>;
+
 /**
  * POST /agendamentos/busca (admin): titular por CPF OU e-mail (no corpo, nunca na URL/log).
  * O filtro usa a personKey (HMAC) calculada com o mesmo hasher do agendamento.

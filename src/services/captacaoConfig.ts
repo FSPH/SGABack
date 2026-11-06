@@ -9,6 +9,8 @@ export const CAPTACAO_ENV = {
   retentionDays: { name: "CAPTACAO_RETENTION_DAYS", fallback: 90, min: 1, max: 3650 },
   /** Dias após o horário até apagar as respostas do questionário (dado de saúde: prazo curto). */
   answersRetentionDays: { name: "CAPTACAO_ANSWERS_RETENTION_DAYS", fallback: 7, min: 0, max: 3650 },
+  /** Dias até zerar tickets.customer_name das senhas de agendados (o vínculo ticket_id permanece). */
+  ticketNameRetentionDays: { name: "CAPTACAO_TICKET_NAME_RETENTION_DAYS", fallback: 1, min: 0, max: 3650 },
   /** Dias de guarda da trilha de auditoria. */
   auditRetentionDays: { name: "CAPTACAO_AUDIT_RETENTION_DAYS", fallback: 365, min: 1, max: 3650 },
   /** Minutos que um agendamento PENDENTE_CONFIRMACAO segura a vaga esperando o clique no e-mail. */
