@@ -64,6 +64,16 @@ describe("buildManageUrl", () => {
     expect(buildManageUrl("https://site.example/{token}", "a/b?c")).toBe("https://site.example/a%2Fb%3Fc");
   });
 
+  it("URL com rota em fragmento (#): {token} no fragmento e, sem marcador, token como último segmento do fragmento", () => {
+    expect(buildManageUrl("https://sga.example/#/agendar/agendamento/{token}", TOKEN)).toBe(
+      `https://sga.example/#/agendar/agendamento/${TOKEN}`,
+    );
+    expect(buildManageUrl("https://sga.example/#/agendar/agendamento", TOKEN)).toBe(`https://sga.example/#/agendar/agendamento/${TOKEN}`);
+    expect(buildManageUrl("https://sga.example/#/agendar/agendamento/", TOKEN)).toBe(`https://sga.example/#/agendar/agendamento/${TOKEN}`);
+    // sem fragmento continua ?token=
+    expect(buildManageUrl("https://sga.example/ag#", TOKEN)).toBe(`https://sga.example/ag?token=${TOKEN}#`);
+  });
+
   it("base ausente, inválida ou não-http(s) => null", () => {
     expect(buildManageUrl(undefined, TOKEN)).toBeNull();
     expect(buildManageUrl("   ", TOKEN)).toBeNull();

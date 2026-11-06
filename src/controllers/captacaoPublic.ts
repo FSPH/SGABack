@@ -11,6 +11,7 @@ import {
   getPublicAvailability,
   isHoneypotTriggered,
   listPublicAgendas,
+  listPublicFilters,
   loadActiveAgenda,
   loadFreshConsent,
   parseAppointmentRequest,
@@ -43,7 +44,9 @@ function optionalIpHash(c: Context): string | null {
 
 /** Controller fino das rotas públicas da Captação (sem auth, sem cookie). */
 export const CaptacaoPublicController = {
-  listAgendas: withCaptacaoErrors(async (c) => c.json(await listPublicAgendas())),
+  listAgendas: withCaptacaoErrors(async (c) => c.json(await listPublicAgendas(c.req.query()))),
+
+  filters: withCaptacaoErrors(async (c) => c.json(await listPublicFilters())),
 
   getAgenda: withCaptacaoErrors(async (c) => c.json(await getPublicAgenda(slugParam(c)))),
 

@@ -36,8 +36,15 @@ captacaoPublic.use(async (c, next) => {
   c.header("Cache-Control", "no-store");
   c.header("Pragma", "no-cache");
 });
+// A API só devolve JSON: nosniff, e Referer nunca sai (os links do site levam o token no fragmento).
+captacaoPublic.use(async (c, next) => {
+  await next();
+  c.header("X-Content-Type-Options", "nosniff");
+  c.header("Referrer-Policy", "no-referrer");
+});
 
 captacaoPublic.get("/agendas", rateLimitByIp(readLimiter, "read"), ctl.listAgendas);
+captacaoPublic.get("/filtros", rateLimitByIp(readLimiter, "read"), ctl.filters);
 captacaoPublic.get("/agendas/:slug", rateLimitByIp(readLimiter, "read"), ctl.getAgenda);
 captacaoPublic.get("/agendas/:slug/disponibilidade", rateLimitByIp(availabilityLimiter, "availability"), ctl.availability);
 captacaoPublic.post(

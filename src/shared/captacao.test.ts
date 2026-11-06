@@ -266,6 +266,8 @@ describe("payload público de agendamento", () => {
     expect(schema.safeParse(body(donor, { answers: { a: { nested: 1 } } })).success).toBe(false);
     const hp = schema.safeParse(body(donor, { website: "http://spam" }));
     expect(hp.success && hp.data.website).toBe("http://spam");
+    const hp2 = schema.safeParse(body(donor, { contact_ref: "http://spam" }));
+    expect(hp2.success && hp2.data.contact_ref).toBe("http://spam");
   });
 });
 

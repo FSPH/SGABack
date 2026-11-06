@@ -167,6 +167,8 @@ limits em memória valem em todos os modos.
 - Honeypot: formato idêntico ao do modo da agenda (com `manageToken` aleatório descartável nos modos sem confirmação),
   nada gravado nem verificado no CAPTCHA. O `emailStatus` do honeypot espelha o do modo real: `PENDING` com e-mail
   (`SKIPPED` em modo sem confirmação com SMTP desligado), `NONE` sem e-mail.
+  O campo-isca é `contact_ref` (nome não óbvio, para não sofrer autofill do navegador). O legado `website` continua
+  aceito como honeypot por compatibilidade por uma versão (clientes antigos em cache); remova-o depois.
 - Teto por rede (`CAPTACAO_EMAIL_MAX_PER_IP_HOUR`) também vale para o e-mail `CANCELLATION` disparado pelo
   `POST .../cancelar` (rede do portador do token); estourado, o e-mail vira outbox `SKIPPED` e o cancelamento segue.
   Cancelamentos do admin não têm teto por rede.
@@ -270,6 +272,37 @@ agendamento existente: não há e-mail para fechar o oráculo, e o CAPTCHA + tet
   exclusão). O cache é por processo; a criação sempre reconfere as vagas com a agenda travada.
 - Vitrine (`GET /agendas`) usa a mesma regra de oferta da página da agenda e da criação: some a agenda ACTIVE
   sem o consentimento global exigido (aviso; saúde se há questionário; responsável se aceita menores).
+
+## Página pública de agendamento no SGA (`/#/agendar`)
+
+Endpoints de vitrine (sem auth, mesmo `readLimiter` de 120/min por rede, `no-store`):
+
+- `GET /api/public/captacao/agendas?serviceId=&unitId=&limit=&cursor=` -> `{ agendas, nextCursor }`
+  - Query validada com zod `.strict()`: `serviceId`/`unitId` inteiros positivos; `limit` 1..50 (padrão 20); `cursor`
+    opaco, até 2048 caracteres (devolvido em `nextCursor`; não interprete). Qualquer parâmetro desconhecido, valor inválido ou cursor
+    inválido => `400 VALIDATION_ERROR` com `fields`.
+  - `agendas[]`: `{ slug, name, description, unit: {id,name}|null, service: {id,name}|null }` (whitelist; nada de
+    capacidade, regras, políticas ou id de agenda). Ordenação estável por `name`, depois `id`. `nextCursor` é `null`
+    na última página. Unidade/serviço são buscados em lote por id (a agenda guarda os ids sem FK); inexistente => `null`.
+  - Antes era um array puro; agora é o objeto acima (breaking change para consumidores antigos).
+- `GET /api/public/captacao/filtros` -> `{ services: [{id,name}], units: [{id,name}] }`, só serviços/unidades com ao
+  menos uma agenda ACTIVE e oferecida, ordenados por nome e id.
+- Toda resposta de `/api/public/captacao/*` leva `Cache-Control: no-store`, `X-Content-Type-Options: nosniff` e
+  `Referrer-Policy: no-referrer`.
+
+Configuração para a página dentro do SGA:
+
+- `CAPTACAO_PUBLIC_ORIGINS` deve incluir a **origem do próprio SGA** (ex.: `https://sga.example`): o POST do front
+  same-origin envia `Origin` e, fora da lista, responde `403 FORBIDDEN_ORIGIN`. Mantenha também a origem do portal
+  externo se ele embutir/consumir a API.
+- `CAPTACAO_PUBLIC_BASE_URL` / `CAPTACAO_PUBLIC_CONFIRM_URL` com o marcador `{token}` no formato
+  `https://<sga>/#/agendar/agendamento/{token}`: o token fica no **fragmento**, que o navegador não envia ao servidor
+  nem em `Referer`. Sem o marcador, uma URL com fragmento recebe o token como último segmento do fragmento
+  (`https://<sga>/#/agendar/agendamento` -> `.../agendamento/<token>`); sem fragmento o token vai em `?token=`.
+- `TRUST_PROXY_HOPS=2` atrás de Cloudflare + nginx (1 se só o nginx/Railway); valor errado deixa forjar o IP ou
+  agrupa todos no IP do proxy.
+- O nginx do front precisa repassar `X-Forwarded-For` (`$proxy_add_x_forwarded_for`).
+- Política do `409 ALREADY_BOOKED` nos modos sem confirmação: inalterada (decisão pendente).
 
 ## Orçamento de e-mail
 

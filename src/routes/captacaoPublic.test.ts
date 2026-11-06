@@ -79,6 +79,8 @@ beforeEach(() => {
 
   prismaMock.captacaoAgenda.findUnique.mockResolvedValue(agendaRow());
   prismaMock.captacaoAgenda.findMany.mockResolvedValue([{ ...agendaRow(), description: null }]);
+  prismaMock.unit.findMany.mockResolvedValue([{ id: 1, name: "Hemocentro" }]);
+  prismaMock.service.findMany.mockResolvedValue([{ id: 2, name: "Doação" }]);
   prismaMock.captacaoQuestionario.findUnique.mockResolvedValue(questionarioRow());
   prismaMock.$queryRaw.mockResolvedValue([{ id: 1 }]);
   prismaMock.captacaoAgendamento.findMany.mockResolvedValue([]);
@@ -100,10 +102,188 @@ describe("GET /agendas e /agendas/:slug", () => {
   it("lista só agendas ativas, com no-store e sem cookies", async () => {
     const res = await get("/agendas");
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual([{ slug: "doacao-sangue", name: "Doação de sangue", description: null }]);
+    expect(await res.json()).toEqual({
+      agendas: [
+        {
+          slug: "doacao-sangue",
+          name: "Doação de sangue",
+          description: null,
+          unit: { id: 1, name: "Hemocentro" },
+          service: { id: 2, name: "Doação" },
+        },
+      ],
+      nextCursor: null,
+    });
     expect(prismaMock.captacaoAgenda.findMany.mock.calls[0][0].where).toEqual({ status: "ACTIVE" });
     expect(res.headers.get("cache-control")).toBe("no-store");
     expect(res.headers.get("set-cookie")).toBeNull();
+  });
+
+  it("cabeçalhos de segurança em toda resposta pública (sucesso e erro)", async () => {
+    for (const path of ["/agendas", "/filtros", "/agendas/nao-existe", "/agendas?x=1"]) {
+      const res = await get(path);
+      expect(res.headers.get("x-content-type-options")).toBe("nosniff");
+      expect(res.headers.get("referrer-policy")).toBe("no-referrer");
+      expect(res.headers.get("cache-control")).toBe("no-store");
+    }
+  });
+
+  it("não vaza campos além da whitelist (nem ids de agenda, capacidade, regras, políticas)", async () => {
+    const body = await (await get("/agendas")).json();
+    expect(Object.keys(body).sort()).toEqual(["agendas", "nextCursor"]);
+    expect(Object.keys(body.agendas[0]).sort()).toEqual(["description", "name", "service", "slug", "unit"]);
+    expect(Object.keys(body.agendas[0].unit).sort()).toEqual(["id", "name"]);
+    expect(Object.keys(body.agendas[0].service).sort()).toEqual(["id", "name"]);
+    const json = JSON.stringify(body);
+    for (const leak of ["slotCapacity", "dailyCapacity", "regras", "minAge", "status", "unitId", "serviceId", "confirmationMode"]) {
+      expect(json).not.toContain(leak);
+    }
+    // unidade/serviço: só id e name são pedidos ao banco
+    expect(prismaMock.unit.findMany.mock.calls[0][0].select).toEqual({ id: true, name: true });
+    expect(prismaMock.service.findMany.mock.calls[0][0].select).toEqual({ id: true, name: true });
+  });
+
+  it("unidade/serviço inexistentes => null; busca em lote (uma consulta por tabela)", async () => {
+    prismaMock.captacaoAgenda.findMany.mockResolvedValue([
+      { ...agendaRow({ id: 1, slug: "a", name: "A" }), description: null },
+      { ...agendaRow({ id: 2, slug: "b", name: "B", unitId: 9, serviceId: 8 }), description: null },
+      { ...agendaRow({ id: 3, slug: "c", name: "C" }), description: null },
+    ]);
+    prismaMock.unit.findMany.mockResolvedValue([{ id: 1, name: "Hemocentro" }]);
+    prismaMock.service.findMany.mockResolvedValue([]);
+    const { agendas } = await (await get("/agendas")).json();
+    expect(agendas.map((a: any) => [a.slug, a.unit?.id ?? null, a.service])).toEqual([
+      ["a", 1, null],
+      ["b", null, null],
+      ["c", 1, null],
+    ]);
+    expect(prismaMock.unit.findMany).toHaveBeenCalledTimes(1);
+    expect(prismaMock.unit.findMany.mock.calls[0][0].where).toEqual({ id: { in: [1, 9] } });
+    expect(prismaMock.service.findMany.mock.calls[0][0].where).toEqual({ id: { in: [2, 8] } });
+  });
+
+  it("filtros serviceId/unitId vão para a consulta (só ACTIVE)", async () => {
+    expect((await get("/agendas?serviceId=2&unitId=1")).status).toBe(200);
+    expect(prismaMock.captacaoAgenda.findMany.mock.calls[0][0].where).toEqual({ status: "ACTIVE", unitId: 1, serviceId: 2 });
+  });
+
+  it("validação strict: param desconhecido, inteiros inválidos, limit fora de 1..50 e cursor inválido => 400", async () => {
+    const bad = [
+      "?foo=1",
+      "?serviceId=0",
+      "?serviceId=-1",
+      "?serviceId=abc",
+      "?serviceId=1.5",
+      "?serviceId=1e3",
+      "?unitId=0",
+      "?unitId=99999999999",
+      "?limit=0",
+      "?limit=51",
+      "?limit=-1",
+      "?limit=x",
+      "?cursor=%25%25%25",
+      "?cursor=bm90LWpzb24", // base64url de "not-json"
+      `?cursor=${Buffer.from(JSON.stringify(["A", "1"])).toString("base64url")}`, // id não numérico
+      `?cursor=${Buffer.from(JSON.stringify(["A", -3])).toString("base64url")}`,
+      `?cursor=${"a".repeat(2049)}`,
+    ];
+    for (const q of bad) {
+      const res = await get(`/agendas${q}`);
+      expect(res.status, q).toBe(400);
+      expect((await res.json()).code).toBe("VALIDATION_ERROR");
+    }
+    expect((await get("/agendas?limit=1")).status).toBe(200);
+    expect((await get("/agendas?limit=50")).status).toBe(200);
+  });
+
+  it("paginação por (nome, id): limit, nextCursor opaco, última página com null, ordem estável", async () => {
+    const rows = [
+      { ...agendaRow({ id: 5, slug: "e", name: "Beta" }), description: null },
+      { ...agendaRow({ id: 3, slug: "c", name: "Alfa" }), description: null },
+      { ...agendaRow({ id: 4, slug: "d", name: "Alfa" }), description: null },
+      { ...agendaRow({ id: 1, slug: "a", name: "Gama" }), description: null },
+      { ...agendaRow({ id: 2, slug: "b", name: "Delta" }), description: null },
+    ];
+    prismaMock.captacaoAgenda.findMany.mockResolvedValue(rows);
+    const page = async (q: string) => (await get(`/agendas${q}`)).json();
+
+    const p1 = await page("?limit=2");
+    expect(p1.agendas.map((a: any) => a.slug)).toEqual(["c", "d"]);
+    expect(p1.nextCursor).toMatch(/^[A-Za-z0-9_-]+$/);
+    const p2 = await page(`?limit=2&cursor=${p1.nextCursor}`);
+    expect(p2.agendas.map((a: any) => a.slug)).toEqual(["e", "b"]);
+    const p3 = await page(`?limit=2&cursor=${p2.nextCursor}`);
+    expect(p3.agendas.map((a: any) => a.slug)).toEqual(["a"]);
+    expect(p3.nextCursor).toBeNull();
+    // limite exato: sem página vazia extra
+    expect((await page("?limit=5")).nextCursor).toBeNull();
+    // padrão 20
+    expect((await page("")).agendas).toHaveLength(5);
+  });
+
+  it("cursor de agenda com nome de 200 caracteres (multibyte) passa de 300 chars e ainda é aceito", async () => {
+    const longName = "é".repeat(100) + "漢".repeat(100);
+    const rows = [
+      { ...agendaRow({ id: 1, slug: "a", name: longName }), description: null },
+      { ...agendaRow({ id: 2, slug: "b", name: "Zeta" }), description: null },
+    ];
+    prismaMock.captacaoAgenda.findMany.mockResolvedValue(rows);
+    const p1 = await (await get("/agendas?limit=1")).json();
+    expect(p1.nextCursor.length).toBeGreaterThan(300);
+    const res = await get(`/agendas?limit=1&cursor=${p1.nextCursor}`);
+    expect(res.status).toBe(200);
+  });
+
+  it("limite padrão é 20 e cursor de item que sumiu continua válido", async () => {
+    const rows = Array.from({ length: 25 }, (_, i) => ({
+      ...agendaRow({ id: i + 1, slug: `s${i + 1}`, name: `N${String(i + 1).padStart(2, "0")}` }),
+      description: null,
+    }));
+    prismaMock.captacaoAgenda.findMany.mockResolvedValue(rows);
+    const p1 = await (await get("/agendas")).json();
+    expect(p1.agendas).toHaveLength(20);
+    expect(p1.nextCursor).not.toBeNull();
+    prismaMock.captacaoAgenda.findMany.mockResolvedValue(rows.filter((r) => r.id !== 20)); // a do cursor foi desativada
+    const p2 = await (await get(`/agendas?cursor=${p1.nextCursor}`)).json();
+    expect(p2.agendas.map((a: any) => a.slug)).toEqual(["s21", "s22", "s23", "s24", "s25"]);
+    expect(p2.nextCursor).toBeNull();
+  });
+
+  it("GET /filtros: só serviços/unidades de agendas ativas e oferecidas, ordenados, sem dados extras", async () => {
+    prismaMock.captacaoAgenda.findMany.mockResolvedValue([
+      { ...agendaRow({ id: 1, slug: "a", name: "A", unitId: 1, serviceId: 2, publishedQuestionnaireId: null }), description: null },
+      { ...agendaRow({ id: 2, slug: "b", name: "B", unitId: 3, serviceId: 2, publishedQuestionnaireId: null }), description: null },
+      { ...agendaRow({ id: 3, slug: "c", name: "C", unitId: 4, serviceId: 7 }), description: null }, // exige saúde
+    ]);
+    prismaMock.unit.findMany.mockResolvedValue([
+      { id: 3, name: "Zeta" },
+      { id: 1, name: "Alfa" },
+    ]);
+    prismaMock.service.findMany.mockResolvedValue([{ id: 2, name: "Doação" }]);
+    setGlobalConsent(prismaMock, { PRIVACY: PRIVACY_NOTICE, GUARDIAN: GUARDIAN_CONSENT_TEXT, HEALTH: null });
+    invalidateGlobalConsentCache();
+    const res = await get("/filtros");
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({
+      services: [{ id: 2, name: "Doação" }],
+      units: [
+        { id: 1, name: "Alfa" },
+        { id: 3, name: "Zeta" },
+      ],
+    });
+    // só os ids das agendas oferecidas foram consultados
+    expect(prismaMock.unit.findMany.mock.calls[0][0].where).toEqual({ id: { in: [1, 3] } });
+    expect(prismaMock.service.findMany.mock.calls[0][0].where).toEqual({ id: { in: [2] } });
+  });
+
+  it("GET /filtros: vazio sem agendas oferecidas e sem consultar unidades/serviços; usa o readLimiter", async () => {
+    prismaMock.captacaoAgenda.findMany.mockResolvedValue([]);
+    expect(await (await get("/filtros")).json()).toEqual({ services: [], units: [] });
+    expect(prismaMock.unit.findMany).not.toHaveBeenCalled();
+    expect(prismaMock.service.findMany).not.toHaveBeenCalled();
+    for (let i = 0; i < 119; i++) await get("/filtros");
+    expect((await get("/filtros")).status).toBe(429);
+    expect((await get("/agendas")).status).toBe(429); // mesmo bucket "read"
   });
 
   it("listagem usa a MESMA regra de oferta da página/criação, agora sobre o consentimento GLOBAL", async () => {
@@ -116,7 +296,7 @@ describe("GET /agendas e /agendas/:slug", () => {
     ];
     prismaMock.captacaoAgenda.findMany.mockResolvedValue(candidates);
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    const names = async () => (await (await get("/agendas")).json()).map((a: any) => a.slug);
+    const names = async () => (await (await get("/agendas")).json()).agendas.map((a: any) => a.slug);
     const full = { PRIVACY: PRIVACY_NOTICE, HEALTH: HEALTH_CONSENT_TEXT, GUARDIAN: GUARDIAN_CONSENT_TEXT };
 
     expect(await names()).toEqual(["ok", "com-saude", "com-menores"]);
@@ -421,7 +601,13 @@ describe("POST /agendas/:slug/agendamentos", () => {
     expect((await res.json()).code).toBe("AGENDA_CHANGED");
   });
 
-  it("honeypot preenchido: 201 com formato de sucesso e NADA gravado", async () => {
+  it("honeypot novo (contact_ref) preenchido: 201 falso e nada gravado", async () => {
+    const res = await book(appointmentBody({ contact_ref: "http://spam.example", donor: { name: "x", email: "y" } }));
+    expect(res.status).toBe(201);
+    expect(prismaMock.captacaoAgendamento.create).not.toHaveBeenCalled();
+  });
+
+  it("honeypot legado (website) preenchido: 201 com formato de sucesso e NADA gravado", async () => {
     const res = await book(appointmentBody({ website: "http://spam.example", donor: { name: "x", email: "y" } }));
     expect(res.status).toBe(201);
     const body = await res.json();

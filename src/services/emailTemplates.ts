@@ -106,7 +106,12 @@ export function buildManageUrl(baseUrl: string | undefined, token: string): stri
     return null;
   }
   if (url.protocol !== "https:" && url.protocol !== "http:") return null;
-  if (!base.includes("{token}")) url.searchParams.set("token", token);
+  if (!base.includes("{token}")) {
+    // Rota em fragmento (https://sga/#/agendar/agendamento): ?token= antes do # seria ignorado pela rota; o token vira
+    // o último segmento do fragmento (que o navegador não envia ao servidor nem em Referer).
+    if (url.hash.length > 1) url.hash = `${url.hash.replace(/\/+$/, "")}/${encoded}`;
+    else url.searchParams.set("token", token);
+  }
   return url.toString();
 }
 

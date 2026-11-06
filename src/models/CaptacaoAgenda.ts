@@ -38,14 +38,20 @@ export class CaptacaoAgendaModel {
    * Candidatas à vitrine pública: ACTIVE, com os campos de vitrine e os que a regra de oferta
    * (captacaoBooking.offerProblems, que também depende do consentimento global) precisa para o filtro final.
    */
-  static listActive() {
+  static listActive(filter: { unitId?: number; serviceId?: number } = {}) {
     return db().captacaoAgenda.findMany({
-      where: { status: "ACTIVE" },
+      where: {
+        status: "ACTIVE",
+        ...(filter.unitId ? { unitId: filter.unitId } : {}),
+        ...(filter.serviceId ? { serviceId: filter.serviceId } : {}),
+      },
       select: {
         id: true,
         slug: true,
         name: true,
         description: true,
+        unitId: true,
+        serviceId: true,
         status: true,
         publishedQuestionnaireId: true,
         minAge: true,
@@ -54,6 +60,17 @@ export class CaptacaoAgendaModel {
       },
       orderBy: { name: "asc" },
     });
+  }
+
+  /** Nomes de unidades e serviços em lote (a agenda guarda os ids sem FK). Só id e name saem daqui. */
+  static async namesByIds(unitIds: number[], serviceIds: number[]) {
+    type Row = { id: number; name: string };
+    const [units, services]: Row[][] = await Promise.all([
+      unitIds.length ? db().unit.findMany({ where: { id: { in: unitIds } }, select: { id: true, name: true } }) : [],
+      serviceIds.length ? db().service.findMany({ where: { id: { in: serviceIds } }, select: { id: true, name: true } }) : [],
+    ]);
+    const toMap = (rows: Row[]) => new Map<number, string>(rows.map((r): [number, string] => [r.id, r.name]));
+    return { units: toMap(units), services: toMap(services) };
   }
 
   static create(data: Prisma.CaptacaoAgendaUncheckedCreateInput, client: Client = db()) {

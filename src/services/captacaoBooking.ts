@@ -45,6 +45,7 @@
  *   a tentativa de envio imediata só é disparada depois do commit.
  */
 import type { CaptacaoAgendamento } from "@prisma/client";
+import { z } from "zod";
 import { db } from "../lib/prisma.ts";
 import { CaptacaoAgendaModel, dateKeyToDb, type AgendaWithSchedule, type Client } from "../models/CaptacaoAgenda.ts";
 import { CaptacaoAgendamentoModel } from "../models/CaptacaoAgendamento.ts";
@@ -316,13 +317,100 @@ export async function getPublicAgenda(slug: string) {
   return toPublicAgenda(agenda, await publishedQuestionnaire(agenda), consent);
 }
 
-/** Vitrine: mesma regra de oferta da página da agenda e da criação (sem aviso no log a cada listagem). */
-export async function listPublicAgendas() {
+const positiveIntParam = z
+  .string()
+  .regex(/^[1-9]\d{0,9}$/, "Informe um inteiro positivo")
+  .transform(Number)
+  .refine((n) => n <= 2_147_483_647, "Valor fora do intervalo");
+
+export const PUBLIC_AGENDAS_DEFAULT_LIMIT = 20;
+export const PUBLIC_AGENDAS_MAX_LIMIT = 50;
+/** Cursor = base64url(JSON [nome<=200, id]); 2048 cobre nome de 200 chars multibyte/com escapes JSON. */
+export const PUBLIC_AGENDAS_CURSOR_MAX = 2048;
+
+/** Query de GET /agendas: strict (parâmetro desconhecido => 400); `limit` 1..50 (padrão 20); `cursor` opaco. */
+export const PublicAgendaListQuerySchema = z
+  .object({
+    serviceId: positiveIntParam.optional(),
+    unitId: positiveIntParam.optional(),
+    limit: z
+      .string()
+      .regex(/^\d{1,3}$/, "Informe um inteiro entre 1 e 50")
+      .transform(Number)
+      .refine((n) => n >= 1 && n <= PUBLIC_AGENDAS_MAX_LIMIT, "Informe um inteiro entre 1 e 50")
+      .default(String(PUBLIC_AGENDAS_DEFAULT_LIMIT)),
+    cursor: z.string().min(1).max(PUBLIC_AGENDAS_CURSOR_MAX).optional(),
+  })
+  .strict();
+
+type AgendaCursor = { name: string; id: number };
+
+const encodeCursor = (c: AgendaCursor) => Buffer.from(JSON.stringify([c.name, c.id]), "utf8").toString("base64url");
+
+/** Cursor opaco = (nome, id) do último item da página anterior; qualquer coisa fora disso => 400. */
+function decodeCursor(raw: string): AgendaCursor {
+  const invalid = () => validationError({ cursor: "Cursor inválido" });
+  if (!/^[A-Za-z0-9_-]+$/.test(raw)) throw invalid();
+  try {
+    const parsed: unknown = JSON.parse(Buffer.from(raw, "base64url").toString("utf8"));
+    if (Array.isArray(parsed) && parsed.length === 2) {
+      const [name, id] = parsed;
+      if (typeof name === "string" && name.length <= 200 && Number.isInteger(id) && id > 0) return { name, id };
+    }
+  } catch {
+    /* cai no erro abaixo */
+  }
+  throw invalid();
+}
+
+const nameCollator = new Intl.Collator("pt-BR");
+/** Ordem estável da vitrine: nome, depois id. */
+const compareAgendas = (a: AgendaCursor, b: AgendaCursor) => nameCollator.compare(a.name, b.name) || a.id - b.id;
+
+/** Agendas ACTIVE e oferecidas (mesma regra da página da agenda e da criação; sem aviso no log a cada listagem). */
+async function offeredAgendas(filter: { unitId?: number; serviceId?: number } = {}) {
   const consent = await publicGlobalConsent();
-  const candidates = await CaptacaoAgendaModel.listActive();
-  return candidates
-    .filter((a) => offerProblems(a, consent).length === 0)
-    .map((a) => ({ slug: a.slug, name: a.name, description: a.description }));
+  const candidates = await CaptacaoAgendaModel.listActive(filter);
+  return candidates.filter((a) => offerProblems(a, consent).length === 0).sort(compareAgendas);
+}
+
+/**
+ * Vitrine paginada. Só `slug`, `name`, `description` e `{id,name}` de unidade/serviço saem daqui (whitelist
+ * explícita: nada de ids de agenda, capacidade ou regras). Unidade/serviço ausentes => null.
+ */
+export async function listPublicAgendas(query: unknown = {}) {
+  const { serviceId, unitId, limit, cursor } = parseOrThrow(PublicAgendaListQuerySchema, query);
+  const after = cursor ? decodeCursor(cursor) : null;
+  const offered = await offeredAgendas({ unitId, serviceId });
+  const rest = after ? offered.filter((a) => compareAgendas(a, after) > 0) : offered;
+  const page = rest.slice(0, limit);
+  const names = await CaptacaoAgendaModel.namesByIds(
+    [...new Set(page.map((a) => a.unitId))],
+    [...new Set(page.map((a) => a.serviceId))],
+  );
+  const last = page[page.length - 1];
+  return {
+    agendas: page.map((a) => ({
+      slug: a.slug,
+      name: a.name,
+      description: a.description,
+      unit: names.units.has(a.unitId) ? { id: a.unitId, name: names.units.get(a.unitId)! } : null,
+      service: names.services.has(a.serviceId) ? { id: a.serviceId, name: names.services.get(a.serviceId)! } : null,
+    })),
+    nextCursor: rest.length > page.length && last ? encodeCursor(last) : null,
+  };
+}
+
+/** Filtros da vitrine: só serviços/unidades com ao menos uma agenda ativa e oferecida, ordenados por nome e id. */
+export async function listPublicFilters() {
+  const offered = await offeredAgendas();
+  const names = await CaptacaoAgendaModel.namesByIds(
+    [...new Set(offered.map((a) => a.unitId))],
+    [...new Set(offered.map((a) => a.serviceId))],
+  );
+  const toSorted = (m: Map<number, string>) =>
+    [...m.entries()].map(([id, name]) => ({ id, name })).sort((a, b) => compareAgendas(a, b));
+  return { services: toSorted(names.services), units: toSorted(names.units) };
 }
 
 type PublicAvailability = {
@@ -359,10 +447,13 @@ export async function getPublicAvailability(slug: string, query: unknown, now: D
 
 // ─── Criação ────────────────────────────────────────────────────────────────
 
-/** Honeypot: campo `website` invisível; humano deixa vazio. */
+/** Nomes do campo-isca. `contact_ref` é o atual; `website` é o legado, aceito por compatibilidade (remover numa versão futura). */
+export const HONEYPOT_FIELDS = ["contact_ref", "website"] as const;
+
+/** Honeypot: campos invisíveis; humano deixa vazios. */
 export function isHoneypotTriggered(body: unknown): boolean {
-  const website = (body as { website?: unknown } | null)?.website;
-  return website !== undefined && website !== null && String(website).trim() !== "";
+  const obj = (body ?? {}) as Record<string, unknown>;
+  return HONEYPOT_FIELDS.some((f) => obj[f] !== undefined && obj[f] !== null && String(obj[f]).trim() !== "");
 }
 
 type PublicAgendaRef = { slug: string; name: string; timezone: string; instructions: string | null };

@@ -569,7 +569,7 @@ export type PublicAppointmentOptions = {
 };
 
 /**
- * POST /agendas/:slug/agendamentos. `website` é o honeypot (humanos deixam vazio).
+ * POST /agendas/:slug/agendamentos. `contact_ref` (e o legado `website`) é o honeypot (humanos deixam vazio).
  * `guardianConsent` só é exigido (no service) quando o doador tem menos de 18 anos no dia do horário.
  */
 export function buildPublicAppointmentSchema(requiredFields: RequiredFields, opts: PublicAppointmentOptions = {}) {
@@ -586,6 +586,9 @@ export function buildPublicAppointmentSchema(requiredFields: RequiredFields, opt
       ? z.literal(true, { errorMap: () => ({ message: "É necessário consentir com o uso dos dados de saúde" }) })
       : z.boolean().optional(),
     guardianConsent: z.boolean().optional(),
+    /** Honeypot atual (nome não óbvio, resistente a autofill). */
+    contact_ref: z.string().max(200).optional(),
+    /** Honeypot legado, aceito por compatibilidade por uma versão; removê-lo depois. */
     website: z.string().max(200).optional(),
     /** Token do Cloudflare Turnstile; exigido (no service) só nos modos sem confirmação por e-mail. Nunca gravado. */
     captchaToken: z.string().max(CAPTCHA_TOKEN_MAX).optional(),
