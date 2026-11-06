@@ -454,3 +454,34 @@ describe("consentimento global — PUT x POST (ordem de lock head -> agenda)", (
     expect(fake.global.version).toBe("G-2");
   });
 });
+
+describe("persistAppointment — concorrência nos modos sem confirmação (NOTIFY_ONLY)", () => {
+  const notify = (overrides: Record<string, unknown> = {}) => agendaRow({ donorEmailMode: "REQUIRED", confirmationMode: "NOTIFY_ONLY", ...overrides });
+
+  it("N+1 pessoas no mesmo bloco com N vagas: exatamente N AGENDADOS definitivos (vaga sem confirmar) e 1 SLOT_FULL", async () => {
+    const agenda = notify({ slotCapacity: 3 });
+    fake = createFakeDb(agenda);
+    const results = await Promise.all(Array.from({ length: 4 }, (_, i) => book(agenda, `n${i}@example.com`)));
+
+    expect(results.filter((r) => r === "ok")).toHaveLength(3);
+    expect(results.filter((r) => r === "SLOT_FULL")).toHaveLength(1);
+    expect(fake.rows).toHaveLength(3);
+    expect(fake.rows.every((r) => r.status === "AGENDADO" && r.confirmExpiresAt == null)).toBe(true);
+    expect(fake.outbox.every((o) => o.kind === "CONFIRMATION")).toBe(true);
+  });
+
+  it("mesma pessoa em paralelo no mesmo dia: um registro e ALREADY_BOOKED explícito para os demais (sem uniformidade)", async () => {
+    const agenda = notify({ slotCapacity: 5 });
+    fake = createFakeDb(agenda);
+    const results = await Promise.all([
+      book(agenda, "maria@example.com", SLOT),
+      book(agenda, "MARIA@example.com", SLOT_2),
+      book(agenda, "maria+outra@example.com", SLOT_3),
+    ]);
+    expect(results.filter((r) => r === "ok")).toHaveLength(1);
+    expect(results.filter((r) => r === "ALREADY_BOOKED")).toHaveLength(2);
+    expect(fake.rows).toHaveLength(1);
+    // Nenhum aviso de duplicidade nesse modo
+    expect(fake.outbox.map((o) => o.kind)).toEqual(["CONFIRMATION"]);
+  });
+});

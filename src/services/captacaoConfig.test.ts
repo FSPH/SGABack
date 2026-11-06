@@ -1,10 +1,13 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import {
   CAPTACAO_ENV,
+  CAPTCHA_DISABLED_IGNORED,
+  captchaBypassAllowed,
   captacaoSetting,
   intFromEnv,
   publicLinksProblem,
   resetCaptacaoConfigWarnings,
+  captchaProblem,
   warnCaptacaoBootConfig,
 } from "./captacaoConfig.ts";
 
@@ -63,10 +66,29 @@ describe("links públicos dos e-mails (CAPTACAO_PUBLIC_BASE_URL / CONFIRM_URL)",
 
   it("boot: em produção avisa (console.error, sem o valor); fora de produção fica em silêncio", () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
-    expect(warnCaptacaoBootConfig({ NODE_ENV: "production" })).toEqual(["CAPTACAO_PUBLIC_BASE_URL não definida"]);
+    const secret = { CAPTACAO_CAPTCHA_SECRET: "s3cret" };
+    expect(warnCaptacaoBootConfig({ NODE_ENV: "production", ...secret })).toEqual(["CAPTACAO_PUBLIC_BASE_URL não definida"]);
     expect(console.error).toHaveBeenCalledWith(expect.stringContaining("503"));
-    expect(warnCaptacaoBootConfig({ NODE_ENV: "production", CAPTACAO_PUBLIC_BASE_URL: BASE })).toEqual([]);
+    expect(warnCaptacaoBootConfig({ NODE_ENV: "production", CAPTACAO_PUBLIC_BASE_URL: BASE, ...secret })).toEqual([]);
+    expect(warnCaptacaoBootConfig({ NODE_ENV: "production", CAPTACAO_PUBLIC_BASE_URL: BASE })).toEqual(["CAPTACAO_CAPTCHA_SECRET não definida"]);
+    expect(captchaProblem({ CAPTACAO_CAPTCHA_SECRET: "  " })).toBe("CAPTACAO_CAPTCHA_SECRET não definida");
     expect(warnCaptacaoBootConfig({ NODE_ENV: "development" })).toEqual([]);
-    expect(console.error).toHaveBeenCalledTimes(1);
+    expect(console.error).toHaveBeenCalledTimes(2);
+  });
+
+  it("boot: CAPTACAO_CAPTCHA_DISABLED=true em produção é ignorado, com aviso", () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const env = { NODE_ENV: "production", CAPTACAO_PUBLIC_BASE_URL: BASE, CAPTACAO_CAPTCHA_SECRET: "s", CAPTACAO_CAPTCHA_DISABLED: "true" };
+    expect(warnCaptacaoBootConfig(env)).toEqual([CAPTCHA_DISABLED_IGNORED]);
+    expect(console.error).toHaveBeenCalledWith(expect.stringContaining("ignorado"));
+  });
+
+  it("captchaBypassAllowed: só com opt-in true E NODE_ENV development/test", () => {
+    const on = { CAPTACAO_CAPTCHA_DISABLED: "true" };
+    expect(captchaBypassAllowed({ ...on, NODE_ENV: "development" })).toBe(true);
+    expect(captchaBypassAllowed({ ...on, NODE_ENV: "test" })).toBe(true);
+    expect(captchaBypassAllowed({ ...on, NODE_ENV: "production" })).toBe(false);
+    expect(captchaBypassAllowed(on)).toBe(false);
+    expect(captchaBypassAllowed({ NODE_ENV: "development" })).toBe(false);
   });
 });

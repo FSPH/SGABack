@@ -48,11 +48,124 @@ Toda leitura/ação grava em `captacao_audit_log` (só ids, nunca nome, e-mail, 
 `LIST_APPOINTMENTS` (lista do dia sem busca e por agenda), `PERSON_SEARCH` (qualquer busca: nome, CPF ou
 e-mail, em `dia/busca` e em `agendamentos/busca`), `VIEW_APPOINTMENT`, `CANCEL_APPOINTMENT`,
 `BULK_CANCEL_BY_IP`, `SET_ATTENDANCE`, `RESEND_EMAIL`, `ANONYMIZE_APPOINTMENT`, `UPDATE_GLOBAL_CONSENT` (consentimento
-global; `details` com versões e sha256, nunca o texto). `SET_ATTENDANCE` grava
+global; `details` com versões e sha256, nunca o texto), `UPDATE_DELIVERY_POLICY` (mudança da política de e-mail da agenda;
+`details` = `{from, to, pendingConfirmations}`, só modos e contagem). `SET_ATTENDANCE` grava
 `agendaId` e roda na mesma transação do update de status (sem presença sem trilha). Falha de auditoria
 propaga (fail-closed).
 
-## Confirmação por e-mail (double opt-in)
+## Política de e-mail do doador por agenda
+
+Cada agenda tem duas colunas tipadas (`captacao_agendas`, **não** ficam em `requiredFields`), com CHECKs no banco:
+
+- `donorEmailMode`: `REQUIRED` (padrão) | `OPTIONAL` | `OFF` (o e-mail nem é pedido: a chave `donor.email` é rejeitada).
+- `confirmationMode`: `EMAIL_CONFIRM` (padrão; double opt-in) | `NOTIFY_ONLY` (nasce `AGENDADO`; o e-mail só avisa).
+
+Agendas existentes ficam em `REQUIRED` + `EMAIL_CONFIRM` (DEFAULT da migration): **comportamento idêntico ao anterior**.
+
+### Combinações e regras de validação
+
+| donorEmailMode | confirmationMode | Válida? |
+|---|---|---|
+| REQUIRED | EMAIL_CONFIRM | sim (padrão) |
+| REQUIRED | NOTIFY_ONLY | sim |
+| OPTIONAL | NOTIFY_ONLY | sim (CPF `REQUIRED`) |
+| OFF | NOTIFY_ONLY | sim (CPF `REQUIRED`) |
+| OPTIONAL | EMAIL_CONFIRM | não: `400` em `fields.confirmationMode` |
+| OFF | EMAIL_CONFIRM | normalizada pelo admin para `OFF` + `NOTIFY_ONLY` (CHECK no banco barra a combinação) |
+
+- `EMAIL_CONFIRM` exige e-mail `REQUIRED`. Com e-mail `OPTIONAL` ou `OFF` o **estado final** da agenda exige
+  `requiredFields.cpf = REQUIRED` (a identidade do doador é o CPF): erro `400` em `fields["requiredFields.cpf"]`
+  na criação, na atualização e na ativação (`assertAgendaFinalState`, estado final = patch sobre o atual).
+- A lógica fica num módulo de domínio puro, `src/shared/captacaoDelivery.ts` (`agendaDeliveryPolicy` com default
+  seguro, `deliveryPolicyError`, `resolveBooking`): o booking não espalha `if` por modo.
+- Mudar a política é auditado (`UPDATE_DELIVERY_POLICY`). A resposta do `PUT /agendas/:id` traz
+  `deliveryPolicyChange: { from, to, pendingConfirmations }` (só quando a política mudou). Pedidos
+  `PENDENTE_CONFIRMACAO` já criados **continuam válidos** (confirmar e cancelar olham o status da linha, não a política).
+
+### Matriz de comportamento do `POST /agendas/:slug/agendamentos`
+
+| Modo | Status inicial | Primeiro e-mail | SMTP/links/tetos | CAPTCHA | `manageToken` na resposta | Duplicidade (mesma personKey no dia) |
+|---|---|---|---|---|---|---|
+| `EMAIL_CONFIRM` (+REQUIRED) | `PENDENTE_CONFIRMACAO` (segura a vaga por `CAPTACAO_CONFIRM_TTL_MINUTES`) | `CONFIRMATION_REQUEST` (só o link) | exigidos: `503 MAILER_DISABLED` / `503 SERVICE_UNAVAILABLE` / `429 EMAIL_RECIPIENT_LIMIT` / `429 EMAIL_IP_LIMIT` | não | **nunca** | resposta uniforme `201` (sem criar registro) |
+| `NOTIFY_ONLY` com e-mail (REQUIRED, ou OPTIONAL informado) | `AGENDADO` (vaga definitiva; `confirmed_at = agora`, `confirm_expires_at` nulo) | `CONFIRMATION` (instruções + link de consulta), melhor esforço | **nunca** `503`/`429` por e-mail: SMTP desligado, links ausentes ou teto estourado viram outbox `SKIPPED` | sim | sim, uma vez | `409 ALREADY_BOOKED` |
+| Sem e-mail (OPTIONAL não informado, ou OFF) | `AGENDADO` | nenhum (`donor_email` nulo) | irrelevante | sim | sim, uma vez | `409 ALREADY_BOOKED` |
+
+Corrida de duplicidade (índice parcial, `P2002`) segue a mesma tabela. Os tetos `CAPTACAO_MAX_PER_IP_DAY` e os rate
+limits em memória valem em todos os modos.
+
+### Contrato da resposta `201` do POST
+
+```
+{
+  appointment: { status, slotStart, slotDate, confirmExpiresAt, confirmable, cancelable, agenda: {...} },
+  emailStatus: "PENDING" | "SKIPPED" | "NONE",   // NONE = não há e-mail; SKIPPED = não saiu (SMTP/teto) em modo sem confirmação
+  nextStep:   "CHECK_EMAIL" | "BOOKED",           // CHECK_EMAIL = há e-mail a verificar; BOOKED = agendado, nada a verificar
+  manageToken?: string                            // SEMPRE nos modos sem confirmação (com ou sem e-mail); UMA vez, nunca em EMAIL_CONFIRM
+}
+```
+
+- `EMAIL_CONFIRM`: `status = PENDENTE_CONFIRMACAO`, `confirmExpiresAt` preenchido, `emailStatus = PENDING`,
+  `nextStep = CHECK_EMAIL`, sem `manageToken`. É a mesma resposta para pedido novo, duplicado e honeypot.
+- `NOTIFY_ONLY` com e-mail: `status = AGENDADO`, `confirmExpiresAt = null`, `nextStep = CHECK_EMAIL`, `emailStatus =
+  PENDING` (ou `SKIPPED`), `manageToken`.
+- Sem e-mail: `status = AGENDADO`, `emailStatus = NONE`, `nextStep = BOOKED`, `manageToken`.
+- Honeypot: formato idêntico ao do modo da agenda (com `manageToken` aleatório descartável nos modos sem confirmação),
+  nada gravado nem verificado no CAPTCHA. O `emailStatus` do honeypot espelha o do modo real: `PENDING` com e-mail
+  (`SKIPPED` em modo sem confirmação com SMTP desligado), `NONE` sem e-mail.
+- Teto por rede (`CAPTACAO_EMAIL_MAX_PER_IP_HOUR`) também vale para o e-mail `CANCELLATION` disparado pelo
+  `POST .../cancelar` (rede do portador do token); estourado, o e-mail vira outbox `SKIPPED` e o cancelamento segue.
+  Cancelamentos do admin não têm teto por rede.
+- Corpo da requisição: os campos de sempre, **mais `captchaToken`** (string, até 2048) nos modos sem confirmação.
+  Em `EMAIL_CONFIRM` o campo é ignorado. `donor.email`: obrigatório (REQUIRED), opcional/vazio (OPTIONAL) ou
+  proibido (OFF, `400` por `.strict`).
+- Erros novos: `409 ALREADY_BOOKED` (sem dados do agendamento existente), `400 CAPTCHA_FAILED` (token ausente ou
+  malformado), `403 CAPTCHA_FAILED` (rejeitado pelo provedor), `503 CAPTCHA_UNAVAILABLE` (provedor fora do ar/timeout,
+  ou segredo ausente em produção), `409 AGENDA_CHANGED` (a política da agenda mudou entre a validação e o lock).
+
+### `manageToken`: consulta e cancelamento sem e-mail
+
+Sem e-mail, o doador **só tem o token mostrado na tela** para consultar (`GET /agendamentos/:token`) e cancelar
+(`POST .../cancelar`) ou apagar os dados (`POST .../excluir`). O token é devolvido uma única vez (no banco fica só o
+sha256). A página do site **deve** usar o token no **fragmento** (`/agendamento#<token>`) e lê-lo no cliente, para
+ele não ir a logs de servidor, Referer nem analytics; nunca em query string. O site deve avisar o doador para anotar o
+código/guardar o link.
+
+### CAPTCHA (Cloudflare Turnstile)
+
+Nos modos sem confirmação (`requiresCaptcha`), o POST exige `captchaToken`, verificado no servidor em
+`https://challenges.cloudflare.com/turnstile/v0/siteverify` com `CAPTACAO_CAPTCHA_SECRET` e o IP do cliente já
+resolvido (`clientIp`, nunca o do proxy). Serviço: `src/services/captacaoCaptcha.ts` (fetch injetável, timeout de 3 s,
+token e segredo nunca vão para o log). A verificação roda depois da validação do corpo e do limite por pessoa+rede.
+Segredo ausente: `503 CAPTCHA_UNAVAILABLE` (**fail-closed em qualquer `NODE_ENV`**, inclusive indefinido). A única
+exceção é o opt-in explícito `CAPTACAO_CAPTCHA_DISABLED=true` **com** `NODE_ENV=development` ou `test` (a verificação é
+pulada, com aviso único no log); em produção, ou com `NODE_ENV` indefinido/desconhecido, o opt-in é ignorado. Provedor
+com erro/timeout/resposta inválida: `503 CAPTCHA_UNAVAILABLE` (nunca libera). O boot em produção registra erro se o
+segredo faltar e avisa que `CAPTACAO_CAPTCHA_DISABLED` foi ignorado. Testes que precisam do POST sem Turnstile devem
+injetar `fetch`/segredo ou definir o opt-in explicitamente.
+
+### Riscos e privacidade (decisão do controlador)
+
+- **Sem e-mail, o token da tela é a única prova de posse**: token perdido = o doador não consegue consultar nem
+  cancelar sozinho; o **atendimento cancela** pelo painel (a vaga é liberada) e o doador agenda de novo.
+- Sem o double opt-in não há prova de que o CPF informado é de quem agendou. A barreira contra abuso passa a ser:
+  CAPTCHA + teto por rede (`CAPTACAO_MAX_PER_IP_DAY`) + rate limits + 409 de duplicidade por CPF. Quem conhece o CPF
+  de outra pessoa pode ocupar uma vaga em nome dela; a gestão cancela (ação auditada).
+- O **aviso de privacidade global deve refletir** os modos usados: agenda sem e-mail não coleta nem usa e-mail;
+  o CPF passa a ser a identificação do titular; a consulta/cancelamento é feita pelo código exibido na tela.
+- Reenvio de e-mail pela gestão (`POST /emails/:id/reenviar`) em agendamento sem e-mail do doador: `409 NO_DONOR_EMAIL`.
+- Anonimização, retenção, lista do dia e check-in funcionam com `donor_email` nulo (a lista do dia nunca exibe e-mail).
+- `personKey`: CPF, senão e-mail canônico, senão telefone (prefixo `phone:`); sem nenhum dos três é erro (a validação
+  do corpo já impede: `400` em `fields["donor.cpf"]` "Informe CPF, e-mail ou telefone").
+
+### Vitrine e admin
+
+- Público (`GET /agendas/:slug`): `fields.email` = modo (`REQUIRED`|`OPTIONAL`|`OFF`), `confirmation` =
+  `EMAIL_CONFIRM`|`NOTIFY_ONLY`, `requiresCaptcha` (boolean) e `confirmTtlMinutes` (número só em `EMAIL_CONFIRM`;
+  `null` nos demais).
+- Admin: o DTO da agenda inclui `donorEmailMode` e `confirmationMode`; `POST /agendas` e `PUT /agendas/:id` aceitam os
+  dois campos (create com defaults; update parcial).
+
+## Confirmação por e-mail (double opt-in, modo `EMAIL_CONFIRM`)
 
 1. `POST /api/public/captacao/agendas/:slug/agendamentos` cria `PENDENTE_CONFIRMACAO`, que segura a vaga
    por `CAPTACAO_CONFIRM_TTL_MINUTES` (padrão 30, nunca além do início do horário). O e-mail enviado contém
@@ -65,15 +178,16 @@ propaga (fail-closed).
 4. Sem SMTP configurado, sem `CAPTACAO_PUBLIC_BASE_URL` válida, ou com um teto de e-mail atingido, o POST
    é recusado sem gravar nada (`503 MAILER_DISABLED` / `503 SERVICE_UNAVAILABLE` / `429 EMAIL_RECIPIENT_LIMIT`
    / `429 EMAIL_IP_LIMIT`), para que nenhuma vaga fique presa a um pedido que não pode ser confirmado.
-   O CAPTCHA foi descartado pelo controlador: a defesa contra abuso é o double opt-in + os limites abaixo.
+   Isso vale **só** para `EMAIL_CONFIRM`. A defesa contra abuso aqui é o double opt-in + os limites abaixo.
 
-## Duplicidade: resposta pública uniforme
+## Duplicidade em EMAIL_CONFIRM: resposta pública uniforme
 
 A mesma pessoa (personKey: CPF, se informado, senão o e-mail canônico) só tem um agendamento ativo por
-agenda/dia. Quando alguém tenta de novo, o POST **não** responde mais `409 ALREADY_BOOKED`: devolve o mesmo
+agenda/dia. Em `EMAIL_CONFIRM`, quando alguém tenta de novo, o POST **não** responde `409`: devolve o mesmo
 `201` "verifique seu e-mail" de um pedido novo (mesmo formato, horário e prazo calculados igual), sem criar
 registro e sem gerar token. Assim, quem só conhece o CPF (ou o e-mail) de alguém não descobre se essa pessoa
-já agendou naquele dia.
+já agendou naquele dia. (Nos modos sem confirmação a duplicidade é `409 ALREADY_BOOKED` explícito, sem dados do
+agendamento existente: não há e-mail para fechar o oráculo, e o CAPTCHA + tetos limitam a sondagem.)
 
 - A duplicidade só é decidida depois das mesmas checagens de um pedido novo (teto por rede, vaga do horário,
   orçamento de e-mail do endereço informado), para que o resultado não vire um oráculo.
@@ -81,7 +195,7 @@ já agendou naquele dia.
   do agendamento **existente**, dentro dos tetos. Se o teto daquele endereço estourou, o aviso fica `SKIPPED`
   e a resposta continua a mesma.
 - Corrida pega pelo índice parcial (P2002) também devolve a resposta uniforme, sem e-mail.
-- Contrato: o site deve tratar todo `201` como "verifique seu e-mail". O código `ALREADY_BOOKED` não existe mais.
+- Contrato em `EMAIL_CONFIRM`: o site trata todo `201` como "verifique seu e-mail".
 
 ## Limites contra abuso nas rotas públicas
 
@@ -130,14 +244,14 @@ O `authMiddleware` não envia o corpo de `/api/admin/captacao/*` ao barramento (
 `[Corpo omitido: dados pessoais]`. Método, URL e usuário continuam auditados. Motivo: a busca por titular
 (`POST /agendamentos/busca`) e outras rotas levam CPF/e-mail e textos de consentimento.
 
-## Limitação conhecida: CPF opcional
+## Limitação conhecida: CPF opcional (só com e-mail REQUIRED)
 
 Com `requiredFields.cpf = OPTIONAL`, a regra "uma vez por pessoa/dia" depende do que o doador informa: a
 personKey é o CPF quando ele vem e o e-mail canônico quando não vem. A mesma pessoa pode, portanto, agendar
 duas vezes no mesmo dia (uma com CPF, outra sem; ou sem CPF com dois e-mails diferentes). O teto por rede
 (`CAPTACAO_MAX_PER_IP_DAY`) e o double opt-in (cada pedido precisa de uma caixa de e-mail real) limitam o
-abuso, mas não o impedem. Para a regra valer de verdade, a agenda deve pedir o CPF como `REQUIRED`. Não
-há mudança de comportamento: é decisão de configuração do controlador por agenda.
+abuso, mas não o impedem. Para a regra valer de verdade, a agenda deve pedir o CPF como `REQUIRED`. Agendas com
+e-mail `OPTIONAL`/`OFF` **não** têm essa limitação: o CPF é obrigatório por validação (ver "Política de e-mail").
 
 ## Idade, menores e consentimentos
 
@@ -238,6 +352,20 @@ Nunca imprime nem audita o texto, só versão e sha256.
 O deploy usa `prisma db push` (Dockerfile): como ele cria as tabelas mas **não** CHECKs/triggers/índices parciais,
 essas migrations SQL precisam ser aplicadas manualmente no banco (`psql -f prisma/migrations/<nome>/migration.sql`),
 como as anteriores. Sem elas a prova de consentimento deixa de ser imutável.
+
+#### Ordem de deploy da política de e-mail (migration `20261105000001_captacao_politica_email`)
+
+1. **Aplicar a migration ANTES do código novo** (`psql -f prisma/migrations/20261105000001_captacao_politica_email/migration.sql`).
+   É aditiva e idempotente: as colunas `donor_email_mode`/`confirmation_mode` entram `NOT NULL DEFAULT` (agendas
+   existentes = comportamento atual), 3 CHECKs (domínio de cada coluna + combinação) e a CHECK de ações da auditoria
+   ganha `UPDATE_DELIVERY_POLICY`. O código novo lê e grava as colunas: sem a migration, `prisma db push` as cria mas
+   **sem** os CHECKs; o código antigo continua funcionando com a migration aplicada (ignora as colunas).
+2. Configurar `CAPTACAO_CAPTCHA_SECRET` (segredo do Turnstile) **antes** de mudar qualquer agenda para um modo sem
+   confirmação; sem o segredo essas agendas respondem `503 CAPTCHA_UNAVAILABLE` (fail-closed; só `CAPTACAO_CAPTCHA_DISABLED=true` em
+   `NODE_ENV=development|test` pula, nunca em produção).
+3. Deploy do código. Depois, mudar a política por agenda pelo admin (`PUT /agendas/:id`); o site deve estar pronto
+   para `nextStep`, `manageToken` (fragmento `#`) e o widget Turnstile (`requiresCaptcha`) antes da virada.
+4. Atualizar o aviso de privacidade global se alguma agenda deixar de coletar e-mail (ver "Riscos").
 
 #### Verificação no boot
 

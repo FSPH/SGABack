@@ -1,6 +1,7 @@
 // Contratos (zod) do módulo Captação: admin (agenda, regras, bloqueios, questionário) e público (agendamento).
 // Os limites numéricos espelham os CHECKs da migration 20261029000001_captacao.
 import { z } from "zod";
+import { CONFIRMATION_MODES, DONOR_EMAIL_MODES, type DonorEmailMode } from "./captacaoDelivery.ts";
 
 // ─── Domínios fechados ──────────────────────────────────────────────────────
 
@@ -16,7 +17,10 @@ export const RULE_OPERATORS = ["EQ", "NEQ", "IN", "GT", "GTE", "LT", "LTE"] as c
 export const APPOINTMENT_STATUSES = ["PENDENTE_CONFIRMACAO", "AGENDADO", "CANCELADO", "COMPARECEU", "FALTOU", "EXPIRADO"] as const;
 /** Status que ocupam vaga (o pendente só enquanto não vencer). */
 export const SLOT_HOLDING_STATUSES = ["AGENDADO", "PENDENTE_CONFIRMACAO"] as const;
-/** Campos do doador configuráveis por agenda. Nome e e-mail são sempre obrigatórios (confirmação por e-mail). */
+/**
+ * Campos do doador configuráveis por agenda. O nome é sempre obrigatório; o e-mail segue a política de e-mail da
+ * agenda (donorEmailMode, shared/captacaoDelivery.ts), por isso não entra em requiredFields.
+ */
 export const CONFIGURABLE_DONOR_FIELDS = ["phone", "cpf", "birthDate"] as const;
 export const FIELD_MODES = ["REQUIRED", "OPTIONAL"] as const;
 
@@ -174,6 +178,9 @@ const AgendaBaseSchema = z.object({
   minAge: ageSchema.nullable().optional(),
   maxAge: ageSchema.nullable().optional(),
   acceptsMinors: z.boolean().default(false),
+  /** Política de e-mail do doador (shared/captacaoDelivery.ts). OFF + EMAIL_CONFIRM é normalizado para NOTIFY_ONLY no service. */
+  donorEmailMode: z.enum(DONOR_EMAIL_MODES).default("REQUIRED"),
+  confirmationMode: z.enum(CONFIRMATION_MODES).default("EMAIL_CONFIRM"),
 });
 
 /**
@@ -198,7 +205,11 @@ export const AgendaInputSchema = AgendaBaseSchema.refine(ageRangeRefine, AGE_RAN
 export type AgendaInput = z.infer<typeof AgendaInputSchema>;
 
 /** Sem defaults no patch (campo ausente = não muda); faixa etária final é conferida no service. */
-export const AgendaUpdateSchema = AgendaBaseSchema.extend({ acceptsMinors: z.boolean().optional() })
+export const AgendaUpdateSchema = AgendaBaseSchema.extend({
+  acceptsMinors: z.boolean().optional(),
+  donorEmailMode: z.enum(DONOR_EMAIL_MODES).optional(),
+  confirmationMode: z.enum(CONFIRMATION_MODES).optional(),
+})
   .partial()
   .refine(ageRangeRefine, AGE_RANGE_ISSUE);
 export type AgendaUpdate = z.infer<typeof AgendaUpdateSchema>;
@@ -478,6 +489,9 @@ export const AvailabilityQuerySchema = availabilityQuerySchema(LIMITS.availabili
 /** Disponibilidade pública: intervalo menor (cada consulta anônima custa uma leitura do dia inteiro). */
 export const PublicAvailabilityQuerySchema = availabilityQuerySchema(LIMITS.publicAvailabilityRangeDays);
 
+/** Tamanho máximo de um token do Turnstile (limite documentado pelo provedor). */
+export const CAPTCHA_TOKEN_MAX = 2048;
+
 export const EmailSchema = z.string().trim().toLowerCase().max(254).email("E-mail inválido");
 
 const donorFieldSchemas = {
@@ -507,15 +521,21 @@ export const DonorNameSchema = z
   .regex(DONOR_NAME_RE, "Nome deve conter só letras, espaços, apóstrofo, ponto ou hífen")
   .refine((v) => /\p{L}/u.test(v), "Nome deve conter letras");
 
+/** E-mail conforme o modo: REQUIRED obrigatório; OPTIONAL aceita vazio/ausente; OFF não existe (a chave é rejeitada). */
+function donorEmailSchema(mode: DonorEmailMode): z.ZodTypeAny | null {
+  if (mode === "OFF") return null;
+  return mode === "REQUIRED" ? EmailSchema : z.preprocess((v) => (v === "" || v === null ? undefined : v), EmailSchema.optional());
+}
+
 /**
  * Schema do doador conforme os campos que a agenda pede. Campo não pedido é rejeitado (`strict`):
- * a API não recebe dado pessoal que a agenda não usa (minimização LGPD).
+ * a API não recebe dado pessoal que a agenda não usa (minimização LGPD). Identidade: precisa haver ao menos
+ * CPF, e-mail ou telefone (a personKey nasce de um deles).
  */
-export function buildDonorSchema(requiredFields: RequiredFields) {
-  const shape: Record<string, z.ZodTypeAny> = {
-    name: DonorNameSchema,
-    email: EmailSchema,
-  };
+export function buildDonorSchema(requiredFields: RequiredFields, emailMode: DonorEmailMode = "REQUIRED") {
+  const shape: Record<string, z.ZodTypeAny> = { name: DonorNameSchema };
+  const email = donorEmailSchema(emailMode);
+  if (email) shape.email = email;
   for (const field of CONFIGURABLE_DONOR_FIELDS) {
     const mode = requiredFields[field];
     if (!mode) continue;
@@ -525,7 +545,10 @@ export function buildDonorSchema(requiredFields: RequiredFields) {
         ? base
         : z.preprocess((v) => (v === "" || v === null ? undefined : v), base.optional());
   }
-  return z.object(shape).strict();
+  return z
+    .object(shape)
+    .strict()
+    .refine((d) => Boolean(d.cpf || d.email || d.phone), { message: "Informe CPF, e-mail ou telefone", path: ["cpf"] });
 }
 
 /** Resposta crua do questionário; tipo/opções/obrigatoriedade são validados em services/captacaoEligibility. */
@@ -541,6 +564,8 @@ export type AnswerValue = z.infer<typeof AnswerValueSchema>;
 export type PublicAppointmentOptions = {
   /** Agenda com questionário publicado: exige `healthConsent: true` (consentimento específico de saúde). */
   requiresHealthConsent?: boolean;
+  /** Política de e-mail da agenda (padrão REQUIRED). OFF: a chave `donor.email` é rejeitada. */
+  donorEmailMode?: DonorEmailMode;
 };
 
 /**
@@ -550,7 +575,7 @@ export type PublicAppointmentOptions = {
 export function buildPublicAppointmentSchema(requiredFields: RequiredFields, opts: PublicAppointmentOptions = {}) {
   return z.object({
     slotStart: z.string().datetime({ offset: true }),
-    donor: buildDonorSchema(requiredFields),
+    donor: buildDonorSchema(requiredFields, opts.donorEmailMode),
     answers: z
       .record(z.string().max(50), AnswerValueSchema)
       .refine((a) => Object.keys(a).length <= LIMITS.questionsMax, "Respostas demais")
@@ -562,6 +587,8 @@ export function buildPublicAppointmentSchema(requiredFields: RequiredFields, opt
       : z.boolean().optional(),
     guardianConsent: z.boolean().optional(),
     website: z.string().max(200).optional(),
+    /** Token do Cloudflare Turnstile; exigido (no service) só nos modos sem confirmação por e-mail. Nunca gravado. */
+    captchaToken: z.string().max(CAPTCHA_TOKEN_MAX).optional(),
   });
 }
 export type PublicAppointmentInput = z.infer<ReturnType<typeof buildPublicAppointmentSchema>>;

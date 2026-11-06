@@ -159,7 +159,10 @@ export class CaptacaoEmailOutboxModel {
   }
 
   static findById(id: number) {
-    return db().captacaoEmailOutbox.findUnique({ where: { id }, select: { id: true, status: true, agendamentoId: true } });
+    return db().captacaoEmailOutbox.findUnique({
+      where: { id },
+      select: { id: true, status: true, agendamentoId: true, agendamento: { select: { donorEmail: true, anonymizedAt: true } } },
+    });
   }
 
   /**

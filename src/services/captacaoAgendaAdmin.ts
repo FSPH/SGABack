@@ -45,6 +45,15 @@ import {
   type AgendaUpdate,
   type RequiredFields,
 } from "../shared/captacao.ts";
+import {
+  DEFAULT_DELIVERY_POLICY,
+  agendaDeliveryPolicy,
+  deliveryPolicyError,
+  normalizeDeliveryPolicy,
+  type ConfirmationMode,
+  type DeliveryPolicy,
+  type DonorEmailMode,
+} from "../shared/captacaoDelivery.ts";
 import type { CaptacaoLevel } from "../utils/requireAdmin.ts";
 import { audit } from "./captacaoAudit.ts";
 import { invalidateAvailability } from "./captacaoAvailabilityCache.ts";
@@ -105,6 +114,10 @@ export function toAgendaDto(a: CaptacaoAgenda & Partial<Pick<AgendaWithSchedule,
     minAge: a.minAge,
     maxAge: a.maxAge,
     acceptsMinors: a.acceptsMinors,
+    /** Política de e-mail do doador: REQUIRED | OPTIONAL | OFF. */
+    donorEmailMode: a.donorEmailMode,
+    /** EMAIL_CONFIRM | NOTIFY_ONLY. */
+    confirmationMode: a.confirmationMode,
     publishedQuestionnaireId: a.publishedQuestionnaireId,
     createdAt: a.createdAt,
     updatedAt: a.updatedAt,
@@ -260,13 +273,18 @@ type AgendaFinalState = {
   minAge?: number | null;
   maxAge?: number | null;
   acceptsMinors?: boolean | null;
+  /** Política de e-mail (já normalizada) e campos do doador finais: o CPF é a identidade sem e-mail obrigatório. */
+  donorEmailMode?: DonorEmailMode;
+  confirmationMode?: ConfirmationMode;
+  requiredFields?: RequiredFields;
 };
 
 type FinalConsent = Pick<GlobalConsent, "privacyNotice" | "healthConsentText" | "guardianConsentText">;
 
 /**
  * Estado final inválido => 400 com `fields`: faixa etária (min <= max) e, se ACTIVE, o consentimento GLOBAL
- * completo (aviso; saúde se há questionário publicado; responsável se aceita menores).
+ * completo (aviso; saúde se há questionário publicado; responsável se aceita menores). Política de e-mail: EMAIL_CONFIRM
+ * exige e-mail REQUIRED; com e-mail OPTIONAL/OFF o CPF precisa ser REQUIRED (`requiredFields.cpf`).
  */
 function assertAgendaFinalState(a: AgendaFinalState, consent: FinalConsent) {
   const fields: Record<string, string> = {};
@@ -283,6 +301,16 @@ function assertAgendaFinalState(a: AgendaFinalState, consent: FinalConsent) {
       guardianConsentText: consent.guardianConsentText,
       ...agendaAgePolicy(a),
     }),
+  );
+  Object.assign(
+    fields,
+    deliveryPolicyError(
+      {
+        donorEmailMode: a.donorEmailMode ?? DEFAULT_DELIVERY_POLICY.donorEmailMode,
+        confirmationMode: a.confirmationMode ?? DEFAULT_DELIVERY_POLICY.confirmationMode,
+      },
+      a.requiredFields?.cpf,
+    ),
   );
   if (Object.keys(fields).length) throw validationError(fields);
 }
@@ -321,13 +349,15 @@ export async function createAgenda(body: unknown) {
   const input = parseOrThrow(AgendaInputSchema, body);
   await assertServiceBelongsToUnit(input.unitId, input.serviceId);
   try {
-    const requiredFields = normalizedRequiredFields(input.requiredFields, input) as Prisma.InputJsonValue;
+    const policy = normalizeDeliveryPolicy({ donorEmailMode: input.donorEmailMode, confirmationMode: input.confirmationMode });
+    const fields = normalizedRequiredFields(input.requiredFields, input);
+    const requiredFields = fields as Prisma.InputJsonValue;
     // tsconfig sem strict: o zod infere tudo opcional; o parse acima garante os obrigatórios.
-    const data = { ...input, requiredFields } as Prisma.CaptacaoAgendaUncheckedCreateInput;
+    const data = { ...input, ...policy, requiredFields } as Prisma.CaptacaoAgendaUncheckedCreateInput;
     const created = await db().$transaction(async (tx) => {
       // ORDEM DE LOCK: head do consentimento global (FOR SHARE) antes de gravar (evita corrida com o PUT global).
       const consent = await resolveGlobalConsent(tx, await CaptacaoGlobalConsentModel.lockShared(tx));
-      assertAgendaFinalState({ ...input, publishedQuestionnaireId: null }, consent);
+      assertAgendaFinalState({ ...input, ...policy, requiredFields: fields, publishedQuestionnaireId: null }, consent);
       return CaptacaoAgendaModel.create(data, tx);
     });
     return toAgendaDto(created);
@@ -340,9 +370,11 @@ export async function createAgenda(body: unknown) {
 /**
  * Atualização com head do consentimento global (FOR SHARE) e agenda (FOR UPDATE) travados, nessa ordem
  * (serializa com a criação de agendamento e com o PUT global): valida o estado final (global completo se ACTIVE,
- * faixa etária). Campos de consentimento no corpo são recusados (o consentimento é global).
+ * faixa etária, política de e-mail). Campos de consentimento no corpo são recusados (o consentimento é global).
+ * Mudança da política de e-mail é auditada (UPDATE_DELIVERY_POLICY, só modos e contagem) e a resposta traz
+ * `deliveryPolicyChange` com os pendentes de confirmação, que seguem válidos pelo e-mail já enviado.
  */
-export async function updateAgenda(id: number, body: unknown) {
+export async function updateAgenda(id: number, body: unknown, actor: Actor) {
   assertNoLegacyConsentFields(body);
   const patch = parseOrThrow(AgendaUpdateSchema, body);
   const current = await requireAgenda(id);
@@ -356,21 +388,30 @@ export async function updateAgenda(id: number, body: unknown) {
         const locked = await CaptacaoAgendaModel.findById(id, tx);
         if (!locked) throw notFound(AGENDA_NOT_FOUND);
         const final = finalAgendaState(locked, patch);
-        assertAgendaFinalState(final, consent);
-
-        const { requiredFields, ...rest } = patch;
+        const { requiredFields, ...restAll } = patch;
         const finalFields = normalizedRequiredFields(requiredFields !== undefined ? requiredFields : locked.requiredFields, final);
+        assertAgendaFinalState({ ...final, requiredFields: finalFields }, consent);
+
+        const data: Prisma.CaptacaoAgendaUncheckedUpdateInput = { ...restAll };
+        delete data.donorEmailMode;
+        delete data.confirmationMode;
+        const before = agendaDeliveryPolicy(locked);
+        const after = finalPolicy(final);
+        const policyChanged = after.donorEmailMode !== before.donorEmailMode || after.confirmationMode !== before.confirmationMode;
+        if (policyChanged) Object.assign(data, after);
         const fieldsChanged = requiredFields !== undefined || JSON.stringify(finalFields) !== JSON.stringify(locked.requiredFields ?? {});
-        return CaptacaoAgendaModel.update(
-          id,
-          { ...rest, ...(fieldsChanged ? { requiredFields: finalFields as Prisma.InputJsonValue } : {}) },
-          tx,
-        );
+        if (fieldsChanged) data.requiredFields = finalFields as Prisma.InputJsonValue;
+        const saved = await CaptacaoAgendaModel.update(id, data, tx);
+        if (!policyChanged) return { saved, change: null };
+        const pendingConfirmations = await CaptacaoAgendamentoModel.countPending(id, actor.now, tx);
+        const change = { from: before, to: after, pendingConfirmations };
+        await audit("UPDATE_DELIVERY_POLICY", actor.userId, actor.now, [{ agendaId: id, details: change }], tx);
+        return { saved, change };
       },
       { withConsent: true },
     );
     invalidateAvailability(id);
-    return toAgendaDto(updated);
+    return { ...toAgendaDto(updated.saved), ...(updated.change ? { deliveryPolicyChange: updated.change } : {}) };
   } catch (err) {
     if (prismaCode(err) === "P2002") throw SLUG_TAKEN();
     if (prismaCode(err) === "P2025") throw notFound(AGENDA_NOT_FOUND);
@@ -388,7 +429,16 @@ function finalAgendaState(locked: CaptacaoAgenda, patch: AgendaUpdate): AgendaFi
     minAge: pick("minAge"),
     maxAge: pick("maxAge"),
     acceptsMinors: pick("acceptsMinors"),
+    ...finalPolicy({ donorEmailMode: pick("donorEmailMode") as DonorEmailMode, confirmationMode: pick("confirmationMode") as ConfirmationMode }),
   };
+}
+
+/** Política final (patch sobre o atual), com OFF + EMAIL_CONFIRM normalizado para NOTIFY_ONLY. */
+function finalPolicy(a: { donorEmailMode?: DonorEmailMode; confirmationMode?: ConfirmationMode }): DeliveryPolicy {
+  return normalizeDeliveryPolicy({
+    donorEmailMode: a.donorEmailMode ?? DEFAULT_DELIVERY_POLICY.donorEmailMode,
+    confirmationMode: a.confirmationMode ?? DEFAULT_DELIVERY_POLICY.confirmationMode,
+  });
 }
 
 const HAS_APPOINTMENTS = () =>
@@ -727,6 +777,10 @@ export async function resendEmail(id: number, actor: Actor) {
   if (!row) throw notFound("E-mail não encontrado");
   if (row.status !== "FAILED") {
     throw new CaptacaoError(409, "INVALID_TRANSITION", "Só e-mails com falha podem ser reenviados");
+  }
+  // Agenda sem e-mail do doador (OPTIONAL não informado ou OFF): não há destinatário (anonimizado é outro caso).
+  if (row.agendamento && !row.agendamento.donorEmail && !row.agendamento.anonymizedAt) {
+    throw new CaptacaoError(409, "NO_DONOR_EMAIL", "Este agendamento não tem e-mail do doador; não há para onde reenviar");
   }
   throw new CaptacaoError(409, "EMAIL_CONTENT_EXPIRED", "O conteúdo deste e-mail já foi apagado e não pode ser reenviado");
 }

@@ -32,6 +32,14 @@
  *   acontecem sob o head travado, então o PUT global nunca se intercala. A confirmação por token NUNCA
  *   reavalia a versão: o pendente guarda o que o titular viu e aceitou.
  * - Cancelamento apaga as respostas do questionário e o corpo dos e-mails com o link do token.
+ * - POLÍTICA DE E-MAIL POR AGENDA (shared/captacaoDelivery.ts, decisão pura em resolveBooking): EMAIL_CONFIRM é o
+ *   fluxo acima. NOTIFY_ONLY (e-mail REQUIRED/OPTIONAL) e OFF nascem AGENDADO (vaga definitiva, sem double opt-in):
+ *   o e-mail CONFIRMATION, quando há endereço, é só aviso em melhor esforço (SMTP desligado / tetos estourados viram
+ *   SKIPPED; NUNCA 503/429 por e-mail nesses modos). Sem a barreira do e-mail, o POST exige CAPTCHA
+ *   (captacaoCaptcha) e devolve o `manageToken` UMA vez na resposta (o doador sem e-mail só tem esse token para
+ *   consultar/cancelar). Duplicidade nesses modos é 409 ALREADY_BOOKED explícito (sem dados do agendamento
+ *   existente): a resposta uniforme só vale no EMAIL_CONFIRM, onde o oráculo é fechado pelo e-mail. Pendentes já
+ *   criados continuam válidos se o modo mudar (confirmar/cancelar olham o status da linha, não a política).
  * - O e-mail entra no outbox na mesma transação; falha de envio nunca desfaz o agendamento.
  *   O corpo é renderizado aqui porque o token só existe em claro na criação e na confirmação;
  *   a tentativa de envio imediata só é disparada depois do commit.
@@ -60,6 +68,14 @@ import {
   type PublicAppointmentInput,
   type RequiredFields,
 } from "../shared/captacao.ts";
+import {
+  agendaDeliveryPolicy,
+  nextStepOf,
+  requiresMailerUpfront,
+  resolveBooking,
+  type BookingResolution,
+  type DeliveryPolicy,
+} from "../shared/captacaoDelivery.ts";
 import { audit } from "./captacaoAudit.ts";
 import { getCachedAvailability, invalidateAvailability, setCachedAvailability } from "./captacaoAvailabilityCache.ts";
 import { captacaoSetting, publicLinksProblem } from "./captacaoConfig.ts";
@@ -119,6 +135,8 @@ const INELIGIBLE = () =>
   );
 const GUARDIAN_REQUIRED = () =>
   validationError({ guardianConsent: "Menor de 18 anos: é necessária a autorização do responsável legal" });
+/** Sem dados do agendamento existente. */
+const ALREADY_BOOKED = () => new CaptacaoError(409, "ALREADY_BOOKED", "Já existe um agendamento seu para este dia");
 const MAILER_UNAVAILABLE = () =>
   new CaptacaoError(503, "MAILER_DISABLED", "Não é possível agendar agora: envio de e-mail indisponível");
 const EMAIL_RECIPIENT_LIMIT = () =>
@@ -245,6 +263,7 @@ export function toPublicAgenda(agenda: AgendaWithSchedule, questionnaire: Questi
   const policy = agendaAgePolicy(agenda);
   const range = hasAgePolicy(policy) ? effectiveAgeRange(policy) : null;
   const minors = hasAgePolicy(policy) && allowsMinors(policy);
+  const delivery = agendaDeliveryPolicy(agenda);
   return {
     slug: agenda.slug,
     name: agenda.name,
@@ -257,9 +276,14 @@ export function toPublicAgenda(agenda: AgendaWithSchedule, questionnaire: Questi
     slotIntervalMinutes: smallestSlotInterval(agenda.regras),
     minAdvanceMinutes: agenda.minAdvanceMinutes,
     maxAdvanceDays: agenda.maxAdvanceDays,
-    /** Prazo (minutos) para o doador confirmar pelo e-mail. */
-    confirmTtlMinutes: captacaoSetting("confirmTtlMinutes"),
-    fields: { name: "REQUIRED", email: "REQUIRED", ...agendaRequiredFields(agenda) },
+    /** Prazo (minutos) para o doador confirmar pelo e-mail; null fora de EMAIL_CONFIRM. */
+    confirmTtlMinutes: requiresMailerUpfront(delivery) ? captacaoSetting("confirmTtlMinutes") : null,
+    /** `email` = modo da agenda (REQUIRED | OPTIONAL | OFF; OFF = não enviar o campo). */
+    fields: { name: "REQUIRED", email: delivery.donorEmailMode, ...agendaRequiredFields(agenda) },
+    /** EMAIL_CONFIRM (double opt-in) | NOTIFY_ONLY (agendado direto; a resposta do POST traz `manageToken`). */
+    confirmation: delivery.confirmationMode,
+    /** O POST exige `captchaToken` (Turnstile) nos modos sem confirmação por e-mail. */
+    requiresCaptcha: resolveBooking(delivery).requiresCaptcha,
     /** Faixa etária efetiva (anos completos no dia do horário); null = sem limite. */
     minAge: range?.min ?? null,
     maxAge: range?.max ?? null,
@@ -366,31 +390,52 @@ export function confirmDeadline(slotStart: Date, now: Date): Date {
   return ttl.getTime() < slotStart.getTime() ? ttl : slotStart;
 }
 
+export type EmailStatus = "PENDING" | "SKIPPED" | "NONE";
+
 /**
- * Resposta de sucesso do POST ("verifique seu e-mail"): pendente, sem token. A MESMA para pedido novo,
- * tentativa duplicada e honeypot, montada só com o que o cliente enviou + agenda + relógio.
+ * Resposta de sucesso do POST, montada só com o que o cliente enviou + agenda + relógio (+ token e e-mail quando
+ * o agendamento foi gravado). EMAIL_CONFIRM: pendente, sem token ("verifique seu e-mail"), a MESMA para pedido
+ * novo, tentativa duplicada e honeypot. Modos sem confirmação: AGENDADO + `manageToken` (uma vez) e `nextStep`
+ * CHECK_EMAIL (há e-mail de aviso) | BOOKED. `emailStatus`: PENDING (na fila) | SKIPPED (não saiu: SMTP/teto) |
+ * NONE (sem e-mail).
  */
-export function pendingAppointmentResponse(agenda: PublicAgendaRef, slotStart: Date, now: Date) {
+export function bookingResponse(
+  agenda: PublicAgendaRef,
+  slotStart: Date,
+  now: Date,
+  resolution: BookingResolution,
+  extra: { manageToken?: string; emailStatus?: EmailStatus } = {},
+) {
   const slotDate = dateKeyToDb(toLocal(slotStart, agenda.timezone).date);
-  const confirmExpiresAt = confirmDeadline(slotStart, now);
+  const confirmExpiresAt = resolution.status === "PENDENTE_CONFIRMACAO" ? confirmDeadline(slotStart, now) : null;
+  const emailStatus: EmailStatus = extra.emailStatus ?? (resolution.firstEmail ? "PENDING" : "NONE");
   return {
-    appointment: toPublicAppointment({ status: "PENDENTE_CONFIRMACAO", slotStart, slotDate, confirmExpiresAt }, agenda, now),
-    emailStatus: "PENDING" as const,
+    appointment: toPublicAppointment({ status: resolution.status, slotStart, slotDate, confirmExpiresAt }, agenda, now),
+    emailStatus,
+    nextStep: nextStepOf(resolution),
+    ...(resolution.exposesManageToken && extra.manageToken ? { manageToken: extra.manageToken } : {}),
   };
 }
 
-/** Resposta do honeypot: mesmo formato do sucesso (pendente, sem token), nada gravado. */
+/** Resposta do honeypot: mesmo formato do sucesso do modo da agenda (token aleatório descartável), nada gravado. */
 export function fakeAppointmentResponse(agenda: AgendaWithSchedule, body: unknown, now: Date) {
   const raw = (body as { slotStart?: unknown } | null)?.slotStart;
   const slotStart = typeof raw === "string" && !Number.isNaN(Date.parse(raw)) ? new Date(raw) : now;
-  return pendingAppointmentResponse(agenda, slotStart, now);
+  const email = (body as { donor?: { email?: unknown } } | null)?.donor?.email;
+  const resolution = resolveBooking(agendaDeliveryPolicy(agenda), typeof email === "string" ? email : null);
+  // Sem confirmação o aviso é melhor esforço: com SMTP desligado o modo real devolve SKIPPED, não PENDING.
+  const emailStatus: EmailStatus | undefined =
+    resolution.firstEmail && resolution.status === "AGENDADO" && !isMailerEnabled() ? "SKIPPED" : undefined;
+  return bookingResponse(agenda, slotStart, now, resolution, { manageToken: generateToken(), emailStatus });
 }
 
 /**
- * Links dos e-mails configurados (CAPTACAO_PUBLIC_BASE_URL / CONFIRM_URL). Sem eles o pedido nunca poderia
- * ser confirmado: 503 genérico antes de ler o corpo (detalhe só no log, sem valores).
+ * Links dos e-mails configurados (CAPTACAO_PUBLIC_BASE_URL / CONFIRM_URL). Sem eles um pedido EMAIL_CONFIRM nunca
+ * poderia ser confirmado: 503 genérico antes de ler o corpo (detalhe só no log, sem valores). Agenda sem
+ * confirmação por e-mail não exige: o aviso, se não der para montar, vira SKIPPED.
  */
-export function assertPublicLinksConfigured(env: NodeJS.ProcessEnv = process.env): void {
+export function assertPublicLinksConfigured(policy: DeliveryPolicy, env: NodeJS.ProcessEnv = process.env): void {
+  if (!requiresMailerUpfront(policy)) return;
   const problem = publicLinksProblem(env);
   if (!problem) return;
   console.error(`[captacao] ${problem}: agendamento público indisponível`);
@@ -401,6 +446,10 @@ export type ParsedAppointment = {
   input: PublicAppointmentInput;
   personKey: string;
   slotStart: Date;
+  /** Política de e-mail da agenda no momento da validação (reconferida sob o lock). */
+  policy: DeliveryPolicy;
+  /** O que o pedido fará nessa política (status inicial, e-mail, CAPTCHA, token). */
+  resolution: BookingResolution;
 };
 
 export type PreparedAppointment = ParsedAppointment & {
@@ -420,16 +469,20 @@ export function parseAppointmentRequest(
   hasher: CaptacaoHasher,
   consent: Pick<GlobalConsent, "version">,
 ): ParsedAppointment {
+  const policy = agendaDeliveryPolicy(agenda);
   const schema = buildPublicAppointmentSchema(agendaRequiredFields(agenda), {
     requiresHealthConsent: agenda.publishedQuestionnaireId != null,
+    donorEmailMode: policy.donorEmailMode,
   });
   const input = parseOrThrow(schema, body);
   if (input.consentVersion !== consent.version) throw CONSENT_OUTDATED(consent.version);
-  const donor = input.donor as { email: string; cpf?: string };
+  const donor = input.donor as { email?: string; cpf?: string; phone?: string };
   return {
     input,
-    personKey: hasher.personKey({ cpf: donor.cpf, email: donor.email }),
+    personKey: hasher.personKey({ cpf: donor.cpf, email: donor.email, phone: donor.phone }),
     slotStart: new Date(input.slotStart),
+    policy,
+    resolution: resolveBooking(policy, donor.email),
   };
 }
 
@@ -480,22 +533,26 @@ export async function evaluateAppointment(agenda: AgendaWithSchedule, parsed: Pa
   return { ...parsed, answers: result.answers, questionarioId: questionnaire?.id ?? null, guardianConsent };
 }
 
-type Donor = { name: string; email: string; phone?: string; cpf?: string; birthDate?: string };
+type Donor = { name: string; email?: string; phone?: string; cpf?: string; birthDate?: string };
 
 type PersistContext = { ipHash: string | null; now: Date };
 
 /**
- * Grava o agendamento PENDENTE_CONFIRMACAO com a agenda travada. Toda checagem de vaga acontece dentro
- * da transação. A tentativa imediata de envio do e-mail só acontece depois do commit.
+ * Grava o agendamento (PENDENTE_CONFIRMACAO ou, nos modos sem confirmação, AGENDADO) com a agenda travada. Toda
+ * checagem de vaga acontece dentro da transação. A tentativa imediata de envio do e-mail só acontece depois do commit.
  */
 export async function persistAppointment(agenda: AgendaWithSchedule, prepared: PreparedAppointment, ctx: PersistContext) {
   let committed: Awaited<ReturnType<typeof createAppointmentTx>>;
   try {
     committed = await createAppointmentTx(agenda.id, prepared, ctx, generateToken());
   } catch (err) {
-    // Índice parcial (agenda, pessoa, dia) ativo: corrida de duplicidade que escapou da checagem. Mesma
-    // resposta uniforme do caminho normal (a transação foi desfeita: nada gravado, nenhum e-mail).
-    if (prismaCode(err) === "P2002") return pendingAppointmentResponse(agenda, prepared.slotStart, ctx.now);
+    // Índice parcial (agenda, pessoa, dia) ativo: corrida de duplicidade que escapou da checagem (a transação foi
+    // desfeita: nada gravado, nenhum e-mail). EMAIL_CONFIRM: mesma resposta uniforme do caminho normal; sem
+    // confirmação: 409 ALREADY_BOOKED explícito.
+    if (prismaCode(err) === "P2002") {
+      if (!prepared.resolution.mailerRequired) throw ALREADY_BOOKED();
+      return bookingResponse(agenda, prepared.slotStart, ctx.now, prepared.resolution);
+    }
     throw err;
   }
   invalidateAvailability(agenda.id);
@@ -551,9 +608,13 @@ function createAppointmentTx(agendaId: number, prepared: PreparedAppointment, ct
     const consent = await resolveGlobalConsent(tx, head);
     const agenda = await CaptacaoAgendaModel.findById(agendaId, tx);
     if (!agenda || !isOffered(agenda, consent)) throw notFound(AGENDA_NOT_FOUND);
-    // A agenda pode ter mudado entre a validação e o lock (questionário publicado, faixa etária) e o global,
-    // entre a validação e o head travado.
+    // A agenda pode ter mudado entre a validação e o lock (questionário publicado, faixa etária, política de
+    // e-mail: o CAPTCHA e o formato do corpo dependem dela) e o global, entre a validação e o head travado.
     if ((agenda.publishedQuestionnaireId ?? null) !== prepared.questionarioId) throw AGENDA_CHANGED();
+    const policy = agendaDeliveryPolicy(agenda);
+    if (policy.donorEmailMode !== prepared.policy.donorEmailMode || policy.confirmationMode !== prepared.policy.confirmationMode) {
+      throw AGENDA_CHANGED();
+    }
     if (consent.version !== prepared.input.consentVersion) throw CONSENT_OUTDATED(consent.version);
     const guardianConsent = assertAge(agenda, prepared);
 
@@ -571,31 +632,40 @@ function createAppointmentTx(agendaId: number, prepared: PreparedAppointment, ct
       throw new CaptacaoError(400, "INVALID_SLOT", "Horário indisponível", { slotStart: "Horário fora da agenda" });
     }
 
-    // Sem como enfileirar o e-mail não há como confirmar: recusa antes de gravar (rollback desfaz a reserva).
     const donor = prepared.input.donor as Donor;
-    if (!isMailerEnabled()) throw MAILER_UNAVAILABLE();
-    const exceeded = await reserveEmailBudget(tx, donor.email, { ipHash: ctx.ipHash, enforceIpBudget: true }, now);
-    if (exceeded) throw exceeded === IP_CAP ? EMAIL_IP_LIMIT() : EMAIL_RECIPIENT_LIMIT();
-
-    const response = pendingAppointmentResponse(agenda, prepared.slotStart, now);
-    if (bookings.some((b) => b.personKey === prepared.personKey)) {
-      const existing = await CaptacaoAgendamentoModel.findActiveForPerson(tx, agenda.id, prepared.personKey, date, now);
-      return { response, emailId: existing ? await enqueueDuplicateNotice(tx, existing, agenda, donor.email, now) : null };
+    const { resolution } = prepared;
+    const duplicate = bookings.some((b) => b.personKey === prepared.personKey);
+    if (resolution.mailerRequired) {
+      // Sem como enfileirar o e-mail não há como confirmar: recusa antes de gravar (rollback desfaz a reserva).
+      if (!isMailerEnabled()) throw MAILER_UNAVAILABLE();
+      const exceeded = await reserveEmailBudget(tx, donor.email!, { ipHash: ctx.ipHash, enforceIpBudget: true }, now);
+      if (exceeded) throw exceeded === IP_CAP ? EMAIL_IP_LIMIT() : EMAIL_RECIPIENT_LIMIT();
+      if (duplicate) {
+        // Resposta uniforme: indistinguível de um pedido novo (sem token, sem registro).
+        const existing = await CaptacaoAgendamentoModel.findActiveForPerson(tx, agenda.id, prepared.personKey, date, now);
+        const emailId = existing ? await enqueueDuplicateNotice(tx, existing, agenda, donor.email!, now) : null;
+        return { response: bookingResponse(agenda, prepared.slotStart, now, resolution), emailId };
+      }
+    } else if (duplicate) {
+      // Sem confirmação por e-mail não há oráculo a proteger: 409 explícito, sem dados do agendamento existente.
+      throw ALREADY_BOOKED();
     }
 
-    const confirmExpiresAt = confirmDeadline(prepared.slotStart, now);
+    const pending = resolution.status === "PENDENTE_CONFIRMACAO";
+    const confirmExpiresAt = pending ? confirmDeadline(prepared.slotStart, now) : null;
     const withHealth = prepared.questionarioId != null;
     const created = await CaptacaoAgendamentoModel.create(tx, {
       agendaId: agenda.id,
       questionarioId: prepared.questionarioId,
       slotStart: prepared.slotStart,
       slotDate: dateKeyToDb(date),
-      status: "PENDENTE_CONFIRMACAO",
+      status: resolution.status,
       confirmExpiresAt,
+      ...(pending ? {} : { confirmedAt: now }),
       tokenHash: hashToken(token),
       personKey: prepared.personKey,
       donorName: donor.name,
-      donorEmail: donor.email,
+      donorEmail: donor.email ?? null,
       donorPhone: donor.phone ?? null,
       donorCpf: donor.cpf ?? null,
       donorBirthDate: donor.birthDate ? dateKeyToDb(donor.birthDate) : null,
@@ -612,25 +682,63 @@ function createAppointmentTx(agendaId: number, prepared: PreparedAppointment, ct
       ipHash: ctx.ipHash,
       respostas: { create: prepared.answers.map((a) => ({ perguntaId: a.perguntaId, value: a.value })) },
     });
-    const email = await enqueueCaptacaoEmail(
-      tx,
-      created,
-      "CONFIRMATION_REQUEST",
-      () =>
-        renderConfirmationRequest({
-          agendaName: agenda.name,
-          slotStart: prepared.slotStart,
-          timezone: agenda.timezone,
-          expiresAt: confirmExpiresAt,
-          confirmUrl: buildConfirmUrl(token),
-        }),
-      now,
-      { reserved: true },
-    );
-    // Sem o e-mail não há como confirmar: desfaz tudo em vez de prender a vaga até expirar.
-    if (email?.status !== "PENDING") throw MAILER_UNAVAILABLE();
 
-    return { response, emailId: email.id };
+    if (pending) {
+      const email = await enqueueCaptacaoEmail(
+        tx,
+        created,
+        "CONFIRMATION_REQUEST",
+        () =>
+          renderConfirmationRequest({
+            agendaName: agenda.name,
+            slotStart: prepared.slotStart,
+            timezone: agenda.timezone,
+            expiresAt: confirmExpiresAt!,
+            confirmUrl: buildConfirmUrl(token),
+          }),
+        now,
+        { reserved: true },
+      );
+      // Sem o e-mail não há como confirmar: desfaz tudo em vez de prender a vaga até expirar.
+      if (email?.status !== "PENDING") throw MAILER_UNAVAILABLE();
+      return { response: bookingResponse(agenda, prepared.slotStart, now, resolution), emailId: email.id };
+    }
+
+    // Sem confirmação: já AGENDADO. O aviso (só se há e-mail) é melhor esforço: SMTP desligado ou teto estourado
+    // gravam SKIPPED e o agendamento segue; nunca 503/429 por e-mail.
+    const email = resolution.firstEmail
+      ? await enqueueCaptacaoEmail(
+          tx,
+          created,
+          resolution.firstEmail,
+          () => renderConfirmationContent(donor.name, agenda, prepared.slotStart, token),
+          now,
+          { ipHash: ctx.ipHash, enforceIpBudget: true },
+        )
+      : null;
+    const queued = email?.status === "PENDING";
+    const emailStatus: EmailStatus = !resolution.firstEmail ? "NONE" : queued ? "PENDING" : "SKIPPED";
+    return {
+      response: bookingResponse(agenda, prepared.slotStart, now, resolution, { manageToken: token, emailStatus }),
+      emailId: queued ? email.id : null,
+    };
+  });
+}
+
+/** Corpo do e-mail CONFIRMATION (instruções + link de consulta/cancelamento), do confirmar e do agendar direto. */
+function renderConfirmationContent(
+  donorName: string | null,
+  agenda: { name: string; timezone: string; instructions: string | null },
+  slotStart: Date,
+  token: string,
+) {
+  return renderConfirmation({
+    donorName: donorName ?? "",
+    agendaName: agenda.name,
+    slotStart,
+    timezone: agenda.timezone,
+    instructions: agenda.instructions,
+    manageUrl: buildManageUrl(process.env.CAPTACAO_PUBLIC_BASE_URL, token),
   });
 }
 
@@ -674,15 +782,7 @@ export async function confirmByToken(token: string, now: Date) {
       tx,
       row,
       "CONFIRMATION",
-      () =>
-        renderConfirmation({
-          donorName: row.donorName ?? "",
-          agendaName: row.agenda.name,
-          slotStart: row.slotStart,
-          timezone: row.agenda.timezone,
-          instructions: row.agenda.instructions,
-          manageUrl: buildManageUrl(process.env.CAPTACAO_PUBLIC_BASE_URL, token),
-        }),
+      () => renderConfirmationContent(row.donorName, row.agenda, row.slotStart, token),
       now,
     );
     return { confirmed: true as const, emailId: email?.status === "PENDING" ? email.id : null };
@@ -711,6 +811,8 @@ export type CancelOptions = {
   onlyFuture?: boolean;
   /** Enfileira o e-mail de cancelamento (padrão true; nunca para pendente: endereço não verificado). */
   notify?: boolean;
+  /** Rede (ipHash) do portador do token: aplica o teto por rede ao e-mail de cancelamento. */
+  ipHash?: string | null;
 };
 
 /**
@@ -742,6 +844,7 @@ async function cancelInTx(tx: Client, id: number, now: Date, opts: CancelOptions
         timezone: row.agenda.timezone,
       }),
     now,
+    opts.ipHash ? { ipHash: opts.ipHash, enforceIpBudget: true } : {},
   );
   return { outcome: "cancelled" as const, emailId: email?.status === "PENDING" ? email.id : null, agendaId: row.agendaId };
 }
@@ -761,11 +864,11 @@ export async function cancelAppointment(id: number, now: Date, opts: CancelOptio
 const NOT_CANCELLABLE = (message = "Este agendamento não pode mais ser cancelado") =>
   new CaptacaoError(409, "NOT_CANCELLABLE", message);
 
-export async function cancelByToken(token: string, now: Date) {
+export async function cancelByToken(token: string, now: Date, ipHash: string | null = null) {
   const row = await findByToken(token);
   if (holdsSlot(row, now)) {
     if (row.slotStart.getTime() <= now.getTime()) throw NOT_CANCELLABLE("O horário deste agendamento já passou");
-    const outcome = await cancelAppointment(row.id, now, { onlyFuture: true });
+    const outcome = await cancelAppointment(row.id, now, { onlyFuture: true, ipHash });
     if (outcome === "not_found") throw notFound(APPOINTMENT_NOT_FOUND);
     if (outcome === "not_cancellable") throw NOT_CANCELLABLE();
   } else if (row.status !== "CANCELADO") {

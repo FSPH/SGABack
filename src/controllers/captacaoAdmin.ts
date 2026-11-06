@@ -34,7 +34,7 @@ export const CaptacaoAdminController = {
 
   createAgenda: withCaptacaoErrors(async (c) => c.json(await service.createAgenda(await readJson(c)), 201)),
 
-  updateAgenda: withCaptacaoErrors(async (c) => c.json(await service.updateAgenda(idParam(c), await readJson(c)))),
+  updateAgenda: withCaptacaoErrors(async (c) => c.json(await service.updateAgenda(idParam(c), await readJson(c), actor(c)))),
 
   deleteAgenda: withCaptacaoErrors(async (c) => {
     await service.deleteAgenda(idParam(c));

@@ -64,15 +64,39 @@ export function publicLinksProblem(env: NodeJS.ProcessEnv = process.env): string
   return null;
 }
 
+/** Segredo do CAPTCHA (Turnstile) das agendas sem confirmação por e-mail. Devolve o problema ou null se ok. */
+export function captchaProblem(env: NodeJS.ProcessEnv = process.env): string | null {
+  return env.CAPTACAO_CAPTCHA_SECRET?.trim() ? null : "CAPTACAO_CAPTCHA_SECRET não definida";
+}
+
+const CAPTCHA_BYPASS_ENVS = ["development", "test"];
+
+/**
+ * Pular o CAPTCHA sem segredo exige opt-in explícito (CAPTACAO_CAPTCHA_DISABLED=true) E NODE_ENV development/test.
+ * NODE_ENV indefinido, desconhecido ou production => fechado (fail-closed).
+ */
+export function captchaBypassAllowed(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env.CAPTACAO_CAPTCHA_DISABLED?.trim().toLowerCase() === "true" && CAPTCHA_BYPASS_ENVS.includes(env.NODE_ENV ?? "");
+}
+
+export const CAPTCHA_DISABLED_IGNORED =
+  "CAPTACAO_CAPTCHA_DISABLED=true ignorado: o opt-in só vale com NODE_ENV=development ou test";
+
 /**
  * Avisos de boot da Captação em produção. Não impedem o SGA de subir (o módulo é opcional e o POST público
- * já responde 503 enquanto faltar configuração). Devolve as mensagens emitidas.
+ * já responde 503 enquanto faltar configuração: links => agendas com confirmação por e-mail; segredo do CAPTCHA
+ * => agendas sem confirmação por e-mail). CAPTACAO_CAPTCHA_DISABLED=true em produção é ignorado, com aviso.
+ * Devolve as mensagens emitidas.
  */
 export function warnCaptacaoBootConfig(env: NodeJS.ProcessEnv = process.env): string[] {
   if (env.NODE_ENV !== "production") return [];
-  const problems = [publicLinksProblem(env)].filter((p): p is string => p !== null);
-  for (const p of problems) console.error(`[captacao] ${p}: o agendamento público responde 503 até corrigir`);
-  return problems;
+  const links = publicLinksProblem(env);
+  const captcha = captchaProblem(env);
+  const ignored = env.CAPTACAO_CAPTCHA_DISABLED?.trim().toLowerCase() === "true" ? CAPTCHA_DISABLED_IGNORED : null;
+  if (links) console.error(`[captacao] ${links}: o agendamento público das agendas com confirmação por e-mail responde 503 até corrigir`);
+  if (captcha) console.error(`[captacao] ${captcha}: o agendamento público das agendas sem confirmação por e-mail responde 503 até corrigir`);
+  if (ignored) console.error(`[captacao] ${ignored}`);
+  return [links, captcha, ignored].filter((p): p is string => p !== null);
 }
 
 /** Testes: volta a avisar sobre variáveis inválidas. */

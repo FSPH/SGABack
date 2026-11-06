@@ -1,10 +1,12 @@
 /**
- * Seed de DESENVOLVIMENTO da Captação: agenda ativa + agendamentos de HOJE (para testar "Agendados do dia").
- * Idempotente e NÃO destrutivo: só mexe na agenda de slug SEED_SLUG (recria os agendamentos dela a cada execução).
+ * Seed de DESENVOLVIMENTO da Captação: duas agendas ativas + agendamentos de HOJE (para testar "Agendados do dia"):
+ * a principal (e-mail obrigatório + confirmação por e-mail) e uma SEM e-mail (OFF + CPF obrigatório, agenda direta).
+ * Idempotente e NÃO destrutivo: só mexe nas agendas de slug SEED_SLUG / SEED_OFF_SLUG (recria os agendamentos delas a cada execução).
  * Uso: npm run seed:captacao   (exige ao menos 1 unidade/serviço; recusa NODE_ENV=production)
  * Dados 100% fictícios (nomes, CPFs e e-mails de exemplo).
  */
 import dotenv from "dotenv";
+import type { Prisma } from "@prisma/client";
 import { db } from "../src/lib/prisma.ts";
 import { updateConsentConfig, freshGlobalConsent } from "../src/services/captacaoConsentGlobal.ts";
 import { createCaptacaoHasher, generateToken, hashToken } from "../src/services/captacaoToken.ts";
@@ -13,6 +15,7 @@ import { toLocal, zonedTimeToUtc } from "../src/services/captacaoSlots.ts";
 dotenv.config();
 
 const SEED_SLUG = "seed-doacao-hoje";
+const SEED_OFF_SLUG = "seed-doacao-sem-email";
 const TZ = "America/Sao_Paulo";
 const DEV_PEPPER = "dev-only-pepper-captacao-seed-0123456789abcdef";
 
@@ -24,7 +27,7 @@ const PRIVACY =
 const HEALTH = "TEXTO DE EXEMPLO (DESENVOLVIMENTO) — Autorizo o tratamento das minhas respostas sobre saúde para avaliar a elegibilidade à doação.";
 const GUARDIAN = "TEXTO DE EXEMPLO (DESENVOLVIMENTO) — Sou o responsável legal e autorizo a doação do menor sob minha responsabilidade.";
 
-type Seeded = { time: string; name: string; cpf: string; status: string; email: string; phone: string };
+type Seeded = { time: string; name: string; cpf: string; status: string; email: string | null; phone: string };
 
 // Horários em "HH:MM" no fuso da agenda; variam por situação para exercitar a tela (check-in, faltou, pendente...).
 const PEOPLE: Seeded[] = [
@@ -39,6 +42,68 @@ const PEOPLE: Seeded[] = [
   { time: "11:00", name: "Isabela Ferreira", cpf: "98765432100", status: "AGENDADO", email: "isabela.ferreira@exemplo.test", phone: "11987650009" },
   { time: "11:30", name: "João Pedro Araújo", cpf: "32165498700", status: "AGENDADO", email: "joao.araujo@exemplo.test", phone: "11987650010" },
 ];
+
+// Agenda sem e-mail (OFF): o doador só tem o token da tela; CPF obrigatório como identidade. Sem pendentes.
+const PEOPLE_OFF: Seeded[] = [
+  { time: "08:00", name: "Kauã Oliveira Santos", cpf: "52998224725", status: "AGENDADO", email: null, phone: "11987650011" },
+  { time: "08:30", name: "Larissa Prado", cpf: "11144477735", status: "COMPARECEU", email: null, phone: "11987650012" },
+  { time: "09:00", name: "Mateus Figueiredo", cpf: "39053344705", status: "AGENDADO", email: null, phone: "11987650013" },
+  { time: "09:30", name: "Natália Campos", cpf: "86288366757", status: "FALTOU", email: null, phone: "11987650014" },
+  { time: "10:00", name: "Otávio Rezende", cpf: "71428793860", status: "CANCELADO", email: null, phone: "11987650015" },
+];
+
+type SeedContext = {
+  today: string;
+  hasher: ReturnType<typeof createCaptacaoHasher>;
+  global: Awaited<ReturnType<typeof freshGlobalConsent>>;
+  privacy: NonNullable<Awaited<ReturnType<typeof freshGlobalConsent>>["proofs"]["PRIVACY"]>;
+};
+
+/** Cria/atualiza a agenda `slug` (janela diária 08:00-12:00, blocos de 30 min) e recria só os agendamentos dela. */
+async function seedAgenda(slug: string, data: Omit<Prisma.CaptacaoAgendaUncheckedCreateInput, "slug">, people: Seeded[], ctx: SeedContext) {
+  const prisma = db();
+  const agenda = await prisma.captacaoAgenda.upsert({ where: { slug }, update: data, create: { slug, ...data } });
+  await prisma.captacaoAgendaRegra.deleteMany({ where: { agendaId: agenda.id } });
+  await prisma.captacaoAgendaRegra.createMany({
+    data: [0, 1, 2, 3, 4, 5, 6].map((weekday) => ({
+      agendaId: agenda.id, kind: "WEEKLY", weekday, startTime: "08:00", endTime: "12:00", slotIntervalMinutes: 30,
+    })),
+  });
+
+  await prisma.captacaoAgendamento.deleteMany({ where: { agendaId: agenda.id } });
+  const now = new Date();
+  const [y, m, d] = ctx.today.split("-").map(Number);
+  const slotDate = new Date(Date.UTC(y, m - 1, d));
+
+  for (const p of people) {
+    const slotStart = zonedTimeToUtc(ctx.today, p.time, TZ);
+    if (!slotStart) throw new Error(`Horário inválido: ${p.time}`);
+    const pending = p.status === "PENDENTE_CONFIRMACAO";
+    await prisma.captacaoAgendamento.create({
+      data: {
+        agendaId: agenda.id,
+        slotStart,
+        slotDate,
+        status: p.status,
+        tokenHash: hashToken(generateToken()),
+        personKey: ctx.hasher.personKey({ cpf: p.cpf, email: p.email }),
+        donorName: p.name,
+        donorEmail: p.email,
+        donorPhone: p.phone,
+        donorCpf: p.cpf,
+        consentVersion: ctx.global.version!,
+        consentSource: "GLOBAL",
+        consentGlobalVersionId: ctx.privacy.id,
+        consentNoticeSha256: ctx.privacy.sha256,
+        consentAt: now,
+        confirmedAt: pending ? null : now,
+        confirmExpiresAt: pending ? new Date(now.getTime() + 30 * 60_000) : null,
+        cancelledAt: p.status === "CANCELADO" ? now : null,
+      },
+    });
+  }
+  return agenda;
+}
 
 async function main() {
   if (process.env.NODE_ENV === "production") throw new Error("seed:captacao é só para desenvolvimento (NODE_ENV=production).");
@@ -62,9 +127,9 @@ async function main() {
   const privacy = global.proofs.PRIVACY;
   if (!privacy) throw new Error("Consentimento global sem aviso de privacidade.");
 
-  // 2) Agenda ativa (cria ou atualiza) com janela diária 08:00-12:00, blocos de 30 min.
-  const data = {
-    name: "Doação de Sangue — Seed (hoje)",
+  const hasher = createCaptacaoHasher(process.env.CAPTACAO_PEPPER && process.env.CAPTACAO_PEPPER.length >= 32 ? process.env.CAPTACAO_PEPPER : DEV_PEPPER);
+  const today = toLocal(new Date(), TZ).date;
+  const base = {
     description: "Agenda de exemplo para desenvolvimento",
     unitId: service.unitId,
     serviceId: service.id,
@@ -74,53 +139,22 @@ async function main() {
     dailyCapacity: null,
     minAdvanceMinutes: 0,
     maxAdvanceDays: 30,
-    requiredFields: { phone: "REQUIRED", cpf: "REQUIRED" },
   };
-  const agenda = await prisma.captacaoAgenda.upsert({ where: { slug: SEED_SLUG }, update: data, create: { slug: SEED_SLUG, ...data } });
-  await prisma.captacaoAgendaRegra.deleteMany({ where: { agendaId: agenda.id } });
-  await prisma.captacaoAgendaRegra.createMany({
-    data: [0, 1, 2, 3, 4, 5, 6].map((weekday) => ({
-      agendaId: agenda.id, kind: "WEEKLY", weekday, startTime: "08:00", endTime: "12:00", slotIntervalMinutes: 30,
-    })),
-  });
+  const mainAgenda = await seedAgenda(
+    SEED_SLUG,
+    { ...base, name: "Doação de Sangue — Seed (hoje)", requiredFields: { phone: "REQUIRED", cpf: "REQUIRED" }, donorEmailMode: "REQUIRED", confirmationMode: "EMAIL_CONFIRM" },
+    PEOPLE,
+    { today, hasher, global, privacy },
+  );
+  const off = await seedAgenda(
+    SEED_OFF_SLUG,
+    { ...base, name: "Doação de Sangue — Seed (sem e-mail)", requiredFields: { phone: "REQUIRED", cpf: "REQUIRED" }, donorEmailMode: "OFF", confirmationMode: "NOTIFY_ONLY" },
+    PEOPLE_OFF,
+    { today, hasher, global, privacy },
+  );
 
-  // 3) Agendamentos de hoje (recria só os desta agenda).
-  await prisma.captacaoAgendamento.deleteMany({ where: { agendaId: agenda.id } });
-  const hasher = createCaptacaoHasher(process.env.CAPTACAO_PEPPER && process.env.CAPTACAO_PEPPER.length >= 32 ? process.env.CAPTACAO_PEPPER : DEV_PEPPER);
-  const now = new Date();
-  const today = toLocal(now, TZ).date;
-  const [y, m, d] = today.split("-").map(Number);
-  const slotDate = new Date(Date.UTC(y, m - 1, d));
-
-  for (const p of PEOPLE) {
-    const slotStart = zonedTimeToUtc(today, p.time, TZ);
-    if (!slotStart) throw new Error(`Horário inválido: ${p.time}`);
-    const pending = p.status === "PENDENTE_CONFIRMACAO";
-    await prisma.captacaoAgendamento.create({
-      data: {
-        agendaId: agenda.id,
-        slotStart,
-        slotDate,
-        status: p.status,
-        tokenHash: hashToken(generateToken()),
-        personKey: hasher.personKey({ cpf: p.cpf, email: p.email }),
-        donorName: p.name,
-        donorEmail: p.email,
-        donorPhone: p.phone,
-        donorCpf: p.cpf,
-        consentVersion: global.version!,
-        consentSource: "GLOBAL",
-        consentGlobalVersionId: privacy.id,
-        consentNoticeSha256: privacy.sha256,
-        consentAt: now,
-        confirmedAt: pending ? null : now,
-        confirmExpiresAt: pending ? new Date(now.getTime() + 30 * 60_000) : null,
-        cancelledAt: p.status === "CANCELADO" ? now : null,
-      },
-    });
-  }
-
-  console.log(`✔ Agenda "${SEED_SLUG}" (id ${agenda.id}) ativa; ${PEOPLE.length} agendamentos criados para hoje (${today}).`);
+  console.log(`✔ Agenda "${SEED_SLUG}" (id ${mainAgenda.id}) ativa; ${PEOPLE.length} agendamentos criados para hoje (${today}).`);
+  console.log(`✔ Agenda "${SEED_OFF_SLUG}" (id ${off.id}) ativa, SEM e-mail (OFF, CPF obrigatório); ${PEOPLE_OFF.length} agendamentos de hoje sem e-mail.`);
   console.log("  Abra Captação > Agendados do dia. Busca por CPF de exemplo: 529.982.247-25");
 }
 

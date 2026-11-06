@@ -6,6 +6,7 @@ import {
   createCaptacaoHasher,
   captacaoHasherFromEnv,
   CaptacaoPepperError,
+  CaptacaoIdentityError,
 } from "./captacaoToken.ts";
 
 const PEPPER = "p".repeat(32);
@@ -60,6 +61,23 @@ describe("captacaoToken - hasher (pepper)", () => {
     expect(h.personKey({ email: "  Doador@Ex.com " })).toBe(h.personKey({ email: "doador@ex.com", cpf: null }));
     expect(h.personKey({ email: "doador@ex.com", cpf: "" })).toBe(h.personKey({ email: "doador@ex.com" }));
     expect(h.personKey({ email: "a@ex.com" })).not.toBe(h.personKey({ email: "b@ex.com" }));
+  });
+
+  it("sem CPF e sem e-mail usa o telefone (prefixo phone:, só dígitos); CPF e e-mail têm precedência", () => {
+    const h = createCaptacaoHasher(PEPPER);
+    const phone = h.personKey({ phone: "(11) 98765-0001" });
+    expect(phone).toBe(h.personKey({ phone: "11987650001", email: "" }));
+    expect(phone).toMatch(/^[0-9a-f]{64}$/);
+    expect(h.personKey({ phone: "11987650001", email: "a@ex.com" })).toBe(h.personKey({ email: "a@ex.com" }));
+    expect(h.personKey({ phone: "11987650001", cpf: "52998224725" })).toBe(h.personKey({ cpf: "52998224725" }));
+    // espaços de identidade separados: um telefone nunca colide com um e-mail/CPF de mesmos caracteres
+    expect(h.personKey({ phone: "52998224725" })).not.toBe(h.personKey({ cpf: "52998224725" }));
+  });
+
+  it("sem nenhuma identidade (CPF, e-mail e telefone vazios) lança CaptacaoIdentityError", () => {
+    const h = createCaptacaoHasher(PEPPER);
+    expect(() => h.personKey({})).toThrow(CaptacaoIdentityError);
+    expect(() => h.personKey({ cpf: "", email: "  ", phone: null })).toThrow(CaptacaoIdentityError);
   });
 
   it("chaves dependem do pepper", () => {

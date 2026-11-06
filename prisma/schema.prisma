@@ -384,7 +384,8 @@ model OperatorDirectory {
 // (aviso de privacidade em agenda ACTIVE, ações da auditoria, imutabilidade das versões do aviso) e
 // 20261029000004_captacao_double_optin_idade_saude (status pendente/expirado, faixa etária, textos de
 // consentimento de saúde/responsável obrigatórios em agenda ACTIVE), e 20261030000001..4 (intervalo só na regra,
-// consentimento global + head + imutabilidade, ação de auditoria UPDATE_GLOBAL_CONSENT, remoção dos CHECKs por agenda).
+// consentimento global + head + imutabilidade, ação de auditoria UPDATE_GLOBAL_CONSENT, remoção dos CHECKs por agenda)
+// e 20261105000001 (política de e-mail do doador por agenda + ação de auditoria UPDATE_DELIVERY_POLICY).
 
 /// Agenda de captação. status: DRAFT | ACTIVE | INACTIVE.
 model CaptacaoAgenda {
@@ -424,6 +425,10 @@ model CaptacaoAgenda {
   healthConsentText        String? @map("health_consent_text")
   /// LEGADO (ver privacyNotice): autorização do responsável por agenda.
   guardianConsentText      String? @map("guardian_consent_text")
+  /// Política de e-mail do doador (shared/captacaoDelivery.ts): REQUIRED | OPTIONAL | OFF. CHECKs na migration 20261105000001.
+  donorEmailMode           String  @default("REQUIRED") @map("donor_email_mode")
+  /// EMAIL_CONFIRM (double opt-in; exige donorEmailMode REQUIRED) | NOTIFY_ONLY (nasce AGENDADO; e-mail só avisa).
+  confirmationMode         String  @default("EMAIL_CONFIRM") @map("confirmation_mode")
 
   publishedQuestionnaire CaptacaoQuestionario?    @relation("CaptacaoAgendaPublishedQuestionnaire", fields: [publishedQuestionnaireId], references: [id], onDelete: SetNull)
   questionarios          CaptacaoQuestionario[]   @relation("CaptacaoAgendaQuestionarios")

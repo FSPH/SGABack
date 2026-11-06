@@ -1,8 +1,8 @@
 /**
  * Segredos/identificadores do agendamento público.
  * - Token de acesso do doador: 32 bytes aleatórios em base64url; no banco só vai o sha256 (tokenHash).
- * - personKey: HMAC-SHA256 com CAPTACAO_PEPPER sobre CPF (se houver) ou e-mail canônico (canonicalEmail:
- *   sem +tag, sem pontos no Gmail). Serve para "uma vez por pessoa/dia" sem indexar o dado pessoal em claro.
+ * - personKey: HMAC-SHA256 com CAPTACAO_PEPPER sobre CPF (se houver), senão e-mail canônico (canonicalEmail:
+ *   sem +tag, sem pontos no Gmail), senão telefone (só dígitos). Serve para "uma vez por pessoa/dia" sem indexar o dado pessoal em claro.
  * - recipientHash: HMAC do e-mail canônico, usado só no teto de e-mails por destinatário (captacao_email_quota);
  *   sobrevive à anonimização do agendamento, então apagar/anonimizar não zera o teto.
  * - ipHash: HMAC da rede do cliente (IPv4 /32, IPv6 /64; utils/ipNetwork.ts). sha256 puro de IPv4 seria
@@ -38,7 +38,15 @@ export function hashToken(token: string): string {
   return createHash("sha256").update(token, "utf8").digest("hex");
 }
 
-export type PersonIdentity = { cpf?: string | null; email: string };
+/** Identidade do titular: CPF, e-mail ou telefone (o e-mail é opcional conforme a política da agenda). */
+export type PersonIdentity = { cpf?: string | null; email?: string | null; phone?: string | null };
+
+export class CaptacaoIdentityError extends Error {
+  constructor() {
+    super("Identidade ausente: informe CPF, e-mail ou telefone");
+    this.name = "CaptacaoIdentityError";
+  }
+}
 
 export type CaptacaoHasher = {
   personKey(identity: PersonIdentity): string;
@@ -52,10 +60,15 @@ export function createCaptacaoHasher(pepper: string | undefined): CaptacaoHasher
   const hmac = (value: string) => createHmac("sha256", pepper).update(value, "utf8").digest("hex");
 
   return {
-    personKey({ cpf, email }) {
-      const digits = cpf ? onlyDigits(cpf) : "";
-      // Prefixo separa os espaços de identidade (um CPF nunca colide com um e-mail).
-      return hmac(digits ? `cpf:${digits}` : `email:${canonicalEmail(email)}`);
+    personKey({ cpf, email, phone }) {
+      const cpfDigits = cpf ? onlyDigits(cpf) : "";
+      const mail = email?.trim() ? canonicalEmail(email) : "";
+      const phoneDigits = phone ? onlyDigits(phone) : "";
+      // Prefixo separa os espaços de identidade (um CPF nunca colide com um e-mail nem com um telefone).
+      if (cpfDigits) return hmac(`cpf:${cpfDigits}`);
+      if (mail) return hmac(`email:${mail}`);
+      if (phoneDigits) return hmac(`phone:${phoneDigits}`);
+      throw new CaptacaoIdentityError();
     },
     recipientHash(email) {
       return hmac(`rcpt:${canonicalEmail(email)}`);

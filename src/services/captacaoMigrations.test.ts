@@ -16,6 +16,7 @@ const A_GLOBAL = "20261030000002_captacao_consentimento_global";
 const A_AUDIT = "20261030000003_captacao_audit_consentimento_global";
 const B_DROP = "20261030000004_captacao_drop_agenda_consent_checks";
 const C_HARDENING = "20261030000005_captacao_consent_global_hardening";
+const D_POLITICA = "20261105000001_captacao_politica_email";
 
 describe("migrations 20261030*", () => {
   it("números livres, sequenciais e logo depois da última migration anterior", () => {
@@ -23,11 +24,12 @@ describe("migrations 20261030*", () => {
     const mine = names.filter((n) => n.startsWith("20261030"));
     expect(mine).toEqual([A_INTERVALO, A_GLOBAL, A_AUDIT, B_DROP, C_HARDENING]);
     expect(names.indexOf(mine[0])).toBe(names.indexOf("20261029000005_captacao_pentest_hardening") + 1);
-    expect(names.at(-1)).toBe(C_HARDENING);
+    expect(names.slice(names.indexOf(C_HARDENING))).toEqual([C_HARDENING, D_POLITICA]);
+    expect(names.at(-1)).toBe(D_POLITICA);
   });
 
   it("aditivas: nenhuma migration nova dropa tabela ou coluna nem apaga dados", () => {
-    for (const name of [A_INTERVALO, A_GLOBAL, A_AUDIT, B_DROP, C_HARDENING]) {
+    for (const name of [A_INTERVALO, A_GLOBAL, A_AUDIT, B_DROP, C_HARDENING, D_POLITICA]) {
       const body = noComments(sql(name));
       expect(body, name).not.toMatch(/DROP\s+(TABLE|COLUMN)/i);
       expect(body, name).not.toMatch(/DELETE\s+FROM/i);
@@ -63,13 +65,33 @@ describe("migrations 20261030*", () => {
     expect(body).not.toMatch(/INSERT INTO "captacao_global_consent_versions"/);
   });
 
-  it("auditoria: CHECK da ação contém exatamente AUDIT_ACTIONS (incl. UPDATE_GLOBAL_CONSENT) e details JSONB", () => {
+  const actionsIn = (body: string) =>
+    [...(/CHECK \("action" IN \(([^)]*)\)\)/.exec(body)![1]).matchAll(/'([A-Z_]+)'/g)].map((m) => m[1]);
+
+  it("auditoria: a CHECK da migration ...0003 tem as ações até UPDATE_GLOBAL_CONSENT e adiciona details JSONB", () => {
     const body = sql(A_AUDIT);
-    const list = /CHECK \("action" IN \(([^)]*)\)\)/.exec(body)![1];
-    const inSql = [...list.matchAll(/'([A-Z_]+)'/g)].map((m) => m[1]);
-    expect([...inSql].sort()).toEqual([...AUDIT_ACTIONS].sort());
-    expect(AUDIT_ACTIONS).toContain("UPDATE_GLOBAL_CONSENT");
+    expect([...actionsIn(body)].sort()).toEqual(AUDIT_ACTIONS.filter((a) => a !== "UPDATE_DELIVERY_POLICY").sort());
+    expect(actionsIn(body)).toContain("UPDATE_GLOBAL_CONSENT");
     expect(body).toContain('ADD COLUMN IF NOT EXISTS "details" JSONB');
+  });
+
+  it("política de e-mail: colunas NOT NULL com DEFAULT (agendas existentes = comportamento atual), 3 CHECKs e CHECK de auditoria == AUDIT_ACTIONS", () => {
+    const body = sql(D_POLITICA);
+    const code = noComments(body);
+    expect(code).toContain("ADD COLUMN IF NOT EXISTS \"donor_email_mode\" TEXT NOT NULL DEFAULT 'REQUIRED'");
+    expect(code).toContain("ADD COLUMN IF NOT EXISTS \"confirmation_mode\" TEXT NOT NULL DEFAULT 'EMAIL_CONFIRM'");
+    expect(code).toContain("CHECK (\"donor_email_mode\" IN ('REQUIRED', 'OPTIONAL', 'OFF'))");
+    expect(code).toContain("CHECK (\"confirmation_mode\" IN ('EMAIL_CONFIRM', 'NOTIFY_ONLY'))");
+    // EMAIL_CONFIRM exige e-mail REQUIRED (isso também barra OFF + EMAIL_CONFIRM)
+    expect(code).toContain("CHECK (\"confirmation_mode\" <> 'EMAIL_CONFIRM' OR \"donor_email_mode\" = 'REQUIRED')");
+    // Cada CHECK é recriável (DROP ... IF EXISTS antes do ADD)
+    expect(code.match(/ADD CONSTRAINT/g)!.length).toBe(4);
+    expect(code.match(/DROP CONSTRAINT IF EXISTS/g)!.length).toBe(4);
+    expect([...actionsIn(body)].sort()).toEqual([...AUDIT_ACTIONS].sort());
+    expect(AUDIT_ACTIONS).toContain("UPDATE_DELIVERY_POLICY");
+    // Aditiva e idempotente: não toca em dados nem remove coluna
+    expect(code).not.toMatch(/\b(UPDATE|DELETE|INSERT)\b\s+(FROM|INTO|"|\w)/);
+    expect(code).not.toMatch(/ADD COLUMN (?!IF NOT EXISTS)/);
   });
 
   it("migration B: só DROP CONSTRAINT IF EXISTS dos 3 CHECKs por agenda, com reversão comentada", () => {
@@ -125,7 +147,7 @@ describe("migrations 20261030*", () => {
   });
 
   it("idempotência: nenhum CREATE/ADD COLUMN sem guarda", () => {
-    for (const name of [A_INTERVALO, A_GLOBAL, A_AUDIT, C_HARDENING]) {
+    for (const name of [A_INTERVALO, A_GLOBAL, A_AUDIT, C_HARDENING, D_POLITICA]) {
       const body = noComments(sql(name));
       expect(body, name).not.toMatch(/CREATE TABLE (?!IF NOT EXISTS)/);
       expect(body, name).not.toMatch(/CREATE (UNIQUE )?INDEX (?!IF NOT EXISTS)/);

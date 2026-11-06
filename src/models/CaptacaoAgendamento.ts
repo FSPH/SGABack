@@ -99,6 +99,11 @@ export class CaptacaoAgendamentoModel {
     });
   }
 
+  /** Pendentes de confirmação ainda dentro do prazo da agenda (aviso ao mudar a política de e-mail). */
+  static countPending(agendaId: number, now: Date, client: Client = db()) {
+    return client.captacaoAgendamento.count({ where: { agendaId, ...pendingValid(now) } });
+  }
+
   /**
    * O agendamento ativo (AGENDADO/pendente no prazo) da pessoa na agenda/dia, com o e-mail para o aviso de
    * tentativa duplicada. Chamado com a agenda travada.

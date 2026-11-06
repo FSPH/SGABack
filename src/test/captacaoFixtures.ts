@@ -60,6 +60,8 @@ export function agendaRow(overrides: Record<string, unknown> = {}) {
     minAge: null as number | null,
     maxAge: null as number | null,
     acceptsMinors: false,
+    donorEmailMode: "REQUIRED",
+    confirmationMode: "EMAIL_CONFIRM",
     createdAt: NOW,
     updatedAt: NOW,
     regras: [0, 1, 2, 3, 4, 5, 6].map((weekday) => ({
@@ -79,6 +81,22 @@ export function agendaRow(overrides: Record<string, unknown> = {}) {
     bloqueios: [] as unknown[],
     ...overrides,
   };
+}
+
+/** Política de e-mail do doador por agenda (sobrescritas de agendaRow): cada modo da matriz. */
+export const POLICY = {
+  emailConfirm: { donorEmailMode: "REQUIRED", confirmationMode: "EMAIL_CONFIRM" },
+  notifyRequired: { donorEmailMode: "REQUIRED", confirmationMode: "NOTIFY_ONLY" },
+  notifyOptional: { donorEmailMode: "OPTIONAL", confirmationMode: "NOTIFY_ONLY" },
+  off: { donorEmailMode: "OFF", confirmationMode: "NOTIFY_ONLY" },
+} as const;
+
+/** requiredFields coerentes com a política (sem e-mail obrigatório o CPF é REQUIRED). */
+export const CPF_REQUIRED = { cpf: "REQUIRED" } as const;
+
+/** Corpo do POST público sem e-mail (modos OPTIONAL/OFF): identidade pelo CPF. */
+export function appointmentBodyNoEmail(overrides: Record<string, unknown> = {}) {
+  return appointmentBody({ donor: { name: "Maria Silva", cpf: "52998224725" }, captchaToken: "tok-ok", ...overrides });
 }
 
 export function questionarioRow(overrides: Record<string, unknown> = {}) {
