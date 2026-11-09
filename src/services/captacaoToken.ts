@@ -5,6 +5,7 @@
  *   sem +tag, sem pontos no Gmail), senão telefone (só dígitos). Serve para "uma vez por pessoa/dia" sem indexar o dado pessoal em claro.
  * - recipientHash: HMAC do e-mail canônico, usado só no teto de e-mails por destinatário (captacao_email_quota);
  *   sobrevive à anonimização do agendamento, então apagar/anonimizar não zera o teto.
+ * - donorLookupKey / donorCodeHash: chave do cadastro de doador (par CPF + e-mail) e HMAC do código de recuperação.
  * - ipHash: HMAC da rede do cliente (IPv4 /32, IPv6 /64; utils/ipNetwork.ts). sha256 puro de IPv4 seria
  *   revertível por força bruta.
  */
@@ -52,6 +53,12 @@ export type CaptacaoHasher = {
   personKey(identity: PersonIdentity): string;
   recipientHash(email: string): string;
   ipHash(ip: string | null | undefined): string | null;
+  /** Chave do cadastro de doador: o PAR CPF + e-mail canônico (nunca um só dos dois). */
+  donorLookupKey(cpf: string, email: string): string;
+  /** Balde de orçamento de e-mail SEPARADO dos e-mails de agendamento (destinatário e rede do código de doador). */
+  donorQuotaHashes(email: string, ipHash: string | null): { recipientHash: string; ipHash: string | null };
+  /** HMAC do código de recuperação (6 dígitos), preso ao cadastro e à finalidade. */
+  donorCodeHash(donorId: number, purpose: string, code: string): string;
 };
 
 /** Hasher com pepper injetado (DIP: testes e chamadores não dependem de process.env). */
@@ -76,6 +83,15 @@ export function createCaptacaoHasher(pepper: string | undefined): CaptacaoHasher
     ipHash(ip) {
       const value = networkKey(ip);
       return value ? hmac(`ip:${value}`) : null;
+    },
+    donorLookupKey(cpf, email) {
+      return hmac(`donor:${onlyDigits(cpf)}:${canonicalEmail(email)}`);
+    },
+    donorQuotaHashes(email, ip) {
+      return { recipientHash: hmac(`donorrcpt:${canonicalEmail(email)}`), ipHash: ip ? hmac(`donorip:${ip}`) : null };
+    },
+    donorCodeHash(donorId, purpose, code) {
+      return hmac(`donorcode:${donorId}:${purpose}:${code}`);
     },
   };
 }

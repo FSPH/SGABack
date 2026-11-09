@@ -37,6 +37,8 @@ import {
   DAY_SEARCH_NAME_MIN,
   EmailSchema,
   LIMITS,
+  DonorProfileLookupSchema,
+  type DonorProfileLookupInput,
   PersonSearchSchema,
   QuestionarioInputSchema,
   RequiredFieldsSchema,
@@ -63,6 +65,7 @@ import {
 } from "../shared/captacaoDelivery.ts";
 import type { CaptacaoLevel } from "../utils/requireAdmin.ts";
 import { audit } from "./captacaoAudit.ts";
+import { eraseProfile, eraseProfileOfAppointment, findProfileMeta } from "./captacaoDonor.ts";
 import { createTicket } from "./TicketService.ts";
 import { SCHEDULED_PRIORITY_CODE } from "../shared/types.ts";
 import { invalidateAvailability } from "./captacaoAvailabilityCache.ts";
@@ -850,7 +853,8 @@ async function issueCheckInTicket(
 /**
  * Busca por titular em todas as agendas (atender pedido de acesso/eliminação). CPF/e-mail chegam no
  * CORPO (nunca na URL, que vai para o log); o filtro principal é a personKey (HMAC, mesmo hasher do
- * agendamento). Auditoria PERSON_SEARCH sem o termo buscado.
+ * agendamento). Auditoria PERSON_SEARCH sem o termo buscado. Inclui o cadastro de doador (só metadados, sem dado
+ * pessoal) dos pares CPF + e-mail dos agendamentos encontrados.
  */
 export async function searchByPerson(body: unknown, actor: Actor) {
   const input = parseOrThrow(PersonSearchSchema, body);
@@ -868,15 +872,36 @@ export async function searchByPerson(body: unknown, actor: Actor) {
     actor.now,
     rows.length ? rows.map((r) => ({ agendaId: r.agendaId, agendamentoId: r.id })) : [{}],
   );
+  const pairs = new Map(rows.filter((r) => r.donorCpf && r.donorEmail).map((r) => [`${r.donorCpf}:${r.donorEmail}`, r] as const));
+  const donorProfiles = (
+    await Promise.all([...pairs.values()].map((r) => findProfileMeta({ cpf: r.donorCpf!, email: r.donorEmail! })))
+  ).filter((p) => p !== null);
   return {
     items: rows.map((r) => ({ ...toAppointmentListDto(r), agenda: { slug: r.agenda.slug, name: r.agenda.name } })),
+    donorProfiles,
     limit: LIMITS.personSearchMax,
   };
 }
 
+/** Cadastro de doador pelo par CPF + e-mail (corpo, nunca URL): só metadados. Auditoria PERSON_SEARCH sem o termo. */
+export async function searchDonorProfile(body: unknown, actor: Actor) {
+  const input = parseOrThrow(DonorProfileLookupSchema, body) as DonorProfileLookupInput;
+  const profile = await findProfileMeta(input);
+  await audit("PERSON_SEARCH", actor.userId, actor.now, [{ details: { donorProfile: true } }]);
+  return { profile };
+}
+
+/** Exclusão do cadastro de doador pelo admin (direito de eliminação). Auditoria DONOR_PROFILE_ERASE (by: ADMIN). */
+export async function eraseDonorProfile(body: unknown, actor: Actor) {
+  const input = parseOrThrow(DonorProfileLookupSchema, body) as DonorProfileLookupInput;
+  const erased = await db().$transaction((tx) => eraseProfile(tx, input.cpf, input.email, { by: "ADMIN", userId: actor.userId }, actor.now));
+  return { erased };
+}
+
 /**
  * Anonimização manual (direito de eliminação). Agendamento futuro ainda ativo precisa ser cancelado
- * antes (senão a vaga ficaria presa a um registro sem titular). Idempotente. Auditoria só com ids.
+ * antes (senão a vaga ficaria presa a um registro sem titular). Apaga também o cadastro de doador do par CPF + e-mail.
+ * Idempotente. Auditoria só com ids.
  */
 export async function anonymizeAppointment(id: number, actor: Actor) {
   const { now, userId } = actor;
@@ -885,6 +910,8 @@ export async function anonymizeAppointment(id: number, actor: Actor) {
   if (holdsSlot(row, now) && row.slotStart.getTime() > now.getTime()) {
     throw new CaptacaoError(409, "CANCEL_FIRST", "Cancele o agendamento antes de anonimizar");
   }
+  // Eliminação do titular inclui o cadastro de doador do par CPF + e-mail (antes de o agendamento perder os dados).
+  await db().$transaction((tx) => eraseProfileOfAppointment(tx, row, { by: "ADMIN", userId }, now));
   const { anonymizedNow } = await anonymizeAppointmentNow(id, now);
   if (anonymizedNow) await audit("ANONYMIZE_APPOINTMENT", userId, now, [{ agendaId: row.agendaId, agendamentoId: id }]);
   console.info(`[captacao] agendamento id=${id} anonimizado por user=${userId ?? "?"}`);

@@ -611,6 +611,11 @@ model CaptacaoAgendamento {
   anonymizedAt           DateTime? @map("anonymized_at") @db.Timestamptz(3)
   /// Senha gerada no check-in (COMPARECEU). Sem FK rígida (índice único parcial na migration 20261106000001).
   ticketId               Int?      @map("ticket_id")
+  /// Intenção de guardar o cadastro de doador (efetiva: caixa marcada + CPF + e-mail + adulto + recurso ligado);
+  /// gravada no cadastro só na confirmação (EMAIL_CONFIRM) ou na criação (NOTIFY_ONLY/OFF, sem sobrescrever).
+  saveProfile            Boolean   @default(false) @map("save_profile")
+  /// sha256 do texto aceito no consentimento do cadastro (prova).
+  profileConsentSha256   String?   @map("profile_consent_sha256")
 
   agenda               CaptacaoAgenda                @relation(fields: [agendaId], references: [id], onDelete: Restrict)
   questionario         CaptacaoQuestionario?         @relation(fields: [questionarioId], references: [id], onDelete: Restrict)
@@ -750,4 +755,47 @@ model CaptacaoEmailQuota {
   @@index([ipHash, createdAt])
   @@index([createdAt])
   @@map("captacao_email_quota")
+}
+
+/// Cadastro de doador reutilizável (opt-in). Chave = par CPF + e-mail: lookupKey = HMAC(CAPTACAO_PEPPER,
+/// "donor:"+cpf+":"+emailCanônico). cpf/telefone/nascimento cifrados (AES-256-GCM, CAPTACAO_DONOR_KEY).
+/// Sem prazo de retenção: apagado a pedido do titular ou do admin. Nunca guarda saúde, respostas nem dados de responsável.
+model CaptacaoDoador {
+  id                   Int       @id @default(autoincrement())
+  lookupKey            String    @unique @map("lookup_key")
+  name                 String
+  email                String
+  cpfEnc               String    @map("cpf_enc")
+  phoneEnc             String?   @map("phone_enc")
+  birthDateEnc         String?   @map("birth_date_enc")
+  profileConsentAt     DateTime  @map("profile_consent_at") @db.Timestamptz(3)
+  profileConsentSha256 String    @map("profile_consent_sha256")
+  lastUsedAt           DateTime? @map("last_used_at") @db.Timestamptz(3)
+
+  codigos CaptacaoDoadorCodigo[]
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@map("captacao_doadores")
+}
+
+/// Código de 6 dígitos (HMAC) enviado ao e-mail do cadastro. purpose: PREFILL | ERASE. Validade 10 min, máx. 5 tentativas, uso único.
+model CaptacaoDoadorCodigo {
+  id        Int       @id @default(autoincrement())
+  donorId   Int       @map("donor_id")
+  codeHash  String    @map("code_hash")
+  purpose   String
+  expiresAt DateTime  @map("expires_at") @db.Timestamptz(3)
+  attempts  Int       @default(0)
+  usedAt    DateTime? @map("used_at") @db.Timestamptz(3)
+  ipHash    String?   @map("ip_hash")
+
+  donor CaptacaoDoador @relation(fields: [donorId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([donorId, purpose])
+  @@index([expiresAt])
+  @@map("captacao_doador_codigos")
 }

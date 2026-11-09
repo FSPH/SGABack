@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
-import { CaptacaoPublicController as ctl, personLimiter } from "../controllers/captacaoPublic.ts";
+import { CaptacaoPublicController as ctl, donorCodeKeyLimiter, donorVerifyKeyLimiter, personLimiter } from "../controllers/captacaoPublic.ts";
 import { invalidateAvailability } from "../services/captacaoAvailabilityCache.ts";
 import { publicPostGuard } from "../utils/publicRequestGuard.ts";
 import { createRateLimiter, rateLimitByIp } from "../utils/rateLimit.ts";
@@ -16,6 +16,8 @@ export const readLimiter = createRateLimiter({ windowMs: 60_000, max: 120 });
 export const availabilityLimiter = createRateLimiter({ windowMs: 60_000, max: 30 });
 export const createLimiter = createRateLimiter({ windowMs: 10 * 60_000, max: 10 });
 export const tokenLimiter = createRateLimiter({ windowMs: 10 * 60_000, max: 30 });
+/** Cadastro de doador (pedido de código, verificação, exclusão): por rede; por lookup_key no controller. */
+export const donorLimiter = createRateLimiter({ windowMs: 10 * 60_000, max: 10 });
 
 /** Limpa todos os limitadores e o cache de disponibilidade (uso em testes). */
 export function resetPublicRateLimits() {
@@ -23,6 +25,9 @@ export function resetPublicRateLimits() {
   availabilityLimiter.reset();
   createLimiter.reset();
   tokenLimiter.reset();
+  donorLimiter.reset();
+  donorCodeKeyLimiter.reset();
+  donorVerifyKeyLimiter.reset();
   personLimiter.reset();
   invalidateAvailability();
 }
@@ -63,5 +68,18 @@ captacaoPublic.post("/agendamentos/:token/confirmar", publicPostGuard, rateLimit
 captacaoPublic.post("/agendamentos/:token/cancelar", publicPostGuard, rateLimitByIp(tokenLimiter, "token"), ctl.cancelAppointment);
 /** LGPD: o titular apaga os próprios dados (cancela se futuro + anonimiza). */
 captacaoPublic.post("/agendamentos/:token/excluir", publicPostGuard, rateLimitByIp(tokenLimiter, "token"), ctl.eraseAppointment);
+
+/**
+ * Cadastro de doador reutilizável (CAPTACAO_DONOR_KEY; sem a chave => 503). Código de 6 dígitos por e-mail:
+ * /codigo responde SEMPRE 202 (exista ou não cadastro); /verificar e /excluir falham todos com 400 INVALID_CODE.
+ */
+const donorIp = rateLimitByIp(donorLimiter, "donor");
+const donorBody = bodyLimit({
+  maxSize: MAX_BODY_BYTES,
+  onError: (c) => c.json({ error: "Corpo da requisição muito grande", code: "PAYLOAD_TOO_LARGE" }, 413),
+});
+captacaoPublic.post("/doadores/codigo", publicPostGuard, donorIp, donorBody, ctl.requestDonorCode);
+captacaoPublic.post("/doadores/verificar", publicPostGuard, donorIp, donorBody, ctl.verifyDonorCode);
+captacaoPublic.post("/doadores/excluir", publicPostGuard, donorIp, donorBody, ctl.eraseDonor);
 
 export default captacaoPublic;

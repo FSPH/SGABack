@@ -320,3 +320,45 @@ describe("bodyLimit do router admin", () => {
     expect(prismaMock.captacaoAgenda.update).not.toHaveBeenCalled();
   });
 });
+
+describe("cadastro de doador no admin", () => {
+  const found = { ...listRow, agenda: { slug: "doacao-sangue", name: "Doação de sangue" } };
+  const meta = { id: 3, name: "Maria", profileConsentAt: NOW, lastUsedAt: null, createdAt: NOW, updatedAt: NOW };
+
+  it("busca por titular inclui só metadados do cadastro (sem dado pessoal) e audita sem PII", async () => {
+    prismaMock.captacaoAgendamento.findMany.mockResolvedValue([found]);
+    prismaMock.captacaoDoador.findUnique.mockResolvedValue(meta);
+    const body = await (await call("POST", "/agendamentos/busca", { cpf: "12345678909" })).json();
+    expect(body.donorProfiles).toEqual([{ id: 3, profileConsentAt: NOW.toISOString(), lastUsedAt: null, createdAt: NOW.toISOString() }]);
+    expect(prismaMock.captacaoDoador.findUnique.mock.calls[0][0].where.lookupKey).toMatch(/^[a-f0-9]{64}$/);
+    expect(JSON.stringify(auditRows())).not.toContain("12345678909");
+  });
+
+  it("POST /doadores/busca e /doadores/excluir (admin) usam o par no corpo e auditam", async () => {
+    prismaMock.captacaoDoador.findUnique.mockResolvedValue(meta);
+    expect((await (await call("POST", "/doadores/busca", { cpf: "52998224725", email: "maria@example.com" })).json()).profile.id).toBe(3);
+    prismaMock.captacaoDoador.deleteMany.mockResolvedValue({ count: 1 });
+    const res = await call("POST", "/doadores/excluir", { cpf: "52998224725", email: "maria@example.com" });
+    expect(await res.json()).toEqual({ erased: true });
+    expect(auditRows().map((r: any) => r.action)).toEqual(["PERSON_SEARCH", "DONOR_PROFILE_ERASE"]);
+    expect(auditRows()[1]).toMatchObject({ userId: 42 });
+    expect((await call("POST", "/doadores/excluir", { cpf: "1" })).status).toBe(400);
+  });
+
+  it("anonimizar agendamento SEM e-mail verificado (sem save_profile/confirmed_at) não toca no cadastro", async () => {
+    prismaMock.captacaoAgendamento.findUnique.mockResolvedValue({ ...listRow, status: "COMPARECEU", saveProfile: false, confirmedAt: NOW });
+    prismaMock.$queryRaw.mockResolvedValueOnce([{ id: 5 }]);
+    expect((await call("DELETE", "/agendamentos/5")).status).toBe(200);
+    expect(prismaMock.captacaoDoador.deleteMany).not.toHaveBeenCalled();
+  });
+
+  it("anonimizar o agendamento confirmado por e-mail apaga também o cadastro do par", async () => {
+    prismaMock.captacaoAgendamento.findUnique.mockResolvedValue({ ...listRow, status: "COMPARECEU", saveProfile: true, confirmedAt: NOW });
+    prismaMock.$queryRaw.mockResolvedValueOnce([{ id: 5 }]);
+    prismaMock.captacaoDoador.deleteMany.mockResolvedValue({ count: 1 });
+    expect((await call("DELETE", "/agendamentos/5")).status).toBe(200);
+    expect(prismaMock.captacaoDoador.deleteMany).toHaveBeenCalledWith({
+      where: { lookupKey: createCaptacaoHasher(PEPPER).donorLookupKey("12345678909", "maria@example.com") },
+    });
+  });
+});

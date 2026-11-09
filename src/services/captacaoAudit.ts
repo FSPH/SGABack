@@ -6,7 +6,7 @@
 import type { Client } from "../models/CaptacaoAgenda.ts";
 import { CaptacaoAuditLogModel } from "../models/CaptacaoAuditLog.ts";
 
-/** Mesmo conjunto da CHECK em prisma/migrations/20261105000001_captacao_politica_email (a mais recente). */
+/** Mesmo conjunto da CHECK em prisma/migrations (20261108000001_captacao_doador, a mais recente). */
 export const AUDIT_ACTIONS = [
   "LIST_APPOINTMENTS",
   "VIEW_APPOINTMENT",
@@ -19,6 +19,9 @@ export const AUDIT_ACTIONS = [
   "SELF_ERASE",
   "UPDATE_GLOBAL_CONSENT",
   "UPDATE_DELIVERY_POLICY",
+  "DONOR_PROFILE_SAVE",
+  "DONOR_PROFILE_PREFILL",
+  "DONOR_PROFILE_ERASE",
 ] as const;
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
 

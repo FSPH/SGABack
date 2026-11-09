@@ -40,6 +40,10 @@
  *   consultar/cancelar). Duplicidade nesses modos é 409 ALREADY_BOOKED explícito (sem dados do agendamento
  *   existente): a resposta uniforme só vale no EMAIL_CONFIRM, onde o oráculo é fechado pelo e-mail. Pendentes já
  *   criados continuam válidos se o modo mudar (confirmar/cancelar olham o status da linha, não a política).
+ * - CADASTRO DE DOADOR (captacaoDonor): `saveProfile` (opt-in) só vale com CAPTACAO_DONOR_KEY, CPF + e-mail e adulto.
+ *   O agendamento carrega a intenção (save_profile + sha256 do aviso aceito); o cadastro é gravado SÓ na CONFIRMAÇÃO
+ *   por link (e-mail verificado), em agenda EMAIL_CONFIRM; NOTIFY_ONLY/OFF nunca gravam (e-mail não verificado).
+ *   A exclusão pelo titular (/excluir) só apaga o cadastro do par se o agendamento foi confirmado por e-mail verificado.
  * - O e-mail entra no outbox na mesma transação; falha de envio nunca desfaz o agendamento.
  *   O corpo é renderizado aqui porque o token só existe em claro na criação e na confirmação;
  *   a tentativa de envio imediata só é disparada depois do commit.
@@ -79,7 +83,8 @@ import {
 } from "../shared/captacaoDelivery.ts";
 import { audit } from "./captacaoAudit.ts";
 import { getCachedAvailability, invalidateAvailability, setCachedAvailability } from "./captacaoAvailabilityCache.ts";
-import { captacaoSetting, publicLinksProblem } from "./captacaoConfig.ts";
+import { captacaoSetting, donorProfileEnabled, publicLinksProblem } from "./captacaoConfig.ts";
+import { eraseProfileOfAppointment, profileEligible, saveProfileFromAppointment } from "./captacaoDonor.ts";
 import { CaptacaoGlobalConsentModel } from "../models/CaptacaoGlobalConsent.ts";
 import {
   freshGlobalConsent,
@@ -194,6 +199,22 @@ export function holdsSlot(row: HoldingRow, now: Date): boolean {
   return status === "AGENDADO" || status === "PENDENTE_CONFIRMACAO";
 }
 
+/**
+ * O cadastro de doador só existe com e-mail VERIFICADO: chave válida, confirmação por link (EMAIL_CONFIRM), e-mail
+ * pedido e CPF pedido (a chave do cadastro é o par CPF + e-mail). Fonte única da vitrine e da validação do POST.
+ */
+export function donorProfileOffered(
+  agenda: { requiredFields: unknown; donorEmailMode?: unknown; confirmationMode?: unknown } & AgeFields,
+): boolean {
+  const delivery = agendaDeliveryPolicy(agenda);
+  return (
+    donorProfileEnabled() &&
+    delivery.confirmationMode === "EMAIL_CONFIRM" &&
+    delivery.donorEmailMode !== "OFF" &&
+    Boolean(agendaRequiredFields(agenda).cpf)
+  );
+}
+
 /** Campos da agenda que decidem se ela pode ser oferecida ao público (os textos vêm do consentimento global). */
 export type OfferFields = {
   id: number;
@@ -291,6 +312,11 @@ export function toPublicAgenda(agenda: AgendaWithSchedule, questionnaire: Questi
     /** Menor de 18 pode agendar com `guardianConsent: true` (texto em guardianConsentText). */
     acceptsMinors: minors,
     guardianConsentText: minors ? consent.guardianConsentText : null,
+    /**
+     * Cadastro de doador reutilizável disponível: CAPTACAO_DONOR_KEY válida E agenda EMAIL_CONFIRM (e-mail verificado)
+     * que pede CPF e e-mail. O POST só aceita `saveProfile` quando true.
+     */
+    donorProfileEnabled: donorProfileOffered(agenda),
     /** Há questionário: o POST exige `healthConsent: true` (texto em healthConsentText). */
     requiresHealthConsent: questionnaire != null,
     healthConsentText: questionnaire ? consent.healthConsentText : null,
@@ -567,7 +593,13 @@ export function parseAppointmentRequest(
   });
   const input = parseOrThrow(schema, body);
   if (input.consentVersion !== consent.version) throw CONSENT_OUTDATED(consent.version);
-  const donor = input.donor as { email?: string; cpf?: string; phone?: string };
+  const donor = input.donor as { email?: string; cpf?: string; phone?: string; birthDate?: string };
+  if (input.saveProfile === true) {
+    if (!donorProfileOffered(agenda)) throw validationError({ saveProfile: "Cadastro de doador indisponível nesta agenda" });
+    if (!donor.cpf || !donor.email || !donor.birthDate) {
+      throw validationError({ saveProfile: "Para guardar o cadastro, informe CPF, e-mail e data de nascimento" });
+    }
+  }
   return {
     input,
     personKey: hasher.personKey({ cpf: donor.cpf, email: donor.email, phone: donor.phone }),
@@ -745,6 +777,22 @@ function createAppointmentTx(agendaId: number, prepared: PreparedAppointment, ct
     const pending = resolution.status === "PENDENTE_CONFIRMACAO";
     const confirmExpiresAt = pending ? confirmDeadline(prepared.slotStart, now) : null;
     const withHealth = prepared.questionarioId != null;
+    // Intenção efetiva do cadastro (adulto, CPF + e-mail, recurso ligado): o dado só vai para o cadastro depois.
+    const saveProfile =
+      donorProfileOffered(agenda) &&
+      profileEligible(
+        {
+          saveProfile: prepared.input.saveProfile === true,
+          profileConsentSha256: consent.proofs.PRIVACY!.sha256,
+          donorName: donor.name,
+          donorEmail: donor.email ?? null,
+          donorCpf: donor.cpf ?? null,
+          donorPhone: donor.phone ?? null,
+          donorBirthDate: donor.birthDate ?? null,
+          guardianConsentAt: guardianConsent ? now : null,
+        },
+        now,
+      );
     const created = await CaptacaoAgendamentoModel.create(tx, {
       agendaId: agenda.id,
       questionarioId: prepared.questionarioId,
@@ -770,6 +818,8 @@ function createAppointmentTx(agendaId: number, prepared: PreparedAppointment, ct
       healthConsentSha256: withHealth ? consent.proofs.HEALTH!.sha256 : null,
       guardianConsentAt: guardianConsent ? now : null,
       guardianConsentSha256: guardianConsent ? consent.proofs.GUARDIAN!.sha256 : null,
+      saveProfile,
+      profileConsentSha256: saveProfile ? consent.proofs.PRIVACY!.sha256 : null,
       ipHash: ctx.ipHash,
       respostas: { create: prepared.answers.map((a) => ({ perguntaId: a.perguntaId, value: a.value })) },
     });
@@ -870,6 +920,8 @@ export async function confirmByToken(token: string, now: Date) {
 
   const outcome = await db().$transaction(async (tx) => {
     if (!(await CaptacaoAgendamentoModel.confirmPending(tx, row.id, now))) return { confirmed: false as const };
+    // E-mail verificado pelo clique: o cadastro (se o titular marcou a caixa) pode ser criado/atualizado.
+    if (row.saveProfile) await saveProfileFromAppointment(tx, row, now);
     await CaptacaoEmailOutboxModel.clearConfirmations(tx, [row.id], now, "CONFIRMED", ["CONFIRMATION_REQUEST"]);
     const email = await enqueueCaptacaoEmail(
       tx,
@@ -973,7 +1025,7 @@ export async function cancelByToken(token: string, now: Date, ipHash: string | n
 /**
  * Exclusão pelo titular (LGPD art. 18, VI) com o token do e-mail: cancela se ainda for futuro (sem e-mail
  * de cancelamento: o titular pediu para apagar o contato) e anonimiza, tudo numa transação, com registro
- * de auditoria SELF_ERASE (só ids). Vale também para pendente. Idempotente no efeito: depois da exclusão
+ * de auditoria SELF_ERASE (só ids). Apaga também o cadastro de doador do par CPF + e-mail do agendamento, se houver. Vale também para pendente. Idempotente no efeito: depois da exclusão
  * o token deixa de existir (token_hash anonimizado), então repetir responde 404 genérico sem mudar nada.
  */
 export async function eraseByToken(token: string, now: Date) {
@@ -982,6 +1034,8 @@ export async function eraseByToken(token: string, now: Date) {
     if (holdsSlot(row, now) && row.slotStart.getTime() > now.getTime()) {
       await cancelInTx(tx, row.id, now, { onlyFuture: true, notify: false });
     }
+    // Antes de anonimizar (depois o CPF/e-mail somem): apaga também o cadastro de doador do par.
+    await eraseProfileOfAppointment(tx, row, { by: "SELF", userId: null }, now);
     await anonymizeInTx(tx, [row.id], now);
     await audit("SELF_ERASE", null, now, [{ agendaId: row.agendaId, agendamentoId: row.id }], tx);
   });

@@ -659,6 +659,11 @@ export function buildPublicAppointmentSchema(requiredFields: RequiredFields, opt
       ? z.literal(true, { errorMap: () => ({ message: "É necessário consentir com o uso dos dados de saúde" }) })
       : z.boolean().optional(),
     guardianConsent: z.boolean().optional(),
+    /**
+     * Cadastro de doador reutilizável (opt-in, caixa desmarcada). Só vale com o recurso ligado (donorProfileEnabled
+     * na agenda pública), CPF + e-mail informados e doador adulto; fora disso o service rejeita/ignora.
+     */
+    saveProfile: z.boolean().optional(),
     /** Honeypot atual (nome não óbvio, resistente a autofill). */
     contact_ref: z.string().max(200).optional(),
     /** Honeypot legado, aceito por compatibilidade por uma versão; removê-lo depois. */
@@ -668,6 +673,32 @@ export function buildPublicAppointmentSchema(requiredFields: RequiredFields, opt
   });
 }
 export type PublicAppointmentInput = z.infer<ReturnType<typeof buildPublicAppointmentSchema>>;
+
+// ─── Cadastro de doador reutilizável ────────────────────────────────────────
+
+const cpfField = z.string().trim().refine(isValidCpf, "CPF inválido").transform(onlyDigits);
+const donorCodeField = z.string().trim().regex(/^\d{6}$/, "Código deve ter 6 dígitos");
+export const DONOR_CODE_PURPOSES = ["PREFILL", "ERASE"] as const;
+
+/** POST /doadores/codigo: SEMPRE 202 `{ ok: true }` (exista ou não cadastro). */
+export const DonorCodeRequestSchema = z
+  .object({
+    cpf: cpfField,
+    email: EmailSchema,
+    purpose: z.enum(DONOR_CODE_PURPOSES),
+    captchaToken: z.string().max(CAPTCHA_TOKEN_MAX).optional(),
+  })
+  .strict();
+/** `Required` porque o tsconfig (strict: false) faz o zod inferir tudo como opcional. */
+export type DonorCodeRequestInput = Required<Omit<z.infer<typeof DonorCodeRequestSchema>, "captchaToken">> & { captchaToken?: string };
+
+/** POST /doadores/verificar e /doadores/excluir. */
+export const DonorCodeVerifySchema = z.object({ cpf: cpfField, email: EmailSchema, code: donorCodeField }).strict();
+export type DonorCodeVerifyInput = Required<z.infer<typeof DonorCodeVerifySchema>>;
+
+/** Admin: cadastro de doador pelo par CPF + e-mail (no corpo, nunca na URL). */
+export const DonorProfileLookupSchema = z.object({ cpf: cpfField, email: EmailSchema }).strict();
+export type DonorProfileLookupInput = Required<z.infer<typeof DonorProfileLookupSchema>>;
 
 // ─── Admin: agendamentos ────────────────────────────────────────────────────
 

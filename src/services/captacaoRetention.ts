@@ -19,17 +19,22 @@
  * - pendente de confirmação vencido (double opt-in): varredura a cada PENDING_SWEEP_INTERVAL_MS marca
  *   EXPIRADO (libera a vaga) e anonimiza na hora, apagando respostas e e-mails (o titular nunca confirmou
  *   o endereço; não há finalidade para guardar nada).
+ * - códigos de recuperação do cadastro de doador (captacao_doador_codigos) vencidos são apagados na mesma varredura,
+ *   e o e-mail DONOR_RECOVERY_CODE (corpo com o código) vencido perde o corpo. O CADASTRO de doador em si NÃO tem
+ *   prazo (decisão do controlador): só sai a pedido do titular/admin (captacaoDonor).
  * Tudo idempotente: rodar de novo não muda nada nem conta de novo.
  */
 import { db } from "../lib/prisma.ts";
 import type { Client } from "../models/CaptacaoAgenda.ts";
 import { CaptacaoAgendamentoModel } from "../models/CaptacaoAgendamento.ts";
+import { CaptacaoDoadorModel } from "../models/CaptacaoDoador.ts";
 import { CaptacaoAuditLogModel } from "../models/CaptacaoAuditLog.ts";
 import { CaptacaoEmailOutboxModel } from "../models/CaptacaoEmailOutbox.ts";
 import { CaptacaoEmailQuotaModel } from "../models/CaptacaoEmailQuota.ts";
 import { safeErrorCode } from "../utils/logRedact.ts";
 import { invalidateAvailability } from "./captacaoAvailabilityCache.ts";
 import { CAPTACAO_ENV, captacaoSetting, intFromEnv } from "./captacaoConfig.ts";
+import { DONOR_CODE_TTL_MINUTES } from "./captacaoDonor.ts";
 
 export const DEFAULT_RETENTION_DAYS = CAPTACAO_ENV.retentionDays.fallback;
 export const SENT_OUTBOX_RETENTION_DAYS = 30;
@@ -67,7 +72,7 @@ export async function anonymizeInTx(tx: Client, ids: number[], now: Date) {
 
 const anonymizeBatch = (ids: number[], now: Date) => db().$transaction((tx) => anonymizeInTx(tx, ids, now));
 
-export type PendingExpiryResult = { expired: number; anonymized: number; quotaDeleted: number };
+export type PendingExpiryResult = { expired: number; anonymized: number; quotaDeleted: number; donorCodesDeleted: number };
 
 /**
  * PENDENTE_CONFIRMACAO vencido -> EXPIRADO; todo EXPIRADO ainda com dados é anonimizado (respostas e
@@ -75,7 +80,7 @@ export type PendingExpiryResult = { expired: number; anonymized: number; quotaDe
  * o orçamento de e-mail com mais de EMAIL_QUOTA_RETENTION_HOURS.
  */
 export async function runPendingExpiry(now: Date = new Date()): Promise<PendingExpiryResult> {
-  const result: PendingExpiryResult = { expired: await CaptacaoAgendamentoModel.expirePending(db(), now), anonymized: 0, quotaDeleted: 0 };
+  const result: PendingExpiryResult = { expired: await CaptacaoAgendamentoModel.expirePending(db(), now), anonymized: 0, quotaDeleted: 0, donorCodesDeleted: 0 };
   // Vagas liberadas: a disponibilidade em cache (por processo) cai.
   if (result.expired > 0) invalidateAvailability();
   for (let i = 0; i < MAX_BATCHES_PER_RUN; i++) {
@@ -85,6 +90,9 @@ export async function runPendingExpiry(now: Date = new Date()): Promise<PendingE
     if (ids.length < BATCH_SIZE) break;
   }
   result.quotaDeleted = await CaptacaoEmailQuotaModel.deleteBefore(new Date(now.getTime() - EMAIL_QUOTA_RETENTION_HOURS * 60 * 60_000));
+  // Códigos de recuperação do cadastro de doador: vencidos saem (e o e-mail com o código perde o corpo).
+  result.donorCodesDeleted = await CaptacaoDoadorModel.deleteCodesExpiredBefore(now);
+  await CaptacaoEmailOutboxModel.clearStaleRecoveryCodes(new Date(now.getTime() - DONOR_CODE_TTL_MINUTES * 60_000), now);
   return result;
 }
 

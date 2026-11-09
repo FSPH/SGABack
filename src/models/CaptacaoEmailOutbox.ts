@@ -5,8 +5,14 @@ import type { Client } from "./CaptacaoAgenda.ts";
 /**
  * CONFIRMATION_REQUEST: só o link para confirmar (double opt-in); CONFIRMATION: confirmado, com instruções;
  * DUPLICATE_ATTEMPT: aviso ao titular de que alguém tentou agendar de novo com os dados dele (sem token).
+ * DONOR_RECOVERY_CODE: código de 6 dígitos do cadastro de doador (sem agendamento: agendamento_id NULL).
  */
-export type CaptacaoEmailKind = "CONFIRMATION_REQUEST" | "CONFIRMATION" | "CANCELLATION" | "DUPLICATE_ATTEMPT";
+export type CaptacaoEmailKind =
+  | "CONFIRMATION_REQUEST"
+  | "CONFIRMATION"
+  | "CANCELLATION"
+  | "DUPLICATE_ATTEMPT"
+  | "DONOR_RECOVERY_CODE";
 /** E-mails que carregam o link com o token em claro. */
 const TOKEN_KINDS = ["CONFIRMATION_REQUEST", "CONFIRMATION"];
 export type CaptacaoEmailStatus = "PENDING" | "SENDING" | "SENT" | "FAILED" | "SKIPPED";
@@ -67,17 +73,33 @@ export class CaptacaoEmailOutboxModel {
     skipReason?: string,
   ) {
     if (!appointment.donorEmail) return null;
+    return this.insert(tx, appointment.id, appointment.donorEmail, kind, content, skipReason);
+  }
+
+  /** E-mail sem agendamento (código do cadastro de doador): mesma regra de SKIPPED/PENDING do `enqueue`. */
+  static enqueueToRecipient(tx: Client, toEmail: string, kind: CaptacaoEmailKind, content: OutboxContent | null, skipReason?: string) {
+    return this.insert(tx, null, toEmail, kind, content, skipReason);
+  }
+
+  private static insert(
+    tx: Client,
+    agendamentoId: number | null,
+    toEmail: string,
+    kind: CaptacaoEmailKind,
+    content: OutboxContent | null,
+    skipReason?: string,
+  ) {
     const data = content
       ? {
           status: "PENDING",
-          toEmail: appointment.donorEmail,
+          toEmail,
           subject: content.subject,
           textBody: content.text,
           htmlBody: content.html,
         }
       : { status: "SKIPPED", ...(skipReason ? { lastError: skipReason } : {}) };
     return tx.captacaoEmailOutbox.create({
-      data: { agendamentoId: appointment.id, kind, ...data },
+      data: { agendamentoId, kind, ...data },
       select: { id: true, status: true, lastError: true },
     });
   }
@@ -108,7 +130,7 @@ export class CaptacaoEmailOutboxModel {
         WHERE (("status" = 'PENDING' AND "next_attempt_at" <= ${now})
             OR ("status" = 'SENDING' AND "updated_at" < ${staleBefore} AND "attempts" < ${maxAttempts}))
           ${byId}
-        ORDER BY CASE "kind" WHEN 'CONFIRMATION_REQUEST' THEN 0 WHEN 'CONFIRMATION' THEN 0
+        ORDER BY CASE "kind" WHEN 'CONFIRMATION_REQUEST' THEN 0 WHEN 'CONFIRMATION' THEN 0 WHEN 'DONOR_RECOVERY_CODE' THEN 0
                              WHEN 'CANCELLATION' THEN 1 ELSE 2 END ASC,
                  "created_at" ASC, "id" ASC
         LIMIT ${limit}
@@ -226,6 +248,23 @@ export class CaptacaoEmailOutboxModel {
     });
     const { count } = await tx.captacaoEmailOutbox.updateMany({
       where: { agendamentoId: { in: agendamentoIds }, OR: HAS_CONTENT },
+      data: { toEmail: null, ...CLEARED_CONTENT, updatedAt: now },
+    });
+    return count;
+  }
+
+  /**
+   * Códigos de recuperação vencidos (criados antes de `cutoff`): o que não saiu vira FAILED(EXPIRED) e o corpo
+   * (que carrega o código) e o destinatário são apagados (sem vínculo com agendamento, ninguém mais os limparia). SENDING em curso fica para a próxima rodada.
+   */
+  static async clearStaleRecoveryCodes(cutoff: Date, now: Date) {
+    const stale = { kind: "DONOR_RECOVERY_CODE", createdAt: { lt: cutoff } };
+    await db().captacaoEmailOutbox.updateMany({
+      where: { ...stale, status: "PENDING" },
+      data: { status: "FAILED", lastError: "EXPIRED", updatedAt: now },
+    });
+    const { count } = await db().captacaoEmailOutbox.updateMany({
+      where: { ...stale, status: { not: "SENDING" }, OR: HAS_CONTENT },
       data: { toEmail: null, ...CLEARED_CONTENT, updatedAt: now },
     });
     return count;

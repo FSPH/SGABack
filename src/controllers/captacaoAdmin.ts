@@ -69,6 +69,10 @@ export const CaptacaoAdminController = {
 
   searchByPerson:withCaptacaoErrors(async (c) => c.json(await service.searchByPerson(await readJson(c), actor(c)))),
 
+  searchDonorProfile: withCaptacaoErrors(async (c) => c.json(await service.searchDonorProfile(await readJson(c), actor(c)))),
+
+  eraseDonorProfile: withCaptacaoErrors(async (c) => c.json(await service.eraseDonorProfile(await readJson(c), actor(c)))),
+
   getAppointment: withCaptacaoErrors(async (c) => c.json(await service.getAppointment(idParam(c), actor(c)))),
 
   cancelAppointment: withCaptacaoErrors(async (c) => c.json(await service.cancelAppointmentByAdmin(idParam(c), actor(c)))),

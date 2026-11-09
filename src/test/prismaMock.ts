@@ -88,11 +88,17 @@ export function createPrismaMock() {
     captacaoPergunta: crud(),
     captacaoOpcao: crud(),
     captacaoRegraInelegibilidade: crud(),
-    captacaoAgendamento: crud(),
+    captacaoAgendamento: { ...crud(), findMany: vi.fn(async () => []) },
     captacaoResposta: crud(),
     captacaoEmailOutbox: crud(),
     // deleteMany como o Prisma devolve ({ count }): a varredura de pendentes limpa o orçamento a cada rodada
     captacaoEmailQuota: { ...crud(), deleteMany: vi.fn(async () => ({ count: 0 })) },
+    captacaoDoador: { ...crud(), deleteMany: vi.fn(async () => ({ count: 0 })) },
+    captacaoDoadorCodigo: {
+      ...crud(),
+      deleteMany: vi.fn(async () => ({ count: 0 })),
+      aggregate: vi.fn(async () => ({ _sum: { attempts: null } })),
+    },
     captacaoConsentVersion: crud(),
     captacaoGlobalConsentVersion: crud(),
     captacaoGlobalConsentHead: crud(),

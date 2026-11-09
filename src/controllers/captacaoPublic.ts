@@ -18,7 +18,9 @@ import {
   persistAppointment,
 } from "../services/captacaoBooking.ts";
 import { verifyCaptcha } from "../services/captacaoCaptcha.ts";
-import { readJson, withCaptacaoErrors } from "../services/captacaoErrors.ts";
+import { assertDonorProfileEnabled, eraseDonorWithCode, requestDonorCode, verifyDonorCode } from "../services/captacaoDonor.ts";
+import { parseOrThrow, readJson, withCaptacaoErrors } from "../services/captacaoErrors.ts";
+import { DonorCodeRequestSchema, DonorCodeVerifySchema, type DonorCodeRequestInput, type DonorCodeVerifyInput } from "../shared/captacao.ts";
 import { agendaDeliveryPolicy } from "../shared/captacaoDelivery.ts";
 import { CaptacaoPepperError, captacaoHasherFromEnv, requireCaptacaoHasher } from "../services/captacaoToken.ts";
 import { clientIp, createRateLimiter, tooManyRequests } from "../utils/rateLimit.ts";
@@ -29,6 +31,13 @@ import { clientIp, createRateLimiter, tooManyRequests } from "../utils/rateLimit
  * consegue bloquear o agendamento do titular a partir de outra rede.
  */
 export const personLimiter = createRateLimiter({ windowMs: 60 * 60_000, max: 5 });
+
+/**
+ * Cadastro de doador, por lookup_key (HMAC do par CPF + e-mail), independente da rede: pedidos de código por hora
+ * e tentativas de verificação/exclusão por 10 min. Vale igual com ou sem cadastro (não revela existência).
+ */
+export const donorCodeKeyLimiter = createRateLimiter({ windowMs: 60 * 60_000, max: 5 });
+export const donorVerifyKeyLimiter = createRateLimiter({ windowMs: 10 * 60_000, max: 10 });
 
 const slugParam = (c: Context) => c.req.param("slug") ?? "";
 const tokenParam = (c: Context) => c.req.param("token") ?? "";
@@ -84,6 +93,41 @@ export const CaptacaoPublicController = {
     return c.json(result, 201);
   }),
 
+  /**
+   * Pedido de código do cadastro de doador. Recurso desligado => 503. Sempre 202 `{ ok: true }` (exista ou não
+   * cadastro). CAPTCHA obrigatório em qualquer política de agenda; depois, limite por lookup_key; o teto por
+   * destinatário/rede de e-mail é o orçamento (captacao_email_quota) dentro do service.
+   */
+  requestDonorCode: withCaptacaoErrors(async (c) => {
+    assertDonorProfileEnabled();
+    const input = parseOrThrow(DonorCodeRequestSchema, await readJson(c)) as DonorCodeRequestInput;
+    const hasher = requireCaptacaoHasher();
+    await verifyCaptcha(input.captchaToken, clientIp(c));
+    const decision = donorCodeKeyLimiter.hit(hasher.donorLookupKey(input.cpf, input.email));
+    if (decision.allowed === false) return tooManyRequests(c, decision.retryAfterSeconds);
+    await requestDonorCode(input, { ipHash: hasher.ipHash(clientIp(c)), now: new Date() });
+    return c.json({ ok: true }, 202);
+  }),
+
+  /** Código PREFILL válido => dados para pré-preencher; qualquer falha => 400 INVALID_CODE. */
+  verifyDonorCode: withCaptacaoErrors(async (c) => {
+    assertDonorProfileEnabled();
+    const input = parseOrThrow(DonorCodeVerifySchema, await readJson(c)) as DonorCodeVerifyInput;
+    const decision = donorVerifyKeyLimiter.hit(requireCaptacaoHasher().donorLookupKey(input.cpf, input.email));
+    if (decision.allowed === false) return tooManyRequests(c, decision.retryAfterSeconds);
+    return c.json({ donor: await verifyDonorCode(input, new Date()) });
+  }),
+
+  /** Código ERASE válido => apaga o cadastro; qualquer falha => 400 INVALID_CODE. */
+  eraseDonor: withCaptacaoErrors(async (c) => {
+    assertDonorProfileEnabled();
+    const input = parseOrThrow(DonorCodeVerifySchema, await readJson(c)) as DonorCodeVerifyInput;
+    const decision = donorVerifyKeyLimiter.hit(requireCaptacaoHasher().donorLookupKey(input.cpf, input.email));
+    if (decision.allowed === false) return tooManyRequests(c, decision.retryAfterSeconds);
+    await eraseDonorWithCode(input, new Date());
+    return c.json({ erased: true as const });
+  }),
+
   getAppointment: withCaptacaoErrors(async (c) => c.json(await getAppointmentByToken(tokenParam(c), new Date()))),
 
   /** Double opt-in: confirma o pendente pelo token do e-mail (idempotente). */
@@ -92,6 +136,6 @@ export const CaptacaoPublicController = {
   /** O e-mail de cancelamento conta no teto por rede do portador do token (sem pepper: sem teto por rede, o cancelamento segue). */
   cancelAppointment: withCaptacaoErrors(async (c) => c.json(await cancelByToken(tokenParam(c), new Date(), optionalIpHash(c)))),
 
-  /** Exclusão pelo titular (cancela se futuro + anonimiza). */
+  /** Exclusão pelo titular (cancela se futuro + anonimiza; apaga também o cadastro de doador do par CPF + e-mail). */
   eraseAppointment: withCaptacaoErrors(async (c) => c.json(await eraseByToken(tokenParam(c), new Date()))),
 };

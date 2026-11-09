@@ -31,6 +31,11 @@ export type EmailBudget = {
   ipHash?: string | null;
   /** Aplica o teto por rede (só os e-mails disparados pelo POST público de agendamento). */
   enforceIpBudget?: boolean;
+  /**
+   * "donorCode": código de recuperação do cadastro de doador. Balde próprio (HMACs de destinatário/rede em outro
+   * espaço e teto próprio por destinatário/dia): não gasta o teto dos e-mails de agendamento do destinatário.
+   */
+  bucket?: "donorCode";
   /** Orçamento já reservado nesta transação (reserveEmailBudget): não confere nem conta de novo. */
   reserved?: boolean;
 };
@@ -44,18 +49,26 @@ function quotaHasher(): CaptacaoHasher | null {
   }
 }
 
+/** Chaves do orçamento: baldes separados (agendamento x código de doador) com HMACs em espaços distintos. */
+function quotaKeys(hasher: CaptacaoHasher, email: string, budget: EmailBudget) {
+  return budget.bucket === "donorCode"
+    ? hasher.donorQuotaHashes(email, budget.ipHash ?? null)
+    : { recipientHash: hasher.recipientHash(email), ipHash: budget.ipHash ?? null };
+}
+
 /** Confere os tetos para `email` (sem gravar). Devolve o teto estourado ou null. */
 export async function checkEmailBudget(tx: Client, email: string, budget: EmailBudget, now: Date): Promise<BudgetExceeded | null> {
   const hasher = quotaHasher();
   if (!hasher) return null;
-  const perRecipient = captacaoSetting("emailMaxPerRecipientDay");
+  const keys = quotaKeys(hasher, email, budget);
+  const perRecipient = captacaoSetting(budget.bucket === "donorCode" ? "donorCodeMaxPerRecipientDay" : "emailMaxPerRecipientDay");
   if (perRecipient > 0) {
-    const used = await CaptacaoEmailQuotaModel.countForRecipientSince(tx, hasher.recipientHash(email), new Date(now.getTime() - DAY_MS));
+    const used = await CaptacaoEmailQuotaModel.countForRecipientSince(tx, keys.recipientHash, new Date(now.getTime() - DAY_MS));
     if (used >= perRecipient) return RECIPIENT_CAP;
   }
   const perIp = captacaoSetting("emailMaxPerIpHour");
-  if (budget.enforceIpBudget && budget.ipHash && perIp > 0) {
-    const used = await CaptacaoEmailQuotaModel.countForIpSince(tx, budget.ipHash, new Date(now.getTime() - HOUR_MS));
+  if (budget.enforceIpBudget && keys.ipHash && perIp > 0) {
+    const used = await CaptacaoEmailQuotaModel.countForIpSince(tx, keys.ipHash, new Date(now.getTime() - HOUR_MS));
     if (used >= perIp) return IP_CAP;
   }
   return null;
@@ -69,7 +82,7 @@ export async function reserveEmailBudget(tx: Client, email: string, budget: Emai
   const exceeded = await checkEmailBudget(tx, email, budget, now);
   if (exceeded) return exceeded;
   const hasher = quotaHasher();
-  if (hasher) await CaptacaoEmailQuotaModel.record(tx, { recipientHash: hasher.recipientHash(email), ipHash: budget.ipHash ?? null }, now);
+  if (hasher) await CaptacaoEmailQuotaModel.record(tx, quotaKeys(hasher, email, budget), now);
   return null;
 }
 

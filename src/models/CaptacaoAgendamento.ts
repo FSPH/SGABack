@@ -1,6 +1,6 @@
 import { Prisma } from "@prisma/client";
 import { db } from "../lib/prisma.ts";
-import type { AdminAppointmentsQuery } from "../shared/captacao.ts";
+import { canonicalEmail, type AdminAppointmentsQuery } from "../shared/captacao.ts";
 import { dateKeyToDb, type Client } from "./CaptacaoAgenda.ts";
 import { emailStatusSelect } from "./CaptacaoEmailOutbox.ts";
 
@@ -154,6 +154,25 @@ export class CaptacaoAgendamentoModel {
       orderBy: [{ slotStart: "desc" }, { id: "desc" }],
       take: limit,
     });
+  }
+
+  /**
+   * Revoga a intenção de guardar o cadastro dos agendamentos PENDENTES do par CPF + e-mail (comparado pelo e-mail
+   * canônico): a confirmação posterior não recria o cadastro apagado. Devolve quantos foram zerados.
+   */
+  static async clearPendingProfileIntent(tx: Client, cpf: string, email: string): Promise<number> {
+    const rows = await tx.captacaoAgendamento.findMany({
+      where: { status: "PENDENTE_CONFIRMACAO", saveProfile: true, donorCpf: cpf },
+      select: { id: true, donorEmail: true },
+    });
+    const target = canonicalEmail(email);
+    const ids = rows.filter((r) => r.donorEmail && canonicalEmail(r.donorEmail) === target).map((r) => r.id);
+    if (ids.length === 0) return 0;
+    const { count } = await tx.captacaoAgendamento.updateMany({
+      where: { id: { in: ids }, status: "PENDENTE_CONFIRMACAO" },
+      data: { saveProfile: false, profileConsentSha256: null },
+    });
+    return count;
   }
 
   /** Ids ativos (AGENDADO/pendente válido) futuros da mesma agenda com o mesmo ipHash (cancelamento em lote). */

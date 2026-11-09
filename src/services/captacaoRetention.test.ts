@@ -357,14 +357,14 @@ describe("double opt-in: pendentes vencidos", () => {
     ];
     prismaMock = fakeDb([expired, valid], respostas, outbox);
 
-    expect(await runPendingExpiry(NOW)).toEqual({ expired: 1, anonymized: 1, quotaDeleted: 0 });
+    expect(await runPendingExpiry(NOW)).toEqual({ expired: 1, anonymized: 1, quotaDeleted: 0, donorCodesDeleted: 0 });
     expect(expired).toMatchObject({ status: "EXPIRADO", donorName: "Anonimizado", donorEmail: null, donorCpf: null, ipHash: null });
     expect(respostas).toEqual([{ agendamentoId: 2 }]);
     expect(outbox[0]).toMatchObject({ status: "FAILED", lastError: "RETENTION", toEmail: null, htmlBody: null });
     expect(valid).toMatchObject({ status: "PENDENTE_CONFIRMACAO", donorEmail: "maria@example.com" });
     expect(outbox[1]).toMatchObject({ status: "PENDING", htmlBody: "h" });
 
-    expect(await runPendingExpiry(NOW)).toEqual({ expired: 0, anonymized: 0, quotaDeleted: 0 });
+    expect(await runPendingExpiry(NOW)).toEqual({ expired: 0, anonymized: 0, quotaDeleted: 0, donorCodesDeleted: 0 });
     // A anonimização NÃO toca no orçamento de e-mail (o teto por destinatário não zera ao apagar os dados)
     expect(prismaMock.captacaoEmailQuota.updateMany).not.toHaveBeenCalled();
     expect(prismaMock.captacaoEmailQuota.deleteMany.mock.calls.every((c: any) => Object.keys(c[0].where).join() === "createdAt")).toBe(true);
@@ -476,5 +476,33 @@ describe("startRetentionJob", () => {
     const logged = (console.error as any).mock.calls.flat().join(" ");
     expect(logged).toContain("falha: P1001");
     expect(logged).not.toContain("maria@");
+  });
+});
+
+describe("cadastro de doador: códigos de recuperação", () => {
+  it("a varredura apaga códigos vencidos e limpa o corpo do e-mail com o código; o cadastro em si NÃO tem prazo", async () => {
+    prismaMock = fakeDb([], [], []);
+    prismaMock.captacaoDoadorCodigo.deleteMany.mockResolvedValue({ count: 4 });
+    expect((await runPendingExpiry(NOW)).donorCodesDeleted).toBe(4);
+    expect(prismaMock.captacaoDoadorCodigo.deleteMany).toHaveBeenCalledWith({ where: { expiresAt: { lt: NOW } } });
+    const stale = prismaMock.captacaoEmailOutbox.updateMany.mock.calls.map((c: any) => c[0].where);
+    expect(stale.some((w: any) => w.kind === "DONOR_RECOVERY_CODE")).toBe(true);
+    expect(prismaMock.captacaoDoador.deleteMany).not.toHaveBeenCalled();
+  });
+
+  it("e-mail de código parado além da validade (10 min) vira FAILED/EXPIRED e perde o corpo; SENDING em curso é poupado", async () => {
+    prismaMock = fakeDb([], [], []);
+    prismaMock.captacaoDoadorCodigo.deleteMany.mockResolvedValue({ count: 0 });
+    await runPendingExpiry(NOW);
+    const calls = prismaMock.captacaoEmailOutbox.updateMany.mock.calls.map((c: any) => c[0]).filter((a: any) => a.where.kind === "DONOR_RECOVERY_CODE");
+    const cutoff = new Date(NOW.getTime() - 10 * 60_000);
+    expect(calls).toHaveLength(2);
+    expect(calls[0].where).toMatchObject({ status: "PENDING", createdAt: { lt: cutoff } });
+    expect(calls[0].data).toMatchObject({ status: "FAILED", lastError: "EXPIRED" });
+    expect(calls[1].where).toMatchObject({ status: { not: "SENDING" }, createdAt: { lt: cutoff } });
+    // B6: destinatário (to_email) some junto com o corpo
+    expect(calls[1].data).toMatchObject({ toEmail: null, subject: null, textBody: null, htmlBody: null });
+    // Só e-mails de código: a limpeza não pode atingir confirmações de agendamento.
+    for (const c of calls) expect(c.where.kind).toBe("DONOR_RECOVERY_CODE");
   });
 });

@@ -93,6 +93,20 @@ describe("processOutbox", () => {
     });
   });
 
+  it("e-mail de código do doador (sem agendamento): é entregue ao destinatário cadastrado e o corpo com o código é apagado no SENT", async () => {
+    prismaMock.$queryRaw.mockResolvedValue([
+      claimed({ id: 77, subject: "Seu código de verificação", textBody: "Seu código para recuperar os seus dados de doador: 123456", htmlBody: "<p>123456</p>" }),
+    ]);
+    const transport = { send: vi.fn(async () => {}) };
+    expect(await processOutbox({ transport, clock })).toMatchObject({ sent: 1 });
+    expect(transport.send).toHaveBeenCalledWith(expect.objectContaining({ to: "maria@example.com", text: expect.stringContaining("123456") }));
+    const sent = prismaMock.captacaoEmailOutbox.updateMany.mock.calls.at(-1)[0];
+    expect(sent.where).toEqual({ id: 77, status: "SENDING" });
+    expect(sent.data).toMatchObject({ status: "SENT", subject: null, textBody: null, htmlBody: null });
+    // O claim não depende de agendamento (sem JOIN): linha com agendamento_id NULL também é reivindicada.
+    expect(rawCall().sql).not.toMatch(/captacao_agendamentos|JOIN/i);
+  });
+
   it("envia e marca SENT apagando o corpo (que contém o token); condicional a SENDING", async () => {
     prismaMock.$queryRaw.mockResolvedValue([claimed()]);
     const transport = { send: vi.fn(async () => {}) };
@@ -329,7 +343,7 @@ describe("circuit breaker global por hora (CAPTACAO_EMAIL_MAX_PER_HOUR)", () => 
     await processOutbox({ transport: transport(), clock, hourlyCap: 10 });
     const { sql } = rawCall();
     expect(sql).toMatch(
-      /ORDER BY CASE "kind" WHEN 'CONFIRMATION_REQUEST' THEN 0 WHEN 'CONFIRMATION' THEN 0\s+WHEN 'CANCELLATION' THEN 1 ELSE 2 END ASC,\s+"created_at" ASC, "id" ASC/,
+      /ORDER BY CASE "kind" WHEN 'CONFIRMATION_REQUEST' THEN 0 WHEN 'CONFIRMATION' THEN 0 WHEN 'DONOR_RECOVERY_CODE' THEN 0\s+WHEN 'CANCELLATION' THEN 1 ELSE 2 END ASC,\s+"created_at" ASC, "id" ASC/,
     );
   });
 

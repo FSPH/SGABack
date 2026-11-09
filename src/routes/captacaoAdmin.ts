@@ -77,6 +77,9 @@ captacaoAdmin.get("/agendamentos/calendario/itens", ctl.calendarItems);
 captacaoAdmin.post("/agendamentos/dia/busca", ctl.searchDayAppointments);
 /** Busca por titular (CPF/e-mail no corpo, nunca na URL) em todas as agendas. */
 captacaoAdmin.post("/agendamentos/busca", ctl.searchByPerson);
+/** Cadastro de doador reutilizável (par CPF + e-mail no corpo): consulta de metadados e exclusão. Só Gestão. */
+captacaoAdmin.post("/doadores/busca", ctl.searchDonorProfile);
+captacaoAdmin.post("/doadores/excluir", ctl.eraseDonorProfile);
 captacaoAdmin.get("/agendamentos/:id", requireNumericId, ctl.getAppointment);
 captacaoAdmin.post("/agendamentos/:id/cancelar", requireNumericId, ctl.cancelAppointment);
 /** Abuso: cancela os AGENDADO futuros da mesma agenda vindos da mesma rede (ipHash) deste agendamento. */

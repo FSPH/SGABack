@@ -20,6 +20,11 @@ const C_HARDENING = "20261030000005_captacao_consent_global_hardening";
 const D_POLITICA = "20261105000001_captacao_politica_email";
 const E_CHECKIN = "20261106000001_captacao_checkin_senha";
 const F_TEXTOS = "20261107000001_captacao_textos_email";
+const G_DOADOR = "20261108000001_captacao_doador";
+const DONOR_ACTIONS = ["DONOR_PROFILE_SAVE", "DONOR_PROFILE_PREFILL", "DONOR_PROFILE_ERASE"];
+
+const actionsIn = (body: string) =>
+  [...(/CHECK \("action" IN \(([^)]*)\)\)/.exec(body)![1]).matchAll(/'([A-Z_]+)'/g)].map((m) => m[1]);
 
 describe("migrations 20261030*", () => {
   it("números livres, sequenciais e logo depois da última migration anterior", () => {
@@ -27,12 +32,12 @@ describe("migrations 20261030*", () => {
     const mine = names.filter((n) => n.startsWith("20261030"));
     expect(mine).toEqual([A_INTERVALO, A_GLOBAL, A_AUDIT, B_DROP, C_HARDENING]);
     expect(names.indexOf(mine[0])).toBe(names.indexOf("20261029000005_captacao_pentest_hardening") + 1);
-    expect(names.slice(names.indexOf(C_HARDENING))).toEqual([C_HARDENING, D_POLITICA, E_CHECKIN, F_TEXTOS]);
-    expect(names.at(-1)).toBe(F_TEXTOS);
+    expect(names.slice(names.indexOf(C_HARDENING))).toEqual([C_HARDENING, D_POLITICA, E_CHECKIN, F_TEXTOS, G_DOADOR]);
+    expect(names.at(-1)).toBe(G_DOADOR);
   });
 
   it("aditivas: nenhuma migration nova dropa tabela ou coluna nem apaga dados", () => {
-    for (const name of [A_INTERVALO, A_GLOBAL, A_AUDIT, B_DROP, C_HARDENING, D_POLITICA, E_CHECKIN, F_TEXTOS]) {
+    for (const name of [A_INTERVALO, A_GLOBAL, A_AUDIT, B_DROP, C_HARDENING, D_POLITICA, E_CHECKIN, F_TEXTOS, G_DOADOR]) {
       const body = noComments(sql(name));
       expect(body, name).not.toMatch(/DROP\s+(TABLE|COLUMN)/i);
       expect(body, name).not.toMatch(/DELETE\s+FROM/i);
@@ -68,12 +73,10 @@ describe("migrations 20261030*", () => {
     expect(body).not.toMatch(/INSERT INTO "captacao_global_consent_versions"/);
   });
 
-  const actionsIn = (body: string) =>
-    [...(/CHECK \("action" IN \(([^)]*)\)\)/.exec(body)![1]).matchAll(/'([A-Z_]+)'/g)].map((m) => m[1]);
 
   it("auditoria: a CHECK da migration ...0003 tem as ações até UPDATE_GLOBAL_CONSENT e adiciona details JSONB", () => {
     const body = sql(A_AUDIT);
-    expect([...actionsIn(body)].sort()).toEqual(AUDIT_ACTIONS.filter((a) => a !== "UPDATE_DELIVERY_POLICY").sort());
+    expect([...actionsIn(body)].sort()).toEqual(AUDIT_ACTIONS.filter((a) => a !== "UPDATE_DELIVERY_POLICY" && !DONOR_ACTIONS.includes(a)).sort());
     expect(actionsIn(body)).toContain("UPDATE_GLOBAL_CONSENT");
     expect(body).toContain('ADD COLUMN IF NOT EXISTS "details" JSONB');
   });
@@ -90,7 +93,7 @@ describe("migrations 20261030*", () => {
     // Cada CHECK é recriável (DROP ... IF EXISTS antes do ADD)
     expect(code.match(/ADD CONSTRAINT/g)!.length).toBe(4);
     expect(code.match(/DROP CONSTRAINT IF EXISTS/g)!.length).toBe(4);
-    expect([...actionsIn(body)].sort()).toEqual([...AUDIT_ACTIONS].sort());
+    expect([...actionsIn(body)].sort()).toEqual(AUDIT_ACTIONS.filter((a) => !DONOR_ACTIONS.includes(a)).sort());
     expect(AUDIT_ACTIONS).toContain("UPDATE_DELIVERY_POLICY");
     // Aditiva e idempotente: não toca em dados nem remove coluna
     expect(code).not.toMatch(/\b(UPDATE|DELETE|INSERT)\b\s+(FROM|INTO|"|\w)/);
@@ -150,7 +153,7 @@ describe("migrations 20261030*", () => {
   });
 
   it("idempotência: nenhum CREATE/ADD COLUMN sem guarda", () => {
-    for (const name of [A_INTERVALO, A_GLOBAL, A_AUDIT, C_HARDENING, D_POLITICA, E_CHECKIN, F_TEXTOS]) {
+    for (const name of [A_INTERVALO, A_GLOBAL, A_AUDIT, C_HARDENING, D_POLITICA, E_CHECKIN, F_TEXTOS, G_DOADOR]) {
       const body = noComments(sql(name));
       expect(body, name).not.toMatch(/CREATE TABLE (?!IF NOT EXISTS)/);
       expect(body, name).not.toMatch(/CREATE (UNIQUE )?INDEX (?!IF NOT EXISTS)/);
@@ -191,5 +194,50 @@ describe("migration 20261107000001 (textos de e-mail por agenda)", () => {
     expect(limits("confirmed_subject")).toBe(EMAIL_SUBJECT_MAX);
     expect(limits("confirm_request_body")).toBe(EMAIL_REQUEST_BODY_MAX);
     expect(limits("confirmed_body")).toBe(EMAIL_BODY_MAX);
+  });
+});
+
+describe("migration 20261108000001 (cadastro de doador)", () => {
+  const raw = () => sql(G_DOADOR);
+  const code = () => noComments(raw());
+
+  it("cabeçalho manda aplicar ANTES do código; aditiva e idempotente (sem DROP TABLE/COLUMN nem DML)", () => {
+    expect(raw()).toMatch(/APLICAR ANTES do código/);
+    expect(code()).not.toMatch(/DROP\s+(TABLE|COLUMN)/i);
+    expect(code()).not.toMatch(/\b(UPDATE\s+"|DELETE\s+FROM|INSERT\s+INTO)/i);
+    expect(code()).not.toMatch(/CREATE TABLE (?!IF NOT EXISTS)/);
+    expect(code()).not.toMatch(/CREATE (UNIQUE )?INDEX (?!IF NOT EXISTS)/);
+    expect(code()).not.toMatch(/ADD COLUMN (?!IF NOT EXISTS)/);
+  });
+
+  it("captacao_doadores: lookup_key UNIQUE, dados sensíveis só cifrados (cpf_enc/phone_enc/birth_date_enc), sem saúde", () => {
+    const body = code();
+    expect(body).toContain('CREATE UNIQUE INDEX IF NOT EXISTS "captacao_doadores_lookup_key_key" ON "captacao_doadores"("lookup_key")');
+    for (const col of ["cpf_enc", "phone_enc", "birth_date_enc", "profile_consent_at", "profile_consent_sha256", "last_used_at"]) {
+      expect(body).toContain(`"${col}"`);
+    }
+    expect(body).not.toMatch(/"cpf"|"phone"|"birth_date"|resposta|health|guardian/i);
+  });
+
+  it("códigos: hash, finalidade PREFILL|ERASE, attempts >= 0, FK com cascata para o cadastro", () => {
+    const body = code();
+    expect(body).toContain('"code_hash" TEXT NOT NULL');
+    expect(body).toContain("\"purpose\" IN ('PREFILL', 'ERASE') AND \"attempts\" >= 0");
+    expect(body).toMatch(/FOREIGN KEY \("donor_id"\) REFERENCES "captacao_doadores"\("id"\) ON DELETE CASCADE/);
+  });
+
+  it("agendamentos ganham save_profile (DEFAULT false) e profile_consent_sha256; outbox aceita DONOR_RECOVERY_CODE sem perder os kinds", () => {
+    const body = code();
+    expect(body).toContain('ADD COLUMN IF NOT EXISTS "save_profile" BOOLEAN NOT NULL DEFAULT false');
+    expect(body).toContain('ADD COLUMN IF NOT EXISTS "profile_consent_sha256" TEXT');
+    for (const kind of ["CONFIRMATION_REQUEST", "CONFIRMATION", "CANCELLATION", "DUPLICATE_ATTEMPT", "DONOR_RECOVERY_CODE"]) {
+      expect(body).toContain(`'${kind}'`);
+    }
+    expect(body).toContain("'PENDING', 'SENDING', 'SENT', 'FAILED', 'SKIPPED'");
+  });
+
+  it("CHECK da auditoria == AUDIT_ACTIONS (inclui DONOR_PROFILE_*)", () => {
+    expect([...actionsIn(raw())].sort()).toEqual([...AUDIT_ACTIONS].sort());
+    for (const a of DONOR_ACTIONS) expect(AUDIT_ACTIONS).toContain(a);
   });
 });

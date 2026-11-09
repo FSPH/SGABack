@@ -495,3 +495,56 @@ cair por causa de um módulo opcional). Alerte nesse log. Correção: aplicar as
 `npm run captacao:consent-report` (`-- --full` imprime o texto inteiro) lista os textos distintos por sha256 de
 `privacyNotice`/`healthConsentText`/`guardianConsentText` entre as agendas, com a contagem de agendas (total e
 ACTIVE) e de agendamentos. Só SELECT.
+
+## Cadastro de doador reutilizável (opt-in)
+
+**Finalidade:** o doador que marcar a caixa "Guardar meus dados para agilizar próximos agendamentos" tem nome, e-mail,
+CPF, telefone e nascimento guardados para pré-preencher agendamentos futuros. **Base legal:** consentimento específico,
+separado e opcional (caixa desmarcada; o sha256 do aviso aceito fica em `profile_consent_sha256`).
+Nunca entram no cadastro: respostas do questionário/saúde, dados de responsável, menores de 18, agendamentos sem CPF, sem e-mail
+ou sem data de nascimento.
+
+**Só com e-mail verificado.** O cadastro é gravado SOMENTE em agenda `EMAIL_CONFIRM` e SOMENTE na confirmação por link. Agendas
+`NOTIFY_ONLY`/`OFF` nunca gravam (e-mail não verificado permitiria envenenar o cadastro de terceiro). Por isso
+`donorProfileEnabled` na agenda pública = `CAPTACAO_DONOR_KEY` válida **e** `confirmationMode = EMAIL_CONFIRM` **e** a agenda pede CPF
+**e** `donorEmailMode != OFF`. `saveProfile=true` fora disso, ou sem CPF/e-mail/data de nascimento no corpo, responde `400` com erro
+no campo `saveProfile`. Menor de 18 agenda normalmente, mas a intenção não é guardada.
+
+**Chave e cifra:** o cadastro é identificado pelo PAR CPF + e-mail (`lookup_key` = HMAC com `CAPTACAO_PEPPER` de
+`donor:<cpf>:<e-mail canônico>`, UNIQUE). CPF, telefone e nascimento ficam cifrados (AES-256-GCM, chave derivada de
+`CAPTACAO_DONOR_KEY`, >= 32 caracteres; sem ela o recurso fica desligado). A busca é só por `lookup_key`.
+**Rotação/backup (riscos conhecidos):** perder ou trocar `CAPTACAO_DONOR_KEY` torna os cadastros ilegíveis; o formato cifrado é
+`v1` e **não carrega identificador de chave (kid)**, então não há rotação gradual, só regravação. **Trocar `CAPTACAO_PEPPER`
+invalida todos os `lookup_key`** (e os `personKey`/tetos): os cadastros existentes deixam de ser encontrados. Guarde as duas
+chaves em cofre, com backup junto ao do banco.
+
+**Recuperação (pré-preenchimento):** `POST /api/public/captacao/doadores/codigo` `{cpf,email,purpose,captchaToken}` responde sempre
+`202 {ok:true}` (exista ou não cadastro; CAPTCHA obrigatório; limites por rede, por `lookup_key` e por destinatário). O código de
+6 dígitos vai ao e-mail CADASTRADO (validade 10 min, uso único, máx. 5 tentativas por código, só o HMAC é guardado).
+**Teto persistente por cadastro:** a soma das tentativas dos códigos das últimas 24 h acima de 15 bloqueia emitir (202 sem enviar) e
+validar (`INVALID_CODE`). **Orçamento de e-mail separado:** os códigos usam um balde próprio em `captacao_email_quota` (HMACs em outro
+espaço; `CAPTACAO_DONOR_CODE_MAX_PER_RECIPIENT_DAY`, padrão 5), então não gastam o teto dos e-mails de agendamento do destinatário.
+`POST /doadores/verificar` `{cpf,email,code}` devolve `{donor:{name,phone,birthDate}}`; `POST /doadores/excluir` (código ERASE)
+devolve `{erased:true}`. Qualquer falha: `400 {code:"INVALID_CODE"}`.
+
+**Exclusão:** `POST /agendamentos/:token/excluir` e a anonimização admin só apagam o cadastro do par se o agendamento guardou a
+intenção (`save_profile`, que só existe em EMAIL_CONFIRM) **e** foi confirmado por link; caso contrário anonimizam o agendamento
+sem tocar no cadastro (ninguém apaga o cadastro alheio agendando com o par da vítima). Toda exclusão (titular por código, por token
+ou admin) também zera `save_profile`/`profile_consent_sha256` dos agendamentos PENDENTES do par, para a confirmação posterior não
+recriar o cadastro.
+
+**Retenção:** sem prazo (decisão do controlador); apagado a pedido do titular ou do admin. `last_used_at` fica registrado para uma
+**política futura de inatividade** (a definir). Códigos vencidos são apagados na varredura de `captacaoRetention`, e o e-mail do
+código perde corpo **e destinatário** após a validade.
+**Direitos:** admin (Gestão): `POST /api/admin/captacao/agendamentos/busca` (devolve também `donorProfiles`, só metadados),
+`POST /doadores/busca` e `POST /doadores/excluir`. Auditoria sem PII: `DONOR_PROFILE_SAVE | PREFILL | ERASE`.
+
+**Risco residual aceito (M4):** o tempo de resposta do pedido de código pode diferir levemente com/sem cadastro (a resposta e o
+trabalho de orçamento são os mesmos, mas a escrita do código e do e-mail só ocorre quando há cadastro). Mitigação: CAPTCHA, limites
+por rede/par/destinatário e o teto diário; não há equalização artificial de tempo.
+
+**Pré-requisito para produção (A1):** o consentimento do cadastro usa hoje o aviso de privacidade global; o texto próprio, específico
+e separado da caixa depende de aprovação do jurídico e deve estar publicado ANTES de definir `CAPTACAO_DONOR_KEY` em produção.
+
+**Ordem de deploy:** aplicar a migration `20261108000001_captacao_doador` ANTES do código; só depois (e após o item acima) definir
+`CAPTACAO_DONOR_KEY` (sem a chave o recurso permanece desligado).

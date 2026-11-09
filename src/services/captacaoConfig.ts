@@ -19,6 +19,8 @@ export const CAPTACAO_ENV = {
   maxPerIpDay: { name: "CAPTACAO_MAX_PER_IP_DAY", fallback: 5, min: 0, max: 10_000 },
   /** E-mails enfileirados por destinatário em 24 h (0 = sem teto). */
   emailMaxPerRecipientDay: { name: "CAPTACAO_EMAIL_MAX_PER_RECIPIENT_DAY", fallback: 5, min: 0, max: 10_000 },
+  /** Códigos de recuperação do cadastro de doador por destinatário em 24 h: balde próprio, não gasta o teto acima (0 = sem teto). */
+  donorCodeMaxPerRecipientDay: { name: "CAPTACAO_DONOR_CODE_MAX_PER_RECIPIENT_DAY", fallback: 5, min: 0, max: 10_000 },
   /** E-mails enviados (ou em envio) por hora, no total: circuit breaker do worker (0 = sem teto). */
   emailMaxPerHour: { name: "CAPTACAO_EMAIL_MAX_PER_HOUR", fallback: 300, min: 0, max: 1_000_000 },
   /** E-mails disparados pelo POST público por rede de origem (ipHash, IPv6 /64) por hora (0 = sem teto). */
@@ -70,6 +72,20 @@ export function publicLinksProblem(env: NodeJS.ProcessEnv = process.env): string
 export function captchaProblem(env: NodeJS.ProcessEnv = process.env): string | null {
   return env.CAPTACAO_CAPTCHA_SECRET?.trim() ? null : "CAPTACAO_CAPTCHA_SECRET não definida";
 }
+
+export const MIN_DONOR_KEY_LENGTH = 32;
+
+/**
+ * Chave do cadastro de doador (CAPTACAO_DONOR_KEY, >= 32 caracteres). Ausente/curta => o recurso fica DESLIGADO
+ * (agenda pública com donorProfileEnabled=false e rotas /doadores respondendo 503). Devolve o problema ou null se ok.
+ */
+export function donorKeyProblem(env: NodeJS.ProcessEnv = process.env): string | null {
+  const key = env.CAPTACAO_DONOR_KEY?.trim();
+  if (!key) return "CAPTACAO_DONOR_KEY não definida";
+  return key.length < MIN_DONOR_KEY_LENGTH ? `CAPTACAO_DONOR_KEY curta (mínimo ${MIN_DONOR_KEY_LENGTH} caracteres)` : null;
+}
+
+export const donorProfileEnabled = (env: NodeJS.ProcessEnv = process.env) => donorKeyProblem(env) === null;
 
 const CAPTCHA_BYPASS_ENVS = ["development", "test"];
 

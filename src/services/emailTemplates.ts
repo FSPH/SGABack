@@ -357,3 +357,31 @@ export function renderDuplicateAttempt(data: DuplicateAttemptEmailData): EmailCo
 
   return { subject: sanitizeHeader(`Você já tem um agendamento - ${data.agendaName}`), text, html };
 }
+
+export type DonorRecoveryCodeEmailData = {
+  code: string;
+  purpose: "PREFILL" | "ERASE";
+  /** Validade do código em minutos. */
+  ttlMinutes: number;
+};
+
+/**
+ * Código de recuperação do cadastro de doador: SÓ o código, a validade e o "ignore se não foi você". Sem nome,
+ * sem link e sem dado do cadastro (o pedido é público e pode vir de terceiro).
+ */
+export function renderDonorRecoveryCode(data: DonorRecoveryCodeEmailData): EmailContent {
+  const action = data.purpose === "ERASE" ? "excluir o seu cadastro de doador" : "recuperar os seus dados de doador";
+  const validity = `O código vale por ${data.ttlMinutes} minutos e só pode ser usado uma vez.`;
+  const ignore = "Se não foi você, ignore esta mensagem: nada será feito sem o código.";
+
+  const text = [`Seu código para ${action}: ${data.code}`, "", validity, ignore, "", FOOTER].join("\n");
+
+  const html = layout("Seu código de verificação", [
+    `Seu código para ${escapeHtml(action)}: <strong>${escapeHtml(data.code)}</strong>`,
+    escapeHtml(validity),
+    escapeHtml(ignore),
+    `<small>${escapeHtml(FOOTER)}</small>`,
+  ]);
+
+  return { subject: "Seu código de verificação", text, html };
+}
