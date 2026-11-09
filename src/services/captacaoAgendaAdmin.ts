@@ -11,7 +11,7 @@
 import type { CaptacaoAgenda, CaptacaoAgendaRegra, CaptacaoBloqueio, Prisma } from "@prisma/client";
 import { db } from "../lib/prisma.ts";
 import { CaptacaoAgendaModel, type AgendaWithSchedule } from "../models/CaptacaoAgenda.ts";
-import { CaptacaoAgendamentoModel, type AppointmentDetail, type AppointmentListRow, type DayListRow, type DaySearch } from "../models/CaptacaoAgendamento.ts";
+import { CaptacaoAgendamentoModel, type CalendarFilter, type AppointmentDetail, type AppointmentListRow, type DayListRow, type DaySearch } from "../models/CaptacaoAgendamento.ts";
 import { CaptacaoEmailOutboxModel } from "../models/CaptacaoEmailOutbox.ts";
 import { CaptacaoGlobalConsentModel } from "../models/CaptacaoGlobalConsent.ts";
 import { CaptacaoQuestionarioModel, type QuestionarioFull } from "../models/CaptacaoQuestionario.ts";
@@ -19,6 +19,12 @@ import { ServiceModel } from "../models/Service.ts";
 import { UnitModel } from "../models/Unit.ts";
 import {
   AdminAppointmentsQuerySchema,
+  AdminCalendarItemsQuerySchema,
+  AdminCalendarSummaryQuerySchema,
+  CALENDAR_ITEMS_MAX,
+  type AdminCalendarItemsResponse,
+  type AdminCalendarSummaryDay,
+  type AdminCalendarSummaryResponse,
   AdminDayAppointmentsQuerySchema,
   AdminDayAppointmentsSearchSchema,
   AgendaInputSchema,
@@ -644,6 +650,58 @@ export async function searchDayAppointments(body: unknown, actor: Actor) {
     throw validationError({ q: `Informe ao menos ${DAY_SEARCH_NAME_MIN} caracteres` });
   }
   return runDayList(filters, search, actor);
+}
+
+/** Defesa em profundidade: o calendário é só da gestão mesmo que a allowlist de rotas mude. */
+function assertManagement(actor: Actor) {
+  if (isAttendanceOnly(actor)) throw new CaptacaoError(403, "MANAGEMENT_ONLY", "O calendário é restrito ao perfil de gestão");
+}
+
+/**
+ * Calendário, resumo (só Gestão; a rota não está na allowlist do atendimento): contagem por dia e status mostrado,
+ * dias sem agendamento omitidos. Só agregados; auditoria LIST_APPOINTMENTS só com ids (sem agenda no resumo: `[{}]`).
+ */
+export async function calendarSummary(query: unknown, actor: Actor): Promise<AdminCalendarSummaryResponse> {
+  assertManagement(actor);
+  const q = parseOrThrow(AdminCalendarSummaryQuerySchema, query);
+  const { byStatus, expiredPending } = await CaptacaoAgendamentoModel.calendarCounts(q as CalendarFilter, actor.now);
+  const days = new Map<string, AdminCalendarSummaryDay["counts"]>();
+  const bump = (date: string, status: keyof AdminCalendarSummaryDay["counts"], n: number) => {
+    const counts = days.get(date) ?? {};
+    counts[status] = (counts[status] ?? 0) + n;
+    days.set(date, counts);
+  };
+  for (const g of byStatus) bump(toDateKey(g.slotDate), g.status as keyof AdminCalendarSummaryDay["counts"], g._count._all);
+  // Pendente vencido (ainda não varrido) é mostrado como EXPIRADO, igual à lista do dia.
+  for (const g of expiredPending) {
+    const date = toDateKey(g.slotDate);
+    bump(date, "PENDENTE_CONFIRMACAO", -g._count._all);
+    bump(date, "EXPIRADO", g._count._all);
+  }
+  const result = [...days.entries()]
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .map(([date, raw]): AdminCalendarSummaryDay => {
+      const counts = Object.fromEntries(Object.entries(raw).filter(([, n]) => n > 0)) as AdminCalendarSummaryDay["counts"];
+      return { date, total: Object.values(counts).reduce((s, n) => s + n, 0), counts };
+    })
+    .filter((d) => d.total > 0);
+  await audit("LIST_APPOINTMENTS", actor.userId, actor.now, [{}]);
+  return { from: q.from, to: q.to, days: result };
+}
+
+/**
+ * Calendário, itens (só Gestão): mesmos campos da lista do dia, por horário, no máximo CALENDAR_ITEMS_MAX;
+ * `truncated` quando houver mais. Auditoria só com ids de agenda.
+ */
+export async function calendarItems(query: unknown, actor: Actor): Promise<AdminCalendarItemsResponse> {
+  assertManagement(actor);
+  const q = parseOrThrow(AdminCalendarItemsQuerySchema, query);
+  const rows = await CaptacaoAgendamentoModel.listRange(q as CalendarFilter & { status?: string }, CALENDAR_ITEMS_MAX + 1);
+  const truncated = rows.length > CALENDAR_ITEMS_MAX;
+  const items = (truncated ? rows.slice(0, CALENDAR_ITEMS_MAX) : rows).map(toDayItemDto);
+  const agendaIds = [...new Set(items.map((i) => i.agendaId))];
+  await audit("LIST_APPOINTMENTS", actor.userId, actor.now, agendaIds.length ? agendaIds.map((agendaId) => ({ agendaId })) : [{}]);
+  return { from: q.from, to: q.to, items, truncated };
 }
 
 /** Detalhe com respostas. Auditoria de acesso a dado sensível: só ids (log e trilha persistente). */

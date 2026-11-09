@@ -191,6 +191,8 @@ describe("/api/admin/captacao: dois níveis (gestão x atendimento)", () => {
     ["GET", "/captacao/agendas/1/agendamentos"],
     ["POST", "/captacao/agendamentos/busca"],
     ["GET", "/captacao/agendamentos/5"],
+    ["GET", "/captacao/agendamentos/calendario/resumo?from=2026-11-01&to=2026-11-07"],
+    ["GET", "/captacao/agendamentos/calendario/itens?from=2026-11-01&to=2026-11-07"],
     ["POST", "/captacao/agendamentos/5/cancelar"],
     ["POST", "/captacao/agendamentos/5/cancelar-mesmo-ip"],
     ["DELETE", "/captacao/agendamentos/5"],
@@ -227,6 +229,24 @@ describe("/api/admin/captacao: dois níveis (gestão x atendimento)", () => {
     expect(prismaMock.captacaoAgenda.create).not.toHaveBeenCalled();
     expect(prismaMock.captacaoAgendamento.findUnique).not.toHaveBeenCalled();
     expect(prismaMock.captacaoAgendamento.findMany).not.toHaveBeenCalled();
+  });
+
+  it("calendário: gestão (/captacao e /admin) 200, atendimento e sem link 403", async () => {
+    prismaMock.captacaoAgendamento.groupBy.mockResolvedValue([]);
+    const paths = [
+      "/captacao/agendamentos/calendario/resumo?from=2026-11-01&to=2026-11-07",
+      "/captacao/agendamentos/calendario/itens?from=2026-11-01&to=2026-11-07",
+    ];
+    for (const links of [appAccessLinks, adminLinks]) {
+      clearAdminCache();
+      stubBarramento(links);
+      for (const p of paths) expect((await call("GET", p)).status, p).toBe(200);
+    }
+    for (const links of [atendimentoLinks, [{ id_application: 1, path: "/outra" }]]) {
+      clearAdminCache();
+      stubBarramento(links);
+      for (const p of paths) expect((await call("GET", p)).status, p).toBe(403);
+    }
   });
 
   it("atendimento: método errado nas rotas do check-in também é negado (POST /agendamentos, GET /status, DELETE)", async () => {

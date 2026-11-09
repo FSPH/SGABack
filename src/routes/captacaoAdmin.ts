@@ -70,6 +70,9 @@ captacaoAdmin.post("/agendas/:id/questionario/publicar", requireNumericId, ctl.p
 captacaoAdmin.get("/agendas/:id/agendamentos", requireNumericId, ctl.listAppointments);
 /** "Agendados do dia": todas as agendas, filtrado por data/unidade/serviço/status/busca. Antes de /agendamentos/:id. */
 captacaoAdmin.get("/agendamentos", ctl.listDayAppointments);
+/** Calendário (Dia/Semana/Mês): SÓ gestão (fora da allowlist do atendimento). Antes de /agendamentos/:id. */
+captacaoAdmin.get("/agendamentos/calendario/resumo", ctl.calendarSummary);
+captacaoAdmin.get("/agendamentos/calendario/itens", ctl.calendarItems);
 /** Mesma listagem com busca por nome/CPF/e-mail: `q` no CORPO (nunca na URL, que vai para o log). */
 captacaoAdmin.post("/agendamentos/dia/busca", ctl.searchDayAppointments);
 /** Busca por titular (CPF/e-mail no corpo, nunca na URL) em todas as agendas. */

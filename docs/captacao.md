@@ -97,6 +97,24 @@ A senha leva o **nome completo** do doador em `customerName` (decisão do contro
 2. Deploy do código. Sem a migration o check-in com `COMPARECEU` falha (coluna `ticket_id` ausente).
 3. Conferir que o serviço de cada agenda tem salas/workflow (pré-requisito acima).
 
+## Calendário de agendamentos (só Gestão)
+
+Dois `GET` somente-leitura para a visão Dia/Semana/Mês, montados antes de `/agendamentos/:id` e **fora** da allowlist do
+atendimento (atendimento recebe 403; o service também recusa o nível atendimento). Mesmas proteções do "Agendados do dia":
+sem e-mail/telefone, CPF mascarado, auditoria `LIST_APPOINTMENTS` só com ids. Query `.strict()` (parâmetro desconhecido => 400),
+`from`/`to` obrigatórios (`AAAA-MM-DD`, `from <= to`), `unitId`/`serviceId` opcionais (pela agenda). Erros: 400 `VALIDATION_ERROR`
+com `fields`, 403 sem perfil de gestão.
+
+- `GET /api/admin/captacao/agendamentos/calendario/resumo?from&to&unitId&serviceId` (intervalo máx. 42 dias):
+  `{ from, to, days: [{ date, total, counts: { AGENDADO?, COMPARECEU?, FALTOU?, CANCELADO?, PENDENTE_CONFIRMACAO?, EXPIRADO? } }] }`,
+  por `slotDate` (dia local da agenda), ordenado por data, dias sem agendamento omitidos. Pendente vencido conta como `EXPIRADO`.
+- `GET /api/admin/captacao/agendamentos/calendario/itens?from&to&unitId&serviceId&status` (intervalo máx. 8 dias):
+  `{ from, to, items: AdminDayAppointmentItem[], truncated }`, ordenado por `slotStart,id`, no máximo 1000 itens
+  (`truncated=true` se houver mais). Itens com o mesmo shape da lista do dia.
+
+Schemas/tipos em `src/shared/captacao.ts`: `AdminCalendarSummaryQuerySchema`, `AdminCalendarItemsQuerySchema`,
+`AdminCalendarSummaryResponse`, `AdminCalendarItemsResponse`, `CALENDAR_*`.
+
 ## Auditoria
 
 Toda leitura/ação grava em `captacao_audit_log` (só ids, nunca nome, e-mail, CPF ou termo buscado):

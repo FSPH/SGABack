@@ -472,8 +472,10 @@ export type QuestionarioInput = z.infer<typeof QuestionarioInputSchema>;
 
 // ─── Público: disponibilidade e agendamento ─────────────────────────────────
 
-const availabilityQuerySchema = (maxDays: number) =>
-  z.object({ from: DateKeySchema, to: DateKeySchema }).superRefine(({ from, to }, ctx) => {
+/** Valida `from <= to` e o tamanho máximo (em dias, inclusive) do intervalo; compartilhado por disponibilidade e calendário. */
+const dateRangeRefiner =
+  (maxDays: number) =>
+  ({ from, to }: { from: string; to: string }, ctx: z.RefinementCtx) => {
     if (to < from) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["to"], message: "Fim antes do início" });
       return;
@@ -482,7 +484,10 @@ const availabilityQuerySchema = (maxDays: number) =>
     if (days > maxDays) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["to"], message: `Intervalo máximo de ${maxDays} dias` });
     }
-  });
+  };
+
+const availabilityQuerySchema = (maxDays: number) =>
+  z.object({ from: DateKeySchema, to: DateKeySchema }).superRefine(dateRangeRefiner(maxDays));
 
 /** Preview do admin (até LIMITS.availabilityRangeDays dias). */
 export const AvailabilityQuerySchema = availabilityQuerySchema(LIMITS.availabilityRangeDays);
@@ -710,6 +715,48 @@ export type AdminDayAppointmentsResponse = {
   page: number;
   limit: number;
 };
+
+/** Calendário (só Gestão): intervalo máximo do resumo (dias, inclusive), da lista de itens e teto de itens por resposta. */
+export const CALENDAR_SUMMARY_MAX_DAYS = 42;
+export const CALENDAR_ITEMS_MAX_DAYS = 8;
+export const CALENDAR_ITEMS_MAX = 1000;
+
+const calendarRange = {
+  from: DateKeySchema,
+  to: DateKeySchema,
+  unitId: queryId,
+  serviceId: queryId,
+};
+
+/**
+ * GET /agendamentos/calendario/resumo (query string, só Gestão): contagem por dia e status, intervalo de até
+ * CALENDAR_SUMMARY_MAX_DAYS dias. `from` e `to` obrigatórios; parâmetro desconhecido => 400.
+ * Resposta: `AdminCalendarSummaryResponse`.
+ */
+export const AdminCalendarSummaryQuerySchema = z
+  .object(calendarRange)
+  .strict()
+  .superRefine(dateRangeRefiner(CALENDAR_SUMMARY_MAX_DAYS));
+export type AdminCalendarSummaryQuery = z.infer<typeof AdminCalendarSummaryQuerySchema>;
+
+/**
+ * GET /agendamentos/calendario/itens (query string, só Gestão): itens do intervalo (até CALENDAR_ITEMS_MAX_DAYS
+ * dias), ordenados por slotStart,id, no máximo CALENDAR_ITEMS_MAX. Resposta: `AdminCalendarItemsResponse`.
+ */
+export const AdminCalendarItemsQuerySchema = z
+  .object({ ...calendarRange, status: dayFilters.status })
+  .strict()
+  .superRefine(dateRangeRefiner(CALENDAR_ITEMS_MAX_DAYS));
+export type AdminCalendarItemsQuery = z.infer<typeof AdminCalendarItemsQuerySchema>;
+
+/** Dia do resumo: `counts` só traz os status com ao menos 1 agendamento (status mostrado: pendente vencido = EXPIRADO). */
+export type AdminCalendarSummaryDay = {
+  date: string;
+  total: number;
+  counts: Partial<Record<(typeof APPOINTMENT_STATUSES)[number], number>>;
+};
+export type AdminCalendarSummaryResponse = { from: string; to: string; days: AdminCalendarSummaryDay[] };
+export type AdminCalendarItemsResponse = { from: string; to: string; items: AdminDayAppointmentItem[]; truncated: boolean };
 
 /** PATCH /agendamentos/:id/status: presença. Cancelamento tem endpoint próprio (enfileira e-mail). */
 export const ATTENDANCE_STATUSES = ["COMPARECEU", "FALTOU"] as const;

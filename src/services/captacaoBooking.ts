@@ -417,7 +417,7 @@ type PublicAvailability = {
   timezone: string;
   from: string;
   to: string;
-  days: { date: string; slots: { start: string; end: string; time: string; remaining: number }[] }[];
+  days: { date: string; slots: { start: string; end: string; time: string; remaining: number; capacity: number }[] }[];
 };
 
 /**
@@ -438,7 +438,7 @@ export async function getPublicAvailability(slug: string, query: unknown, now: D
     to,
     days: days.map((d) => ({
       date: d.date,
-      slots: d.slots.map((s) => ({ start: s.start, end: s.end, time: s.time, remaining: s.remaining })),
+      slots: d.slots.map((s) => ({ start: s.start, end: s.end, time: s.time, remaining: s.remaining, capacity: s.capacity })),
     })),
   };
   setCachedAvailability(slug, from, to, agenda.id, result);

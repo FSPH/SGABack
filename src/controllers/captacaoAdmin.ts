@@ -59,6 +59,10 @@ export const CaptacaoAdminController = {
 
   listDayAppointments: withCaptacaoErrors(async (c) => c.json(await service.listDayAppointments(c.req.query(), actor(c)))),
 
+  calendarSummary: withCaptacaoErrors(async (c) => c.json(await service.calendarSummary(c.req.query(), actor(c)))),
+
+  calendarItems: withCaptacaoErrors(async (c) => c.json(await service.calendarItems(c.req.query(), actor(c)))),
+
   searchDayAppointments: withCaptacaoErrors(async (c) =>
     c.json(await service.searchDayAppointments(await readJson(c), actor(c))),
   ),

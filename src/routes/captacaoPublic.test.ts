@@ -383,14 +383,14 @@ describe("GET /agendas e /agendas/:slug", () => {
 });
 
 describe("GET /agendas/:slug/disponibilidade", () => {
-  it("devolve blocos com vagas restantes (sem contagem de ocupação)", async () => {
+  it("devolve blocos com vagas restantes (com a capacidade do bloco, sem contagem de ocupação)", async () => {
     prismaMock.captacaoAgendamento.findMany.mockResolvedValue([{ slotStart: new Date(SLOT), personKey: "x" }]);
     const res = await get("/agendas/doacao-sangue/disponibilidade?from=2026-11-03&to=2026-11-03");
     expect(res.status).toBe(200);
     const body = await res.json();
     expect(body.days).toHaveLength(1);
-    expect(body.days[0].slots[0]).toEqual({ start: "2026-11-03T11:00:00.000Z", end: "2026-11-03T11:30:00.000Z", time: "08:00", remaining: 2 });
-    expect(body.days[0].slots.find((s: any) => s.start === SLOT)).toEqual({ start: SLOT, end: "2026-11-03T12:30:00.000Z", time: "09:00", remaining: 1 });
+    expect(body.days[0].slots[0]).toEqual({ start: "2026-11-03T11:00:00.000Z", end: "2026-11-03T11:30:00.000Z", time: "08:00", remaining: 2, capacity: 2 });
+    expect(body.days[0].slots.find((s: any) => s.start === SLOT)).toEqual({ start: SLOT, end: "2026-11-03T12:30:00.000Z", time: "09:00", remaining: 1, capacity: 2 });
     expect(JSON.stringify(body)).not.toMatch(/booked|personKey/);
   });
 

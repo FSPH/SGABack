@@ -9,6 +9,7 @@ function crud() {
     findUnique: vi.fn(),
     findFirst: vi.fn(),
     count: vi.fn(),
+    groupBy: vi.fn(),
     create: vi.fn(),
     createMany: vi.fn(),
     update: vi.fn(),

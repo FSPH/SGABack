@@ -83,6 +83,20 @@ export type DayListFilter = {
 
 export type DayListRow = Prisma.CaptacaoAgendamentoGetPayload<{ select: typeof daySelect }>;
 
+/** Intervalo de datas locais (inclusive) + filtros de agenda do calendário. */
+export type CalendarFilter = { from: string; to: string; unitId?: number; serviceId?: number };
+
+const rangeWhere = (f: { from: string; to: string }) => ({ gte: dateKeyToDb(f.from), lte: dateKeyToDb(f.to) });
+
+/** Filtro por unidade/serviço (pela agenda); vazio quando nenhum filtro foi pedido. */
+function agendaScope(f: { unitId?: number; serviceId?: number }): Prisma.CaptacaoAgendamentoWhereInput {
+  const agenda: Prisma.CaptacaoAgendaWhereInput = {
+    ...(f.unitId !== undefined ? { unitId: f.unitId } : {}),
+    ...(f.serviceId !== undefined ? { serviceId: f.serviceId } : {}),
+  };
+  return Object.keys(agenda).length ? { agenda } : {};
+}
+
 /** Prisma não escapa curingas do LIKE: `\`, `%` e `_` do termo do operador viram literais. */
 const escapeLike = (v: string) => v.replace(/[\\%_]/g, "\\$&");
 
@@ -178,14 +192,10 @@ export class CaptacaoAgendamentoModel {
    * `search` (texto do operador) NUNCA entra em log; anonimizados ficam fora da busca (o nome vira "Anonimizado").
    */
   static async listByDay(f: DayListFilter): Promise<{ items: DayListRow[]; total: number }> {
-    const agenda: Prisma.CaptacaoAgendaWhereInput = {
-      ...(f.unitId !== undefined ? { unitId: f.unitId } : {}),
-      ...(f.serviceId !== undefined ? { serviceId: f.serviceId } : {}),
-    };
     const where: Prisma.CaptacaoAgendamentoWhereInput = {
       slotDate: dateKeyToDb(f.date),
       ...(f.status ? { status: f.status } : {}),
-      ...(Object.keys(agenda).length ? { agenda } : {}),
+      ...agendaScope(f),
       ...(f.search ? { anonymizedAt: null, OR: searchConditions(f.search) } : {}),
     };
     const [items, total] = await Promise.all([
@@ -199,6 +209,37 @@ export class CaptacaoAgendamentoModel {
       db().captacaoAgendamento.count({ where }),
     ]);
     return { items, total };
+  }
+
+  /**
+   * Calendário (resumo): contagem por dia local e status ARMAZENADO entre duas datas (inclusive), de todas as agendas.
+   * `expiredPending` = pendentes com prazo vencido por dia (o status mostrado deles é EXPIRADO; ver captacaoBooking).
+   * Só agregados: nenhum dado pessoal sai do banco.
+   */
+  static async calendarCounts(f: CalendarFilter, now: Date) {
+    const where: Prisma.CaptacaoAgendamentoWhereInput = { slotDate: rangeWhere(f), ...agendaScope(f) };
+    const [byStatus, expiredPending] = await Promise.all([
+      db().captacaoAgendamento.groupBy({ by: ["slotDate", "status"], where, _count: { _all: true } }),
+      db().captacaoAgendamento.groupBy({
+        by: ["slotDate"],
+        where: { ...where, status: "PENDENTE_CONFIRMACAO", confirmExpiresAt: { lte: now } },
+        _count: { _all: true },
+      }),
+    ]);
+    return { byStatus, expiredPending };
+  }
+
+  /**
+   * Calendário (itens): até `take` linhas do intervalo, por horário (mesmo `daySelect` da lista do dia).
+   * O service pede `limit + 1` para saber se houve truncamento.
+   */
+  static listRange(f: CalendarFilter & { status?: string }, take: number): Promise<DayListRow[]> {
+    return db().captacaoAgendamento.findMany({
+      where: { slotDate: rangeWhere(f), ...(f.status ? { status: f.status } : {}), ...agendaScope(f) },
+      select: daySelect,
+      orderBy: [{ slotStart: "asc" }, { id: "asc" }],
+      take,
+    });
   }
 
   static findDetail(id: number): Promise<AppointmentDetail | null> {
