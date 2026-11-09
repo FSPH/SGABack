@@ -514,3 +514,25 @@ describe("vitrine pública: política no JSON da agenda", () => {
     expect(body).toMatchObject({ confirmation: "EMAIL_CONFIRM", requiresCaptcha: false, fields: { email: "REQUIRED" } });
   });
 });
+
+describe("textos de e-mail personalizados: NOTIFY_ONLY envia o CONFIRMATION custom", () => {
+  it("assunto e corpo B da agenda no outbox; link anexado quando o corpo não tem {link}", async () => {
+    prismaMock.captacaoAgenda.findUnique.mockResolvedValue(
+      agendaRow({
+        ...POLICY.notifyRequired,
+        requiredFields: CPF_REQUIRED,
+        publishedQuestionnaireId: null,
+        confirmedSubject: "{nome}: {agenda} confirmado",
+        confirmedBody: "Olá {nome}, {agenda} em {data_hora}.",
+      }),
+    );
+    const res = await book(withEmail());
+    expect(res.status).toBe(201);
+    const body = await res.json();
+    const mail = outbox()[0];
+    expect(mail).toMatchObject({ kind: "CONFIRMATION", status: "PENDING", subject: "Maria: Doação de sangue confirmado" });
+    expect(mail.textBody.startsWith("Olá Maria, Doação de sangue em ")).toBe(true);
+    expect(mail.textBody).toContain(`https://site.example/agendamento/${body.manageToken}`);
+    expect(body).not.toHaveProperty("confirmedBody");
+  });
+});

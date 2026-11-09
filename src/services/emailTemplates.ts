@@ -7,7 +7,15 @@
  * - O assunto passa por `sanitizeHeader` (sem CR/LF/controles => sem injeção de cabeçalho).
  * - O link de cancelamento só é montado com base http(s) e token codificado.
  */
+import { fillTemplate, HIDDEN_CHARS_GLOBAL_RE, tokenizeTemplate } from "../shared/captacaoEmailTemplate.ts";
+
 export type EmailContent = { subject: string; text: string; html: string };
+
+/**
+ * Texto personalizado da agenda (assunto e/ou corpo; null/vazio = padrão). Variáveis: shared/captacaoEmailTemplate.ts.
+ * O aviso "ignore" e o rodapé NUNCA fazem parte do texto livre: são sempre acrescentados pelo sistema.
+ */
+export type CustomEmailText = { subject: string | null; body: string | null };
 
 export type ConfirmationEmailData = {
   donorName: string;
@@ -17,6 +25,7 @@ export type ConfirmationEmailData = {
   instructions: string | null;
   /** Link para consultar/cancelar (null se CAPTACAO_PUBLIC_BASE_URL não estiver configurada). */
   manageUrl: string | null;
+  custom?: CustomEmailText;
 };
 
 /** Pedido de confirmação (double opt-in): SÓ o link; instruções vão no e-mail de confirmação. */
@@ -28,6 +37,7 @@ export type ConfirmationRequestEmailData = {
   expiresAt: Date;
   /** Link para confirmar (null se a base pública não estiver configurada). */
   confirmUrl: string | null;
+  custom?: CustomEmailText;
 };
 
 export type CancellationEmailData = {
@@ -65,6 +75,7 @@ export function sanitizeHeader(value: string, max = MAX_SUBJECT): string {
   return value
     // eslint-disable-next-line no-control-regex -- remover controles é justamente o objetivo
     .replace(/[\x00-\x1f\x7f]+/g, " ")
+    .replace(HIDDEN_CHARS_GLOBAL_RE, "") // bidi/largura zero: removidos (não viram espaço)
     .replace(/\s+/g, " ") // \s também cobre os separadores de linha Unicode U+2028/U+2029
     .trim()
     .slice(0, max);
@@ -126,19 +137,84 @@ function layout(title: string, paragraphs: string[]): string {
 }
 
 const FOOTER = "Esta é uma mensagem automática; não responda a este e-mail.";
+const IGNORE_NOTICE = "Se você não fez este pedido, ignore esta mensagem: sem a confirmação, o horário é liberado.";
+const LINK_UNAVAILABLE = "(link indisponível; procure a unidade)";
+const MANAGE_LINK_LABEL = "Para consultar ou cancelar o agendamento, acesse:";
+const CONFIRM_LINK_LABEL = "Para confirmar, acesse o link abaixo:";
+const DEADLINE_LABEL = "Prazo para confirmar:";
+const INSTRUCTIONS_LABEL = "Instruções:";
+
+const clean = (value: string | null | undefined): string | null => value?.trim() || null;
+
+/** Assunto personalizado: substitui as variáveis e só depois sanitiza (CR/LF/controles/tamanho); vazio => padrão. */
+function customSubject(template: string | null | undefined, values: Record<string, string>, fallback: string): string {
+  const t = clean(template);
+  return (t && sanitizeHeader(fillTemplate(t, values))) || sanitizeHeader(fallback);
+}
+
+type CustomBody = { text: string; html: string; usesLink: boolean; usesVar: (name: string) => boolean };
+
+/**
+ * Corpo personalizado: texto com as variáveis substituídas em UMA passada e o HTML equivalente (tudo escapado;
+ * `{link}` vira <a>). Variável sem valor (fora do conjunto do e-mail) fica literal.
+ */
+function renderCustomBody(template: string, values: Record<string, string>, link: string | null): CustomBody {
+  const parts = tokenizeTemplate(template);
+  const html = parts
+    .map((part) => {
+      if (part.kind === "text") return escapeHtml(part.text);
+      if (part.name === "link") {
+        return link ? `<a href="${escapeHtml(link)}">${escapeHtml(link)}</a>` : escapeHtml(LINK_UNAVAILABLE);
+      }
+      return escapeHtml(Object.prototype.hasOwnProperty.call(values, part.name) ? values[part.name] : `{${part.name}}`);
+    })
+    .join("")
+    .replace(/\r\n|\r|\n/g, "<br>");
+  const names = new Set(parts.flatMap((p) => (p.kind === "var" ? [p.name] : [])));
+  return {
+    text: fillTemplate(template, { ...values, link: link ?? LINK_UNAVAILABLE }),
+    html,
+    usesLink: names.has("link"),
+    usesVar: (name) => names.has(name),
+  };
+}
 
 export function renderConfirmation(data: ConfirmationEmailData): EmailContent {
   const when = formatSlot(data.slotStart, data.timezone);
   const name = firstName(data.donorName);
   const greeting = name ? `Olá, ${name}!` : "Olá!";
   const instructions = data.instructions?.trim() || null;
+  const customBody = clean(data.custom?.body);
+  const subject = customSubject(
+    data.custom?.subject,
+    { nome: name, agenda: data.agendaName, data_hora: when },
+    `Agendamento confirmado - ${data.agendaName}`,
+  );
+  if (customBody) {
+    const body = renderCustomBody(customBody, { nome: name, agenda: data.agendaName, data_hora: when }, data.manageUrl);
+    const appendLink = !body.usesLink && data.manageUrl;
+    const customText = [
+      body.text,
+      ...(instructions ? ["", INSTRUCTIONS_LABEL, instructions] : []),
+      ...(appendLink ? ["", MANAGE_LINK_LABEL, data.manageUrl!] : []),
+      "",
+      FOOTER,
+    ].join("\n");
+    const customHtml = layout("Agendamento confirmado", [
+      body.html,
+      ...(instructions ? [`<strong>${escapeHtml(INSTRUCTIONS_LABEL)}</strong><br>${textToHtml(instructions)}`] : []),
+      ...(appendLink ? [`${escapeHtml(MANAGE_LINK_LABEL)} <a href="${escapeHtml(data.manageUrl!)}">${escapeHtml(data.manageUrl!)}</a>`] : []),
+      `<small>${escapeHtml(FOOTER)}</small>`,
+    ]);
+    return { subject, text: customText, html: customHtml };
+  }
 
   const text = [
     greeting,
     "",
     `Seu agendamento em "${data.agendaName}" está confirmado para ${when}.`,
-    ...(instructions ? ["", "Instruções:", instructions] : []),
-    ...(data.manageUrl ? ["", "Para consultar ou cancelar o agendamento, acesse:", data.manageUrl] : []),
+    ...(instructions ? ["", INSTRUCTIONS_LABEL, instructions] : []),
+    ...(data.manageUrl ? ["", MANAGE_LINK_LABEL, data.manageUrl] : []),
     "",
     FOOTER,
   ].join("\n");
@@ -146,14 +222,14 @@ export function renderConfirmation(data: ConfirmationEmailData): EmailContent {
   const html = layout("Agendamento confirmado", [
     escapeHtml(greeting),
     `Seu agendamento em <strong>${escapeHtml(data.agendaName)}</strong> está confirmado para <strong>${escapeHtml(when)}</strong>.`,
-    ...(instructions ? [`<strong>Instruções:</strong><br>${textToHtml(instructions)}`] : []),
+    ...(instructions ? [`<strong>${escapeHtml(INSTRUCTIONS_LABEL)}</strong><br>${textToHtml(instructions)}`] : []),
     ...(data.manageUrl
-      ? [`Para consultar ou cancelar o agendamento, acesse: <a href="${escapeHtml(data.manageUrl)}">${escapeHtml(data.manageUrl)}</a>`]
+      ? [`${escapeHtml(MANAGE_LINK_LABEL)} <a href="${escapeHtml(data.manageUrl)}">${escapeHtml(data.manageUrl)}</a>`]
       : []),
     `<small>${escapeHtml(FOOTER)}</small>`,
   ]);
 
-  return { subject: sanitizeHeader(`Agendamento confirmado - ${data.agendaName}`), text, html };
+  return { subject, text, html };
 }
 
 /**
@@ -163,14 +239,48 @@ export function renderConfirmation(data: ConfirmationEmailData): EmailContent {
 export function renderConfirmationRequest(data: ConfirmationRequestEmailData): EmailContent {
   const when = formatSlot(data.slotStart, data.timezone);
   const deadline = formatSlot(data.expiresAt, data.timezone);
-  const ignore = "Se você não fez este pedido, ignore esta mensagem: sem a confirmação, o horário é liberado.";
+  const ignore = IGNORE_NOTICE;
+  const customBody = clean(data.custom?.body);
+  const subject = customSubject(
+    data.custom?.subject,
+    { agenda: data.agendaName, data_hora: when, prazo: deadline },
+    `Confirme seu agendamento - ${data.agendaName}`,
+  );
+  if (customBody) {
+    const body = renderCustomBody(customBody, { agenda: data.agendaName, data_hora: when, prazo: deadline }, data.confirmUrl);
+    const linkLines = body.usesLink ? [] : data.confirmUrl ? [CONFIRM_LINK_LABEL, data.confirmUrl] : [LINK_UNAVAILABLE];
+    const addDeadline = !body.usesVar("prazo");
+    const customText = [
+      body.text,
+      ...(linkLines.length ? ["", ...linkLines] : []),
+      ...(addDeadline ? ["", `${DEADLINE_LABEL} ${deadline}.`] : []),
+      "",
+      ignore,
+      "",
+      FOOTER,
+    ].join("\n");
+    const customHtml = layout("Confirme seu agendamento", [
+      body.html,
+      ...(body.usesLink
+        ? []
+        : [
+            data.confirmUrl
+              ? `${escapeHtml(CONFIRM_LINK_LABEL)} <a href="${escapeHtml(data.confirmUrl)}">${escapeHtml(data.confirmUrl)}</a>`
+              : escapeHtml(LINK_UNAVAILABLE),
+          ]),
+      ...(addDeadline ? [`${escapeHtml(DEADLINE_LABEL)} <strong>${escapeHtml(deadline)}</strong>.`] : []),
+      escapeHtml(ignore),
+      `<small>${escapeHtml(FOOTER)}</small>`,
+    ]);
+    return { subject, text: customText, html: customHtml };
+  }
 
   const text = [
     "Olá!",
     "",
     `Recebemos um pedido de agendamento em "${data.agendaName}" para ${when}.`,
     `Para confirmar, acesse o link abaixo até ${deadline}:`,
-    ...(data.confirmUrl ? [data.confirmUrl] : ["(link indisponível; procure a unidade)"]),
+    ...(data.confirmUrl ? [data.confirmUrl] : [LINK_UNAVAILABLE]),
     "",
     ignore,
     "",
@@ -187,7 +297,7 @@ export function renderConfirmationRequest(data: ConfirmationRequestEmailData): E
     `<small>${escapeHtml(FOOTER)}</small>`,
   ]);
 
-  return { subject: sanitizeHeader(`Confirme seu agendamento - ${data.agendaName}`), text, html };
+  return { subject, text, html };
 }
 
 export function renderCancellation(data: CancellationEmailData): EmailContent {

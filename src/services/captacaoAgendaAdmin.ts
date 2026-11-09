@@ -127,6 +127,11 @@ export function toAgendaDto(a: CaptacaoAgenda & Partial<Pick<AgendaWithSchedule,
     donorEmailMode: a.donorEmailMode,
     /** EMAIL_CONFIRM | NOTIFY_ONLY. */
     confirmationMode: a.confirmationMode,
+    /** Textos de e-mail personalizados (null = padrão). */
+    confirmRequestSubject: a.confirmRequestSubject,
+    confirmRequestBody: a.confirmRequestBody,
+    confirmedSubject: a.confirmedSubject,
+    confirmedBody: a.confirmedBody,
     publishedQuestionnaireId: a.publishedQuestionnaireId,
     createdAt: a.createdAt,
     updatedAt: a.updatedAt,

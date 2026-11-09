@@ -62,6 +62,10 @@ export function agendaRow(overrides: Record<string, unknown> = {}) {
     acceptsMinors: false,
     donorEmailMode: "REQUIRED",
     confirmationMode: "EMAIL_CONFIRM",
+    confirmRequestSubject: null as string | null,
+    confirmRequestBody: null as string | null,
+    confirmedSubject: null as string | null,
+    confirmedBody: null as string | null,
     createdAt: NOW,
     updatedAt: NOW,
     regras: [0, 1, 2, 3, 4, 5, 6].map((weekday) => ({

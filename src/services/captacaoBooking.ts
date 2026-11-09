@@ -786,6 +786,7 @@ function createAppointmentTx(agendaId: number, prepared: PreparedAppointment, ct
             timezone: agenda.timezone,
             expiresAt: confirmExpiresAt!,
             confirmUrl: buildConfirmUrl(token),
+            custom: { subject: agenda.confirmRequestSubject, body: agenda.confirmRequestBody },
           }),
         now,
         { reserved: true },
@@ -819,7 +820,7 @@ function createAppointmentTx(agendaId: number, prepared: PreparedAppointment, ct
 /** Corpo do e-mail CONFIRMATION (instruções + link de consulta/cancelamento), do confirmar e do agendar direto. */
 function renderConfirmationContent(
   donorName: string | null,
-  agenda: { name: string; timezone: string; instructions: string | null },
+  agenda: { name: string; timezone: string; instructions: string | null; confirmedSubject: string | null; confirmedBody: string | null },
   slotStart: Date,
   token: string,
 ) {
@@ -830,6 +831,7 @@ function renderConfirmationContent(
     timezone: agenda.timezone,
     instructions: agenda.instructions,
     manageUrl: buildManageUrl(process.env.CAPTACAO_PUBLIC_BASE_URL, token),
+    custom: { subject: agenda.confirmedSubject, body: agenda.confirmedBody },
   });
 }
 

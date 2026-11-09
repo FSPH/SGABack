@@ -373,3 +373,53 @@ describe("GET /agendas/:slug: o que o site precisa para idade e consentimentos",
     expect((await request("GET", "/agendas/doacao-sangue")).status).toBe(404);
   });
 });
+
+describe("textos de e-mail personalizados por agenda", () => {
+  const token = generateToken();
+  const custom = {
+    confirmRequestSubject: "Falta pouco: {agenda}",
+    confirmRequestBody: "Confirme {agenda} ({data_hora}) até {prazo}: {link}",
+    confirmedSubject: "{nome}, agendado!",
+    confirmedBody: "Olá {nome}! Te esperamos em {agenda}.",
+  };
+
+  it("pedido (A) com texto custom vai para o outbox: sem nome do doador e sem instruções", async () => {
+    prismaMock.captacaoAgenda.findUnique.mockResolvedValue(agendaRow(custom));
+    const res = await book();
+    expect(res.status).toBe(201);
+    const outbox = prismaMock.captacaoEmailOutbox.create.mock.calls[0][0].data;
+    expect(outbox).toMatchObject({ kind: "CONFIRMATION_REQUEST", subject: "Falta pouco: Doação de sangue" });
+    expect(outbox.textBody).toContain("Confirme Doação de sangue (");
+    expect(outbox.textBody).toMatch(/até .*: https:\/\/site\.example\/agendamento\//);
+    expect(outbox.textBody).toContain("ignore esta mensagem");
+    expect(outbox.textBody).not.toMatch(/Maria|Traga documento/);
+  });
+
+  it("agenda sem textos custom: pedido padrão (regressão)", async () => {
+    const res = await book();
+    expect(res.status).toBe(201);
+    expect(prismaMock.captacaoEmailOutbox.create.mock.calls[0][0].data.subject).toBe("Confirme seu agendamento - Doação de sangue");
+  });
+
+  it("confirmByToken busca os textos B via agendaRefSelect e renderiza o CONFIRMATION custom", async () => {
+    prismaMock.captacaoAgendamento.findUnique.mockResolvedValue(
+      appointmentRow({ agenda: { slug: "doacao-sangue", name: "Doação de sangue", timezone: "America/Sao_Paulo", instructions: "Traga documento", confirmedSubject: custom.confirmedSubject, confirmedBody: custom.confirmedBody } }),
+    );
+    prismaMock.captacaoAgendamento.updateMany.mockResolvedValueOnce({ count: 1 });
+    const res = await request("POST", `/agendamentos/${token}/confirmar`, {});
+    expect(res.status).toBe(200);
+
+    const select = prismaMock.captacaoAgendamento.findUnique.mock.calls[0][0].include.agenda.select;
+    expect(select).toMatchObject({ confirmedSubject: true, confirmedBody: true });
+    // os pedidos (A) não são necessários na confirmação
+    expect(select.confirmRequestBody).toBeUndefined();
+
+    const outbox = prismaMock.captacaoEmailOutbox.create.mock.calls[0][0].data;
+    expect(outbox.subject).toBe("Maria, agendado!");
+    expect(outbox.textBody.startsWith("Olá Maria! Te esperamos em Doação de sangue.")).toBe(true);
+    expect(outbox.textBody).toContain("Instruções:\nTraga documento");
+    expect(outbox.textBody).toContain(`https://site.example/agendamento/${token}`);
+    // o corpo público da confirmação não expõe os textos
+    expect(JSON.stringify(await res.json())).not.toContain("Te esperamos");
+  });
+});

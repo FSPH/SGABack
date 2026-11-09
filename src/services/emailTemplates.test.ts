@@ -10,6 +10,7 @@ import {
   sanitizeHeader,
   textToHtml,
   type ConfirmationEmailData,
+  type ConfirmationRequestEmailData,
 } from "./emailTemplates.ts";
 
 const SLOT = new Date("2026-11-03T12:00:00.000Z"); // terça 09:00 em São Paulo
@@ -190,5 +191,277 @@ describe("renderDuplicateAttempt (aviso de tentativa duplicada)", () => {
 
   it("assunto sem quebra de linha (injeção de cabeçalho)", () => {
     expect(renderDuplicateAttempt({ ...base, agendaName: "A\r\nBcc: x@y" }).subject).toBe("Você já tem um agendamento - A Bcc: x@y");
+  });
+});
+
+describe("textos personalizados por agenda", () => {
+  const URL_B = `https://site.example/agendamento/${TOKEN}`;
+  const request = (custom?: { subject: string | null; body: string | null }): ConfirmationRequestEmailData => ({
+    agendaName: "Doação <b>",
+    slotStart: SLOT,
+    timezone: "America/Sao_Paulo",
+    expiresAt: new Date("2026-11-02T12:30:00.000Z"),
+    confirmUrl: `https://site.example/confirmar/${TOKEN}`,
+    ...(custom ? { custom } : {}),
+  });
+
+  it.each([undefined, { subject: null, body: null }, { subject: "  ", body: "\n " }])(
+    "regressão: sem custom/vazio a saída é idêntica à padrão (%j)",
+    (custom) => {
+      const base = renderConfirmationRequest(request());
+      expect(renderConfirmationRequest(request(custom))).toEqual(base);
+      expect(base.subject).toBe("Confirme seu agendamento - Doação <b>");
+      expect(base.text).toBe(
+        [
+          "Olá!",
+          "",
+          'Recebemos um pedido de agendamento em "Doação <b>" para terça-feira, 03/11/2026 às 09:00.',
+          "Para confirmar, acesse o link abaixo até segunda-feira, 02/11/2026 às 09:30:",
+          `https://site.example/confirmar/${TOKEN}`,
+          "",
+          "Se você não fez este pedido, ignore esta mensagem: sem a confirmação, o horário é liberado.",
+          "",
+          "Esta é uma mensagem automática; não responda a este e-mail.",
+        ].join("\n"),
+      );
+      const conf = renderConfirmation(confirmation({ custom }));
+      expect(conf).toEqual(renderConfirmation(confirmation()));
+      expect(conf.subject).toBe("Agendamento confirmado - Doação de sangue");
+    },
+  );
+
+  it("A: substitui as variáveis no assunto e no corpo; ignore e rodapé continuam fixos", () => {
+    const mail = renderConfirmationRequest(
+      request({ subject: "Confirme {agenda} ({data_hora})", body: "Oi! {agenda} em {data_hora}. Prazo {prazo}. Link: {link}" }),
+    );
+    expect(mail.subject).toBe("Confirme Doação <b> (terça-feira, 03/11/2026 às 09:00)");
+    expect(mail.text).toContain("Oi! Doação <b> em terça-feira, 03/11/2026 às 09:00. Prazo segunda-feira, 02/11/2026 às 09:30. Link: https://site.example/confirmar/");
+    expect(mail.text).toContain("ignore esta mensagem");
+    expect(mail.text).toContain("não responda a este e-mail");
+    expect(mail.html).toContain("Doação &lt;b&gt;");
+    expect(mail.html).toMatch(/Link: <a href="https:\/\/site\.example\/confirmar\/[^"]+">/);
+  });
+
+  it("A: corpo sem {link} recebe o link ao final e a linha do prazo se faltar {prazo}", () => {
+    const mail = renderConfirmationRequest(request({ subject: null, body: "Quase lá, {agenda}." }));
+    expect(mail.text).toContain("Quase lá, Doação <b>.\n\nPara confirmar, acesse o link abaixo:\nhttps://site.example/confirmar/");
+    expect(mail.text).toContain("Prazo para confirmar: segunda-feira, 02/11/2026 às 09:30.");
+    expect(mail.html).toContain("Prazo para confirmar:");
+    expect(mail.html).toContain('href="https://site.example/confirmar/');
+  });
+
+  it("A: com {link} e {prazo} no corpo não duplica o link nem o prazo", () => {
+    const mail = renderConfirmationRequest(request({ subject: null, body: "{prazo} {link}" }));
+    expect(mail.text.match(/https:\/\/site\.example\/confirmar\//g)).toHaveLength(1);
+    expect(mail.text).not.toContain("Prazo para confirmar:");
+  });
+
+  it("A: sem confirmUrl mantém o fallback (com {link} ou sem ele)", () => {
+    const sem = renderConfirmationRequest({ ...request({ subject: null, body: "Oi." }), confirmUrl: null });
+    expect(sem.text).toContain("(link indisponível; procure a unidade)");
+    expect(sem.html).not.toContain("href=");
+    const com = renderConfirmationRequest({ ...request({ subject: null, body: "Acesse {link}" }), confirmUrl: null });
+    expect(com.text).toContain("Acesse (link indisponível; procure a unidade)");
+    expect(com.html).not.toContain("href=");
+  });
+
+  it("A: nunca tem nome do doador nem instruções, mesmo com {nome}/{instrucoes} forçados (ficam literais)", () => {
+    const forced = { ...request({ subject: "{nome}", body: "Oi {nome}, {cpf} {instrucoes}" }), donorName: "Maria Secreta", instructions: "Segredo" };
+    const mail = renderConfirmationRequest(forced);
+    const all = `${mail.subject}${mail.text}${mail.html}`;
+    expect(all).not.toMatch(/Maria|Secreta|Segredo/);
+    expect(mail.text).toContain("Oi {nome}, {cpf} {instrucoes}");
+  });
+
+  it("XSS: valores e texto livre escapados no HTML; só o {link} vira <a>", () => {
+    const mail = renderConfirmationRequest(request({ subject: null, body: '<script>alert(1)</script> "{agenda}" & {link}' }));
+    expect(mail.html).not.toContain("<script>");
+    expect(mail.html).toContain("&lt;script&gt;alert(1)&lt;/script&gt; &quot;Doação &lt;b&gt;&quot; &amp; <a href=");
+    expect(mail.html).not.toContain("<b>");
+  });
+
+  it("XSS: URL com aspas é escapada no href", () => {
+    const mail = renderConfirmationRequest({ ...request({ subject: null, body: "{link}" }), confirmUrl: 'https://x/"onmouseover="y' });
+    expect(mail.html).toContain('href="https://x/&quot;onmouseover=&quot;y"');
+  });
+
+  it("assunto: CRLF, U+2028 e controles são removidos DEPOIS da substituição e cortados em 150", () => {
+    const evil = renderConfirmationRequest({ ...request({ subject: "{agenda} fim", body: null }), agendaName: "A\r\nBcc: x@y\u2028Z\u0000" });
+    expect(evil.subject).toBe("A Bcc: x@y Z fim");
+    // eslint-disable-next-line no-control-regex -- verificar ausência de controles é o objetivo
+    expect(evil.subject).not.toMatch(/[\r\n\u2028\u2029\u0000]/);
+    const long = renderConfirmationRequest(request({ subject: "{agenda}".repeat(40), body: null }));
+    expect(long.subject.length).toBeLessThanOrEqual(150);
+    expect(renderConfirmation(confirmation({ custom: { subject: "x".repeat(400), body: null } })).subject).toHaveLength(150);
+  });
+
+  it("assunto vazio após a substituição cai no padrão", () => {
+    const mail = renderConfirmationRequest({ ...request({ subject: "{agenda}", body: null }), agendaName: "\r\n" });
+    expect(mail.subject).toBe("Confirme seu agendamento -");
+  });
+
+  it('valor "{link}" no nome/agenda não é re-substituído', () => {
+    const mail = renderConfirmationRequest({ ...request({ subject: "{agenda}", body: "{agenda} | {link}" }), agendaName: "{link}" });
+    expect(mail.subject).toBe("{link}");
+    expect(mail.text).toContain("{link} | https://site.example/confirmar/");
+    const conf = renderConfirmation(confirmation({ donorName: "{link}", custom: { subject: null, body: "Olá {nome} {link}" } }));
+    expect(conf.text).toContain(`Olá {link} ${URL_B}`);
+  });
+
+  it("B: variáveis ({nome} = primeiro nome), instruções após o corpo, link anexado se faltar, rodapé fixo", () => {
+    const out = renderConfirmation(confirmation({ custom: { subject: "{nome}, {agenda} ok", body: "Oi {nome}! {agenda} em {data_hora}." } }));
+    expect(out.subject).toBe("Maria, Doação de sangue ok");
+    expect(out.text.startsWith("Oi Maria! Doação de sangue em terça-feira, 03/11/2026 às 09:00.\n\nInstruções:\nTraga documento com foto.")).toBe(true);
+    expect(out.text).toContain(`Para consultar ou cancelar o agendamento, acesse:\n${URL_B}`);
+    expect(out.text.endsWith("não responda a este e-mail.")).toBe(true);
+    expect(out.html).toContain("<strong>Instruções:</strong><br>Traga documento com foto.<br>Venha alimentado.");
+    expect(out.html).toContain(`<a href="${URL_B}">`);
+  });
+
+  it("B: com {link} no corpo não anexa; sem manageUrl não anexa nada e usa o fallback no {link}", () => {
+    const com = renderConfirmation(confirmation({ custom: { subject: null, body: "Veja {link}" } }));
+    expect(com.text.match(new RegExp(TOKEN, "g"))).toHaveLength(1);
+    expect(com.text).not.toContain("Para consultar ou cancelar");
+    const sem = renderConfirmation(confirmation({ manageUrl: null, custom: { subject: null, body: "Veja {link}" } }));
+    expect(sem.text).toContain("Veja (link indisponível; procure a unidade)");
+    expect(sem.html).not.toContain("href=");
+    const semBody = renderConfirmation(confirmation({ manageUrl: null, custom: { subject: null, body: "Oi" } }));
+    expect(semBody.text).not.toContain("Para consultar ou cancelar");
+  });
+
+  it("B: {prazo} fica literal e só assunto custom mantém o corpo padrão", () => {
+    const so = renderConfirmation(confirmation({ custom: { subject: "S {prazo}", body: null } }));
+    expect(so.subject).toBe("S {prazo}");
+    expect(so.text).toContain('Seu agendamento em "Doação de sangue" está confirmado');
+    const body = renderConfirmation(confirmation({ custom: { subject: null, body: "{prazo}" } }));
+    expect(body.text.startsWith("{prazo}")).toBe(true);
+  });
+
+  it("regressão byte a byte: confirmação e pedido padrão (sem custom) têm texto e HTML exatos", () => {
+    const conf = renderConfirmation(confirmation({ instructions: "Traga documento.\nVenha alimentado." }));
+    expect(conf.text).toBe(
+      [
+        "Olá, Maria!",
+        "",
+        'Seu agendamento em "Doação de sangue" está confirmado para terça-feira, 03/11/2026 às 09:00.',
+        "",
+        "Instruções:",
+        "Traga documento.\nVenha alimentado.",
+        "",
+        "Para consultar ou cancelar o agendamento, acesse:",
+        `https://site.example/agendamento/${TOKEN}`,
+        "",
+        "Esta é uma mensagem automática; não responda a este e-mail.",
+      ].join("\n"),
+    );
+    const url = `https://site.example/agendamento/${TOKEN}`;
+    expect(conf.html).toBe(
+      '<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>Agendamento confirmado</title></head>' +
+        '<body style="font-family:Arial,Helvetica,sans-serif;line-height:1.5;color:#1f2937">' +
+        "<p>Olá, Maria!</p>" +
+        "<p>Seu agendamento em <strong>Doação de sangue</strong> está confirmado para <strong>terça-feira, 03/11/2026 às 09:00</strong>.</p>" +
+        "<p><strong>Instruções:</strong><br>Traga documento.<br>Venha alimentado.</p>" +
+        `<p>Para consultar ou cancelar o agendamento, acesse: <a href="${url}">${url}</a></p>` +
+        "<p><small>Esta é uma mensagem automática; não responda a este e-mail.</small></p>" +
+        "</body></html>",
+    );
+
+    const req = renderConfirmationRequest({
+      agendaName: "Doação de sangue",
+      slotStart: SLOT,
+      timezone: "America/Sao_Paulo",
+      expiresAt: new Date("2026-11-02T12:30:00.000Z"),
+      confirmUrl: "https://site.example/c/x",
+    });
+    expect(req.html).toBe(
+      '<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>Confirme seu agendamento</title></head>' +
+        '<body style="font-family:Arial,Helvetica,sans-serif;line-height:1.5;color:#1f2937">' +
+        "<p>Olá!</p>" +
+        "<p>Recebemos um pedido de agendamento em <strong>Doação de sangue</strong> para <strong>terça-feira, 03/11/2026 às 09:00</strong>.</p>" +
+        '<p>Para confirmar, acesse até <strong>segunda-feira, 02/11/2026 às 09:30</strong>: <a href="https://site.example/c/x">https://site.example/c/x</a></p>' +
+        "<p>Se você não fez este pedido, ignore esta mensagem: sem a confirmação, o horário é liberado.</p>" +
+        "<p><small>Esta é uma mensagem automática; não responda a este e-mail.</small></p>" +
+        "</body></html>",
+    );
+  });
+
+  it("bordas: só assunto custom mantém o corpo padrão; só corpo custom mantém o assunto padrão (A e B)", () => {
+    const soAssunto = renderConfirmationRequest(request({ subject: "Oi {agenda}", body: null }));
+    expect(soAssunto.subject).toBe("Oi Doação <b>");
+    expect(soAssunto.text).toBe(renderConfirmationRequest(request()).text);
+    expect(soAssunto.html).toBe(renderConfirmationRequest(request()).html);
+    const soCorpo = renderConfirmationRequest(request({ subject: null, body: "x" }));
+    expect(soCorpo.subject).toBe("Confirme seu agendamento - Doação <b>");
+    expect(renderConfirmation(confirmation({ custom: { subject: null, body: "x" } })).subject).toBe("Agendamento confirmado - Doação de sangue");
+  });
+
+  it("bordas: {link} repetido vira <a> em cada ocorrência; CRLF/CR do corpo viram <br> no HTML e ficam no texto", () => {
+    const mail = renderConfirmationRequest(request({ subject: null, body: "{link}\r\n{link}\rfim" }));
+    expect(mail.html.match(/<a href=/g)).toHaveLength(2);
+    expect(mail.html).toContain("</a><br><a href=");
+    expect(mail.html).toContain("</a><br>fim");
+    expect(mail.text.match(/https:\/\/site\.example\/confirmar\//g)).toHaveLength(2);
+  });
+
+  it("bordas: corpo só com {prazo} (sem {link}) anexa o link mas não repete o prazo; só com {link} anexa o prazo", () => {
+    const soPrazo = renderConfirmationRequest(request({ subject: null, body: "Até {prazo}" }));
+    expect(soPrazo.text).toContain("Para confirmar, acesse o link abaixo:\nhttps://site.example/confirmar/");
+    expect(soPrazo.text).not.toContain("Prazo para confirmar:");
+    const soLink = renderConfirmationRequest(request({ subject: null, body: "{link}" }));
+    expect(soLink.text).not.toContain("acesse o link abaixo");
+    expect(soLink.text).toContain("Prazo para confirmar: segunda-feira, 02/11/2026 às 09:30.");
+  });
+
+  it("bordas B: {nome} sem nome do doador vira vazio (não literal); nome só com espaços; {agenda} no assunto é sanitizada", () => {
+    expect(renderConfirmation(confirmation({ donorName: "", custom: { subject: null, body: "Oi [{nome}]" } })).text).toContain("Oi []");
+    expect(renderConfirmation(confirmation({ donorName: "   ", custom: { subject: "[{nome}]", body: null } })).subject).toBe("[]");
+    expect(renderConfirmation(confirmation({ donorName: "João Pedro da Silva", custom: { subject: "{nome}", body: null } })).subject).toBe("João");
+  });
+
+  it("bordas: chaves malformadas, pares duplos e maiúsculas ficam literais no texto e no HTML (sem erro)", () => {
+    const mail = renderConfirmationRequest(request({ subject: "{} {{agenda}} {Agenda}", body: "{ } {a b} {{link}} {1x} {agenda" }));
+    expect(mail.subject).toBe("{} {{agenda}} {Agenda}");
+    expect(mail.text).toContain("{ } {a b} {{link}} {1x} {agenda");
+    expect(mail.html).toContain("{ } {a b} {{link}} {1x} {agenda");
+  });
+
+  it("cancelamento e tentativa duplicada não são afetados", () => {
+    const base = { agendaName: "X", slotStart: SLOT, timezone: "America/Sao_Paulo" };
+    expect(renderCancellation({ ...base, donorName: null }).subject).toBe("Agendamento cancelado - X");
+    expect(renderDuplicateAttempt({ ...base, pendingConfirmation: false }).subject).toBe("Você já tem um agendamento - X");
+  });
+});
+
+describe("assunto: {link} nunca é injetado (M1) e invisíveis são removidos (B2)", () => {
+  const req: ConfirmationRequestEmailData = {
+    agendaName: "Doação",
+    slotStart: SLOT,
+    timezone: "America/Sao_Paulo",
+    expiresAt: new Date("2026-11-02T12:30:00.000Z"),
+    confirmUrl: `https://site.example/confirmar/${TOKEN}`,
+  };
+
+  it("{link} no assunto (dado legado/forçado) fica literal; o token não vai ao cabeçalho", () => {
+    const a = renderConfirmationRequest({ ...req, custom: { subject: "Confirme {link}", body: null } });
+    expect(a.subject).toBe("Confirme {link}");
+    expect(a.subject).not.toContain(TOKEN);
+    const b = renderConfirmation(confirmation({ custom: { subject: "{nome} {link}", body: null } }));
+    expect(b.subject).toBe("Maria {link}");
+    expect(b.subject).not.toContain(TOKEN);
+  });
+
+  it("sanitizeHeader remove bidi/largura zero/BOM sem virar espaço", () => {
+    expect(sanitizeHeader("Ag\u200benda\u202e \u2066X\u2069\ufeff\u2060")).toBe("Agenda X");
+    const mail = renderConfirmationRequest({ ...req, agendaName: "Do\u202eação", custom: { subject: "{agenda}", body: null } });
+    expect(mail.subject).toBe("Doação");
+  });
+
+  it("valor \"{link}\" em agenda/nome não é re-substituído no assunto nem no corpo; CR/LF no valor não quebram o assunto", () => {
+    const mail = renderConfirmationRequest({ ...req, agendaName: "{link}\r\nBcc: x@y", custom: { subject: "{agenda}", body: "{agenda} {link}" } });
+    expect(mail.subject).toBe("{link} Bcc: x@y");
+    expect(mail.subject).not.toMatch(/[\r\n]/);
+    expect(mail.text.match(new RegExp(TOKEN, "g"))).toHaveLength(1);
+    const conf = renderConfirmation(confirmation({ donorName: "{link}", custom: { subject: "{nome}", body: null } }));
+    expect(conf.subject).toBe("{link}");
   });
 });

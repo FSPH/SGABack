@@ -85,6 +85,83 @@ describe("AgendaInputSchema", () => {
     expect(AgendaUpdateSchema.safeParse({ name: "Novo nome" }).success).toBe(true);
     expect(AgendaUpdateSchema.safeParse({ slotCapacity: -1 }).success).toBe(false);
   });
+
+  describe("textos de e-mail personalizados", () => {
+    it("ausentes ficam undefined; trim; vazio vira null", () => {
+      const r = AgendaInputSchema.parse(base);
+      expect(r.confirmRequestSubject).toBeUndefined();
+      const v = AgendaInputSchema.parse({ ...base, confirmRequestSubject: "  Olá {agenda}  ", confirmRequestBody: "   ", confirmedSubject: "", confirmedBody: null });
+      expect(v).toMatchObject({ confirmRequestSubject: "Olá {agenda}", confirmRequestBody: null, confirmedSubject: null, confirmedBody: null });
+      expect(AgendaUpdateSchema.parse({ confirmedBody: " " })).toEqual({ confirmedBody: null });
+    });
+
+    it("aceita as variáveis de cada e-mail", () => {
+      const ok = AgendaInputSchema.safeParse({
+        ...base,
+        confirmRequestSubject: "{agenda} {data_hora} {prazo}",
+        confirmRequestBody: "{agenda} {data_hora} {prazo} {link}",
+        confirmedSubject: "{nome} {agenda} {data_hora}",
+        confirmedBody: "{nome} {agenda} {data_hora} {link}",
+      });
+      expect(ok.success).toBe(true);
+    });
+
+    it("variável fora do conjunto: {nome}/{cpf} no pedido, {prazo} no confirmado; erro no campo certo", () => {
+      const r = AgendaInputSchema.safeParse({
+        ...base,
+        confirmRequestSubject: "Oi {nome}",
+        confirmRequestBody: "CPF {cpf}",
+        confirmedSubject: "Prazo {prazo}",
+        confirmedBody: "{Nome}",
+      });
+      expect(Object.keys(fieldsOf(r)).sort()).toEqual(["confirmRequestBody", "confirmRequestSubject", "confirmedBody", "confirmedSubject"]);
+      expect(fieldsOf(r).confirmRequestBody).toContain("{cpf}");
+      expect(AgendaUpdateSchema.safeParse({ confirmRequestBody: "{nome}" }).success).toBe(false);
+    });
+
+    it("chaves malformadas são literais e passam", () => {
+      expect(AgendaInputSchema.safeParse({ ...base, confirmRequestBody: "{ } {} {{nome}} {" }).success).toBe(true);
+    });
+
+    it("limites: assunto 150; corpo do pedido 1000; corpo do confirmado 5000", () => {
+      expect(
+        AgendaInputSchema.safeParse({ ...base, confirmRequestSubject: "a".repeat(150), confirmRequestBody: "a".repeat(1000), confirmedSubject: "a".repeat(150), confirmedBody: "a".repeat(5000) })
+          .success,
+      ).toBe(true);
+      const r = AgendaInputSchema.safeParse({ ...base, confirmRequestSubject: "a".repeat(151), confirmRequestBody: "a".repeat(1001), confirmedBody: "a".repeat(5001) });
+      expect(Object.keys(fieldsOf(r)).sort()).toEqual(["confirmRequestBody", "confirmRequestSubject", "confirmedBody"]);
+    });
+
+    it("{link} só vale no corpo: no assunto é erro no campo", () => {
+      const r = AgendaInputSchema.safeParse({ ...base, confirmRequestSubject: "{link}", confirmedSubject: "{nome} {link}", confirmRequestBody: "{link}", confirmedBody: "{link}" });
+      expect(Object.keys(fieldsOf(r)).sort()).toEqual(["confirmRequestSubject", "confirmedSubject"]);
+      expect(fieldsOf(r).confirmedSubject).toContain("{link}");
+    });
+
+    it.each(["http://x.com", "https://x.com/a", "www.x.com", "mailto:a@b.com", "tel:+5511999999999", "Veja HTTPS://X"])(
+      "URL literal rejeitada nos 4 campos: %s",
+      (url) => {
+        const r = AgendaInputSchema.safeParse({ ...base, confirmRequestSubject: url, confirmRequestBody: url, confirmedSubject: url, confirmedBody: url });
+        expect(Object.keys(fieldsOf(r)).sort()).toEqual(["confirmRequestBody", "confirmRequestSubject", "confirmedBody", "confirmedSubject"]);
+        expect(fieldsOf(r).confirmedBody).toContain("{link}");
+      },
+    );
+
+    it("caracteres bidi/largura zero rejeitados em assuntos e corpos", () => {
+      for (const ch of ["\u200b", "\u200f", "\u202a", "\u202e", "\u2066", "\u2069", "\u2060", "\ufeff"]) {
+        const r = AgendaInputSchema.safeParse({ ...base, confirmRequestSubject: `a${ch}b`, confirmRequestBody: `a${ch}b`, confirmedSubject: `a${ch}b`, confirmedBody: `a${ch}b` });
+        expect(Object.keys(fieldsOf(r)).sort(), JSON.stringify(ch)).toEqual(["confirmRequestBody", "confirmRequestSubject", "confirmedBody", "confirmedSubject"]);
+      }
+    });
+
+    it("assunto rejeita CR/LF/controles/U+2028; corpo aceita quebras de linha", () => {
+      for (const bad of ["a\nb", "a\r\nBcc: x", "a\u0000b", "a\u2028b", "a\u0085b"]) {
+        const r = AgendaInputSchema.safeParse({ ...base, confirmedSubject: bad });
+        expect(Object.keys(fieldsOf(r)), JSON.stringify(bad)).toEqual(["confirmedSubject"]);
+      }
+      expect(AgendaInputSchema.safeParse({ ...base, confirmedBody: "linha 1\nlinha 2\r\n{nome}" }).success).toBe(true);
+    });
+  });
 });
 
 describe("regras de atendimento", () => {

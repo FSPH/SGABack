@@ -18,7 +18,15 @@ const pendingValid = (now: Date) =>
 export const holdingWhere = (now: Date) =>
   ({ OR: [{ status: "AGENDADO" }, pendingValid(now)] }) satisfies Prisma.CaptacaoAgendamentoWhereInput;
 
-const agendaRefSelect = { slug: true, name: true, timezone: true, instructions: true } satisfies Prisma.CaptacaoAgendaSelect;
+/** Inclui os textos do e-mail CONFIRMATION (confirmByToken renderiza com eles); toPublic* NUNCA os expõe. */
+const agendaRefSelect = {
+  slug: true,
+  name: true,
+  timezone: true,
+  instructions: true,
+  confirmedSubject: true,
+  confirmedBody: true,
+} satisfies Prisma.CaptacaoAgendaSelect;
 /** Agenda no check-in: além da referência, unidade/serviço onde a senha será emitida. */
 const agendaCheckInSelect = { ...agendaRefSelect, unitId: true, serviceId: true } satisfies Prisma.CaptacaoAgendaSelect;
 /** Campos da listagem do admin: SEM respostas do questionário (minimização). */

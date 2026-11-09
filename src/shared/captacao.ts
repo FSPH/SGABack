@@ -2,6 +2,7 @@
 // Os limites numéricos espelham os CHECKs da migration 20261029000001_captacao.
 import { z } from "zod";
 import { CONFIRMATION_MODES, DONOR_EMAIL_MODES, type DonorEmailMode } from "./captacaoDelivery.ts";
+import { EMAIL_TEMPLATE_VARS, HIDDEN_CHARS_RE, LITERAL_URL_RE, unknownVars, type EmailTemplateKind } from "./captacaoEmailTemplate.ts";
 
 // ─── Domínios fechados ──────────────────────────────────────────────────────
 
@@ -147,6 +148,22 @@ const intervalSchema = z
   .min(LIMITS.slotIntervalMinutes.min)
   .max(LIMITS.slotIntervalMinutes.max);
 const optionalText = (max: number) => z.string().trim().max(max).nullable().optional();
+/** Texto de e-mail opcional: trim, vazio vira null (= usar o texto padrão). */
+const emailText = (max: number) =>
+  z
+    .string()
+    .trim()
+    .max(max)
+    .transform((v) => (v === "" ? null : v))
+    .nullable()
+    .optional();
+/** Controles (CR/LF/NUL...), NEL e separadores de linha Unicode: proibidos no assunto (injeção de cabeçalho). */
+// eslint-disable-next-line no-control-regex -- detectar controles é justamente o objetivo
+const SUBJECT_CONTROL_RE = /[\x00-\x1f\x7f-\x9f\u2028\u2029]/;
+export const EMAIL_SUBJECT_MAX = 150;
+export const EMAIL_BODY_MAX = 5000;
+/** O pedido vai a um endereço NÃO verificado: corpo curto (menos superfície para abuso). */
+export const EMAIL_REQUEST_BODY_MAX = 1000;
 
 // ─── Agenda ─────────────────────────────────────────────────────────────────
 
@@ -181,7 +198,57 @@ const AgendaBaseSchema = z.object({
   /** Política de e-mail do doador (shared/captacaoDelivery.ts). OFF + EMAIL_CONFIRM é normalizado para NOTIFY_ONLY no service. */
   donorEmailMode: z.enum(DONOR_EMAIL_MODES).default("REQUIRED"),
   confirmationMode: z.enum(CONFIRMATION_MODES).default("EMAIL_CONFIRM"),
+  /** Textos do e-mail de pedido de confirmação (variáveis: shared/captacaoEmailTemplate.ts). null = padrão. */
+  confirmRequestSubject: emailText(EMAIL_SUBJECT_MAX),
+  confirmRequestBody: emailText(EMAIL_REQUEST_BODY_MAX),
+  /** Textos do e-mail de agendamento confirmado. null = padrão. */
+  confirmedSubject: emailText(EMAIL_SUBJECT_MAX),
+  confirmedBody: emailText(EMAIL_BODY_MAX),
 });
+
+const EMAIL_TEXT_FIELDS = [
+  ["confirmRequestSubject", "confirmRequest", "subject"],
+  ["confirmRequestBody", "confirmRequest", "body"],
+  ["confirmedSubject", "confirmed", "subject"],
+  ["confirmedBody", "confirmed", "body"],
+] as const satisfies readonly (readonly [string, EmailTemplateKind, "subject" | "body"])[];
+
+/**
+ * Erros no próprio campo: variável fora do conjunto do campo (assunto não aceita {link}), URL literal, caracteres
+ * invisíveis/bidi e controles no assunto.
+ */
+function emailTextRefine(a: Partial<Record<(typeof EMAIL_TEXT_FIELDS)[number][0], string | null>>, ctx: z.RefinementCtx) {
+  for (const [field, kind, part] of EMAIL_TEXT_FIELDS) {
+    const value = a[field];
+    if (!value) continue;
+    const allowed = EMAIL_TEMPLATE_VARS[kind][part];
+    const isSubject = part === "subject";
+    const unknown = unknownVars(value, allowed);
+    if (unknown.length) {
+      const list = allowed.map((v) => `{${v}}`).join(", ");
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: [field],
+        message: `Variável não permitida neste e-mail: ${unknown.map((v) => `{${v}}`).join(", ")}. Permitidas: ${list}`,
+      });
+    }
+    if (LITERAL_URL_RE.test(value)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: [field],
+        message: isSubject
+          ? "Não use endereços (http://, www., mailto:, tel:) no texto"
+          : "Não use endereços (http://, www., mailto:, tel:) no texto; o único link permitido é {link}",
+      });
+    }
+    if (HIDDEN_CHARS_RE.test(value)) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: [field], message: "O texto não pode ter caracteres invisíveis ou de direção (bidi/largura zero)" });
+    }
+    if (isSubject && SUBJECT_CONTROL_RE.test(value)) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: [field], message: "O assunto não pode ter quebra de linha nem caracteres de controle" });
+    }
+  }
+}
 
 /**
  * Campos de consentimento que antes eram por agenda e agora são GLOBAIS (Admin > Configurações). Enviá-los
@@ -201,7 +268,7 @@ const ageRangeRefine = (a: { minAge?: number | null; maxAge?: number | null }) =
   a.minAge == null || a.maxAge == null || a.minAge <= a.maxAge;
 const AGE_RANGE_ISSUE = { message: "Idade mínima deve ser menor ou igual à máxima", path: ["maxAge"] };
 
-export const AgendaInputSchema = AgendaBaseSchema.refine(ageRangeRefine, AGE_RANGE_ISSUE);
+export const AgendaInputSchema = AgendaBaseSchema.refine(ageRangeRefine, AGE_RANGE_ISSUE).superRefine(emailTextRefine);
 export type AgendaInput = z.infer<typeof AgendaInputSchema>;
 
 /** Sem defaults no patch (campo ausente = não muda); faixa etária final é conferida no service. */
@@ -211,7 +278,8 @@ export const AgendaUpdateSchema = AgendaBaseSchema.extend({
   confirmationMode: z.enum(CONFIRMATION_MODES).optional(),
 })
   .partial()
-  .refine(ageRangeRefine, AGE_RANGE_ISSUE);
+  .refine(ageRangeRefine, AGE_RANGE_ISSUE)
+  .superRefine(emailTextRefine);
 export type AgendaUpdate = z.infer<typeof AgendaUpdateSchema>;
 
 /**

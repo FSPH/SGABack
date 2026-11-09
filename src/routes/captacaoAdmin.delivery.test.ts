@@ -208,3 +208,60 @@ describe("agendamentos sem e-mail na gestão", () => {
     });
   });
 });
+
+describe("agenda: textos de e-mail personalizados", () => {
+  const texts = {
+    confirmRequestSubject: "Confirme {agenda}",
+    confirmRequestBody: "Prazo {prazo}: {link}",
+    confirmedSubject: "{nome}, tudo certo",
+    confirmedBody: "Olá {nome}! {agenda} em {data_hora}. {link}",
+  };
+
+  it("criar: grava os 4 textos (trim) e o DTO os devolve", async () => {
+    const res = await call("POST", "/agendas", { ...validAgenda, ...texts, confirmedSubject: "  {nome}, tudo certo  " });
+    expect(res.status).toBe(201);
+    expect(prismaMock.captacaoAgenda.create.mock.calls[0][0].data).toMatchObject(texts);
+    expect(await res.json()).toMatchObject(texts);
+  });
+
+  it("criar: vazio/branco/null viram null; ausentes não são gravados", async () => {
+    const res = await call("POST", "/agendas", { ...validAgenda, confirmRequestSubject: "", confirmRequestBody: "   ", confirmedSubject: null });
+    expect(res.status).toBe(201);
+    const data = prismaMock.captacaoAgenda.create.mock.calls[0][0].data;
+    expect(data).toMatchObject({ confirmRequestSubject: null, confirmRequestBody: null, confirmedSubject: null });
+    expect(data.confirmedBody).toBeUndefined();
+    expect(await res.json()).toMatchObject({ confirmRequestSubject: null, confirmedBody: null });
+  });
+
+  it("criar: variável fora do conjunto, CRLF no assunto e excesso de tamanho => 400 por campo, nada gravado", async () => {
+    const res = await call("POST", "/agendas", {
+      ...validAgenda,
+      confirmRequestBody: "Oi {nome}",
+      confirmedBody: "Prazo {prazo}",
+      confirmRequestSubject: "a\r\nBcc: x@y",
+    });
+    expect(res.status).toBe(400);
+    expect(Object.keys((await res.json()).fields).sort()).toEqual(["confirmRequestBody", "confirmRequestSubject", "confirmedBody"]);
+    const long = await call("POST", "/agendas", { ...validAgenda, confirmedSubject: "a".repeat(151) });
+    expect(long.status).toBe(400);
+    expect(Object.keys((await long.json()).fields)).toEqual(["confirmedSubject"]);
+    expect(prismaMock.captacaoAgenda.create).not.toHaveBeenCalled();
+  });
+
+  it("atualizar: grava só os campos enviados; vazio limpa (null); patch sem eles não os toca", async () => {
+    const ok = await call("PUT", "/agendas/1", { confirmedBody: "Olá {nome}", confirmRequestBody: "  " });
+    expect(ok.status).toBe(200);
+    expect(lastUpdate()).toEqual({ confirmedBody: "Olá {nome}", confirmRequestBody: null });
+    expect(await ok.json()).toMatchObject({ confirmedBody: "Olá {nome}", confirmRequestBody: null });
+
+    await call("PUT", "/agendas/1", { name: "Outro" });
+    expect(lastUpdate()).toEqual({ name: "Outro" });
+  });
+
+  it("atualizar: variável inválida => 400 e nada é gravado", async () => {
+    const res = await call("PUT", "/agendas/1", { confirmRequestSubject: "{nome}" });
+    expect(res.status).toBe(400);
+    expect((await res.json()).fields.confirmRequestSubject).toContain("{nome}");
+    expect(prismaMock.captacaoAgenda.update).not.toHaveBeenCalled();
+  });
+});

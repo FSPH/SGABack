@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import { readFileSync, readdirSync } from "fs";
 import { join } from "path";
 import { AUDIT_ACTIONS } from "./captacaoAudit.ts";
+import { EMAIL_BODY_MAX, EMAIL_REQUEST_BODY_MAX, EMAIL_SUBJECT_MAX } from "../shared/captacao.ts";
 
 /**
  * Revisão estática das migrations SQL da Captação (não há Postgres nos testes): numeração, idempotência e as
@@ -18,6 +19,7 @@ const B_DROP = "20261030000004_captacao_drop_agenda_consent_checks";
 const C_HARDENING = "20261030000005_captacao_consent_global_hardening";
 const D_POLITICA = "20261105000001_captacao_politica_email";
 const E_CHECKIN = "20261106000001_captacao_checkin_senha";
+const F_TEXTOS = "20261107000001_captacao_textos_email";
 
 describe("migrations 20261030*", () => {
   it("números livres, sequenciais e logo depois da última migration anterior", () => {
@@ -25,12 +27,12 @@ describe("migrations 20261030*", () => {
     const mine = names.filter((n) => n.startsWith("20261030"));
     expect(mine).toEqual([A_INTERVALO, A_GLOBAL, A_AUDIT, B_DROP, C_HARDENING]);
     expect(names.indexOf(mine[0])).toBe(names.indexOf("20261029000005_captacao_pentest_hardening") + 1);
-    expect(names.slice(names.indexOf(C_HARDENING))).toEqual([C_HARDENING, D_POLITICA, E_CHECKIN]);
-    expect(names.at(-1)).toBe(E_CHECKIN);
+    expect(names.slice(names.indexOf(C_HARDENING))).toEqual([C_HARDENING, D_POLITICA, E_CHECKIN, F_TEXTOS]);
+    expect(names.at(-1)).toBe(F_TEXTOS);
   });
 
   it("aditivas: nenhuma migration nova dropa tabela ou coluna nem apaga dados", () => {
-    for (const name of [A_INTERVALO, A_GLOBAL, A_AUDIT, B_DROP, C_HARDENING, D_POLITICA, E_CHECKIN]) {
+    for (const name of [A_INTERVALO, A_GLOBAL, A_AUDIT, B_DROP, C_HARDENING, D_POLITICA, E_CHECKIN, F_TEXTOS]) {
       const body = noComments(sql(name));
       expect(body, name).not.toMatch(/DROP\s+(TABLE|COLUMN)/i);
       expect(body, name).not.toMatch(/DELETE\s+FROM/i);
@@ -148,7 +150,7 @@ describe("migrations 20261030*", () => {
   });
 
   it("idempotência: nenhum CREATE/ADD COLUMN sem guarda", () => {
-    for (const name of [A_INTERVALO, A_GLOBAL, A_AUDIT, C_HARDENING, D_POLITICA, E_CHECKIN]) {
+    for (const name of [A_INTERVALO, A_GLOBAL, A_AUDIT, C_HARDENING, D_POLITICA, E_CHECKIN, F_TEXTOS]) {
       const body = noComments(sql(name));
       expect(body, name).not.toMatch(/CREATE TABLE (?!IF NOT EXISTS)/);
       expect(body, name).not.toMatch(/CREATE (UNIQUE )?INDEX (?!IF NOT EXISTS)/);
@@ -165,5 +167,29 @@ describe("migrations 20261030*", () => {
     expect(body).not.toMatch(/UPDATE\s|DELETE\s/i);
     // o code do tipo do sistema é o mesmo da constante compartilhada
     expect(readFileSync(join(process.cwd(), "src", "shared", "types.ts"), "utf8")).toContain('SCHEDULED_PRIORITY_CODE = "scheduled"');
+  });
+});
+
+describe("migration 20261107000001 (textos de e-mail por agenda)", () => {
+  it("4 colunas TEXT NULL aditivas + CHECKs de tamanho (assunto 150, corpo 5000) recriáveis", () => {
+    const body = noComments(sql(F_TEXTOS));
+    for (const col of ["confirm_request_subject", "confirm_request_body", "confirmed_subject", "confirmed_body"]) {
+      expect(body).toContain(`ADD COLUMN IF NOT EXISTS "${col}" TEXT;`);
+      expect(body).toMatch(new RegExp(`DROP CONSTRAINT IF EXISTS "captacao_agendas_${col}_len_check"`));
+    }
+    expect(body).toMatch(/char_length\("confirm_request_subject"\) <= 150/);
+    expect(body).toMatch(/char_length\("confirmed_subject"\) <= 150/);
+    expect(body).toMatch(/char_length\("confirm_request_body"\) <= 1000/);
+    expect(body).toMatch(/char_length\("confirmed_body"\) <= 5000/);
+    expect(body).not.toMatch(/NOT NULL/i);
+  });
+
+  it("os limites dos CHECKs são os mesmos do schema zod (EMAIL_SUBJECT_MAX/EMAIL_BODY_MAX)", () => {
+    const body = noComments(sql(F_TEXTOS));
+    const limits = (col: string) => Number(new RegExp(`char_length\\("${col}"\\) <= (\\d+)`).exec(body)?.[1]);
+    expect(limits("confirm_request_subject")).toBe(EMAIL_SUBJECT_MAX);
+    expect(limits("confirmed_subject")).toBe(EMAIL_SUBJECT_MAX);
+    expect(limits("confirm_request_body")).toBe(EMAIL_REQUEST_BODY_MAX);
+    expect(limits("confirmed_body")).toBe(EMAIL_BODY_MAX);
   });
 });

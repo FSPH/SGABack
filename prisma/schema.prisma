@@ -429,6 +429,11 @@ model CaptacaoAgenda {
   donorEmailMode           String  @default("REQUIRED") @map("donor_email_mode")
   /// EMAIL_CONFIRM (double opt-in; exige donorEmailMode REQUIRED) | NOTIFY_ONLY (nasce AGENDADO; e-mail só avisa).
   confirmationMode         String  @default("EMAIL_CONFIRM") @map("confirmation_mode")
+  /// Textos de e-mail personalizados por agenda (shared/captacaoEmailTemplate.ts). null = texto padrão. CHECKs na migration 20261107000001.
+  confirmRequestSubject    String? @map("confirm_request_subject")
+  confirmRequestBody       String? @map("confirm_request_body")
+  confirmedSubject         String? @map("confirmed_subject")
+  confirmedBody            String? @map("confirmed_body")
 
   publishedQuestionnaire CaptacaoQuestionario?    @relation("CaptacaoAgendaPublishedQuestionnaire", fields: [publishedQuestionnaireId], references: [id], onDelete: SetNull)
   questionarios          CaptacaoQuestionario[]   @relation("CaptacaoAgendaQuestionarios")
