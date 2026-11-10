@@ -1,0 +1,421 @@
+/**
+ * Regras de negócio das Campanhas da Captação (só gestão). A campanha é INTERNA: gera várias agendas (1:N) e as LIMITA
+ * (período e status; shared/captacaoCampanha.ts + captacaoBooking/captacaoSlots). Nada da campanha é gravado no
+ * agendamento: os indicadores são agregados por `agendaId`, sem dado pessoal.
+ *
+ * - Authz em duas camadas: o guard por nível da rota e `assertManagement` aqui (o atendimento nunca chega).
+ * - ORDEM DE LOCK: consentimento global (FOR SHARE) -> campanha (FOR UPDATE; FOR SHARE no POST de agendamento) -> agenda.
+ * - Mudar o período não pode deixar agendamento existente (AGENDADO/pendente no prazo) fora da janela: 409 com a contagem.
+ *   Agendamentos já feitos nunca são apagados nem reescritos (pausar/cancelar/encerrar só fecha a oferta de novas vagas).
+ * - Auditoria (só ids, mesma transação, fail-closed): CREATE/UPDATE/DELETE_CAMPAIGN, SET_CAMPAIGN_STATUS,
+ *   GENERATE_CAMPAIGN_AGENDA. `UPDATE_CAMPAIGN` registra só os NOMES dos campos enviados, nunca valores.
+ * - Depois do commit de mudança de período/status, o cache de disponibilidade das agendas vinculadas é invalidado.
+ */
+import { Prisma, type CaptacaoCampanha } from "@prisma/client";
+import { db } from "../lib/prisma.ts";
+import { CaptacaoAgendaModel, dateKeyToDb } from "../models/CaptacaoAgenda.ts";
+import { CaptacaoCampanhaModel, type CampaignCounts } from "../models/CaptacaoCampanha.ts";
+import { AgendaInputSchema, AgendaRegrasPutSchema, BloqueiosPutSchema } from "../shared/captacao.ts";
+import {
+  CampaignInputSchema,
+  CampaignListQuerySchema,
+  CampaignStatusPatchSchema,
+  CampaignUpdateSchema,
+  campaignIndicators,
+  campaignInvariantErrors,
+  canTransitionCampaign,
+  effectiveCampaignStatus,
+  type BloodType,
+  type CampaignAgendaPrefill,
+  type CampaignAudienceKind,
+  type CampaignActionType,
+  type CampaignDetail,
+  type CampaignDto,
+  type CampaignInvariantState,
+  type CampaignListItem,
+  type CampaignListResponse,
+  type CampaignLocationType,
+  type CampaignStatus,
+  type CampaignUpdate,
+} from "../shared/captacaoCampanha.ts";
+import { audit } from "./captacaoAudit.ts";
+import { invalidateAvailability } from "./captacaoAvailabilityCache.ts";
+import {
+  SLUG_TAKEN,
+  assertManagement,
+  assertNoLegacyConsentFields,
+  assertServiceBelongsToUnit,
+  createAgendaInTx,
+  lockGlobalConsent,
+  mapPendingConsentMigration,
+  toAgendaDto,
+  type Actor,
+} from "./captacaoAgendaAdmin.ts";
+import { CaptacaoError, notFound, parseOrThrow, prismaCode, validationError } from "./captacaoErrors.ts";
+import { toDateKey, toLocal } from "./captacaoSlots.ts";
+
+const CAMPAIGN_NOT_FOUND = "Campanha não encontrada";
+
+// ─── DTOs ───────────────────────────────────────────────────────────────────
+
+const money = (v: unknown): number | null => (v == null ? null : Number(v));
+const iso = (d: Date | null): string | null => (d ? d.toISOString() : null);
+
+export function toCampaignDto(c: CaptacaoCampanha, now: Date): CampaignDto {
+  return {
+    id: c.id,
+    name: c.name,
+    slug: c.slug,
+    campaignCode: c.campaignCode,
+    actionType: c.actionType as CampaignActionType,
+    status: c.status as CampaignStatus,
+    effectiveStatus: effectiveCampaignStatus(c.status, c.endsOn, toLocal(now, c.timezone).date),
+    description: c.description,
+    publicText: c.publicText,
+    startsOn: toDateKey(c.startsOn),
+    endsOn: toDateKey(c.endsOn),
+    timezone: c.timezone,
+    bookingOpensAt: iso(c.bookingOpensAt),
+    bookingClosesAt: iso(c.bookingClosesAt),
+    unitId: c.unitId,
+    serviceId: c.serviceId,
+    locationType: c.locationType as CampaignLocationType,
+    addressLine: c.addressLine,
+    addressNumber: c.addressNumber,
+    district: c.district,
+    city: c.city,
+    state: c.state,
+    zip: c.zip,
+    latitude: c.latitude,
+    longitude: c.longitude,
+    locationNotes: c.locationNotes,
+    goalDonors: c.goalDonors,
+    goalBags: c.goalBags,
+    goalAppointments: c.goalAppointments,
+    goalFirstTimePct: c.goalFirstTimePct,
+    goalByBloodType: (c.goalByBloodType as CampaignDto["goalByBloodType"]) ?? null,
+    minAge: c.minAge,
+    maxAge: c.maxAge,
+    acceptsMinors: c.acceptsMinors,
+    minWeightKg: c.minWeightKg,
+    priorityBloodTypes: (c.priorityBloodTypes ?? []) as BloodType[],
+    audienceKind: c.audienceKind as CampaignAudienceKind,
+    preDonationGuidance: c.preDonationGuidance,
+    coordinatorName: c.coordinatorName,
+    coordinatorEmail: c.coordinatorEmail,
+    coordinatorPhone: c.coordinatorPhone,
+    responsibleUserId: c.responsibleUserId,
+    partnerName: c.partnerName,
+    partnerLogoUrl: c.partnerLogoUrl,
+    utmSource: c.utmSource,
+    utmMedium: c.utmMedium,
+    utmCampaign: c.utmCampaign,
+    materialUrls: c.materialUrls ?? [],
+    internalNotes: c.internalNotes,
+    budgetPlanned: money(c.budgetPlanned),
+    budgetActual: money(c.budgetActual),
+    createdBy: c.createdBy,
+    createdAt: c.createdAt.toISOString(),
+    updatedAt: c.updatedAt.toISOString(),
+  };
+}
+
+const EMPTY_COUNTS: CampaignCounts = { totalAgendas: 0, byStatus: {} };
+
+const toListItem = (c: CaptacaoCampanha, counts: CampaignCounts | undefined, now: Date): CampaignListItem => ({
+  ...toCampaignDto(c, now),
+  indicators: campaignIndicators(c, counts ?? EMPTY_COUNTS),
+});
+
+/**
+ * Sugestão derivada para o formulário de geração de agenda (nada disso é gravado na campanha). A descrição da agenda é
+ * PÚBLICA: só o texto público da campanha entra (a `description` da campanha é interna e nunca vira sugestão).
+ */
+const toAgendaPrefill = (c: CaptacaoCampanha): CampaignAgendaPrefill => ({
+  slug: c.slug,
+  name: c.name,
+  description: c.publicText,
+  instructions: c.preDonationGuidance,
+  unitId: c.unitId,
+  serviceId: c.serviceId,
+  timezone: c.timezone,
+  startsOn: toDateKey(c.startsOn),
+  endsOn: toDateKey(c.endsOn),
+  minAge: c.minAge,
+  maxAge: c.maxAge,
+  acceptsMinors: c.acceptsMinors,
+});
+
+// ─── Helpers ────────────────────────────────────────────────────────────────
+
+async function requireCampaign(id: number): Promise<CaptacaoCampanha> {
+  const campaign = await CaptacaoCampanhaModel.findById(id);
+  if (!campaign) throw notFound(CAMPAIGN_NOT_FOUND);
+  return campaign;
+}
+
+/** Campanha travada FOR UPDATE e relida dentro da transação (404 se sumiu). */
+async function lockCampaign(tx: Prisma.TransactionClient, id: number): Promise<CaptacaoCampanha> {
+  if (!(await CaptacaoCampanhaModel.lockForUpdate(tx, id))) throw notFound(CAMPAIGN_NOT_FOUND);
+  const locked = await CaptacaoCampanhaModel.findById(id, tx);
+  if (!locked) throw notFound(CAMPAIGN_NOT_FOUND);
+  return locked;
+}
+
+const CAMPAIGN_CONFLICT = (fields: Record<string, string>) =>
+  new CaptacaoError(409, "CAMPAIGN_CONFLICT", "Já existe uma campanha com este endereço ou código", fields);
+
+/** 409 por campo se slug/código já pertencem a OUTRA campanha (o UNIQUE do banco continua como rede de segurança). */
+async function assertUnique(tx: Prisma.TransactionClient, slug: string | undefined, campaignCode: string | undefined, exceptId: number | null) {
+  const taken = await CaptacaoCampanhaModel.conflicts(slug, campaignCode, exceptId, tx);
+  const fields: Record<string, string> = {};
+  if (taken.slug) fields.slug = "Em uso";
+  if (taken.campaignCode) fields.campaignCode = "Em uso";
+  if (Object.keys(fields).length) throw CAMPAIGN_CONFLICT(fields);
+}
+
+/** Corrida pega pelo UNIQUE: o alvo (slug ou código) sai do erro quando o driver o informa. */
+function mapUnique(err: unknown): never {
+  if (prismaCode(err) === "P2002") {
+    const text = `${(err as Error)?.message ?? ""} ${JSON.stringify((err as { meta?: unknown })?.meta ?? {})}`;
+    const code = /campaign_code|campaignCode/.test(text);
+    const slug = /slug/.test(text);
+    throw CAMPAIGN_CONFLICT({ ...(slug || !code ? { slug: "Em uso" } : {}), ...(code || !slug ? { campaignCode: "Em uso" } : {}) });
+  }
+  throw err;
+}
+
+/** Corpo validado -> colunas. Só as chaves presentes viram dado (update parcial); null limpa os opcionais. */
+function toPersistedData(input: CampaignUpdate): Prisma.CaptacaoCampanhaUncheckedUpdateInput {
+  const { startsOn, endsOn, goalByBloodType, ...rest } = input;
+  const data: Record<string, unknown> = { ...rest };
+  if (startsOn !== undefined) data.startsOn = dateKeyToDb(startsOn);
+  if (endsOn !== undefined) data.endsOn = dateKeyToDb(endsOn);
+  if (goalByBloodType !== undefined) data.goalByBloodType = goalByBloodType === null ? Prisma.JsonNull : goalByBloodType;
+  return data as Prisma.CaptacaoCampanhaUncheckedUpdateInput;
+}
+
+/** Estado final (patch sobre o atual) para as invariantes. */
+function finalState(current: CaptacaoCampanha, patch: CampaignUpdate): CampaignInvariantState {
+  const pick = <K extends keyof CampaignInvariantState>(key: K, fallback: CampaignInvariantState[K]) =>
+    (patch[key as keyof CampaignUpdate] !== undefined ? patch[key as keyof CampaignUpdate] : fallback) as CampaignInvariantState[K];
+  return {
+    startsOn: patch.startsOn ?? toDateKey(current.startsOn),
+    endsOn: patch.endsOn ?? toDateKey(current.endsOn),
+    minAge: pick("minAge", current.minAge),
+    maxAge: pick("maxAge", current.maxAge),
+    acceptsMinors: pick("acceptsMinors", current.acceptsMinors),
+    bookingOpensAt: pick("bookingOpensAt", current.bookingOpensAt),
+    bookingClosesAt: pick("bookingClosesAt", current.bookingClosesAt),
+    audienceKind: pick("audienceKind", current.audienceKind),
+    partnerName: pick("partnerName", current.partnerName),
+    latitude: pick("latitude", current.latitude),
+    longitude: pick("longitude", current.longitude),
+  };
+}
+
+const changedInstant = (a: Date | null | undefined, b: Date | null | undefined) => (a?.getTime() ?? null) !== (b?.getTime() ?? null);
+
+/** Invalida o cache de disponibilidade de todas as agendas da campanha (período, janela de inscrição ou status mudaram). */
+async function invalidateCampaignAgendas(campanhaId: number) {
+  for (const a of await CaptacaoCampanhaModel.agendas(campanhaId)) invalidateAvailability(a.id);
+}
+
+async function buildDetail(c: CaptacaoCampanha, now: Date): Promise<CampaignDetail> {
+  const [counts, agendas] = await Promise.all([CaptacaoCampanhaModel.counts([c.id]), CaptacaoCampanhaModel.agendas(c.id)]);
+  return { ...toListItem(c, counts.get(c.id), now), agendas, agendaPrefill: toAgendaPrefill(c) };
+}
+
+// ─── Casos de uso ───────────────────────────────────────────────────────────
+
+export async function listCampaigns(query: unknown, actor: Actor): Promise<CampaignListResponse> {
+  assertManagement(actor);
+  const q = parseOrThrow(CampaignListQuerySchema, query);
+  const { items, total } = await CaptacaoCampanhaModel.list(q);
+  const counts = await CaptacaoCampanhaModel.counts(items.map((c) => c.id));
+  return { items: items.map((c) => toListItem(c, counts.get(c.id), actor.now)), total, page: q.page, limit: q.limit };
+}
+
+export async function getCampaign(id: number, actor: Actor): Promise<CampaignDetail> {
+  assertManagement(actor);
+  return buildDetail(await requireCampaign(id), actor.now);
+}
+
+export async function createCampaign(body: unknown, actor: Actor): Promise<CampaignDetail> {
+  assertManagement(actor);
+  const input = parseOrThrow(CampaignInputSchema, body);
+  await assertServiceBelongsToUnit(input.unitId, input.serviceId);
+  try {
+    const created = await db().$transaction(async (tx) => {
+      await assertUnique(tx, input.slug, input.campaignCode, null);
+      const row = await CaptacaoCampanhaModel.create(
+        { ...(toPersistedData(input) as Prisma.CaptacaoCampanhaUncheckedCreateInput), status: "DRAFT", createdBy: actor.userId },
+        tx,
+      );
+      await audit("CREATE_CAMPAIGN", actor.userId, actor.now, [{ details: { campaignId: row.id } }], tx);
+      return row;
+    });
+    return buildDetail(created, actor.now);
+  } catch (err) {
+    return mapUnique(err);
+  }
+}
+
+const APPOINTMENTS_OUTSIDE_PERIOD = (count: number) =>
+  new CaptacaoError(
+    409,
+    "APPOINTMENTS_OUTSIDE_PERIOD",
+    `${count} agendamento(s) existente(s) ficariam fora do novo período; reagende ou cancele-os antes`,
+    { startsOn: "Há agendamentos fora do período", endsOn: "Há agendamentos fora do período" },
+    { appointmentsOutside: count },
+  );
+
+const LOCKED_FIELD_LABEL = { unitId: "unidade", serviceId: "serviço", timezone: "fuso" } as const;
+const LOCKED_FIELD_MESSAGE = "Travado: a campanha tem agendas vinculadas";
+
+const CAMPAIGN_LOCKED_FIELDS = (fields: string[]) =>
+  new CaptacaoError(
+    409,
+    "CAMPAIGN_LOCKED_FIELDS",
+    `Com agendas vinculadas não é possível alterar: ${fields.map((f) => LOCKED_FIELD_LABEL[f as keyof typeof LOCKED_FIELD_LABEL]).join(", ")}`,
+    Object.fromEntries(fields.map((f) => [f, LOCKED_FIELD_MESSAGE])),
+    { lockedFields: fields },
+  );
+
+/** Unidade, serviço e fuso que o patch MUDARIA em relação ao atual (valor igual não conta). */
+function changedLockedFields(current: CaptacaoCampanha, patch: CampaignUpdate): string[] {
+  return (Object.keys(LOCKED_FIELD_LABEL) as (keyof typeof LOCKED_FIELD_LABEL)[]).filter((f) => patch[f] !== undefined && patch[f] !== current[f]);
+}
+
+/**
+ * Atualização parcial. Estado final validado (datas, idades, parceiro, geolocalização); mudar o período para deixar
+ * agendamento existente fora da janela => 409 com a contagem. Com a campanha travada FOR UPDATE o POST de agendamento
+ * (FOR SHARE) espera, então nenhum agendamento novo cai fora da janela nova.
+ */
+export async function updateCampaign(id: number, body: unknown, actor: Actor): Promise<CampaignDetail> {
+  assertManagement(actor);
+  const patch = parseOrThrow(CampaignUpdateSchema, body);
+  const current = await requireCampaign(id);
+  if (patch.unitId !== undefined || patch.serviceId !== undefined) {
+    await assertServiceBelongsToUnit(patch.unitId ?? current.unitId, patch.serviceId ?? current.serviceId);
+  }
+  if (Object.keys(patch).length === 0) return buildDetail(current, actor.now);
+  try {
+    const { saved, periodChanged } = await db().$transaction(async (tx) => {
+      const locked = await lockCampaign(tx, id);
+      const final = finalState(locked, patch);
+      const errors = campaignInvariantErrors(final);
+      if (Object.keys(errors).length) throw validationError(errors);
+      // Unidade, serviço e fuso das agendas vinculadas derivam dos da campanha: travados enquanto houver agenda.
+      const locking = changedLockedFields(locked, patch);
+      if (locking.length && (await CaptacaoCampanhaModel.countAgendas(id, tx)) > 0) throw CAMPAIGN_LOCKED_FIELDS(locking);
+      if (patch.slug !== undefined || patch.campaignCode !== undefined) {
+        await assertUnique(tx, patch.slug !== locked.slug ? patch.slug : undefined, patch.campaignCode !== locked.campaignCode ? patch.campaignCode : undefined, id);
+      }
+      const periodChanged = final.startsOn !== toDateKey(locked.startsOn) || final.endsOn !== toDateKey(locked.endsOn);
+      const windowChanged = changedInstant(locked.bookingOpensAt, final.bookingOpensAt) || changedInstant(locked.bookingClosesAt, final.bookingClosesAt);
+      if (periodChanged) {
+        const outside = await CaptacaoCampanhaModel.countHoldingOutside(id, dateKeyToDb(final.startsOn!), dateKeyToDb(final.endsOn!), actor.now, tx);
+        if (outside > 0) throw APPOINTMENTS_OUTSIDE_PERIOD(outside);
+      }
+      const row = await CaptacaoCampanhaModel.update(id, toPersistedData(patch), tx);
+      await audit("UPDATE_CAMPAIGN", actor.userId, actor.now, [{ details: { campaignId: id, fields: Object.keys(patch).sort() } }], tx);
+      return { saved: row, periodChanged: periodChanged || windowChanged };
+    });
+    if (periodChanged) await invalidateCampaignAgendas(id);
+    return buildDetail(saved, actor.now);
+  } catch (err) {
+    if (prismaCode(err) === "P2025") throw notFound(CAMPAIGN_NOT_FOUND);
+    return mapUnique(err);
+  }
+}
+
+const INVALID_TRANSITION = (from: CampaignStatus, to: CampaignStatus) =>
+  new CaptacaoError(409, "INVALID_TRANSITION", `Transição de status inválida (${from} -> ${to})`, undefined, { from, to });
+
+/**
+ * PATCH /status. A transição parte do status EFETIVO (ACTIVE/PAUSED com fim passado já é ENDED, terminal). Ativar exige
+ * o fim do período ainda não passado. Só fecha/abre a oferta de novas vagas: agendamentos existentes não são tocados.
+ */
+export async function changeCampaignStatus(id: number, body: unknown, actor: Actor): Promise<CampaignDetail> {
+  assertManagement(actor);
+  const { status: to } = parseOrThrow(CampaignStatusPatchSchema, body);
+  await requireCampaign(id);
+  const saved = await db().$transaction(async (tx) => {
+    const locked = await lockCampaign(tx, id);
+    const today = toLocal(actor.now, locked.timezone).date;
+    const from = effectiveCampaignStatus(locked.status, locked.endsOn, today);
+    if (!canTransitionCampaign(from, to)) throw INVALID_TRANSITION(from, to);
+    if (to === "ACTIVE" && toDateKey(locked.endsOn) < today) {
+      throw validationError({ status: "O período já terminou; ajuste a data de fim antes de ativar" });
+    }
+    const row = await CaptacaoCampanhaModel.update(id, { status: to }, tx);
+    await audit("SET_CAMPAIGN_STATUS", actor.userId, actor.now, [{ details: { campaignId: id, from, to } }], tx);
+    return row;
+  });
+  await invalidateCampaignAgendas(id);
+  return buildDetail(saved, actor.now);
+}
+
+const HAS_AGENDAS = (count?: number) =>
+  new CaptacaoError(409, "HAS_AGENDAS", "A campanha tem agendas vinculadas; não pode ser excluída", undefined, count == null ? undefined : { agendas: count });
+
+export async function deleteCampaign(id: number, actor: Actor): Promise<void> {
+  assertManagement(actor);
+  await requireCampaign(id);
+  try {
+    await db().$transaction(async (tx) => {
+      await lockCampaign(tx, id);
+      const agendas = await CaptacaoCampanhaModel.countAgendas(id, tx);
+      if (agendas > 0) throw HAS_AGENDAS(agendas);
+      await CaptacaoCampanhaModel.delete(id, tx);
+      await audit("DELETE_CAMPAIGN", actor.userId, actor.now, [{ details: { campaignId: id } }], tx);
+    });
+  } catch (err) {
+    if (prismaCode(err) === "P2003") throw HAS_AGENDAS();
+    if (prismaCode(err) === "P2025") throw notFound(CAMPAIGN_NOT_FOUND);
+    throw err;
+  }
+}
+
+const CAMPAIGN_CLOSED = () =>
+  new CaptacaoError(409, "CAMPAIGN_CLOSED", "A campanha está encerrada ou cancelada; não gera novas agendas");
+
+/**
+ * Gera uma agenda DRAFT vinculada à campanha. O corpo é o payload COMPLETO de agenda (os mesmos campos de POST /agendas)
+ * mais `regras` e `bloqueios` opcionais, validado pela MESMA regra (createAgendaInTx). unitId/serviceId precisam ser os da
+ * campanha. Locks: consentimento global (SHARE) -> campanha (FOR UPDATE).
+ */
+export async function generateCampaignAgenda(id: number, body: unknown, actor: Actor) {
+  assertManagement(actor);
+  if (body === null || typeof body !== "object" || Array.isArray(body)) throw validationError({ _: "Corpo inválido" });
+  assertNoLegacyConsentFields(body);
+  const { regras, bloqueios, ...agendaBody } = body as Record<string, unknown>;
+  const input = parseOrThrow(AgendaInputSchema, agendaBody);
+  if (input.status !== "DRAFT") throw validationError({ status: "A agenda gerada nasce em rascunho; ative-a depois, na própria agenda" });
+  const parsedRegras = regras === undefined ? [] : parseOrThrow(AgendaRegrasPutSchema, { regras }).regras;
+  const parsedBloqueios = bloqueios === undefined ? [] : parseOrThrow(BloqueiosPutSchema, { bloqueios }).bloqueios;
+  await requireCampaign(id);
+  await assertServiceBelongsToUnit(input.unitId, input.serviceId);
+  try {
+    const agenda = await db().$transaction(async (tx) => {
+      const consent = await lockGlobalConsent(tx);
+      const campaign = await lockCampaign(tx, id);
+      const status = effectiveCampaignStatus(campaign.status, campaign.endsOn, toLocal(actor.now, campaign.timezone).date);
+      if (status === "ENDED" || status === "CANCELLED") throw CAMPAIGN_CLOSED();
+      const mismatch: Record<string, string> = {};
+      if (input.unitId !== campaign.unitId) mismatch.unitId = "Deve ser a unidade da campanha";
+      if (input.serviceId !== campaign.serviceId) mismatch.serviceId = "Deve ser o serviço da campanha";
+      // A oferta pública usa o fuso da AGENDA (janela da campanha em datas locais dela): precisa ser o da campanha.
+      if (input.timezone !== campaign.timezone) mismatch.timezone = "Deve ser o fuso da campanha";
+      if (Object.keys(mismatch).length) throw validationError(mismatch);
+      const created = await createAgendaInTx(tx, input, consent, { campanhaId: id, regras: parsedRegras, bloqueios: parsedBloqueios });
+      await audit("GENERATE_CAMPAIGN_AGENDA", actor.userId, actor.now, [{ agendaId: created.id, details: { campaignId: id } }], tx);
+      return (await CaptacaoAgendaModel.findById(created.id, tx)) ?? created;
+    });
+    return { campaignId: id, agenda: toAgendaDto(agenda) };
+  } catch (err) {
+    if (prismaCode(err) === "P2002") throw SLUG_TAKEN();
+    return mapPendingConsentMigration(err);
+  }
+}

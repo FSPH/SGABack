@@ -33,7 +33,7 @@ const sqlText = (strings: unknown) => (Array.isArray(strings) ? strings.join("?"
 /**
  * Estado simulado do consentimento global (por mock): ponteiro (head) e linhas das versões. Padrão: global
  * configurado (versão G-1 com aviso, saúde e responsável). `setGlobalConsent(mock, ...)` altera; `null` = vazio.
- * `mock.lockLog` registra a ordem dos locks ("head:SHARE" | "head:UPDATE" | "head:READ" | "agenda:UPDATE").
+ * `mock.lockLog` registra a ordem dos locks ("head:SHARE" | "head:UPDATE" | "head:READ" | "campanha:SHARE" | "campanha:UPDATE" | "agenda:UPDATE").
  */
 export function setGlobalConsent(mock: any, texts: GlobalConsentTexts | null, version = GLOBAL_VERSION) {
   mock.globalConsent = texts
@@ -82,6 +82,7 @@ export function createPrismaMock() {
     unit: crud(),
     service: crud(),
     captacaoAgenda: crud(),
+    captacaoCampanha: crud(),
     captacaoAgendaRegra: crud(),
     captacaoBloqueio: crud(),
     captacaoQuestionario: crud(),
@@ -122,6 +123,7 @@ export function createPrismaMock() {
         mock.lockLog.push(`head:${text.includes("FOR SHARE") ? "SHARE" : text.includes("FOR UPDATE") ? "UPDATE" : "READ"}`);
         return Promise.resolve(mock.globalConsent.head ? [mock.globalConsent.head] : []);
       }
+      if (text.includes('"captacao_campanhas"')) mock.lockLog.push(`campanha:${text.includes("FOR SHARE") ? "SHARE" : "UPDATE"}`);
       if (text.includes('"captacao_agendas"') && text.includes("FOR UPDATE")) mock.lockLog.push("agenda:UPDATE");
       return Reflect.apply(target, thisArg, args);
     },

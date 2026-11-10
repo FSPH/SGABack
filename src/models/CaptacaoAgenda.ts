@@ -7,7 +7,19 @@ export type Client = Prisma.TransactionClient;
 /** "YYYY-MM-DD" -> Date para colunas @db.Date (meia-noite UTC, como o Prisma devolve). */
 export const dateKeyToDb = (key: string) => new Date(`${key}T00:00:00Z`);
 
+/** Campanha de origem: só o que limita a oferta (status/período) e o que o público pode ver (name, publicText). */
+export const campanhaGateSelect = {
+  name: true,
+  publicText: true,
+  status: true,
+  startsOn: true,
+  endsOn: true,
+  bookingOpensAt: true,
+  bookingClosesAt: true,
+} satisfies Prisma.CaptacaoCampanhaSelect;
+
 const scheduleInclude = {
+  campanha: { select: campanhaGateSelect },
   regras: { orderBy: [{ kind: "asc" }, { weekday: "asc" }, { date: "asc" }, { startTime: "asc" }] },
   bloqueios: { orderBy: [{ date: "asc" }, { startTime: "asc" }] },
 } satisfies Prisma.CaptacaoAgendaInclude;
@@ -53,10 +65,12 @@ export class CaptacaoAgendaModel {
         unitId: true,
         serviceId: true,
         status: true,
+        timezone: true,
         publishedQuestionnaireId: true,
         minAge: true,
         maxAge: true,
         acceptsMinors: true,
+        campanha: { select: campanhaGateSelect },
       },
       orderBy: { name: "asc" },
     });

@@ -1,0 +1,25 @@
+import * as service from "../services/captacaoCampanhaAdmin.ts";
+import { withCaptacaoErrors, readJson } from "../services/captacaoErrors.ts";
+import { actor, idParam } from "./captacaoAdmin.ts";
+
+/** Controller fino das campanhas da Captação (só gestão): lê HTTP, delega ao service, devolve JSON. */
+export const CaptacaoCampanhaAdminController = {
+  list: withCaptacaoErrors(async (c) => c.json(await service.listCampaigns(c.req.query(), actor(c)))),
+
+  get: withCaptacaoErrors(async (c) => c.json(await service.getCampaign(idParam(c), actor(c)))),
+
+  create: withCaptacaoErrors(async (c) => c.json(await service.createCampaign(await readJson(c), actor(c)), 201)),
+
+  update: withCaptacaoErrors(async (c) => c.json(await service.updateCampaign(idParam(c), await readJson(c), actor(c)))),
+
+  setStatus: withCaptacaoErrors(async (c) => c.json(await service.changeCampaignStatus(idParam(c), await readJson(c), actor(c)))),
+
+  remove: withCaptacaoErrors(async (c) => {
+    await service.deleteCampaign(idParam(c), actor(c));
+    return c.json({ success: true });
+  }),
+
+  generateAgenda: withCaptacaoErrors(async (c) =>
+    c.json(await service.generateCampaignAgenda(idParam(c), await readJson(c), actor(c)), 201),
+  ),
+};

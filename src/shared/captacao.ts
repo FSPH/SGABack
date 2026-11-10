@@ -66,13 +66,40 @@ export const LIMITS = {
   age: { min: 0, max: 120 },
   /** Idade da maioridade: abaixo dela exige autorização do responsável. */
   adultAge: 18,
+  /** Campanhas (espelham os CHECKs da migration 20261109000001_captacao_campanhas). */
+  campaign: {
+    name: { min: 2, max: 150 },
+    slug: { min: 2, max: 80 },
+    code: { min: 3, max: 20 },
+    coordinatorName: { min: 2, max: 120 },
+    description: 2000,
+    publicText: 5000,
+    locationNotes: 1000,
+    preDonationGuidance: 3000,
+    internalNotes: 5000,
+    addressLine: 200,
+    addressNumber: 20,
+    district: 100,
+    city: 100,
+    email: 254,
+    phone: 30,
+    partnerName: 120,
+    url: 500,
+    utm: 100,
+    materialUrlsMax: 20,
+    goalMax: 1_000_000,
+    minWeightKgMax: 300,
+    budgetMax: 9_999_999_999.99,
+    /** Página máxima da listagem de campanhas. */
+    pageMax: 100,
+  },
 } as const;
 
 // ─── Primitivos ─────────────────────────────────────────────────────────────
 
 const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
-const SLUG_RE = /^[a-z0-9]+(-[a-z0-9]+)*$/;
+export const SLUG_RE = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 const KEY_RE = /^[a-z][a-z0-9_]{0,49}$/;
 
 /** "YYYY-MM-DD" que existe no calendário (rejeita 2026-02-30). */
@@ -702,7 +729,7 @@ export type DonorProfileLookupInput = Required<z.infer<typeof DonorProfileLookup
 
 // ─── Admin: agendamentos ────────────────────────────────────────────────────
 
-const queryInt = (min: number, max: number, fallback: number) =>
+export const queryInt = (min: number, max: number, fallback: number) =>
   z
     .string()
     .regex(/^\d{1,6}$/, "Deve ser um inteiro")
@@ -723,7 +750,7 @@ export const AdminAppointmentsQuerySchema = z
   .refine((q) => !q.from || !q.to || q.from <= q.to, { message: "Fim antes do início", path: ["to"] });
 export type AdminAppointmentsQuery = z.infer<typeof AdminAppointmentsQuerySchema>;
 
-const queryId = z
+export const queryId = z
   .string()
   .regex(/^\d{1,9}$/, "Deve ser um inteiro")
   .transform(Number)

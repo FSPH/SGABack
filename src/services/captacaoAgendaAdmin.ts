@@ -11,6 +11,7 @@
 import type { CaptacaoAgenda, CaptacaoAgendaRegra, CaptacaoBloqueio, Prisma } from "@prisma/client";
 import { db } from "../lib/prisma.ts";
 import { CaptacaoAgendaModel, type AgendaWithSchedule } from "../models/CaptacaoAgenda.ts";
+import { CaptacaoCampanhaModel } from "../models/CaptacaoCampanha.ts";
 import { CaptacaoAgendamentoModel, type CalendarFilter, type AppointmentDetail, type AppointmentListRow, type DayListRow, type DaySearch } from "../models/CaptacaoAgendamento.ts";
 import { CaptacaoEmailOutboxModel } from "../models/CaptacaoEmailOutbox.ts";
 import { CaptacaoGlobalConsentModel } from "../models/CaptacaoGlobalConsent.ts";
@@ -28,6 +29,9 @@ import {
   AdminDayAppointmentsQuerySchema,
   AdminDayAppointmentsSearchSchema,
   AgendaInputSchema,
+  type AgendaInput,
+  type AgendaRegraInput,
+  type BloqueioInput,
   AgendaRegrasPutSchema,
   AgendaUpdateSchema,
   AppointmentStatusPatchSchema,
@@ -116,6 +120,8 @@ export function toAgendaDto(a: CaptacaoAgenda & Partial<Pick<AgendaWithSchedule,
     unitId: a.unitId,
     serviceId: a.serviceId,
     status: a.status,
+    /** Campanha de origem (null = agenda avulsa). Só é definida na geração de agenda da campanha. */
+    campanhaId: a.campanhaId ?? null,
     timezone: a.timezone,
     slotCapacity: a.slotCapacity,
     dailyCapacity: a.dailyCapacity,
@@ -265,7 +271,7 @@ export async function assertServiceBelongsToUnit(unitId: number, serviceId: numb
   if (Object.keys(fields).length) throw validationError(fields);
 }
 
-const SLUG_TAKEN = () => new CaptacaoError(409, "SLUG_TAKEN", "Já existe uma agenda com este endereço", { slug: "Em uso" });
+export const SLUG_TAKEN = () => new CaptacaoError(409, "SLUG_TAKEN", "Já existe uma agenda com este endereço", { slug: "Em uso" });
 
 async function requireAgenda(id: number): Promise<AgendaWithSchedule> {
   const agenda = await CaptacaoAgendaModel.findById(id);
@@ -333,7 +339,7 @@ function assertAgendaFinalState(a: AgendaFinalState, consent: FinalConsent) {
 }
 
 /** Corpo de agenda com campo de consentimento legado (agora global) => 400 explícito, nunca ignorado. */
-function assertNoLegacyConsentFields(body: unknown) {
+export function assertNoLegacyConsentFields(body: unknown) {
   const legacy = legacyConsentFieldErrors(body);
   if (Object.keys(legacy).length) throw validationError(legacy);
 }
@@ -361,22 +367,49 @@ export function mapPendingConsentMigration(err: unknown): never {
   throw err;
 }
 
+/** Extras da criação de agenda (hoje, só a geração a partir de campanha): vínculo e agenda de atendimento já validados. */
+export type CreateAgendaExtras = { campanhaId?: number | null; regras?: AgendaRegraInput[]; bloqueios?: BloqueioInput[] };
+
+/** Trava o head do consentimento global (FOR SHARE, primeiro lock da ordem head -> campanha -> agenda) e entrega o vigente. */
+export async function lockGlobalConsent(tx: Prisma.TransactionClient): Promise<GlobalConsent> {
+  return resolveGlobalConsent(tx, await CaptacaoGlobalConsentModel.lockShared(tx));
+}
+
+/**
+ * Valida o ESTADO FINAL da agenda contra o consentimento global (já travado pelo chamador) e grava a agenda com, se
+ * houver, o vínculo à campanha, as regras e os bloqueios. Mesma validação e mesmo comportamento de createAgenda:
+ * fonte única para a criação avulsa e para a geração a partir de campanha.
+ */
+export async function createAgendaInTx(
+  tx: Prisma.TransactionClient,
+  input: AgendaInput,
+  consent: GlobalConsent,
+  extras: CreateAgendaExtras = {},
+): Promise<CaptacaoAgenda> {
+  const policy = normalizeDeliveryPolicy({ donorEmailMode: input.donorEmailMode, confirmationMode: input.confirmationMode });
+  const fields = normalizedRequiredFields(input.requiredFields, input);
+  const requiredFields = fields as Prisma.InputJsonValue;
+  assertAgendaFinalState({ ...input, ...policy, requiredFields: fields, publishedQuestionnaireId: null }, consent);
+  // tsconfig sem strict: o zod infere tudo opcional; o parse do chamador garante os obrigatórios.
+  const data = {
+    ...input,
+    ...policy,
+    requiredFields,
+    ...(extras.campanhaId != null ? { campanhaId: extras.campanhaId } : {}),
+  } as Prisma.CaptacaoAgendaUncheckedCreateInput;
+  const created = await CaptacaoAgendaModel.create(data, tx);
+  if (extras.regras?.length) await CaptacaoAgendaModel.replaceRegras(tx, created.id, extras.regras);
+  if (extras.bloqueios?.length) await CaptacaoAgendaModel.replaceBloqueios(tx, created.id, extras.bloqueios);
+  return created;
+}
+
 export async function createAgenda(body: unknown) {
   assertNoLegacyConsentFields(body);
   const input = parseOrThrow(AgendaInputSchema, body);
   await assertServiceBelongsToUnit(input.unitId, input.serviceId);
   try {
-    const policy = normalizeDeliveryPolicy({ donorEmailMode: input.donorEmailMode, confirmationMode: input.confirmationMode });
-    const fields = normalizedRequiredFields(input.requiredFields, input);
-    const requiredFields = fields as Prisma.InputJsonValue;
-    // tsconfig sem strict: o zod infere tudo opcional; o parse acima garante os obrigatórios.
-    const data = { ...input, ...policy, requiredFields } as Prisma.CaptacaoAgendaUncheckedCreateInput;
-    const created = await db().$transaction(async (tx) => {
-      // ORDEM DE LOCK: head do consentimento global (FOR SHARE) antes de gravar (evita corrida com o PUT global).
-      const consent = await resolveGlobalConsent(tx, await CaptacaoGlobalConsentModel.lockShared(tx));
-      assertAgendaFinalState({ ...input, ...policy, requiredFields: fields, publishedQuestionnaireId: null }, consent);
-      return CaptacaoAgendaModel.create(data, tx);
-    });
+    // ORDEM DE LOCK: head do consentimento global (FOR SHARE) antes de gravar (evita corrida com o PUT global).
+    const created = await db().$transaction(async (tx) => createAgendaInTx(tx, input, await lockGlobalConsent(tx)));
     return toAgendaDto(created);
   } catch (err) {
     if (prismaCode(err) === "P2002") throw SLUG_TAKEN();
@@ -404,6 +437,7 @@ export async function updateAgenda(id: number, body: unknown, actor: Actor) {
       async (tx, consent) => {
         const locked = await CaptacaoAgendaModel.findById(id, tx);
         if (!locked) throw notFound(AGENDA_NOT_FOUND);
+        await assertCampaignLockedFields(locked, patch, tx);
         const final = finalAgendaState(locked, patch);
         const { requiredFields, ...restAll } = patch;
         const finalFields = normalizedRequiredFields(requiredFields !== undefined ? requiredFields : locked.requiredFields, final);
@@ -434,6 +468,29 @@ export async function updateAgenda(id: number, body: unknown, actor: Actor) {
     if (prismaCode(err) === "P2025") throw notFound(AGENDA_NOT_FOUND);
     return mapPendingConsentMigration(err);
   }
+}
+
+const AGENDA_LOCKED_LABEL = { unitId: "unidade", serviceId: "serviço", timezone: "fuso" } as const;
+
+/**
+ * Agenda vinculada a campanha: unidade, serviço e fuso são os da campanha (a oferta usa o fuso da agenda para o período
+ * da campanha). Trocar qualquer um deles (valor diferente do atual) para um valor que diverge do da campanha => 409 CAMPAIGN_LOCKED_FIELDS.
+ */
+async function assertCampaignLockedFields(locked: CaptacaoAgenda, patch: AgendaUpdate, tx: Prisma.TransactionClient) {
+  if (locked.campanhaId == null) return;
+  const campaign = await CaptacaoCampanhaModel.findById(locked.campanhaId, tx);
+  if (!campaign) return;
+  const fields = (Object.keys(AGENDA_LOCKED_LABEL) as (keyof typeof AGENDA_LOCKED_LABEL)[]).filter(
+    (f) => patch[f] !== undefined && patch[f] !== locked[f] && patch[f] !== campaign[f],
+  );
+  if (!fields.length) return;
+  throw new CaptacaoError(
+    409,
+    "CAMPAIGN_LOCKED_FIELDS",
+    `Agenda de campanha: não é possível alterar ${fields.map((f) => AGENDA_LOCKED_LABEL[f]).join(", ")} (são os da campanha)`,
+    Object.fromEntries(fields.map((f) => [f, "Travado: agenda vinculada a uma campanha"])),
+    { lockedFields: fields },
+  );
 }
 
 /** Patch mesclado com a agenda atual (campo ausente no patch = mantém o atual). */
@@ -660,9 +717,9 @@ export async function searchDayAppointments(body: unknown, actor: Actor) {
   return runDayList(filters, search, actor);
 }
 
-/** Defesa em profundidade: o calendário é só da gestão mesmo que a allowlist de rotas mude. */
-function assertManagement(actor: Actor) {
-  if (isAttendanceOnly(actor)) throw new CaptacaoError(403, "MANAGEMENT_ONLY", "O calendário é restrito ao perfil de gestão");
+/** Defesa em profundidade: calendário e campanhas são só da gestão mesmo que a allowlist de rotas mude. */
+export function assertManagement(actor: Actor) {
+  if (isAttendanceOnly(actor)) throw new CaptacaoError(403, "MANAGEMENT_ONLY", "Recurso restrito ao perfil de gestão");
 }
 
 /**

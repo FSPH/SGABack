@@ -434,7 +434,11 @@ model CaptacaoAgenda {
   confirmRequestBody       String? @map("confirm_request_body")
   confirmedSubject         String? @map("confirmed_subject")
   confirmedBody            String? @map("confirmed_body")
+  /// Campanha de origem (1:N: uma campanha gera várias agendas). Sem ela a agenda segue as regras de sempre. Só é definida
+  /// pela geração de agenda da campanha; FK RESTRICT (campanha com agenda não é excluída). Migration 20261109000001.
+  campanhaId               Int?    @map("campanha_id")
 
+  campanha               CaptacaoCampanha?        @relation(fields: [campanhaId], references: [id], onDelete: Restrict)
   publishedQuestionnaire CaptacaoQuestionario?    @relation("CaptacaoAgendaPublishedQuestionnaire", fields: [publishedQuestionnaireId], references: [id], onDelete: SetNull)
   questionarios          CaptacaoQuestionario[]   @relation("CaptacaoAgendaQuestionarios")
   regras                 CaptacaoAgendaRegra[]
@@ -447,6 +451,7 @@ model CaptacaoAgenda {
 
   @@index([status])
   @@index([unitId])
+  @@index([campanhaId])
   @@map("captacao_agendas")
 }
 
@@ -473,6 +478,81 @@ model CaptacaoAgendaRegra {
   @@index([agendaId])
   @@map("captacao_agenda_regras")
 }
+
+/// Campanha de captação (ação de coleta/divulgação). INTERNA: o público só vê { name, publicText, startsOn, endsOn } pela
+/// agenda vinculada. O período e o status LIMITAM as agendas vinculadas (shared/captacaoCampanha.ts). unitId/serviceId sem FK
+/// (como na agenda). CHECKs, domínios e índices: migration 20261109000001_captacao_campanhas (db push não os cria).
+model CaptacaoCampanha {
+  id                  Int       @id @default(autoincrement())
+  name                String
+  slug                String    @unique
+  campaignCode        String    @unique @map("campaign_code")
+  /// COLETA_EXTERNA_MOVEL | MUTIRAO | CAMPANHA_ONLINE | FIXA_NO_HEMOCENTRO | ESTOQUE_CRITICO | DATA_COMEMORATIVA | OUTRO
+  actionType          String    @map("action_type")
+  /// DRAFT | ACTIVE | PAUSED | ENDED | CANCELLED (ENDED também é derivado de endsOn passado).
+  status              String    @default("DRAFT")
+  description         String?
+  publicText          String?   @map("public_text")
+  startsOn            DateTime  @map("starts_on") @db.Date
+  endsOn              DateTime  @map("ends_on") @db.Date
+  timezone            String    @default("America/Sao_Paulo")
+  /// Informativos (não bloqueiam o agendamento).
+  bookingOpensAt      DateTime? @map("booking_opens_at") @db.Timestamptz(3)
+  bookingClosesAt     DateTime? @map("booking_closes_at") @db.Timestamptz(3)
+  unitId              Int       @map("unit_id")
+  serviceId           Int       @map("service_id")
+  /// UNIDADE_FIXA | UNIDADE_MOVEL | PARCEIRO
+  locationType        String    @map("location_type")
+  addressLine         String?   @map("address_line")
+  addressNumber       String?   @map("address_number")
+  district            String?
+  city                String?
+  state               String?
+  zip                 String?
+  latitude            Float?
+  longitude           Float?
+  locationNotes       String?   @map("location_notes")
+  /// Metas: só indicador, nunca bloqueiam agendamento.
+  goalDonors          Int       @map("goal_donors")
+  goalBags            Int?      @map("goal_bags")
+  goalAppointments    Int?      @map("goal_appointments")
+  goalFirstTimePct    Int?      @map("goal_first_time_pct")
+  /// Mapa tipo sanguíneo -> inteiro (orientação).
+  goalByBloodType     Json?     @map("goal_by_blood_type")
+  minAge              Int?      @map("min_age")
+  maxAge              Int?      @map("max_age")
+  acceptsMinors       Boolean   @default(false) @map("accepts_minors")
+  minWeightKg         Int?      @map("min_weight_kg")
+  priorityBloodTypes  String[]  @default([]) @map("priority_blood_types")
+  /// ABERTO | FECHADO_PARCEIRO
+  audienceKind        String    @default("ABERTO") @map("audience_kind")
+  preDonationGuidance String?   @map("pre_donation_guidance")
+  coordinatorName     String    @map("coordinator_name")
+  coordinatorEmail    String?   @map("coordinator_email")
+  coordinatorPhone    String?   @map("coordinator_phone")
+  responsibleUserId   Int?      @map("responsible_user_id")
+  partnerName         String?   @map("partner_name")
+  partnerLogoUrl      String?   @map("partner_logo_url")
+  utmSource           String?   @map("utm_source")
+  utmMedium           String?   @map("utm_medium")
+  utmCampaign         String?   @map("utm_campaign")
+  materialUrls        String[]  @default([]) @map("material_urls")
+  internalNotes       String?   @map("internal_notes")
+  budgetPlanned       Decimal?  @map("budget_planned") @db.Decimal(12, 2)
+  budgetActual        Decimal?  @map("budget_actual") @db.Decimal(12, 2)
+  createdBy           Int?      @map("created_by")
+
+  agendas CaptacaoAgenda[]
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@index([status])
+  @@index([unitId])
+  @@index([startsOn, endsOn])
+  @@map("captacao_campanhas")
+}
+
 
 /// Bloqueio de data (dia inteiro quando startTime/endTime são nulos) ou de faixa de horário.
 model CaptacaoBloqueio {

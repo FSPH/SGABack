@@ -2,7 +2,14 @@ import { describe, it, expect } from "vitest";
 import { readFileSync, readdirSync } from "fs";
 import { join } from "path";
 import { AUDIT_ACTIONS } from "./captacaoAudit.ts";
-import { EMAIL_BODY_MAX, EMAIL_REQUEST_BODY_MAX, EMAIL_SUBJECT_MAX } from "../shared/captacao.ts";
+import { EMAIL_BODY_MAX, EMAIL_REQUEST_BODY_MAX, EMAIL_SUBJECT_MAX, LIMITS } from "../shared/captacao.ts";
+import {
+  BLOOD_TYPES,
+  CAMPAIGN_ACTION_TYPES,
+  CAMPAIGN_AUDIENCE_KINDS,
+  CAMPAIGN_LOCATION_TYPES,
+  CAMPAIGN_STATUSES,
+} from "../shared/captacaoCampanha.ts";
 
 /**
  * Revisão estática das migrations SQL da Captação (não há Postgres nos testes): numeração, idempotência e as
@@ -21,7 +28,9 @@ const D_POLITICA = "20261105000001_captacao_politica_email";
 const E_CHECKIN = "20261106000001_captacao_checkin_senha";
 const F_TEXTOS = "20261107000001_captacao_textos_email";
 const G_DOADOR = "20261108000001_captacao_doador";
+const H_CAMPANHAS = "20261109000001_captacao_campanhas";
 const DONOR_ACTIONS = ["DONOR_PROFILE_SAVE", "DONOR_PROFILE_PREFILL", "DONOR_PROFILE_ERASE"];
+const CAMPAIGN_ACTIONS = ["CREATE_CAMPAIGN", "UPDATE_CAMPAIGN", "DELETE_CAMPAIGN", "SET_CAMPAIGN_STATUS", "GENERATE_CAMPAIGN_AGENDA"];
 
 const actionsIn = (body: string) =>
   [...(/CHECK \("action" IN \(([^)]*)\)\)/.exec(body)![1]).matchAll(/'([A-Z_]+)'/g)].map((m) => m[1]);
@@ -32,12 +41,12 @@ describe("migrations 20261030*", () => {
     const mine = names.filter((n) => n.startsWith("20261030"));
     expect(mine).toEqual([A_INTERVALO, A_GLOBAL, A_AUDIT, B_DROP, C_HARDENING]);
     expect(names.indexOf(mine[0])).toBe(names.indexOf("20261029000005_captacao_pentest_hardening") + 1);
-    expect(names.slice(names.indexOf(C_HARDENING))).toEqual([C_HARDENING, D_POLITICA, E_CHECKIN, F_TEXTOS, G_DOADOR]);
-    expect(names.at(-1)).toBe(G_DOADOR);
+    expect(names.slice(names.indexOf(C_HARDENING))).toEqual([C_HARDENING, D_POLITICA, E_CHECKIN, F_TEXTOS, G_DOADOR, H_CAMPANHAS]);
+    expect(names.at(-1)).toBe(H_CAMPANHAS);
   });
 
   it("aditivas: nenhuma migration nova dropa tabela ou coluna nem apaga dados", () => {
-    for (const name of [A_INTERVALO, A_GLOBAL, A_AUDIT, B_DROP, C_HARDENING, D_POLITICA, E_CHECKIN, F_TEXTOS, G_DOADOR]) {
+    for (const name of [A_INTERVALO, A_GLOBAL, A_AUDIT, B_DROP, C_HARDENING, D_POLITICA, E_CHECKIN, F_TEXTOS, G_DOADOR, H_CAMPANHAS]) {
       const body = noComments(sql(name));
       expect(body, name).not.toMatch(/DROP\s+(TABLE|COLUMN)/i);
       expect(body, name).not.toMatch(/DELETE\s+FROM/i);
@@ -76,7 +85,7 @@ describe("migrations 20261030*", () => {
 
   it("auditoria: a CHECK da migration ...0003 tem as ações até UPDATE_GLOBAL_CONSENT e adiciona details JSONB", () => {
     const body = sql(A_AUDIT);
-    expect([...actionsIn(body)].sort()).toEqual(AUDIT_ACTIONS.filter((a) => a !== "UPDATE_DELIVERY_POLICY" && !DONOR_ACTIONS.includes(a)).sort());
+    expect([...actionsIn(body)].sort()).toEqual(AUDIT_ACTIONS.filter((a) => a !== "UPDATE_DELIVERY_POLICY" && !DONOR_ACTIONS.includes(a) && !CAMPAIGN_ACTIONS.includes(a)).sort());
     expect(actionsIn(body)).toContain("UPDATE_GLOBAL_CONSENT");
     expect(body).toContain('ADD COLUMN IF NOT EXISTS "details" JSONB');
   });
@@ -93,7 +102,7 @@ describe("migrations 20261030*", () => {
     // Cada CHECK é recriável (DROP ... IF EXISTS antes do ADD)
     expect(code.match(/ADD CONSTRAINT/g)!.length).toBe(4);
     expect(code.match(/DROP CONSTRAINT IF EXISTS/g)!.length).toBe(4);
-    expect([...actionsIn(body)].sort()).toEqual(AUDIT_ACTIONS.filter((a) => !DONOR_ACTIONS.includes(a)).sort());
+    expect([...actionsIn(body)].sort()).toEqual(AUDIT_ACTIONS.filter((a) => !DONOR_ACTIONS.includes(a) && !CAMPAIGN_ACTIONS.includes(a)).sort());
     expect(AUDIT_ACTIONS).toContain("UPDATE_DELIVERY_POLICY");
     // Aditiva e idempotente: não toca em dados nem remove coluna
     expect(code).not.toMatch(/\b(UPDATE|DELETE|INSERT)\b\s+(FROM|INTO|"|\w)/);
@@ -153,7 +162,7 @@ describe("migrations 20261030*", () => {
   });
 
   it("idempotência: nenhum CREATE/ADD COLUMN sem guarda", () => {
-    for (const name of [A_INTERVALO, A_GLOBAL, A_AUDIT, C_HARDENING, D_POLITICA, E_CHECKIN, F_TEXTOS, G_DOADOR]) {
+    for (const name of [A_INTERVALO, A_GLOBAL, A_AUDIT, C_HARDENING, D_POLITICA, E_CHECKIN, F_TEXTOS, G_DOADOR, H_CAMPANHAS]) {
       const body = noComments(sql(name));
       expect(body, name).not.toMatch(/CREATE TABLE (?!IF NOT EXISTS)/);
       expect(body, name).not.toMatch(/CREATE (UNIQUE )?INDEX (?!IF NOT EXISTS)/);
@@ -236,8 +245,125 @@ describe("migration 20261108000001 (cadastro de doador)", () => {
     expect(body).toContain("'PENDING', 'SENDING', 'SENT', 'FAILED', 'SKIPPED'");
   });
 
-  it("CHECK da auditoria == AUDIT_ACTIONS (inclui DONOR_PROFILE_*)", () => {
-    expect([...actionsIn(raw())].sort()).toEqual([...AUDIT_ACTIONS].sort());
+  it("CHECK da auditoria tem as ações até DONOR_PROFILE_* (as de campanha entram na migration seguinte)", () => {
+    expect([...actionsIn(raw())].sort()).toEqual(AUDIT_ACTIONS.filter((a) => !CAMPAIGN_ACTIONS.includes(a)).sort());
     for (const a of DONOR_ACTIONS) expect(AUDIT_ACTIONS).toContain(a);
+  });
+});
+
+describe("migration 20261109000001 (campanhas)", () => {
+  const raw = () => sql(H_CAMPANHAS);
+  const code = () => noComments(raw());
+  const checkOf = (name: string) =>
+    new RegExp(`ADD CONSTRAINT "captacao_campanhas_${name}"\\s+CHECK \\(([\\s\\S]*?)\\);`).exec(code())?.[1] ?? "";
+  const listIn = (body: string) => [...body.matchAll(/'([A-Z_]+)'/g)].map((m) => m[1]);
+
+  it("cabeçalho manda aplicar ANTES do código e traz a reversão; aditiva, sem DROP TABLE/COLUMN nem DML", () => {
+    expect(raw()).toMatch(/APLICAR ANTES do código/);
+    expect(raw()).toMatch(/Reversão/);
+    expect(code()).not.toMatch(/DROP\s+(TABLE|COLUMN)/i);
+    expect(code()).not.toMatch(/\b(UPDATE\s+"|DELETE\s+FROM|INSERT\s+INTO)/i);
+  });
+
+  it("cada CHECK é recriável (DROP ... IF EXISTS antes do ADD) e a FK é em bloco idempotente", () => {
+    const adds = code().match(/ADD CONSTRAINT "captacao_[a-z_]+"/g)!;
+    const drops = code().match(/DROP CONSTRAINT IF EXISTS "captacao_[a-z_]+"/g)!;
+    // todas as CHECKs (tabela + auditoria) têm DROP; a FK roda em bloco DO, sem DROP
+    expect(adds.length - 1).toBe(drops.length);
+    expect(code()).toMatch(/EXCEPTION WHEN duplicate_object THEN NULL/);
+  });
+
+  it("1:N: campanha_id nullable e NÃO único; FK ON DELETE RESTRICT (campanha com agenda não é excluída)", () => {
+    expect(code()).toContain('ALTER TABLE "captacao_agendas" ADD COLUMN IF NOT EXISTS "campanha_id" INTEGER;');
+    expect(code()).not.toMatch(/UNIQUE[^;]*"campanha_id"/i);
+    expect(code()).toMatch(/FOREIGN KEY \("campanha_id"\) REFERENCES "captacao_campanhas"\("id"\) ON DELETE RESTRICT/);
+    expect(code()).toContain('CREATE INDEX IF NOT EXISTS "captacao_agendas_campanha_id_idx"');
+  });
+
+  it("slug e código únicos; unit_id/service_id sem FK (como na agenda)", () => {
+    expect(code()).toContain('CREATE UNIQUE INDEX IF NOT EXISTS "captacao_campanhas_slug_key"');
+    expect(code()).toContain('CREATE UNIQUE INDEX IF NOT EXISTS "captacao_campanhas_campaign_code_key"');
+    expect(code()).not.toMatch(/REFERENCES "(units|services)"/i);
+  });
+
+  it("domínios fechados == constantes do contrato compartilhado", () => {
+    expect(listIn(checkOf("status_check"))).toEqual([...CAMPAIGN_STATUSES]);
+    expect(listIn(checkOf("action_type_check"))).toEqual([...CAMPAIGN_ACTION_TYPES]);
+    expect(listIn(checkOf("location_type_check"))).toEqual([...CAMPAIGN_LOCATION_TYPES]);
+    expect(listIn(checkOf("audience_kind_check"))).toEqual([...CAMPAIGN_AUDIENCE_KINDS]);
+    expect([...checkOf("blood_types_check").matchAll(/'([ABO]+[+-])'/g)].map((m) => m[1])).toEqual([...BLOOD_TYPES]);
+  });
+
+  it("invariantes no banco: fim >= início, metas > 0 (pct 0..100), idades com min <= max, geo em par, orçamento >= 0", () => {
+    expect(checkOf("period_check")).toContain('"ends_on" >= "starts_on"');
+    expect(checkOf("booking_window_check")).toContain('"booking_closes_at" > "booking_opens_at"');
+    const goals = checkOf("goals_check");
+    expect(goals).toContain('"goal_donors" > 0');
+    expect(goals).toContain(`"goal_donors" <= ${LIMITS.campaign.goalMax}`);
+    expect(goals).toContain('"goal_first_time_pct" >= 0 AND "goal_first_time_pct" <= 100');
+    expect(checkOf("age_check")).toContain('"min_age" <= "max_age"');
+    expect(checkOf("age_check")).toContain(`<= ${LIMITS.age.max}`);
+    expect(checkOf("geo_check")).toContain('("latitude" IS NULL) = ("longitude" IS NULL)');
+    expect(checkOf("budget_check")).toContain('"budget_planned" >= 0');
+    expect(checkOf("budget_check")).toContain('"budget_actual" >= 0');
+    expect(checkOf("goal_by_blood_type_check")).toContain("jsonb_typeof");
+  });
+
+  it("tamanhos do banco == LIMITS.campaign (mesma fonte do zod)", () => {
+    const len = checkOf("len_check");
+    const C = LIMITS.campaign;
+    const between = (col: string) =>
+      new RegExp(`char_length\\("${col}"\\) BETWEEN (\\d+) AND (\\d+)`).exec(len)!.slice(1).map(Number);
+    const max = (col: string) => Number(new RegExp(`char_length\\("${col}"\\) <= (\\d+)`).exec(len)![1]);
+    expect(between("name")).toEqual([C.name.min, C.name.max]);
+    expect(between("slug")).toEqual([C.slug.min, C.slug.max]);
+    expect(between("campaign_code")).toEqual([C.code.min, C.code.max]);
+    expect(between("coordinator_name")).toEqual([C.coordinatorName.min, C.coordinatorName.max]);
+    expect(max("description")).toBe(C.description);
+    expect(max("public_text")).toBe(C.publicText);
+    expect(max("location_notes")).toBe(C.locationNotes);
+    expect(max("pre_donation_guidance")).toBe(C.preDonationGuidance);
+    expect(max("internal_notes")).toBe(C.internalNotes);
+    expect(max("address_line")).toBe(C.addressLine);
+    expect(max("address_number")).toBe(C.addressNumber);
+    expect(max("district")).toBe(C.district);
+    expect(max("city")).toBe(C.city);
+    expect(max("coordinator_email")).toBe(C.email);
+    expect(max("coordinator_phone")).toBe(C.phone);
+    expect(max("partner_name")).toBe(C.partnerName);
+    expect(max("partner_logo_url")).toBe(C.url);
+    expect(max("utm_source")).toBe(C.utm);
+    expect(len).toContain(`cardinality("material_urls") <= ${C.materialUrlsMax}`);
+    expect(len).toContain("LIKE 'https://%'");
+  });
+
+  it("material_urls: CHECK por elemento (https://, <= LIMITS.campaign.url) via função IMMUTABLE idempotente", () => {
+    expect(checkOf("material_urls_check")).toContain('captacao_urls_all_https("material_urls")');
+    expect(code()).toContain("CREATE OR REPLACE FUNCTION captacao_urls_all_https");
+    expect(code()).toMatch(/LANGUAGE sql IMMUTABLE/);
+    expect(code()).toContain("NOT LIKE 'https://%'");
+    expect(code()).toContain(`char_length(u) > ${LIMITS.campaign.url}`);
+  });
+
+  it("CHECK da auditoria == AUDIT_ACTIONS completo (inclui as 5 ações de campanha)", () => {
+    expect([...actionsIn(raw())].sort()).toEqual([...AUDIT_ACTIONS].sort());
+    for (const a of CAMPAIGN_ACTIONS) expect(AUDIT_ACTIONS).toContain(a);
+  });
+
+  it("schema.prisma casa com a migration: toda coluna da tabela existe no model, FK RESTRICT e únicos", () => {
+    const schema = readFileSync(join(process.cwd(), "prisma", "schema.prisma"), "utf8");
+    const model = /model CaptacaoCampanha \{([\s\S]*?)\n\}/.exec(schema)![1];
+    expect(model).toContain('@@map("captacao_campanhas")');
+    const table = /CREATE TABLE IF NOT EXISTS "captacao_campanhas" \(([\s\S]*?)\n\);/.exec(code())![1];
+    const columns = [...table.matchAll(/^\s+"([a-z_]+)" [A-Z]/gm)].map((m) => m[1]);
+    expect(columns.length).toBeGreaterThan(40);
+    for (const col of columns) {
+      // coluna do SQL aparece no @map do Prisma ou tem o mesmo nome no model (id, name, slug, district, city...)
+      expect(model.includes(`@map("${col}")`) || new RegExp(`^\\s+${col}\\s`, "m").test(model), col).toBe(true);
+    }
+    expect(schema).toMatch(/campanha\s+CaptacaoCampanha\?\s+@relation\(fields: \[campanhaId\], references: \[id\], onDelete: Restrict\)/);
+    expect(schema).toMatch(/campanhaId\s+Int\?\s+@map\("campanha_id"\)/);
+    expect(model).toMatch(/slug\s+String\s+@unique/);
+    expect(model).toMatch(/campaignCode\s+String\s+@unique @map\("campaign_code"\)/);
   });
 });

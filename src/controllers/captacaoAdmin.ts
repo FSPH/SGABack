@@ -6,9 +6,9 @@ import { getConsentConfig, updateConsentConfig } from "../services/captacaoConse
 import { CaptacaoError, readJson, withCaptacaoErrors } from "../services/captacaoErrors.ts";
 
 /** `:id` já validado por requireNumericId na rota. */
-const idParam = (c: Context) => Number(c.req.param("id"));
+export const idParam = (c: Context) => Number(c.req.param("id"));
 /** Quem age, com que nível e quando (auditoria). Nível ausente => atendimento (o mais restrito). */
-const actor = (c: Context): service.Actor => ({
+export const actor = (c: Context): service.Actor => ({
   userId: getOperatorId(c),
   now: new Date(),
   level: (c.get("captacaoLevel") as CaptacaoLevel | undefined) ?? "atendimento",

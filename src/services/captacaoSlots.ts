@@ -6,12 +6,14 @@
  * - Regras DATE de um dia sobrescrevem todas as WEEKLY daquele dia.
  * - Blocos de `slotIntervalMinutes` (sempre da regra; a agenda não tem intervalo próprio) dentro de [startTime, endTime); o último bloco precisa caber inteiro.
  * - Bloqueio sem horário fecha o dia; com horário remove os blocos que intersectam a faixa.
- * - Janela: início >= agora + minAdvanceMinutes, e data <= hoje (no fuso da agenda) + maxAdvanceDays.
+ * - Janela: início >= agora + minAdvanceMinutes, e data <= hoje (no fuso da agenda) + maxAdvanceDays. Agenda de CAMPANHA:
+ *   interseção também com o período da campanha (`campaignWindow`, datas locais; campanha não ACTIVE = janela fechada).
  * - Vagas restantes = min(vagas do bloco - ocupadas no bloco, vagas do dia - ocupadas no dia).
  * - Horários são de parede no fuso da agenda (Intl). Em mudança de horário (DST), hora inexistente
  *   é pulada e hora ambígua usa a primeira ocorrência.
  */
 import { timeToMinutes } from "../shared/captacao.ts";
+import type { BookingWindow } from "../shared/captacaoCampanha.ts";
 
 export type SlotAgendaConfig = {
   timezone: string;
@@ -19,6 +21,8 @@ export type SlotAgendaConfig = {
   dailyCapacity: number | null;
   minAdvanceMinutes: number;
   maxAdvanceDays: number;
+  /** Janela imposta pela campanha vinculada (shared/captacaoCampanha.campaignBookingWindow); ausente/null = sem campanha. */
+  campaignWindow?: BookingWindow | null;
 };
 
 /** Datas aceitam "YYYY-MM-DD" ou Date (colunas @db.Date chegam do Prisma como meia-noite UTC). */
@@ -217,12 +221,14 @@ export function generateDaySlots(config: SlotAgendaConfig, rules: SlotRule[], bl
 
 // ─── Disponibilidade ────────────────────────────────────────────────────────
 
-/** Primeiro e último dia reserváveis (fuso da agenda). */
+/** Primeiro e último dia reserváveis (fuso da agenda): interseção de hoje..+maxAdvanceDays com a janela da campanha. */
 export function bookingWindow(config: SlotAgendaConfig, now: Date): { firstDate: string; lastDate: string; earliestStart: Date } {
   const today = toLocal(now, config.timezone).date;
+  const lastByAdvance = addDays(today, config.maxAdvanceDays);
+  const campaign = config.campaignWindow;
   return {
-    firstDate: today,
-    lastDate: addDays(today, config.maxAdvanceDays),
+    firstDate: campaign && campaign.from > today ? campaign.from : today,
+    lastDate: campaign && campaign.to < lastByAdvance ? campaign.to : lastByAdvance,
     earliestStart: new Date(now.getTime() + config.minAdvanceMinutes * MINUTE_MS),
   };
 }

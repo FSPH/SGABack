@@ -548,3 +548,85 @@ e separado da caixa depende de aprovação do jurídico e deve estar publicado A
 
 **Ordem de deploy:** aplicar a migration `20261108000001_captacao_doador` ANTES do código; só depois (e após o item acima) definir
 `CAPTACAO_DONOR_KEY` (sem a chave o recurso permanece desligado).
+
+## Campanhas (só Gestão)
+
+Uma **campanha** é uma ação de captação (mutirão, coleta externa, estoque crítico...). Ela é **interna**: gera **várias agendas** (1:N,
+`captacao_agendas.campanha_id`, não único, FK `ON DELETE RESTRICT`) e **limita de verdade** as agendas vinculadas. Parâmetros da agenda
+(capacidade, regras, política de e-mail...) **não** ficam na campanha: há uma só fonte de verdade, a própria agenda. A campanha não grava nada no
+agendamento; os indicadores são derivados por `agendaId`. Contrato: `src/shared/captacaoCampanha.ts` (zod `.strict()`, domínio puro, tipos de resposta).
+
+### Rotas (`/api/admin/captacao/campanhas`, só gestão; atendimento 403, sem token 401)
+
+Montadas depois do guard por nível e **fora** da allowlist do atendimento (que não mudou). O service também recusa o atendimento (`403 MANAGEMENT_ONLY`).
+
+| Rota | O que faz |
+|---|---|
+| `GET /campanhas?status&actionType&unitId&serviceId&q&page&limit` | Lista paginada (`{items,total,page,limit}`), cada item com o DTO + `indicators` |
+| `POST /campanhas` | Cria (sempre `DRAFT`). 201 com o detalhe |
+| `GET /campanhas/:id` | Detalhe: DTO + `indicators` + `agendas[]` (`{id,slug,name,status}`) + `agendaPrefill` (sugestão derivada, nunca gravada) |
+| `PUT /campanhas/:id` | Atualização parcial (`null` limpa os opcionais; `status` não passa por aqui) |
+| `PATCH /campanhas/:id/status` | `{status}`; transições abaixo |
+| `DELETE /campanhas/:id` | `409 HAS_AGENDAS` (com `agendas`) se houver agenda vinculada |
+| `POST /campanhas/:id/agenda` | Gera a agenda **DRAFT** vinculada; corpo = o de `POST /agendas` + `regras?` + `bloqueios?` |
+
+### Regras
+
+- **Status**: `DRAFT -> ACTIVE|CANCELLED`; `ACTIVE <-> PAUSED`; `ACTIVE|PAUSED -> ENDED|CANCELLED`; `ENDED` e `CANCELLED` terminais
+  (`409 INVALID_TRANSITION` com `from`/`to`). `ENDED` também é **derivado**: `ACTIVE`/`PAUSED` com `endsOn` anterior a hoje (fuso da campanha) aparece como
+  `effectiveStatus: "ENDED"` e é tratado como terminal. Ativar com o período já encerrado: `400` em `fields.status`.
+- **Período limita as agendas**: a agenda vinculada só oferece vagas se a campanha está `ACTIVE` e a data local (fuso da **agenda**) está em
+  `[startsOn, endsOn]`. Janela efetiva = interseção de regras da agenda, janela da campanha e `maxAdvanceDays`. Fora disso (inclusive **antes** do início):
+  sem horários na disponibilidade pública e no preview do admin, **404 fail-closed** na página, na vitrine/filtros e no `POST` (mesma regra de oferta do
+  consentimento global, `offerProblems`). Horário fora da janela no `POST`: `400 INVALID_SLOT`. Agendamentos já feitos **nunca** são apagados nem reescritos.
+- **Janela de inscrição (`bookingOpensAt`/`bookingClosesAt`) VALE, em instante** (datetime com fuso, não só data): antes de `bookingOpensAt` ou depois de
+  `bookingClosesAt` a oferta fecha, igual ao resto do gate da campanha (`campaignBlocksOffer(campanha, hoje, agora)`): 404 fail-closed na página e na
+  vitrine, 404 na disponibilidade, `POST` recusado sob o lock (404). Os instantes são inclusivos (no instante exato de abrir e de fechar ainda oferece;
+  um instante antes/depois fecha). Pontas opcionais. Invariante `closes > opens` (zod + CHECK `captacao_campanhas_booking_window_check`).
+  **A oferta só existe dentro de `[startsOn, endsOn]` E da janela de inscrição.** Campanha `ACTIVE` antes de `startsOn` continua fechada: abrir inscrições
+  antes do início não faz pré-inscrição (para isso, comece o período mais cedo). Os slots seguem sujeitos ao período `[startsOn, endsOn]`.
+- **Mudar o período** de modo que agendamentos existentes (AGENDADO ou pendente no prazo) fiquem fora da nova janela: `409 APPOINTMENTS_OUTSIDE_PERIOD` com
+  `appointmentsOutside` (contagem); nada é gravado. Depois de mudar período/status, o cache de disponibilidade (`captacaoAvailabilityCache`) das agendas
+  vinculadas é invalidado.
+- **Metas são só indicador** e nunca bloqueiam. `indicators`: `totalAgendas`, `scheduled` (AGENDADO), `attended` (COMPARECEU), `noShow` (FALTOU),
+  `cancelled` (CANCELADO) e `progress` (`donors`: comparecidos x `goalDonors`; `appointments`: agendados+comparecidos+faltas x `goalAppointments`; `pct` sem teto).
+  Só contagens agregadas, sem dado pessoal.
+- **Geração de agenda**: usa `createAgendaInTx` (a mesma validação de `POST /agendas`, que continua igual). `unitId`/`serviceId` precisam ser os da campanha;
+  `status` só `DRAFT` (ative pela agenda); `campanhaId` no corpo é ignorado (o vínculo vem da rota); campanha encerrada/cancelada: `409 CAMPAIGN_CLOSED`.
+  O `timezone` da agenda gerada também precisa ser o da campanha (`400` com `fields.timezone`): a oferta pública usa o **fuso da agenda** para decidir
+  "hoje" e as datas `[startsOn, endsOn]`, então um fuso diferente deslocaria o período. `agendaPrefill.description` vem só de `publicText` (a `description`
+  da campanha é interna e nunca é sugerida, porque a descrição da agenda é pública).
+- **Cache de disponibilidade e campanha**: o valor em cache guarda o gate da campanha e o fuso da agenda; a cada leitura a data de hoje é reavaliada contra
+  `[startsOn, endsOn]` e o **instante** contra a janela de inscrição (`campaignBlocksOffer`). Campanha fora do período/janela não serve mais o cache: segue para o caminho autoritativo, que responde 404. Mudança de
+  status/período/janela feita no admin invalida o cache no mesmo processo; em outras réplicas, pausar/cancelar vale no máximo após o TTL de 15 s.
+- **Unidade, serviço e fuso travados com agendas**: com ao menos uma agenda vinculada, `PUT /campanhas/:id` que MUDE `unitId`/`serviceId`/`timezone`
+  responde `409 CAMPAIGN_LOCKED_FIELDS` (`lockedFields` + `fields`); reenviar o valor atual não é mudança. Na agenda vinculada, `PUT /agendas/:id` que troque
+  `unitId`/`serviceId`/`timezone` para valor diferente do da campanha responde o mesmo `409`. Sem agendas (ou agenda avulsa) seguem editáveis. O front
+  bloqueia os mesmos campos (aba Dados da campanha e aba Dados da agenda).
+- **Só cadastro (sem indicador nem efeito)**: metas de bolsas (`goalBags`), de primeira doação (`goalFirstTimePct`) e por tipo sanguíneo
+  (`goalByBloodType`); `utm*` e `materialUrls`; `minWeightKg` e `priorityBloodTypes` (a agenda não tem campo equivalente: o pré-preenchimento do assistente de
+  agenda não os leva). Só `goalDonors` e `goalAppointments` viram indicador.
+- **"A agenda sumiu": como diagnosticar** (a agenda de campanha some do site/vitrine, mas continua no admin). Confira, nesta ordem: (1) status da agenda
+  (`ACTIVE`); (2) status da campanha (`ACTIVE`; `PAUSED`/`DRAFT`/`ENDED`/`CANCELLED` fecham; `ENDED` também é derivado de `endsOn` passado); (3) período: hoje
+  (fuso da agenda) dentro de `[startsOn, endsOn]`, inclusive antes do início; (4) janela de inscrição: agora entre `bookingOpensAt` e `bookingClosesAt`;
+  (5) consentimento global completo. Na aba Dados da campanha o aviso "No ar / Fora do ar / Inscrições encerradas" resume (1)-(4).
+- **URLs e textos**: `partnerLogoUrl` e `materialUrls` exigem `https://` no valor enviado (maiúsculas do esquema são aceitas) e são gravadas normalizadas
+  (`URL.href`); o banco tem CHECK por elemento de `material_urls` (função `captacao_urls_all_https`). `publicText` rejeita caracteres bidi/invisíveis.
+  O filtro `q` da listagem trata `%`, `_` e `\` como texto literal.
+- **Unicidade**: `slug` e `campaignCode` (maiúsculas, 3..20) únicos: `409 CAMPAIGN_CONFLICT` com `fields`.
+- **Ordem de lock**: consentimento global (`FOR SHARE`) -> campanha (`FOR UPDATE`; `FOR SHARE` no `POST` de agendamento) -> agenda. Assim uma mudança de período
+  espera os agendamentos em andamento e nenhum cai fora da janela nova.
+- **Público**: o JSON da agenda ganha só `campaign: { name, publicText, startsOn, endsOn } | null` (whitelist; nada de meta, coordenação, orçamento ou notas).
+- **Auditoria** (só ids, mesma transação, fail-closed): `CREATE_CAMPAIGN`, `UPDATE_CAMPAIGN` (`details.fields` = **nomes** dos campos enviados, nunca valores),
+  `DELETE_CAMPAIGN`, `SET_CAMPAIGN_STATUS` (`from`/`to`), `GENERATE_CAMPAIGN_AGENDA` (`agendaId` + `details.campaignId`).
+
+### Ordem de deploy (migration `20261109000001_captacao_campanhas`)
+
+1. **Aplicar a migration ANTES do código novo** (`psql -f prisma/migrations/20261109000001_captacao_campanhas/migration.sql`). Aditiva e idempotente
+   (`CREATE ... IF NOT EXISTS`, CHECKs recriadas, FK em bloco `DO`). `prisma db push` cria tabela e coluna, mas **não** os CHECKs (domínios, período, metas,
+   idades, tamanhos) nem a CHECK de ações da auditoria. O código novo lê `campanha_id` em toda consulta de agenda: sem a migration (e sem `db push`) as
+   agendas falham. O código antigo continua funcionando com a migration aplicada.
+2. Deploy do código. Campanhas só afetam agendas **criadas pela campanha**; as agendas existentes seguem iguais.
+3. **Reversão** (manual): apagar as linhas de auditoria das 5 ações novas, recolocar a CHECK de ações anterior (migration `20261108000001`),
+   `ALTER TABLE captacao_agendas DROP COLUMN campanha_id` (as agendas deixam de ser limitadas), `DROP TABLE captacao_campanhas` e
+   `DROP FUNCTION captacao_urls_all_https(text[])`.
