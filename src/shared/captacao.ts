@@ -79,6 +79,7 @@ export const LIMITS = {
     internalNotes: 5000,
     addressLine: 200,
     addressNumber: 20,
+    addressComplement: 100,
     district: 100,
     city: 100,
     email: 254,

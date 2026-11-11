@@ -82,12 +82,11 @@ export function toCampaignDto(c: CaptacaoCampanha, now: Date): CampaignDto {
     locationType: c.locationType as CampaignLocationType,
     addressLine: c.addressLine,
     addressNumber: c.addressNumber,
+    addressComplement: c.addressComplement,
     district: c.district,
     city: c.city,
     state: c.state,
     zip: c.zip,
-    latitude: c.latitude,
-    longitude: c.longitude,
     locationNotes: c.locationNotes,
     goalDonors: c.goalDonors,
     goalBags: c.goalBags,
@@ -209,8 +208,6 @@ function finalState(current: CaptacaoCampanha, patch: CampaignUpdate): CampaignI
     bookingClosesAt: pick("bookingClosesAt", current.bookingClosesAt),
     audienceKind: pick("audienceKind", current.audienceKind),
     partnerName: pick("partnerName", current.partnerName),
-    latitude: pick("latitude", current.latitude),
-    longitude: pick("longitude", current.longitude),
   };
 }
 

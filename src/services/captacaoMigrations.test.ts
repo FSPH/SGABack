@@ -294,7 +294,7 @@ describe("migration 20261109000001 (campanhas)", () => {
     expect([...checkOf("blood_types_check").matchAll(/'([ABO]+[+-])'/g)].map((m) => m[1])).toEqual([...BLOOD_TYPES]);
   });
 
-  it("invariantes no banco: fim >= início, metas > 0 (pct 0..100), idades com min <= max, geo em par, orçamento >= 0", () => {
+  it("invariantes no banco: fim >= início, metas > 0 (pct 0..100), idades com min <= max, orçamento >= 0", () => {
     expect(checkOf("period_check")).toContain('"ends_on" >= "starts_on"');
     expect(checkOf("booking_window_check")).toContain('"booking_closes_at" > "booking_opens_at"');
     const goals = checkOf("goals_check");
@@ -303,7 +303,6 @@ describe("migration 20261109000001 (campanhas)", () => {
     expect(goals).toContain('"goal_first_time_pct" >= 0 AND "goal_first_time_pct" <= 100');
     expect(checkOf("age_check")).toContain('"min_age" <= "max_age"');
     expect(checkOf("age_check")).toContain(`<= ${LIMITS.age.max}`);
-    expect(checkOf("geo_check")).toContain('("latitude" IS NULL) = ("longitude" IS NULL)');
     expect(checkOf("budget_check")).toContain('"budget_planned" >= 0');
     expect(checkOf("budget_check")).toContain('"budget_actual" >= 0');
     expect(checkOf("goal_by_blood_type_check")).toContain("jsonb_typeof");
@@ -326,6 +325,7 @@ describe("migration 20261109000001 (campanhas)", () => {
     expect(max("internal_notes")).toBe(C.internalNotes);
     expect(max("address_line")).toBe(C.addressLine);
     expect(max("address_number")).toBe(C.addressNumber);
+    expect(max("address_complement")).toBe(C.addressComplement);
     expect(max("district")).toBe(C.district);
     expect(max("city")).toBe(C.city);
     expect(max("coordinator_email")).toBe(C.email);
@@ -363,6 +363,8 @@ describe("migration 20261109000001 (campanhas)", () => {
     }
     expect(schema).toMatch(/campanha\s+CaptacaoCampanha\?\s+@relation\(fields: \[campanhaId\], references: \[id\], onDelete: Restrict\)/);
     expect(schema).toMatch(/campanhaId\s+Int\?\s+@map\("campanha_id"\)/);
+    expect(code()).not.toMatch(/latitude|longitude|geo_check/);
+    expect(model).not.toMatch(/latitude|longitude/);
     expect(model).toMatch(/slug\s+String\s+@unique/);
     expect(model).toMatch(/campaignCode\s+String\s+@unique @map\("campaign_code"\)/);
   });

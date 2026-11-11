@@ -126,8 +126,6 @@ export type CampaignInvariantState = {
   bookingClosesAt?: Date | null;
   audienceKind?: string | null;
   partnerName?: string | null;
-  latitude?: number | null;
-  longitude?: number | null;
 };
 
 /** Erros por campo do estado final (vazio = ok). Fonte única do create, do update e do status. */
@@ -142,9 +140,6 @@ export function campaignInvariantErrors(c: CampaignInvariantState): Record<strin
     fields.bookingClosesAt = "O fechamento das inscrições deve ser posterior à abertura";
   }
   if (c.audienceKind === "FECHADO_PARCEIRO" && !c.partnerName) fields.partnerName = "Público fechado exige o nome do parceiro";
-  if ((c.latitude == null) !== (c.longitude == null)) {
-    fields[c.latitude == null ? "latitude" : "longitude"] = "Informe latitude e longitude juntas, ou nenhuma";
-  }
   return fields;
 }
 
@@ -228,6 +223,7 @@ const campaignShape = {
   locationType: z.enum(CAMPAIGN_LOCATION_TYPES),
   addressLine: optText(C.addressLine),
   addressNumber: optText(C.addressNumber),
+  addressComplement: optText(C.addressComplement),
   district: optText(C.district),
   city: optText(C.city),
   state: opt(z.string().trim().toUpperCase().regex(/^[A-Z]{2}$/, "Use a sigla da UF (2 letras)")),
@@ -238,8 +234,6 @@ const campaignShape = {
       .transform(onlyDigits)
       .refine((d) => d.length === 8, "CEP deve ter 8 dígitos"),
   ),
-  latitude: opt(z.number().min(-90).max(90)),
-  longitude: opt(z.number().min(-180).max(180)),
   locationNotes: optText(C.locationNotes),
   goalDonors: goal,
   goalBags: opt(goal),
@@ -393,12 +387,11 @@ export type CampaignDto = {
   locationType: CampaignLocationType;
   addressLine: string | null;
   addressNumber: string | null;
+  addressComplement: string | null;
   district: string | null;
   city: string | null;
   state: string | null;
   zip: string | null;
-  latitude: number | null;
-  longitude: number | null;
   locationNotes: string | null;
   goalDonors: number;
   goalBags: number | null;

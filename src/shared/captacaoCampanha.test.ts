@@ -136,15 +136,12 @@ describe("invariantes do estado final", () => {
     expect(campaignInvariantErrors({ minAge: 18, acceptsMinors: false })).toEqual({});
   });
 
-  it("fechamento das inscrições depois da abertura; público fechado exige parceiro; lat/long em par", () => {
+  it("fechamento das inscrições depois da abertura; público fechado exige parceiro", () => {
     const a = new Date("2026-06-01T10:00:00Z");
     expect(campaignInvariantErrors({ bookingOpensAt: a, bookingClosesAt: a }).bookingClosesAt).toBeTruthy();
     expect(campaignInvariantErrors({ bookingOpensAt: a, bookingClosesAt: new Date("2026-06-02T10:00:00Z") })).toEqual({});
     expect(campaignInvariantErrors({ audienceKind: "FECHADO_PARCEIRO" }).partnerName).toBeTruthy();
     expect(campaignInvariantErrors({ audienceKind: "FECHADO_PARCEIRO", partnerName: "Empresa X" })).toEqual({});
-    expect(campaignInvariantErrors({ latitude: -23.5 }).longitude).toBeTruthy();
-    expect(campaignInvariantErrors({ longitude: -46.6 }).latitude).toBeTruthy();
-    expect(campaignInvariantErrors({ latitude: -23.5, longitude: -46.6 })).toEqual({});
   });
 });
 
@@ -255,6 +252,13 @@ describe("CampaignInputSchema (strict)", () => {
     expect(CampaignInputSchema.safeParse({ ...valid, zip: "123" }).success).toBe(false);
     expect(CampaignInputSchema.safeParse({ ...valid, coordinatorEmail: "x" }).success).toBe(false);
     expect(CampaignInputSchema.safeParse({ ...valid, coordinatorPhone: "abc" }).success).toBe(false);
+  });
+
+  it("complemento opcional (<= 100, em branco vira null) e latitude/longitude não existem mais (.strict)", () => {
+    expect(CampaignInputSchema.parse({ ...valid, addressComplement: " Sala 2 " }).addressComplement).toBe("Sala 2");
+    expect(CampaignInputSchema.parse({ ...valid, addressComplement: "  " }).addressComplement).toBeNull();
+    expect(CampaignInputSchema.safeParse({ ...valid, addressComplement: "x".repeat(101) }).success).toBe(false);
+    expect(CampaignInputSchema.safeParse({ ...valid, latitude: -23.5, longitude: -46.6 }).success).toBe(false);
   });
 
   it("orçamento: >= 0, até 2 casas; datas de inscrição ISO com fuso viram Date", () => {

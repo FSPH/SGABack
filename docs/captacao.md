@@ -620,6 +620,15 @@ Montadas depois do guard por nível e **fora** da allowlist do atendimento (que 
 - **Auditoria** (só ids, mesma transação, fail-closed): `CREATE_CAMPAIGN`, `UPDATE_CAMPAIGN` (`details.fields` = **nomes** dos campos enviados, nunca valores),
   `DELETE_CAMPAIGN`, `SET_CAMPAIGN_STATUS` (`from`/`to`), `GENERATE_CAMPAIGN_AGENDA` (`agendaId` + `details.campaignId`).
 
+### Endereço do local (sem coordenadas)
+
+O local da campanha é um endereço normal: `zip` (CEP, 8 dígitos), `addressLine` (logradouro), `addressNumber`, `addressComplement` (opcional, até 100),
+`district`, `city`, `state` (UF). **Não há latitude/longitude**: nem coluna, nem campo no contrato. No front, o CEP é consultado no **ViaCEP**
+(`https://viacep.com.br/ws/{cep}/json/`, base dos Correios; a API oficial dos Correios exige contrato/token, que não pode ir ao navegador) e preenche só os campos
+vazios. O mapa de conferência usa o embed do OpenStreetMap e geocodifica **sob demanda** no Nominatim (botão "Ver no mapa" ou fim da busca de CEP);
+as coordenadas ficam só na memória do navegador e **não são salvas**. O back não recebe nem guarda nada disso. CSP do SPA: `connect-src` para `viacep.com.br`
+e `nominatim.openstreetmap.org`; `frame-src` para `www.openstreetmap.org` (ver `SGAFront/nginx/security-headers.conf.template`).
+
 ### Ordem de deploy (migration `20261109000001_captacao_campanhas`)
 
 1. **Aplicar a migration ANTES do código novo** (`psql -f prisma/migrations/20261109000001_captacao_campanhas/migration.sql`). Aditiva e idempotente

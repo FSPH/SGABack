@@ -496,7 +496,7 @@ model CaptacaoCampanha {
   startsOn            DateTime  @map("starts_on") @db.Date
   endsOn              DateTime  @map("ends_on") @db.Date
   timezone            String    @default("America/Sao_Paulo")
-  /// Informativos (não bloqueiam o agendamento).
+  /// Janela de inscrição: fora dela (em instante) a oferta das agendas vinculadas fecha.
   bookingOpensAt      DateTime? @map("booking_opens_at") @db.Timestamptz(3)
   bookingClosesAt     DateTime? @map("booking_closes_at") @db.Timestamptz(3)
   unitId              Int       @map("unit_id")
@@ -505,12 +505,11 @@ model CaptacaoCampanha {
   locationType        String    @map("location_type")
   addressLine         String?   @map("address_line")
   addressNumber       String?   @map("address_number")
+  addressComplement   String?   @map("address_complement")
   district            String?
   city                String?
   state               String?
   zip                 String?
-  latitude            Float?
-  longitude           Float?
   locationNotes       String?   @map("location_notes")
   /// Metas: só indicador, nunca bloqueiam agendamento.
   goalDonors          Int       @map("goal_donors")

@@ -1,7 +1,10 @@
 /**
  * Seed de DESENVOLVIMENTO da Captação: duas agendas ativas + agendamentos de HOJE (para testar "Agendados do dia"):
  * a principal (e-mail obrigatório + confirmação por e-mail) e uma SEM e-mail (OFF + CPF obrigatório, agenda direta).
- * Idempotente e NÃO destrutivo: só mexe nas agendas de slug SEED_SLUG / SEED_OFF_SLUG (recria os agendamentos delas a cada execução).
+ * Também cria CAMPANHAS de exemplo (ativa com as duas agendas vinculadas, rascunho, pausada, encerrada pela data e cancelada),
+ * com datas relativas a hoje, para exercitar a aba Campanhas (filtros, status efetivo, indicadores, gerar agenda).
+ * Idempotente e NÃO destrutivo: só mexe nas agendas de slug SEED_SLUG / SEED_OFF_SLUG (recria os agendamentos delas a cada execução)
+ * e nas campanhas de slug "seed-campanha-*" (upsert por slug; nunca apaga nada).
  * Uso: npm run seed:captacao   (exige ao menos 1 unidade/serviço; recusa NODE_ENV=production)
  * Dados 100% fictícios (nomes, CPFs e e-mails de exemplo).
  */
@@ -26,6 +29,84 @@ const PRIVACY =
   "a qualquer momento. Este texto é apenas um exemplo e deve ser substituído pelo texto aprovado pelo jurídico.";
 const HEALTH = "TEXTO DE EXEMPLO (DESENVOLVIMENTO) — Autorizo o tratamento das minhas respostas sobre saúde para avaliar a elegibilidade à doação.";
 const GUARDIAN = "TEXTO DE EXEMPLO (DESENVOLVIMENTO) — Sou o responsável legal e autorizo a doação do menor sob minha responsabilidade.";
+
+const CAMPAIGN_SLUGS = {
+  active: "seed-campanha-junho-vermelho",
+  draft: "seed-campanha-coleta-movel",
+  paused: "seed-campanha-estoque-critico",
+  ended: "seed-campanha-semana-doador",
+  cancelled: "seed-campanha-mutirao-cancelado",
+} as const;
+
+/** Soma `days` a uma data local "AAAA-MM-DD" (aritmética em UTC, sem fuso). */
+function addDaysKey(key: string, days: number): string {
+  const [y, m, d] = key.split("-").map(Number);
+  return new Date(Date.UTC(y, m - 1, d + days)).toISOString().slice(0, 10);
+}
+const asDate = (key: string) => new Date(`${key}T00:00:00.000Z`);
+
+/**
+ * Campanhas de exemplo (datas relativas a hoje). Cobrem os estados/tipos da tela: a ATIVA cobre hoje e recebe as duas agendas
+ * do seed (1:N); a ENCERRADA está gravada como ACTIVE com fim no passado (o status efetivo derivado é ENDED).
+ */
+function campaignSeeds(today: string, unitId: number, serviceId: number): Array<Prisma.CaptacaoCampanhaUncheckedCreateInput> {
+  const common = {
+    timezone: TZ, unitId, serviceId, acceptsMinors: false, audienceKind: "ABERTO", priorityBloodTypes: [] as string[], materialUrls: [] as string[],
+  };
+  return [
+    {
+      ...common, slug: CAMPAIGN_SLUGS.active, campaignCode: "SEED-JUNHO26", name: "Junho Vermelho — Seed", status: "ACTIVE",
+      actionType: "DATA_COMEMORATIVA", locationType: "UNIDADE_FIXA",
+      description: "Campanha anual de incentivo à doação (exemplo de desenvolvimento).",
+      publicText: "Junho Vermelho: doe sangue e salve vidas. Agende seu horário e traga um documento com foto.",
+      startsOn: asDate(addDaysKey(today, -5)), endsOn: asDate(addDaysKey(today, 25)),
+      addressLine: "Av. Paulista", addressNumber: "1000", addressComplement: "Térreo", district: "Bela Vista", city: "São Paulo", state: "SP", zip: "01310100",
+      locationNotes: "Entrada pela recepção principal.",
+      goalDonors: 200, goalBags: 180, goalAppointments: 300, goalFirstTimePct: 30,
+      goalByBloodType: { "O-": 30, "A-": 20, "B-": 15 },
+      minAge: 16, maxAge: 69, acceptsMinors: true, minWeightKg: 50, priorityBloodTypes: ["O-", "A-", "B-"],
+      preDonationGuidance: "Estar alimentado e hidratado, dormir bem na noite anterior e levar documento oficial com foto.",
+      coordinatorName: "Mariana Teixeira (exemplo)", coordinatorEmail: "coordenacao@exemplo.test", coordinatorPhone: "11987650100",
+      partnerName: "Instituto Exemplo", partnerLogoUrl: "https://exemplo.test/logo.png",
+      utmSource: "cartaz", utmMedium: "qrcode", utmCampaign: "junho-vermelho",
+      materialUrls: ["https://exemplo.test/cartaz.pdf"], internalNotes: "Dados fictícios de desenvolvimento.",
+      budgetPlanned: 5000, budgetActual: 1200,
+    },
+    {
+      ...common, slug: CAMPAIGN_SLUGS.draft, campaignCode: "SEED-MOVEL", name: "Coleta Externa — Empresa Exemplo (Seed)", status: "DRAFT",
+      actionType: "COLETA_EXTERNA_MOVEL", locationType: "UNIDADE_MOVEL", audienceKind: "FECHADO_PARCEIRO",
+      description: "Coleta com unidade móvel em empresa parceira (rascunho).",
+      startsOn: asDate(addDaysKey(today, 30)), endsOn: asDate(addDaysKey(today, 32)),
+      bookingOpensAt: new Date(`${addDaysKey(today, 20)}T11:00:00.000Z`), bookingClosesAt: new Date(`${addDaysKey(today, 31)}T20:00:00.000Z`),
+      addressLine: "Rua das Flores", addressNumber: "250", district: "Centro", city: "Campinas", state: "SP", zip: "13010000",
+      locationNotes: "Estacionamento coberto; ponto de energia disponível.",
+      goalDonors: 60, goalBags: 50, minAge: 18, maxAge: 69, minWeightKg: 50,
+      coordinatorName: "Rafael Prado (exemplo)", coordinatorEmail: "rh@exemplo.test", partnerName: "Empresa Exemplo Ltda",
+      internalNotes: "Aguardando confirmação da unidade móvel.", budgetPlanned: 1500,
+    },
+    {
+      ...common, slug: CAMPAIGN_SLUGS.paused, campaignCode: "SEED-ESTOQUE", name: "Estoque Crítico O- — Seed", status: "PAUSED",
+      actionType: "ESTOQUE_CRITICO", locationType: "UNIDADE_FIXA",
+      publicText: "Estoque de O negativo em nível crítico. Sua doação é urgente.",
+      startsOn: asDate(addDaysKey(today, -2)), endsOn: asDate(addDaysKey(today, 10)),
+      goalDonors: 80, goalAppointments: 120, priorityBloodTypes: ["O-"], minAge: 18, maxAge: 69,
+      coordinatorName: "Equipe de captação (exemplo)",
+    },
+    {
+      ...common, slug: CAMPAIGN_SLUGS.ended, campaignCode: "SEED-SEMANA", name: "Semana do Doador — Seed", status: "ACTIVE",
+      actionType: "MUTIRAO", locationType: "PARCEIRO",
+      description: "Campanha já encerrada pela data (status gravado ACTIVE; o efetivo é ENDED).",
+      startsOn: asDate(addDaysKey(today, -40)), endsOn: asDate(addDaysKey(today, -30)),
+      goalDonors: 100, goalBags: 90, coordinatorName: "Equipe de captação (exemplo)", budgetPlanned: 800, budgetActual: 760,
+    },
+    {
+      ...common, slug: CAMPAIGN_SLUGS.cancelled, campaignCode: "SEED-CANCEL", name: "Mutirão Cancelado — Seed", status: "CANCELLED",
+      actionType: "CAMPANHA_ONLINE", locationType: "UNIDADE_FIXA",
+      startsOn: asDate(addDaysKey(today, 5)), endsOn: asDate(addDaysKey(today, 12)),
+      goalDonors: 40, coordinatorName: "Equipe de captação (exemplo)", internalNotes: "Cancelada por indisponibilidade do local.",
+    },
+  ];
+}
 
 type Seeded = { time: string; name: string; cpf: string; status: string; email: string | null; phone: string };
 
@@ -129,10 +210,21 @@ async function main() {
 
   const hasher = createCaptacaoHasher(process.env.CAPTACAO_PEPPER && process.env.CAPTACAO_PEPPER.length >= 32 ? process.env.CAPTACAO_PEPPER : DEV_PEPPER);
   const today = toLocal(new Date(), TZ).date;
+  // 2) Campanhas de exemplo (upsert por slug). A ativa cobre hoje e recebe as duas agendas do seed.
+  const campaigns = campaignSeeds(today, service.unitId, service.id);
+  const campaignIds = new Map<string, number>();
+  for (const c of campaigns) {
+    const { slug, ...rest } = c;
+    const row = await prisma.captacaoCampanha.upsert({ where: { slug }, update: rest, create: c });
+    campaignIds.set(slug, row.id);
+  }
+  const activeCampaignId = campaignIds.get(CAMPAIGN_SLUGS.active)!;
+
   const base = {
     description: "Agenda de exemplo para desenvolvimento",
     unitId: service.unitId,
     serviceId: service.id,
+    campanhaId: activeCampaignId,
     status: "ACTIVE",
     timezone: TZ,
     slotCapacity: 3,
@@ -155,6 +247,8 @@ async function main() {
 
   console.log(`✔ Agenda "${SEED_SLUG}" (id ${mainAgenda.id}) ativa; ${PEOPLE.length} agendamentos criados para hoje (${today}).`);
   console.log(`✔ Agenda "${SEED_OFF_SLUG}" (id ${off.id}) ativa, SEM e-mail (OFF, CPF obrigatório); ${PEOPLE_OFF.length} agendamentos de hoje sem e-mail.`);
+  console.log(`✔ ${campaigns.length} campanhas de exemplo (slugs "seed-campanha-*"); a ativa ("${CAMPAIGN_SLUGS.active}") tem as 2 agendas acima vinculadas.`);
+  console.log("  Abra Captação > Campanhas para vê-las (ativa, rascunho, pausada, encerrada pela data e cancelada).");
   console.log("  Abra Captação > Agendados do dia. Busca por CPF de exemplo: 529.982.247-25");
 }
 
