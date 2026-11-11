@@ -11,7 +11,7 @@ export const MAX_PLAUSIBLE_MIN = 24 * 60;
 export const SINGLE_STEP_NAME = "Etapa única";
 
 export type TimelineEventType =
-  | "created" | "called" | "recalled" | "started" | "paused" | "resumed" | "finished" | "absent" | "cancelled" | "forwarded";
+  | "created" | "called" | "recalled" | "started" | "paused" | "resumed" | "finished" | "absent" | "cancelled" | "forwarded" | "lost";
 
 export interface TimelineEvent {
   id: number;
@@ -148,6 +148,78 @@ export function stepWaits(timelines: TicketTimeline[]): TimingResult<StepStat> {
   return { items, incompleteTickets, discarded };
 }
 
+/** Atendimento (started -> finished|forwarded) reconstruído da linha do tempo. */
+export interface ServiceSpan<E extends TimelineEvent = TimelineEvent> {
+  start: E;
+  /** 'called' mais recente antes do início (null = início sem chamada). */
+  calledAt: Date | null;
+  /** null = atendimento ainda aberto (sem finished/forwarded). */
+  end: E | null;
+  /** Soma das pausas já retomadas (ms). */
+  pausedMs: number;
+  /** Pausa ainda aberta (sem 'resumed'). */
+  pausedSince: Date | null;
+}
+
+export interface TimelineWalk<E extends TimelineEvent = TimelineEvent> {
+  spans: ServiceSpan<E>[];
+  /** Anomalia na sequência: started duplicado/sem operador/sem called ou encerramento sem started. */
+  anomalous: boolean;
+}
+
+/** Pausa acumulada até `at` (ms), incluindo pausa aberta descontada até esse instante. */
+export function pausedMsUntil(span: ServiceSpan<TimelineEvent>, at: Date): number {
+  return span.pausedMs + (span.pausedSince ? at.getTime() - span.pausedSince.getTime() : 0);
+}
+
+/**
+ * Máquina de estados única (fonte de verdade) da linha do tempo, sobre eventos já ordenados:
+ * called -> started -> (paused/resumed)* -> finished|forwarded. Nunca lança nem interrompe:
+ * anomalias só marcam `anomalous`; atendimentos sem encerramento ficam com `end: null`.
+ * Eventos recalled/created/absent/cancelled/lost não alteram os intervalos.
+ */
+export function walkTimeline<E extends TimelineEvent>(events: E[]): TimelineWalk<E> {
+  const spans: ServiceSpan<E>[] = [];
+  let anomalous = false;
+  let lastCalled: Date | null = null;
+  let open: ServiceSpan<E> | null = null;
+
+  for (const e of events) {
+    switch (e.eventType) {
+      case "called":
+        lastCalled = e.occurredAt;
+        break;
+      case "started":
+        if (open) { anomalous = true; break; } // started duplicado: mantém o primeiro
+        if (e.operatorId === null || !lastCalled) anomalous = true;
+        open = { start: e, calledAt: lastCalled, end: null, pausedMs: 0, pausedSince: null };
+        spans.push(open);
+        lastCalled = null;
+        break;
+      case "paused":
+        if (open && !open.pausedSince) open.pausedSince = e.occurredAt;
+        break;
+      case "resumed":
+        if (open?.pausedSince) {
+          open.pausedMs += e.occurredAt.getTime() - open.pausedSince.getTime();
+          open.pausedSince = null;
+        }
+        break;
+      case "finished":
+      case "forwarded":
+        if (!open) { anomalous = true; break; }
+        open.pausedMs = pausedMsUntil(open, e.occurredAt);
+        open.pausedSince = null;
+        open.end = e;
+        open = null;
+        break;
+      default:
+        break;
+    }
+  }
+  return { spans, anomalous };
+}
+
 /**
  * Tempos por operador, atribuídos ao operador do evento 'started':
  *  - resposta = 'called' (mais recente antes do início) -> 'started';
@@ -163,53 +235,23 @@ export function operatorTimings(timelines: TicketTimeline[]): TimingResult<Opera
   let incompleteTickets = 0;
 
   for (const tl of timelines) {
-    const out: Array<{ operatorId: number; kind: "response" | "service"; min: number }> = [];
-    let complete = true;
-    let lastCalled: Date | null = null;
-    let open: { operatorId: number; at: Date; pausedMs: number; pausedSince: Date | null } | null = null;
+    const walk = walkTimeline(tl.events);
+    if (walk.anomalous || walk.spans.some((s) => !s.end)) { incompleteTickets++; continue; }
 
-    for (const e of tl.events) {
-      switch (e.eventType) {
-        case "called":
-          lastCalled = e.occurredAt;
-          break;
-        case "started":
-          if (open || e.operatorId === null || !lastCalled) { complete = false; break; }
-          out.push({ operatorId: e.operatorId, kind: "response", min: minutes(lastCalled, e.occurredAt) });
-          open = { operatorId: e.operatorId, at: e.occurredAt, pausedMs: 0, pausedSince: null };
-          lastCalled = null;
-          break;
-        case "paused":
-          if (open && !open.pausedSince) open.pausedSince = e.occurredAt;
-          break;
-        case "resumed":
-          if (open?.pausedSince) {
-            open.pausedMs += e.occurredAt.getTime() - open.pausedSince.getTime();
-            open.pausedSince = null;
-          }
-          break;
-        case "finished":
-        case "forwarded": {
-          if (!open) { complete = false; break; }
-          const pausedMs = open.pausedMs + (open.pausedSince ? e.occurredAt.getTime() - open.pausedSince.getTime() : 0);
-          out.push({ operatorId: open.operatorId, kind: "service", min: minutes(open.at, e.occurredAt) - pausedMs / 60_000 });
-          open = null;
-          break;
-        }
-        default:
-          break; // recalled/created/absent/cancelled não alteram os intervalos
+    for (const s of walk.spans) {
+      const { operatorId, occurredAt } = s.start;
+      if (operatorId === null || !s.calledAt || !s.end) continue; // garantido pela checagem acima
+      const samples: Array<{ kind: "response" | "service"; min: number }> = [
+        { kind: "response", min: minutes(s.calledAt, occurredAt) },
+        { kind: "service", min: minutes(occurredAt, s.end.occurredAt) - s.pausedMs / 60_000 },
+      ];
+      for (const sample of samples) {
+        const [v] = clean([sample.min], discarded);
+        if (v === undefined) continue;
+        const g = acc.get(operatorId) ?? { response: [], service: [] };
+        g[sample.kind].push(v);
+        acc.set(operatorId, g);
       }
-      if (!complete) break;
-    }
-    if (open) complete = false; // atendimento iniciado e nunca encerrado
-    if (!complete) { incompleteTickets++; continue; }
-
-    for (const s of out) {
-      const [v] = clean([s.min], discarded);
-      if (v === undefined) continue;
-      const g = acc.get(s.operatorId) ?? { response: [], service: [] };
-      g[s.kind].push(v);
-      acc.set(s.operatorId, g);
     }
   }
 

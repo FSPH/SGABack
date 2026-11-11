@@ -27,6 +27,23 @@ export class OperatorDirectoryModel {
     }
   }
 
+  /** Nomes conhecidos em lote (1 query). Best-effort: falha ou ausência => entrada faltando; nunca lança. */
+  static async findNames(operatorIds: number[]): Promise<Map<number, string>> {
+    const out = new Map<number, string>();
+    const ids = [...new Set(operatorIds)];
+    if (ids.length === 0) return out;
+    try {
+      const rows = await db().operatorDirectory.findMany({
+        where: { operatorId: { in: ids } },
+        select: { operatorId: true, name: true },
+      });
+      for (const r of rows) if (r.name) out.set(r.operatorId, r.name);
+    } catch {
+      // degrada: o chamador usa o fallback legível
+    }
+    return out;
+  }
+
   /**
    * Best-effort: nunca lança (falha só gera warn, sem o nome) para não quebrar o fluxo de ocupação da sala.
    * Retorna true quando gravou.

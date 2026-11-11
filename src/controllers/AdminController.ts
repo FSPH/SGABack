@@ -8,9 +8,13 @@ import { getBusinessDayStart, getStartOfToday } from "../lib/dateUtils.ts";
 import { RoomModel } from "../models/Room.ts";
 import { RoomEvents } from "../services/RoomEvents.ts";
 import { getOperatorId } from "../lib/utils.ts";
+import { TicketHistoryService } from "../services/TicketHistoryService.ts";
+import { parseId } from "../utils/params.ts";
 import { z } from "zod";
 
 const MAX_OPERATORS_LIMIT = 50;
+const MAX_SEARCH_LENGTH = 50;
+const MAX_HISTORY_WINDOW = 10_000;
 
 /**
  * Interpreta `max_operators` do corpo: `undefined` (ausente) = não altera; `null` = padrão global;
@@ -101,14 +105,17 @@ export class AdminController {
 
     const pageRaw = parseInt(c.req.query("page") || "1", 10);
     const limitRaw = parseInt(c.req.query("limit") || "20", 10);
-    const page = Number.isFinite(pageRaw) && pageRaw >= 1 ? Math.min(pageRaw, 100_000) : 1;
     const limit = Number.isFinite(limitRaw) && limitRaw >= 1 ? Math.min(limitRaw, 100) : 20;
-    const search = c.req.query("search") || "";
-    const unitId = c.req.query("unitId") ? Number(c.req.query("unitId")) : undefined;
+    // Teto de offset (page*limit <= MAX_HISTORY_WINDOW): page acima do teto é limitada à última página alcançável.
+    const maxPage = Math.max(1, Math.floor(MAX_HISTORY_WINDOW / limit));
+    const page = Number.isFinite(pageRaw) && pageRaw >= 1 ? Math.min(pageRaw, maxPage) : 1;
+    const search = (c.req.query("search") || "").slice(0, MAX_SEARCH_LENGTH);
+    const unitIdRaw = c.req.query("unitId");
+    const unitId = unitIdRaw !== undefined ? parseId(unitIdRaw) : undefined;
     const from = c.req.query("from");
     const to = c.req.query("to");
 
-    if (unitId !== undefined && !Number.isInteger(unitId)) {
+    if (unitId === null) {
       return c.json({ error: "unitId inválido" }, 400);
     }
     const fromDate = from ? new Date(from) : undefined;
@@ -143,6 +150,9 @@ export class AdminController {
       }),
       prisma.ticket.count({ where }),
     ]);
+
+    // 1 query de eventos + 1 de nomes para a página toda; degrada (legacy) sem lançar
+    const summaries = await TicketHistoryService.summaries(tickets);
 
     return c.json({
       tickets: tickets.map(t => ({
@@ -185,10 +195,22 @@ export class AdminController {
         // Observações
         notes: t.notes ?? null,
         rating: t.rating ?? null,
+
+        // Rastreabilidade (operadores, tempos, transferências)
+        summary: summaries.get(t.id) ?? null,
       })),
       total,
       pages: Math.ceil(total / limit),
     });
+  }
+
+  /** Linha do tempo de uma senha (admin; sem customer_name/notes). Sem escopo por unidade, como /admin/tickets. */
+  static async getTicketTimeline(c: Context) {
+    const id = parseId(c.req.param("id"));
+    if (id === null) return c.json({ error: "Parâmetro id inválido", code: "INVALID_ID" }, 400);
+    const timeline = await TicketHistoryService.timeline(id);
+    if (!timeline) return c.json({ error: "Senha não encontrada", code: "TICKET_NOT_FOUND" }, 404);
+    return c.json(timeline);
   }
 
   // --- Rooms ---

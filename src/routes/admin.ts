@@ -340,6 +340,7 @@ admin.delete("/totems/:id", async (c) => {
 
 // ── Ticket History & Search ──────────────────────────────────────────────────
 admin.get("/tickets", AdminController.getTickets);
+admin.get("/tickets/:id/timeline", AdminController.getTicketTimeline);
 
 
 // ── Priority Types ───────────────────────────────────────────────────────────

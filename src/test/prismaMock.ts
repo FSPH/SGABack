@@ -65,15 +65,19 @@ export function createPrismaMock() {
       count: vi.fn(),
       create: vi.fn(),
       update: vi.fn(),
+      updateMany: vi.fn(),
     },
     workflow: { findFirst: vi.fn(async () => null) },
+    workflowStep: { findMany: vi.fn() },
     ticketEvent: {
       create: vi.fn(),
+      createMany: vi.fn(),
       findMany: vi.fn(),
     },
     operatorDirectory: {
       upsert: vi.fn(),
       findUnique: vi.fn(),
+      findMany: vi.fn(),
     },
     roomCancelReason: {
       findMany: vi.fn(),
