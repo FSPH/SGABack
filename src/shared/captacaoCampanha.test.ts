@@ -304,6 +304,25 @@ describe("CampaignInputSchema (strict)", () => {
   });
 });
 
+describe("requiredFields (prefill dos dados pedidos ao doador)", () => {
+  it("aceita {}, objeto válido e null; ausente continua válido", () => {
+    expect(CampaignInputSchema.parse({ ...valid, requiredFields: {} }).requiredFields).toEqual({});
+    expect(CampaignInputSchema.parse({ ...valid, requiredFields: { cpf: "REQUIRED" } }).requiredFields).toEqual({ cpf: "REQUIRED" });
+    expect(CampaignInputSchema.parse({ ...valid, requiredFields: null }).requiredFields).toBeNull();
+    expect(CampaignInputSchema.parse(valid).requiredFields).toBeUndefined();
+  });
+
+  it("rejeita chave desconhecida e modo inválido (OFF)", () => {
+    expect(CampaignInputSchema.safeParse({ ...valid, requiredFields: { email: "REQUIRED" } }).success).toBe(false);
+    expect(CampaignInputSchema.safeParse({ ...valid, requiredFields: { cpf: "OFF" } }).success).toBe(false);
+  });
+
+  it("o update aceita null (volta ao padrão) e ausente não muda", () => {
+    expect(CampaignUpdateSchema.parse({ requiredFields: null }).requiredFields).toBeNull();
+    expect("requiredFields" in CampaignUpdateSchema.parse({ name: "Nome ok" })).toBe(false);
+  });
+});
+
 describe("CampaignUpdateSchema / status / listagem", () => {
   it("update é parcial, strict e permite null nos opcionais; status não passa por aqui", () => {
     expect(CampaignUpdateSchema.parse({})).toEqual({});

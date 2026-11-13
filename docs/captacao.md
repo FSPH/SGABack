@@ -225,6 +225,7 @@ injetar `fetch`/segredo ou definir o opt-in explicitamente.
 - Sem o double opt-in não há prova de que o CPF informado é de quem agendou. A barreira contra abuso passa a ser:
   CAPTCHA + teto por rede (`CAPTACAO_MAX_PER_IP_DAY`) + rate limits + 409 de duplicidade por CPF. Quem conhece o CPF
   de outra pessoa pode ocupar uma vaga em nome dela; a gestão cancela (ação auditada).
+- O `requiredFields` da **campanha** é só prefill da agenda gerada (ver seção Campanhas): não coleta nada por si; o CPF/nascimento passam a ser coletados apenas conforme a agenda final.
 - O **aviso de privacidade global deve refletir** os modos usados: agenda sem e-mail não coleta nem usa e-mail;
   o CPF passa a ser a identificação do titular; a consulta/cancelamento é feita pelo código exibido na tela.
 - Reenvio de e-mail pela gestão (`POST /emails/:id/reenviar`) em agendamento sem e-mail do doador: `409 NO_DONOR_EMAIL`.
@@ -606,6 +607,18 @@ Montadas depois do guard por nível e **fora** da allowlist do atendimento (que 
 - **Só cadastro (sem indicador nem efeito)**: metas de bolsas (`goalBags`), de primeira doação (`goalFirstTimePct`) e por tipo sanguíneo
   (`goalByBloodType`); `utm*` e `materialUrls`; `minWeightKg` e `priorityBloodTypes` (a agenda não tem campo equivalente: o pré-preenchimento do assistente de
   agenda não os leva). Só `goalDonors` e `goalAppointments` viram indicador.
+- **Dados pedidos ao doador (`requiredFields`, migration `20261111000001_captacao_campanha_dados_doador`)**: coluna JSONB opcional da campanha
+  (`captacao_campanhas.required_fields`, CHECK: nula ou objeto) com o mesmo formato da agenda (`{ phone?, cpf?, birthDate? }` -> `REQUIRED|OPTIONAL`;
+  chave desconhecida e modo fora do enum => `400`). É só o **valor inicial (prefill)** dos "Dados pedidos ao doador" das agendas geradas: **não restringe**
+  a agenda (que segue editável e é a única fonte de verdade) e **agendas já geradas não mudam**. `null`/ausente = a campanha não define (padrão da agenda).
+  `PUT`: ausente não muda; `null` volta ao padrão (`Prisma.JsonNull`). Com política de idade na campanha (`minAge`/`maxAge`/`acceptsMinors`) a data de
+  nascimento é sempre `REQUIRED` (`effectiveRequiredFields`, a mesma regra da agenda): aplicada na gravação (estado final, também quando só a idade muda e já
+  há `requiredFields`) e em `agendaPrefill.requiredFields`. Leitura tolerante: valor gravado fora do schema vira `null`. Não invalida o cache de disponibilidade
+  (não afeta a oferta). Auditoria: só o **nome** `requiredFields` em `details.fields`. Não aparece no JSON público (`PublicCampaign` é whitelist).
+  **Privacidade**: a campanha pode pré-configurar a coleta de telefone, CPF e data de nascimento. O CPF só passa a ser obrigatório na agenda gerada quando ela
+  dispensa o e-mail (`OPTIONAL`/`OFF`: o CPF vira a identificação do titular) e a data de nascimento só é forçada para conferir a idade. O aviso de privacidade
+  global (Admin > Configurações, conteúdo do controlador) precisa citar o CPF como identificador e o uso do nascimento para conferência de idade; se não citar,
+  publicar nova versão do aviso (`G-n`).
 - **"A agenda sumiu": como diagnosticar** (a agenda de campanha some do site/vitrine, mas continua no admin). Confira, nesta ordem: (1) status da agenda
   (`ACTIVE`); (2) status da campanha (`ACTIVE`; `PAUSED`/`DRAFT`/`ENDED`/`CANCELLED` fecham; `ENDED` também é derivado de `endsOn` passado); (3) período: hoje
   (fuso da agenda) dentro de `[startsOn, endsOn]`, inclusive antes do início; (4) janela de inscrição: agora entre `bookingOpensAt` e `bookingClosesAt`;

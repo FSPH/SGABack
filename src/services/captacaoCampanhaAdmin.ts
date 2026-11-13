@@ -18,7 +18,14 @@ import { db } from "../lib/prisma.ts";
 import { CaptacaoAgendaModel, dateKeyToDb } from "../models/CaptacaoAgenda.ts";
 import { CaptacaoCampanhaModel, type CampaignCounts, type CampanhaRow } from "../models/CaptacaoCampanha.ts";
 import { CaptacaoParceiroModel } from "../models/CaptacaoParceiro.ts";
-import { AgendaInputSchema, AgendaRegrasPutSchema, BloqueiosPutSchema } from "../shared/captacao.ts";
+import {
+  AgendaInputSchema,
+  AgendaRegrasPutSchema,
+  BloqueiosPutSchema,
+  RequiredFieldsSchema,
+  effectiveRequiredFields,
+  type RequiredFields,
+} from "../shared/captacao.ts";
 import {
   CampaignInputSchema,
   CampaignListQuerySchema,
@@ -69,6 +76,19 @@ const iso = (d: Date | null): string | null => (d ? d.toISOString() : null);
 /** Linha da campanha; `partner` vem do include do model (ausente = sem parceiro carregado). */
 type CampaignSource = CaptacaoCampanha & { partner?: CampaignPartnerRef | null };
 
+/** JSON gravado -> RequiredFields; nulo ou lixo (fora do schema) vira null (= padrão da agenda), nunca quebra a leitura. */
+function parseRequiredFields(raw: unknown): RequiredFields | null {
+  if (raw == null) return null;
+  const parsed = RequiredFieldsSchema.safeParse(raw);
+  return parsed.success ? parsed.data : null;
+}
+
+const agePolicy = (c: { minAge: number | null; maxAge: number | null; acceptsMinors: boolean }) => ({
+  minAge: c.minAge,
+  maxAge: c.maxAge,
+  acceptsMinors: c.acceptsMinors,
+});
+
 export function toCampaignDto(c: CampaignSource, now: Date): CampaignDto {
   return {
     id: c.id,
@@ -105,6 +125,7 @@ export function toCampaignDto(c: CampaignSource, now: Date): CampaignDto {
     maxAge: c.maxAge,
     acceptsMinors: c.acceptsMinors,
     minWeightKg: c.minWeightKg,
+    requiredFields: parseRequiredFields(c.requiredFields),
     priorityBloodTypes: (c.priorityBloodTypes ?? []) as BloodType[],
     audienceKind: c.audienceKind as CampaignAudienceKind,
     preDonationGuidance: c.preDonationGuidance,
@@ -135,20 +156,25 @@ const toListItem = (c: CampaignSource, counts: CampaignCounts | undefined, now: 
  * Sugestão derivada para o formulário de geração de agenda (nada disso é gravado na campanha). A descrição da agenda é
  * PÚBLICA: só o texto público da campanha entra (a `description` da campanha é interna e nunca vira sugestão).
  */
-const toAgendaPrefill = (c: CaptacaoCampanha): CampaignAgendaPrefill => ({
-  slug: c.slug,
-  name: c.name,
-  description: c.publicText,
-  instructions: c.preDonationGuidance,
-  unitId: c.unitId,
-  serviceId: c.serviceId,
-  timezone: c.timezone,
-  startsOn: toDateKey(c.startsOn),
-  endsOn: toDateKey(c.endsOn),
-  minAge: c.minAge,
-  maxAge: c.maxAge,
-  acceptsMinors: c.acceptsMinors,
-});
+const toAgendaPrefill = (c: CaptacaoCampanha): CampaignAgendaPrefill => {
+  const requiredFields = parseRequiredFields(c.requiredFields);
+  return {
+    slug: c.slug,
+    name: c.name,
+    description: c.publicText,
+    instructions: c.preDonationGuidance,
+    unitId: c.unitId,
+    serviceId: c.serviceId,
+    timezone: c.timezone,
+    startsOn: toDateKey(c.startsOn),
+    endsOn: toDateKey(c.endsOn),
+    minAge: c.minAge,
+    maxAge: c.maxAge,
+    acceptsMinors: c.acceptsMinors,
+    // Com política de idade a data de nascimento é sempre REQUIRED (mesma regra da agenda).
+    requiredFields: requiredFields && effectiveRequiredFields(requiredFields, agePolicy(c)),
+  };
+};
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
 
@@ -202,11 +228,12 @@ function mapWriteError(err: unknown): never {
 
 /** Corpo validado -> colunas. Só as chaves presentes viram dado (update parcial); null limpa os opcionais. */
 function toPersistedData(input: CampaignUpdate): Prisma.CaptacaoCampanhaUncheckedUpdateInput {
-  const { startsOn, endsOn, goalByBloodType, ...rest } = input;
+  const { startsOn, endsOn, goalByBloodType, requiredFields, ...rest } = input;
   const data: Record<string, unknown> = { ...rest };
   if (startsOn !== undefined) data.startsOn = dateKeyToDb(startsOn);
   if (endsOn !== undefined) data.endsOn = dateKeyToDb(endsOn);
   if (goalByBloodType !== undefined) data.goalByBloodType = goalByBloodType === null ? Prisma.JsonNull : goalByBloodType;
+  if (requiredFields !== undefined) data.requiredFields = requiredFields === null ? Prisma.JsonNull : requiredFields;
   return data as Prisma.CaptacaoCampanhaUncheckedUpdateInput;
 }
 
@@ -264,8 +291,13 @@ export async function createCampaign(body: unknown, actor: Actor): Promise<Campa
       await assertUnique(tx, input.slug, input.campaignCode, null);
       const partnerId = campaignKeepsPartner(input) ? (input.partnerId ?? null) : null;
       if (partnerId != null) await assertPartnerUsable(tx, partnerId, null);
+      const data = toPersistedData(input) as Prisma.CaptacaoCampanhaUncheckedCreateInput;
+      // Dados pedidos ao doador gravados já com a regra de idade (política de idade => birthDate REQUIRED).
+      if (input.requiredFields) {
+        data.requiredFields = effectiveRequiredFields(input.requiredFields, agePolicy({ minAge: input.minAge ?? null, maxAge: input.maxAge ?? null, acceptsMinors: input.acceptsMinors }));
+      }
       const row = await CaptacaoCampanhaModel.create(
-        { ...(toPersistedData(input) as Prisma.CaptacaoCampanhaUncheckedCreateInput), partnerId, status: "DRAFT", createdBy: actor.userId },
+        { ...data, partnerId, status: "DRAFT", createdBy: actor.userId },
         tx,
       );
       await audit("CREATE_CAMPAIGN", actor.userId, actor.now, [{ details: { campaignId: row.id } }], tx);
@@ -335,6 +367,13 @@ export async function updateCampaign(id: number, body: unknown, actor: Actor): P
         if (outside > 0) throw APPOINTMENTS_OUTSIDE_PERIOD(outside);
       }
       const data = toPersistedData(patch);
+      // Estado final dos dados pedidos ao doador: reaplica a regra de idade quando ele ou a política de idade mudam.
+      // Não invalida disponibilidade: é só prefill e não afeta agendas existentes.
+      const finalRequired = patch.requiredFields !== undefined ? patch.requiredFields : parseRequiredFields(locked.requiredFields);
+      const touchesAge = patch.minAge !== undefined || patch.maxAge !== undefined || patch.acceptsMinors !== undefined;
+      if (finalRequired && (patch.requiredFields !== undefined || touchesAge)) {
+        data.requiredFields = effectiveRequiredFields(finalRequired, agePolicy({ minAge: final.minAge ?? null, maxAge: final.maxAge ?? null, acceptsMinors: final.acceptsMinors === true }));
+      }
       if (!campaignKeepsPartner(final)) {
         // Público ABERTO e local diferente de PARCEIRO: o parceiro não se aplica; zera (o que estiver gravado ou enviado).
         if (final.partnerId != null) data.partnerId = null;

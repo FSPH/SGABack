@@ -8,7 +8,7 @@
 // também limita: fora dela a oferta fecha. Metas são só indicador: nunca bloqueiam.
 import { z } from "zod";
 import { HIDDEN_CHARS_RE } from "./captacaoEmailTemplate.ts";
-import { DateKeySchema, LIMITS, SLUG_RE, TimeZoneSchema, onlyDigits, queryId, queryInt } from "./captacao.ts";
+import { DateKeySchema, LIMITS, RequiredFieldsSchema, SLUG_RE, TimeZoneSchema, onlyDigits, queryId, queryInt, type RequiredFields } from "./captacao.ts";
 
 // ─── Domínios fechados ──────────────────────────────────────────────────────
 
@@ -263,6 +263,8 @@ const campaignShape = {
   maxAge: opt(z.number().int().min(LIMITS.age.min).max(LIMITS.age.max)),
   acceptsMinors: z.boolean(),
   minWeightKg: opt(z.number().int().min(1).max(C.minWeightKgMax)),
+  /** Prefill dos "Dados pedidos ao doador" das agendas geradas (não restringe a agenda). Ausente = não muda; null = volta ao padrão da agenda. */
+  requiredFields: opt(RequiredFieldsSchema),
   priorityBloodTypes: z.array(z.enum(BLOOD_TYPES)).max(BLOOD_TYPES.length).transform((v) => [...new Set(v)]),
   audienceKind: z.enum(CAMPAIGN_AUDIENCE_KINDS),
   preDonationGuidance: optText(C.preDonationGuidance),
@@ -415,6 +417,8 @@ export type CampaignDto = {
   maxAge: number | null;
   acceptsMinors: boolean;
   minWeightKg: number | null;
+  /** Prefill dos dados pedidos ao doador (null = padrão da agenda). Só valor inicial: não restringe a agenda. */
+  requiredFields: RequiredFields | null;
   priorityBloodTypes: BloodType[];
   audienceKind: CampaignAudienceKind;
   preDonationGuidance: string | null;
@@ -451,6 +455,8 @@ export type CampaignAgendaPrefill = {
   minAge: number | null;
   maxAge: number | null;
   acceptsMinors: boolean;
+  /** Dados pedidos ao doador sugeridos (já com a regra de idade: birthDate REQUIRED); null = padrão da agenda. */
+  requiredFields: RequiredFields | null;
 };
 
 /** GET /campanhas/:id. */

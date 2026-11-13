@@ -116,6 +116,26 @@ describe("POST /campanhas", () => {
     expect(body.agendas).toEqual([]);
   });
 
+  it("requiredFields: sem o campo grava nada (null); com o campo grava o objeto; minAge=18 força birthDate REQUIRED", async () => {
+    await call("POST", "/campanhas", validCampaign);
+    expect(prismaMock.captacaoCampanha.create.mock.calls[0][0].data.requiredFields).toBeUndefined();
+    await call("POST", "/campanhas", { ...validCampaign, slug: "b-2", campaignCode: "B-2", requiredFields: { cpf: "REQUIRED" } });
+    expect(prismaMock.captacaoCampanha.create.mock.calls[1][0].data.requiredFields).toEqual({ cpf: "REQUIRED" });
+    const res = await call("POST", "/campanhas", { ...validCampaign, slug: "b-3", campaignCode: "B-3", minAge: 18, requiredFields: { birthDate: "OPTIONAL", cpf: "OPTIONAL" } });
+    expect(res.status).toBe(201);
+    const data = prismaMock.captacaoCampanha.create.mock.calls[2][0].data;
+    expect(data.requiredFields).toEqual({ birthDate: "REQUIRED", cpf: "OPTIONAL" });
+    const body = await res.json();
+    expect(body.requiredFields).toEqual({ birthDate: "REQUIRED", cpf: "OPTIONAL" });
+    expect(body.agendaPrefill.requiredFields).toEqual({ birthDate: "REQUIRED", cpf: "OPTIONAL" });
+  });
+
+  it("requiredFields inválido (chave desconhecida ou modo fora do enum, ex.: OFF) => 400", async () => {
+    expect((await call("POST", "/campanhas", { ...validCampaign, requiredFields: { email: "REQUIRED" } })).status).toBe(400);
+    expect((await call("POST", "/campanhas", { ...validCampaign, requiredFields: { cpf: "OFF" } })).status).toBe(400);
+    expect(prismaMock.captacaoCampanha.create).not.toHaveBeenCalled();
+  });
+
   it("a auditoria não leva dado do corpo (nada de notas ou orçamento)", async () => {
     await call("POST", "/campanhas", { ...validCampaign, internalNotes: "segredo", budgetPlanned: 99 });
     const json = JSON.stringify(auditRows());
@@ -269,7 +289,20 @@ describe("GET /campanhas e /campanhas/:id", () => {
       minAge: null,
       maxAge: null,
       acceptsMinors: false,
+      requiredFields: null,
     });
+    expect(body.requiredFields).toBeNull();
+  });
+
+  it("requiredFields gravado (ou lixo) é lido com segurança; o prefill aplica a regra de idade", async () => {
+    prismaMock.captacaoCampanha.findUnique.mockResolvedValue(campanhaRow({ requiredFields: { cpf: "OPTIONAL" }, minAge: 16, acceptsMinors: true }));
+    const body = await (await call("GET", "/campanhas/1")).json();
+    expect(body.requiredFields).toEqual({ cpf: "OPTIONAL" });
+    expect(body.agendaPrefill.requiredFields).toEqual({ cpf: "OPTIONAL", birthDate: "REQUIRED" });
+    prismaMock.captacaoCampanha.findUnique.mockResolvedValue(campanhaRow({ requiredFields: { foo: "X" } }));
+    const junk = await (await call("GET", "/campanhas/1")).json();
+    expect(junk.requiredFields).toBeNull();
+    expect(junk.agendaPrefill.requiredFields).toBeNull();
   });
 
   it("404 e 400 de id", async () => {
@@ -325,6 +358,32 @@ describe("PUT /campanhas/:id", () => {
     expect(String(lastCampaignUpdate().goalByBloodType)).toMatch(/JsonNull|DbNull|Null/i);
     await call("PUT", "/campanhas/1", { goalByBloodType: { "O-": 40 } });
     expect(lastCampaignUpdate().goalByBloodType).toEqual({ "O-": 40 });
+  });
+
+  it("requiredFields: null volta ao padrão (JsonNull); só o NOME aparece na auditoria; não invalida a disponibilidade", async () => {
+    setCachedAvailability("a", "2026-11-03", "2026-11-03", 11, { cached: true });
+    prismaMock.captacaoAgenda.findMany.mockResolvedValue([{ id: 11, campanhaId: 1 }]);
+    const res = await call("PUT", "/campanhas/1", { requiredFields: null });
+    expect(res.status).toBe(200);
+    expect(String(lastCampaignUpdate().requiredFields)).toMatch(/JsonNull|DbNull|Null/i);
+    await call("PUT", "/campanhas/1", { requiredFields: { cpf: "REQUIRED" } });
+    expect(lastCampaignUpdate().requiredFields).toEqual({ cpf: "REQUIRED" });
+    const json = JSON.stringify(auditRows());
+    expect(json).toContain("requiredFields");
+    expect(json).not.toMatch(/REQUIRED/);
+    expect(getCachedAvailability("a", "2026-11-03", "2026-11-03")).toEqual({ cached: true });
+  });
+
+  it("PUT só de idade reflete no requiredFields gravado e no prefill (birthDate REQUIRED); sem requiredFields segue null", async () => {
+    prismaMock.captacaoCampanha.findUnique.mockResolvedValue(campanhaRow({ requiredFields: { cpf: "OPTIONAL" } }));
+    const res = await call("PUT", "/campanhas/1", { minAge: 18 });
+    expect(res.status).toBe(200);
+    expect(lastCampaignUpdate()).toEqual({ minAge: 18, requiredFields: { cpf: "OPTIONAL", birthDate: "REQUIRED" } });
+    expect((await res.json()).agendaPrefill.requiredFields).toEqual({ cpf: "OPTIONAL", birthDate: "REQUIRED" });
+    prismaMock.captacaoCampanha.findUnique.mockResolvedValue(campanhaRow());
+    const plain = await call("PUT", "/campanhas/1", { minAge: 18 });
+    expect(lastCampaignUpdate()).toEqual({ minAge: 18 });
+    expect((await plain.json()).agendaPrefill.requiredFields).toBeNull();
   });
 
   it("patch vazio é no-op: nem toca no banco de escrita nem audita", async () => {

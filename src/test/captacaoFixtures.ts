@@ -175,6 +175,7 @@ export function campanhaRow(overrides: Record<string, unknown> = {}) {
     goalAppointments: 200 as number | null,
     goalFirstTimePct: null as number | null,
     goalByBloodType: null as Record<string, number> | null,
+    requiredFields: null as Record<string, string> | null,
     minAge: null as number | null,
     maxAge: null as number | null,
     acceptsMinors: false,

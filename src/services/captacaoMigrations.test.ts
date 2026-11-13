@@ -30,6 +30,7 @@ const F_TEXTOS = "20261107000001_captacao_textos_email";
 const G_DOADOR = "20261108000001_captacao_doador";
 const H_CAMPANHAS = "20261109000001_captacao_campanhas";
 const I_PARCEIROS = "20261110000001_captacao_parceiros";
+const J_DADOS_DOADOR = "20261111000001_captacao_campanha_dados_doador";
 const DONOR_ACTIONS = ["DONOR_PROFILE_SAVE", "DONOR_PROFILE_PREFILL", "DONOR_PROFILE_ERASE"];
 const CAMPAIGN_ACTIONS = ["CREATE_CAMPAIGN", "UPDATE_CAMPAIGN", "DELETE_CAMPAIGN", "SET_CAMPAIGN_STATUS", "GENERATE_CAMPAIGN_AGENDA"];
 const PARTNER_ACTIONS = ["CREATE_PARTNER", "UPDATE_PARTNER", "SET_PARTNER_ACTIVE", "DELETE_PARTNER"];
@@ -41,18 +42,28 @@ const DROPPED_CAMPAIGN_COLUMNS = ["coordinator_name", "coordinator_email", "coor
 const actionsIn = (body: string) =>
   [...(/CHECK \("action" IN \(([^)]*)\)\)/.exec(body)![1]).matchAll(/'([A-Z_]+)'/g)].map((m) => m[1]);
 
+describe("migration campanha_dados_doador (required_fields)", () => {
+  it("aditiva e idempotente: coluna JSONB nula sem default/backfill e CHECK de objeto recriada com DROP IF EXISTS", () => {
+    const body = noComments(sql(J_DADOS_DOADOR));
+    expect(body).toContain('ADD COLUMN IF NOT EXISTS "required_fields" JSONB;');
+    expect(body).not.toMatch(/DEFAULT|UPDATE\s|NOT NULL/i);
+    expect(body.indexOf("DROP CONSTRAINT IF EXISTS")).toBeLessThan(body.indexOf("ADD CONSTRAINT"));
+    expect(body).toMatch(/"required_fields" IS NULL OR jsonb_typeof\("required_fields"\) = 'object'/);
+  });
+});
+
 describe("migrations 20261030*", () => {
   it("números livres, sequenciais e logo depois da última migration anterior", () => {
     const names = readdirSync(DIR).filter((n) => /^\d{14}_/.test(n)).sort();
     const mine = names.filter((n) => n.startsWith("20261030"));
     expect(mine).toEqual([A_INTERVALO, A_GLOBAL, A_AUDIT, B_DROP, C_HARDENING]);
     expect(names.indexOf(mine[0])).toBe(names.indexOf("20261029000005_captacao_pentest_hardening") + 1);
-    expect(names.slice(names.indexOf(C_HARDENING))).toEqual([C_HARDENING, D_POLITICA, E_CHECKIN, F_TEXTOS, G_DOADOR, H_CAMPANHAS, I_PARCEIROS]);
-    expect(names.at(-1)).toBe(I_PARCEIROS);
+    expect(names.slice(names.indexOf(C_HARDENING))).toEqual([C_HARDENING, D_POLITICA, E_CHECKIN, F_TEXTOS, G_DOADOR, H_CAMPANHAS, I_PARCEIROS, J_DADOS_DOADOR]);
+    expect(names.at(-1)).toBe(J_DADOS_DOADOR);
   });
 
   it("aditivas: nenhuma migration nova dropa tabela ou coluna nem apaga dados", () => {
-    for (const name of [A_INTERVALO, A_GLOBAL, A_AUDIT, B_DROP, C_HARDENING, D_POLITICA, E_CHECKIN, F_TEXTOS, G_DOADOR, H_CAMPANHAS]) {
+    for (const name of [A_INTERVALO, A_GLOBAL, A_AUDIT, B_DROP, C_HARDENING, D_POLITICA, E_CHECKIN, F_TEXTOS, G_DOADOR, H_CAMPANHAS, J_DADOS_DOADOR]) {
       const body = noComments(sql(name));
       expect(body, name).not.toMatch(/DROP\s+(TABLE|COLUMN)/i);
       expect(body, name).not.toMatch(/DELETE\s+FROM/i);

@@ -518,6 +518,8 @@ model CaptacaoCampanha {
   goalFirstTimePct    Int?      @map("goal_first_time_pct")
   /// Mapa tipo sanguíneo -> inteiro (orientação).
   goalByBloodType     Json?     @map("goal_by_blood_type")
+  /// Valor inicial (prefill) dos "Dados pedidos ao doador" das agendas geradas: { phone?, cpf?, birthDate? } -> REQUIRED|OPTIONAL|OFF. null = padrão da agenda. NÃO restringe a agenda.
+  requiredFields      Json?     @map("required_fields")
   minAge              Int?      @map("min_age")
   maxAge              Int?      @map("max_age")
   acceptsMinors       Boolean   @default(false) @map("accepts_minors")
