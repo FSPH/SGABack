@@ -7,6 +7,8 @@
  * - ORDEM DE LOCK: consentimento global (FOR SHARE) -> campanha (FOR UPDATE; FOR SHARE no POST de agendamento) -> agenda.
  * - Mudar o período não pode deixar agendamento existente (AGENDADO/pendente no prazo) fora da janela: 409 com a contagem.
  *   Agendamentos já feitos nunca são apagados nem reescritos (pausar/cancelar/encerrar só fecha a oferta de novas vagas).
+ * - Parceiro: local PARCEIRO ou público FECHADO_PARCEIRO exigem `partnerId` (invariante do estado final); com público ABERTO e local
+ *   diferente de PARCEIRO o vínculo é zerado aqui. Vincular exige parceiro existente e ATIVO (o já vinculado é aceito inativo).
  * - Auditoria (só ids, mesma transação, fail-closed): CREATE/UPDATE/DELETE_CAMPAIGN, SET_CAMPAIGN_STATUS,
  *   GENERATE_CAMPAIGN_AGENDA. `UPDATE_CAMPAIGN` registra só os NOMES dos campos enviados, nunca valores.
  * - Depois do commit de mudança de período/status, o cache de disponibilidade das agendas vinculadas é invalidado.
@@ -14,7 +16,8 @@
 import { Prisma, type CaptacaoCampanha } from "@prisma/client";
 import { db } from "../lib/prisma.ts";
 import { CaptacaoAgendaModel, dateKeyToDb } from "../models/CaptacaoAgenda.ts";
-import { CaptacaoCampanhaModel, type CampaignCounts } from "../models/CaptacaoCampanha.ts";
+import { CaptacaoCampanhaModel, type CampaignCounts, type CampanhaRow } from "../models/CaptacaoCampanha.ts";
+import { CaptacaoParceiroModel } from "../models/CaptacaoParceiro.ts";
 import { AgendaInputSchema, AgendaRegrasPutSchema, BloqueiosPutSchema } from "../shared/captacao.ts";
 import {
   CampaignInputSchema,
@@ -23,6 +26,7 @@ import {
   CampaignUpdateSchema,
   campaignIndicators,
   campaignInvariantErrors,
+  campaignKeepsPartner,
   canTransitionCampaign,
   effectiveCampaignStatus,
   type BloodType,
@@ -33,6 +37,7 @@ import {
   type CampaignDto,
   type CampaignInvariantState,
   type CampaignListItem,
+  type CampaignPartnerRef,
   type CampaignListResponse,
   type CampaignLocationType,
   type CampaignStatus,
@@ -61,7 +66,10 @@ const CAMPAIGN_NOT_FOUND = "Campanha não encontrada";
 const money = (v: unknown): number | null => (v == null ? null : Number(v));
 const iso = (d: Date | null): string | null => (d ? d.toISOString() : null);
 
-export function toCampaignDto(c: CaptacaoCampanha, now: Date): CampaignDto {
+/** Linha da campanha; `partner` vem do include do model (ausente = sem parceiro carregado). */
+type CampaignSource = CaptacaoCampanha & { partner?: CampaignPartnerRef | null };
+
+export function toCampaignDto(c: CampaignSource, now: Date): CampaignDto {
   return {
     id: c.id,
     name: c.name,
@@ -100,12 +108,9 @@ export function toCampaignDto(c: CaptacaoCampanha, now: Date): CampaignDto {
     priorityBloodTypes: (c.priorityBloodTypes ?? []) as BloodType[],
     audienceKind: c.audienceKind as CampaignAudienceKind,
     preDonationGuidance: c.preDonationGuidance,
-    coordinatorName: c.coordinatorName,
-    coordinatorEmail: c.coordinatorEmail,
-    coordinatorPhone: c.coordinatorPhone,
     responsibleUserId: c.responsibleUserId,
-    partnerName: c.partnerName,
-    partnerLogoUrl: c.partnerLogoUrl,
+    partnerId: c.partnerId,
+    partner: c.partner ? { id: c.partner.id, name: c.partner.name, active: c.partner.active } : null,
     utmSource: c.utmSource,
     utmMedium: c.utmMedium,
     utmCampaign: c.utmCampaign,
@@ -121,7 +126,7 @@ export function toCampaignDto(c: CaptacaoCampanha, now: Date): CampaignDto {
 
 const EMPTY_COUNTS: CampaignCounts = { totalAgendas: 0, byStatus: {} };
 
-const toListItem = (c: CaptacaoCampanha, counts: CampaignCounts | undefined, now: Date): CampaignListItem => ({
+const toListItem = (c: CampaignSource, counts: CampaignCounts | undefined, now: Date): CampaignListItem => ({
   ...toCampaignDto(c, now),
   indicators: campaignIndicators(c, counts ?? EMPTY_COUNTS),
 });
@@ -147,18 +152,28 @@ const toAgendaPrefill = (c: CaptacaoCampanha): CampaignAgendaPrefill => ({
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
 
-async function requireCampaign(id: number): Promise<CaptacaoCampanha> {
+async function requireCampaign(id: number): Promise<CampanhaRow> {
   const campaign = await CaptacaoCampanhaModel.findById(id);
   if (!campaign) throw notFound(CAMPAIGN_NOT_FOUND);
   return campaign;
 }
 
 /** Campanha travada FOR UPDATE e relida dentro da transação (404 se sumiu). */
-async function lockCampaign(tx: Prisma.TransactionClient, id: number): Promise<CaptacaoCampanha> {
+async function lockCampaign(tx: Prisma.TransactionClient, id: number): Promise<CampanhaRow> {
   if (!(await CaptacaoCampanhaModel.lockForUpdate(tx, id))) throw notFound(CAMPAIGN_NOT_FOUND);
   const locked = await CaptacaoCampanhaModel.findById(id, tx);
   if (!locked) throw notFound(CAMPAIGN_NOT_FOUND);
   return locked;
+}
+
+const PARTNER_NOT_FOUND = () => validationError({ partnerId: "Parceiro não encontrado" });
+
+/** O parceiro a vincular existe e está ativo; o que já está vinculado fica como está (mesmo inativo). */
+async function assertPartnerUsable(tx: Prisma.TransactionClient, partnerId: number, currentPartnerId: number | null) {
+  if (partnerId === currentPartnerId) return;
+  const partner = await CaptacaoParceiroModel.findById(partnerId, tx);
+  if (!partner) throw PARTNER_NOT_FOUND();
+  if (!partner.active) throw validationError({ partnerId: "Parceiro inativo" });
 }
 
 const CAMPAIGN_CONFLICT = (fields: Record<string, string>) =>
@@ -173,8 +188,9 @@ async function assertUnique(tx: Prisma.TransactionClient, slug: string | undefin
   if (Object.keys(fields).length) throw CAMPAIGN_CONFLICT(fields);
 }
 
-/** Corrida pega pelo UNIQUE: o alvo (slug ou código) sai do erro quando o driver o informa. */
-function mapUnique(err: unknown): never {
+/** Corrida pega pelo UNIQUE (alvo slug ou código, quando o driver informa) ou pela FK do parceiro (apagado no meio). */
+function mapWriteError(err: unknown): never {
+  if (prismaCode(err) === "P2003") throw PARTNER_NOT_FOUND();
   if (prismaCode(err) === "P2002") {
     const text = `${(err as Error)?.message ?? ""} ${JSON.stringify((err as { meta?: unknown })?.meta ?? {})}`;
     const code = /campaign_code|campaignCode/.test(text);
@@ -207,7 +223,8 @@ function finalState(current: CaptacaoCampanha, patch: CampaignUpdate): CampaignI
     bookingOpensAt: pick("bookingOpensAt", current.bookingOpensAt),
     bookingClosesAt: pick("bookingClosesAt", current.bookingClosesAt),
     audienceKind: pick("audienceKind", current.audienceKind),
-    partnerName: pick("partnerName", current.partnerName),
+    locationType: pick("locationType", current.locationType),
+    partnerId: pick("partnerId", current.partnerId),
   };
 }
 
@@ -218,7 +235,7 @@ async function invalidateCampaignAgendas(campanhaId: number) {
   for (const a of await CaptacaoCampanhaModel.agendas(campanhaId)) invalidateAvailability(a.id);
 }
 
-async function buildDetail(c: CaptacaoCampanha, now: Date): Promise<CampaignDetail> {
+async function buildDetail(c: CampaignSource, now: Date): Promise<CampaignDetail> {
   const [counts, agendas] = await Promise.all([CaptacaoCampanhaModel.counts([c.id]), CaptacaoCampanhaModel.agendas(c.id)]);
   return { ...toListItem(c, counts.get(c.id), now), agendas, agendaPrefill: toAgendaPrefill(c) };
 }
@@ -245,8 +262,10 @@ export async function createCampaign(body: unknown, actor: Actor): Promise<Campa
   try {
     const created = await db().$transaction(async (tx) => {
       await assertUnique(tx, input.slug, input.campaignCode, null);
+      const partnerId = campaignKeepsPartner(input) ? (input.partnerId ?? null) : null;
+      if (partnerId != null) await assertPartnerUsable(tx, partnerId, null);
       const row = await CaptacaoCampanhaModel.create(
-        { ...(toPersistedData(input) as Prisma.CaptacaoCampanhaUncheckedCreateInput), status: "DRAFT", createdBy: actor.userId },
+        { ...(toPersistedData(input) as Prisma.CaptacaoCampanhaUncheckedCreateInput), partnerId, status: "DRAFT", createdBy: actor.userId },
         tx,
       );
       await audit("CREATE_CAMPAIGN", actor.userId, actor.now, [{ details: { campaignId: row.id } }], tx);
@@ -254,7 +273,7 @@ export async function createCampaign(body: unknown, actor: Actor): Promise<Campa
     });
     return buildDetail(created, actor.now);
   } catch (err) {
-    return mapUnique(err);
+    return mapWriteError(err);
   }
 }
 
@@ -285,7 +304,7 @@ function changedLockedFields(current: CaptacaoCampanha, patch: CampaignUpdate): 
 }
 
 /**
- * Atualização parcial. Estado final validado (datas, idades, parceiro, geolocalização); mudar o período para deixar
+ * Atualização parcial. Estado final validado (datas, idades, parceiro); mudar o período para deixar
  * agendamento existente fora da janela => 409 com a contagem. Com a campanha travada FOR UPDATE o POST de agendamento
  * (FOR SHARE) espera, então nenhum agendamento novo cai fora da janela nova.
  */
@@ -315,7 +334,14 @@ export async function updateCampaign(id: number, body: unknown, actor: Actor): P
         const outside = await CaptacaoCampanhaModel.countHoldingOutside(id, dateKeyToDb(final.startsOn!), dateKeyToDb(final.endsOn!), actor.now, tx);
         if (outside > 0) throw APPOINTMENTS_OUTSIDE_PERIOD(outside);
       }
-      const row = await CaptacaoCampanhaModel.update(id, toPersistedData(patch), tx);
+      const data = toPersistedData(patch);
+      if (!campaignKeepsPartner(final)) {
+        // Público ABERTO e local diferente de PARCEIRO: o parceiro não se aplica; zera (o que estiver gravado ou enviado).
+        if (final.partnerId != null) data.partnerId = null;
+      } else if (final.partnerId != null) {
+        await assertPartnerUsable(tx, final.partnerId, locked.partnerId);
+      }
+      const row = await CaptacaoCampanhaModel.update(id, data, tx);
       await audit("UPDATE_CAMPAIGN", actor.userId, actor.now, [{ details: { campaignId: id, fields: Object.keys(patch).sort() } }], tx);
       return { saved: row, periodChanged: periodChanged || windowChanged };
     });
@@ -323,7 +349,7 @@ export async function updateCampaign(id: number, body: unknown, actor: Actor): P
     return buildDetail(saved, actor.now);
   } catch (err) {
     if (prismaCode(err) === "P2025") throw notFound(CAMPAIGN_NOT_FOUND);
-    return mapUnique(err);
+    return mapWriteError(err);
   }
 }
 

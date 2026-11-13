@@ -4,7 +4,8 @@
  * Também cria CAMPANHAS de exemplo (ativa com as duas agendas vinculadas, rascunho, pausada, encerrada pela data e cancelada),
  * com datas relativas a hoje, para exercitar a aba Campanhas (filtros, status efetivo, indicadores, gerar agenda).
  * Idempotente e NÃO destrutivo: só mexe nas agendas de slug SEED_SLUG / SEED_OFF_SLUG (recria os agendamentos delas a cada execução)
- * e nas campanhas de slug "seed-campanha-*" (upsert por slug; nunca apaga nada).
+ * e nas campanhas de slug "seed-campanha-*" (upsert por slug; nunca apaga nada). Dois parceiros de exemplo (upsert por nameKey)
+ * são vinculados às campanhas com local PARCEIRO / público FECHADO_PARCEIRO.
  * Uso: npm run seed:captacao   (exige ao menos 1 unidade/serviço; recusa NODE_ENV=production)
  * Dados 100% fictícios (nomes, CPFs e e-mails de exemplo).
  */
@@ -14,6 +15,7 @@ import { db } from "../src/lib/prisma.ts";
 import { updateConsentConfig, freshGlobalConsent } from "../src/services/captacaoConsentGlobal.ts";
 import { createCaptacaoHasher, generateToken, hashToken } from "../src/services/captacaoToken.ts";
 import { toLocal, zonedTimeToUtc } from "../src/services/captacaoSlots.ts";
+import { normalizePartnerName } from "../src/shared/captacaoParceiro.ts";
 
 dotenv.config();
 
@@ -38,6 +40,20 @@ const CAMPAIGN_SLUGS = {
   cancelled: "seed-campanha-mutirao-cancelado",
 } as const;
 
+/** Parceiros de exemplo (o coordenador é dado do parceiro). Chave de upsert: nameKey (normalizePartnerName). */
+const PARTNER_SEEDS: Array<Prisma.CaptacaoParceiroUncheckedCreateInput> = [
+  {
+    name: "Instituto Exemplo", nameKey: normalizePartnerName("Instituto Exemplo"), logoUrl: "https://exemplo.test/logo.png",
+    coordinatorName: "Mariana Teixeira (exemplo)", coordinatorEmail: "coordenacao@exemplo.test", coordinatorPhone: "11987650100",
+    addressLine: "Av. Paulista", addressNumber: "1500", district: "Bela Vista", city: "São Paulo", state: "SP", zip: "01310200",
+  },
+  {
+    name: "Empresa Exemplo Ltda", nameKey: normalizePartnerName("Empresa Exemplo Ltda"),
+    coordinatorName: "Rafael Prado (exemplo)", coordinatorEmail: "rh@exemplo.test",
+    addressLine: "Rua das Flores", addressNumber: "250", district: "Centro", city: "Campinas", state: "SP", zip: "13010000",
+  },
+];
+
 /** Soma `days` a uma data local "AAAA-MM-DD" (aritmética em UTC, sem fuso). */
 function addDaysKey(key: string, days: number): string {
   const [y, m, d] = key.split("-").map(Number);
@@ -49,7 +65,7 @@ const asDate = (key: string) => new Date(`${key}T00:00:00.000Z`);
  * Campanhas de exemplo (datas relativas a hoje). Cobrem os estados/tipos da tela: a ATIVA cobre hoje e recebe as duas agendas
  * do seed (1:N); a ENCERRADA está gravada como ACTIVE com fim no passado (o status efetivo derivado é ENDED).
  */
-function campaignSeeds(today: string, unitId: number, serviceId: number): Array<Prisma.CaptacaoCampanhaUncheckedCreateInput> {
+function campaignSeeds(today: string, unitId: number, serviceId: number, partnerIds: { instituto: number; empresa: number }): Array<Prisma.CaptacaoCampanhaUncheckedCreateInput> {
   const common = {
     timezone: TZ, unitId, serviceId, acceptsMinors: false, audienceKind: "ABERTO", priorityBloodTypes: [] as string[], materialUrls: [] as string[],
   };
@@ -66,8 +82,6 @@ function campaignSeeds(today: string, unitId: number, serviceId: number): Array<
       goalByBloodType: { "O-": 30, "A-": 20, "B-": 15 },
       minAge: 16, maxAge: 69, acceptsMinors: true, minWeightKg: 50, priorityBloodTypes: ["O-", "A-", "B-"],
       preDonationGuidance: "Estar alimentado e hidratado, dormir bem na noite anterior e levar documento oficial com foto.",
-      coordinatorName: "Mariana Teixeira (exemplo)", coordinatorEmail: "coordenacao@exemplo.test", coordinatorPhone: "11987650100",
-      partnerName: "Instituto Exemplo", partnerLogoUrl: "https://exemplo.test/logo.png",
       utmSource: "cartaz", utmMedium: "qrcode", utmCampaign: "junho-vermelho",
       materialUrls: ["https://exemplo.test/cartaz.pdf"], internalNotes: "Dados fictícios de desenvolvimento.",
       budgetPlanned: 5000, budgetActual: 1200,
@@ -81,7 +95,7 @@ function campaignSeeds(today: string, unitId: number, serviceId: number): Array<
       addressLine: "Rua das Flores", addressNumber: "250", district: "Centro", city: "Campinas", state: "SP", zip: "13010000",
       locationNotes: "Estacionamento coberto; ponto de energia disponível.",
       goalDonors: 60, goalBags: 50, minAge: 18, maxAge: 69, minWeightKg: 50,
-      coordinatorName: "Rafael Prado (exemplo)", coordinatorEmail: "rh@exemplo.test", partnerName: "Empresa Exemplo Ltda",
+      partnerId: partnerIds.empresa,
       internalNotes: "Aguardando confirmação da unidade móvel.", budgetPlanned: 1500,
     },
     {
@@ -90,20 +104,19 @@ function campaignSeeds(today: string, unitId: number, serviceId: number): Array<
       publicText: "Estoque de O negativo em nível crítico. Sua doação é urgente.",
       startsOn: asDate(addDaysKey(today, -2)), endsOn: asDate(addDaysKey(today, 10)),
       goalDonors: 80, goalAppointments: 120, priorityBloodTypes: ["O-"], minAge: 18, maxAge: 69,
-      coordinatorName: "Equipe de captação (exemplo)",
     },
     {
       ...common, slug: CAMPAIGN_SLUGS.ended, campaignCode: "SEED-SEMANA", name: "Semana do Doador — Seed", status: "ACTIVE",
       actionType: "MUTIRAO", locationType: "PARCEIRO",
       description: "Campanha já encerrada pela data (status gravado ACTIVE; o efetivo é ENDED).",
       startsOn: asDate(addDaysKey(today, -40)), endsOn: asDate(addDaysKey(today, -30)),
-      goalDonors: 100, goalBags: 90, coordinatorName: "Equipe de captação (exemplo)", budgetPlanned: 800, budgetActual: 760,
+      goalDonors: 100, goalBags: 90, partnerId: partnerIds.instituto, budgetPlanned: 800, budgetActual: 760,
     },
     {
       ...common, slug: CAMPAIGN_SLUGS.cancelled, campaignCode: "SEED-CANCEL", name: "Mutirão Cancelado — Seed", status: "CANCELLED",
       actionType: "CAMPANHA_ONLINE", locationType: "UNIDADE_FIXA",
       startsOn: asDate(addDaysKey(today, 5)), endsOn: asDate(addDaysKey(today, 12)),
-      goalDonors: 40, coordinatorName: "Equipe de captação (exemplo)", internalNotes: "Cancelada por indisponibilidade do local.",
+      goalDonors: 40, internalNotes: "Cancelada por indisponibilidade do local.",
     },
   ];
 }
@@ -211,7 +224,16 @@ async function main() {
   const hasher = createCaptacaoHasher(process.env.CAPTACAO_PEPPER && process.env.CAPTACAO_PEPPER.length >= 32 ? process.env.CAPTACAO_PEPPER : DEV_PEPPER);
   const today = toLocal(new Date(), TZ).date;
   // 2) Campanhas de exemplo (upsert por slug). A ativa cobre hoje e recebe as duas agendas do seed.
-  const campaigns = campaignSeeds(today, service.unitId, service.id);
+  const partnerRows = new Map<string, number>();
+  for (const { nameKey, ...rest } of PARTNER_SEEDS) {
+    const row = await prisma.captacaoParceiro.upsert({ where: { nameKey }, update: rest, create: { nameKey, ...rest } });
+    partnerRows.set(nameKey, row.id);
+  }
+  const partnerIds = {
+    instituto: partnerRows.get(normalizePartnerName("Instituto Exemplo"))!,
+    empresa: partnerRows.get(normalizePartnerName("Empresa Exemplo Ltda"))!,
+  };
+  const campaigns = campaignSeeds(today, service.unitId, service.id, partnerIds);
   const campaignIds = new Map<string, number>();
   for (const c of campaigns) {
     const { slug, ...rest } = c;

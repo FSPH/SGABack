@@ -1,6 +1,6 @@
 // Contrato (zod) e domínio puro das Campanhas da Captação (sem I/O, sem framework). É a fonte única para o back e
 // para o front: status, transições, limites, invariantes e a janela que a campanha impõe às agendas vinculadas.
-// Os limites espelham os CHECKs da migration 20261109000001_captacao_campanhas (LIMITS.campaign em captacao.ts).
+// Os limites espelham os CHECKs das migrations 20261109000001_captacao_campanhas e 20261110000001_captacao_parceiros (LIMITS.campaign em captacao.ts).
 //
 // Regra central (decisão do controlador): o período e o status da campanha LIMITAM de verdade as agendas vinculadas.
 // Fora de [startsOn, endsOn] (datas locais no fuso da AGENDA), ou com a campanha diferente de ACTIVE, a agenda não oferece
@@ -8,7 +8,7 @@
 // também limita: fora dela a oferta fecha. Metas são só indicador: nunca bloqueiam.
 import { z } from "zod";
 import { HIDDEN_CHARS_RE } from "./captacaoEmailTemplate.ts";
-import { DateKeySchema, EmailSchema, LIMITS, SLUG_RE, TimeZoneSchema, onlyDigits, queryId, queryInt } from "./captacao.ts";
+import { DateKeySchema, LIMITS, SLUG_RE, TimeZoneSchema, onlyDigits, queryId, queryInt } from "./captacao.ts";
 
 // ─── Domínios fechados ──────────────────────────────────────────────────────
 
@@ -125,8 +125,19 @@ export type CampaignInvariantState = {
   bookingOpensAt?: Date | null;
   bookingClosesAt?: Date | null;
   audienceKind?: string | null;
-  partnerName?: string | null;
+  locationType?: string | null;
+  partnerId?: number | null;
 };
+
+export const PARTNER_REQUIRED_AUDIENCE = "Público fechado exige um parceiro";
+export const PARTNER_REQUIRED_LOCATION = "Local parceiro exige um parceiro";
+
+/**
+ * O parceiro só faz sentido com local PARCEIRO ou público FECHADO_PARCEIRO; fora disso o vínculo é zerado (o service
+ * aplica, para a campanha nunca guardar um parceiro que o tipo/público não usa).
+ */
+export const campaignKeepsPartner = (c: { audienceKind?: string | null; locationType?: string | null }): boolean =>
+  c.audienceKind === "FECHADO_PARCEIRO" || c.locationType === "PARCEIRO";
 
 /** Erros por campo do estado final (vazio = ok). Fonte única do create, do update e do status. */
 export function campaignInvariantErrors(c: CampaignInvariantState): Record<string, string> {
@@ -139,7 +150,10 @@ export function campaignInvariantErrors(c: CampaignInvariantState): Record<strin
   if (c.bookingOpensAt && c.bookingClosesAt && c.bookingClosesAt.getTime() <= c.bookingOpensAt.getTime()) {
     fields.bookingClosesAt = "O fechamento das inscrições deve ser posterior à abertura";
   }
-  if (c.audienceKind === "FECHADO_PARCEIRO" && !c.partnerName) fields.partnerName = "Público fechado exige o nome do parceiro";
+  if (c.partnerId == null) {
+    if (c.audienceKind === "FECHADO_PARCEIRO") fields.partnerId = PARTNER_REQUIRED_AUDIENCE;
+    else if (c.locationType === "PARCEIRO") fields.partnerId = PARTNER_REQUIRED_LOCATION;
+  }
   return fields;
 }
 
@@ -149,8 +163,8 @@ const C = LIMITS.campaign;
 const positiveInt = z.number().int().min(1).max(2_147_483_647);
 const blankToNull = (v: unknown) => (typeof v === "string" && v.trim() === "" ? null : v);
 /** Opcional e anulável; texto em branco vira null. */
-const opt = <T extends z.ZodTypeAny>(schema: T) => z.preprocess(blankToNull, schema.nullable().optional());
-const optText = (max: number) => opt(z.string().trim().max(max));
+export const opt = <T extends z.ZodTypeAny>(schema: T) => z.preprocess(blankToNull, schema.nullable().optional());
+export const optText = (max: number) => opt(z.string().trim().max(max));
 const goal = z.number().int().min(1).max(C.goalMax);
 
 const HTTPS_PREFIX_RE = /^https:\/\//i;
@@ -160,7 +174,7 @@ const INVALID_URL_MESSAGE = "Informe uma URL https válida";
  * URL https (sem credenciais) para logo e materiais. O valor cru precisa começar por `https://` (rejeita `https:x`) e
  * é gravado na forma normalizada (`URL.href`: esquema em minúsculas), a que o CHECK `LIKE 'https://%'` do banco aceita.
  */
-const HttpsUrlSchema = z
+export const HttpsUrlSchema = z
   .string()
   .trim()
   .max(C.url)
@@ -199,6 +213,23 @@ const GoalByBloodTypeSchema = z.record(z.enum(BLOOD_TYPES), z.number().int().min
 
 // ─── Entrada (create / update) ──────────────────────────────────────────────
 
+/** Endereço (campanha e parceiro): mesmos limites e validações, fonte única. */
+export const addressShape = {
+  addressLine: optText(C.addressLine),
+  addressNumber: optText(C.addressNumber),
+  addressComplement: optText(C.addressComplement),
+  district: optText(C.district),
+  city: optText(C.city),
+  state: opt(z.string().trim().toUpperCase().regex(/^[A-Z]{2}$/, "Use a sigla da UF (2 letras)")),
+  zip: opt(
+    z
+      .string()
+      .trim()
+      .transform(onlyDigits)
+      .refine((d) => d.length === 8, "CEP deve ter 8 dígitos"),
+  ),
+};
+
 /** Campos aceitos, sem defaults (o update é parcial: campo ausente = não muda). `status` NÃO entra: só PATCH /status. */
 const campaignShape = {
   name: z.string().trim().min(C.name.min).max(C.name.max),
@@ -221,19 +252,7 @@ const campaignShape = {
   unitId: positiveInt,
   serviceId: positiveInt,
   locationType: z.enum(CAMPAIGN_LOCATION_TYPES),
-  addressLine: optText(C.addressLine),
-  addressNumber: optText(C.addressNumber),
-  addressComplement: optText(C.addressComplement),
-  district: optText(C.district),
-  city: optText(C.city),
-  state: opt(z.string().trim().toUpperCase().regex(/^[A-Z]{2}$/, "Use a sigla da UF (2 letras)")),
-  zip: opt(
-    z
-      .string()
-      .trim()
-      .transform(onlyDigits)
-      .refine((d) => d.length === 8, "CEP deve ter 8 dígitos"),
-  ),
+  ...addressShape,
   locationNotes: optText(C.locationNotes),
   goalDonors: goal,
   goalBags: opt(goal),
@@ -247,18 +266,9 @@ const campaignShape = {
   priorityBloodTypes: z.array(z.enum(BLOOD_TYPES)).max(BLOOD_TYPES.length).transform((v) => [...new Set(v)]),
   audienceKind: z.enum(CAMPAIGN_AUDIENCE_KINDS),
   preDonationGuidance: optText(C.preDonationGuidance),
-  coordinatorName: z.string().trim().min(C.coordinatorName.min).max(C.coordinatorName.max),
-  coordinatorEmail: opt(EmailSchema),
-  coordinatorPhone: opt(
-    z
-      .string()
-      .trim()
-      .max(C.phone)
-      .regex(/^[0-9+()\-.\s]{8,30}$/, "Telefone inválido"),
-  ),
   responsibleUserId: opt(positiveInt),
-  partnerName: optText(C.partnerName),
-  partnerLogoUrl: opt(HttpsUrlSchema),
+  /** Parceiro cadastrado (captacao_parceiros). Obrigatório com local PARCEIRO ou público FECHADO_PARCEIRO (invariante). */
+  partnerId: opt(positiveInt),
   utmSource: optText(C.utm),
   utmMedium: optText(C.utm),
   utmCampaign: optText(C.utm),
@@ -276,8 +286,9 @@ const invariantIssues = (c: CampaignInvariantState, ctx: z.RefinementCtx) => {
 
 /**
  * POST /campanhas. `.strict()`: campo desconhecido (inclusive `status`, `id`, `createdBy`) => 400. Nasce sempre DRAFT.
- * Obrigatórios: name, slug, campaignCode, actionType, startsOn, endsOn, unitId, serviceId, locationType, goalDonors,
- * coordinatorName. Existência da unidade e do serviço (e que o serviço pertence à unidade) é conferida no service.
+ * Obrigatórios: name, slug, campaignCode, actionType, startsOn, endsOn, unitId, serviceId, locationType, goalDonors;
+ * partnerId é obrigatório se locationType = PARCEIRO ou audienceKind = FECHADO_PARCEIRO.
+ * Existência da unidade e do serviço (e que o serviço pertence à unidade) e do parceiro (existente e ativo) é conferida no service.
  */
 export const CampaignInputSchema = z
   .object({
@@ -363,6 +374,8 @@ export function campaignIndicators(
   };
 }
 
+export type CampaignPartnerRef = { id: number; name: string; active: boolean };
+
 export type CampaignAgendaRef = { id: number; slug: string; name: string; status: string };
 
 export type CampaignDto = {
@@ -405,12 +418,10 @@ export type CampaignDto = {
   priorityBloodTypes: BloodType[];
   audienceKind: CampaignAudienceKind;
   preDonationGuidance: string | null;
-  coordinatorName: string;
-  coordinatorEmail: string | null;
-  coordinatorPhone: string | null;
   responsibleUserId: number | null;
-  partnerName: string | null;
-  partnerLogoUrl: string | null;
+  partnerId: number | null;
+  /** Referência mínima do parceiro vinculado (o cadastro completo vem de /parceiros). */
+  partner: CampaignPartnerRef | null;
   utmSource: string | null;
   utmMedium: string | null;
   utmCampaign: string | null;
@@ -447,5 +458,5 @@ export type CampaignDetail = CampaignListItem & { agendas: CampaignAgendaRef[]; 
 
 export type CampaignListResponse = { items: CampaignListItem[]; total: number; page: number; limit: number };
 
-/** Exposto no JSON PÚBLICO da agenda (whitelist: nada de meta, coordenação, orçamento ou notas). */
+/** Exposto no JSON PÚBLICO da agenda (whitelist: nada de meta, parceiro, orçamento ou notas). */
 export type PublicCampaign = { name: string; publicText: string | null; startsOn: string; endsOn: string };

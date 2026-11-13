@@ -3,6 +3,7 @@ import { bodyLimit } from "hono/body-limit";
 import { CaptacaoAdminController as ctl } from "../controllers/captacaoAdmin.ts";
 import authMiddleware from "../utils/authMiddleware.ts";
 import campanhas from "./captacaoCampanhaAdmin.ts";
+import parceiros from "./captacaoParceiroAdmin.ts";
 import { requireNumericId } from "../utils/params.ts";
 import requireAdmin, { requireCaptacaoByLevel, type AttendanceRoute } from "../utils/requireAdmin.ts";
 
@@ -54,6 +55,9 @@ captacaoAdmin.use(requireCaptacaoByLevel(ATTENDANCE_ROUTES));
 
 // ── Campanhas (só gestão: depois do guard por nível, fora da allowlist do atendimento) ──
 captacaoAdmin.route("/campanhas", campanhas);
+
+// ── Parceiros (idem: só gestão; o atendimento recebe 403 do guard) ──
+captacaoAdmin.route("/parceiros", parceiros);
 
 // ── Agendas ───────────────────────────────────────────────────────────────────
 captacaoAdmin.get("/agendas", ctl.listAgendas);

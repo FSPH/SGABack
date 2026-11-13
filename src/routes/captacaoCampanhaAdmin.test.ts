@@ -51,7 +51,6 @@ const validCampaign = {
   serviceId: 2,
   locationType: "UNIDADE_FIXA",
   goalDonors: 100,
-  coordinatorName: "Ana Souza",
 };
 const validAgenda = { slug: "mutirao-sede", name: "Mutirão sede", unitId: 1, serviceId: 2, slotCapacity: 2 };
 
@@ -117,10 +116,10 @@ describe("POST /campanhas", () => {
     expect(body.agendas).toEqual([]);
   });
 
-  it("a auditoria não leva dado do corpo (nada de e-mail do coordenador, notas ou orçamento)", async () => {
-    await call("POST", "/campanhas", { ...validCampaign, coordinatorEmail: "ana@example.com", internalNotes: "segredo", budgetPlanned: 99 });
+  it("a auditoria não leva dado do corpo (nada de notas ou orçamento)", async () => {
+    await call("POST", "/campanhas", { ...validCampaign, internalNotes: "segredo", budgetPlanned: 99 });
     const json = JSON.stringify(auditRows());
-    expect(json).not.toMatch(/ana@example|segredo|99/);
+    expect(json).not.toMatch(/segredo|99/);
   });
 
   it("400 para status/campo desconhecido (strict) e para corpo inválido, sem gravar nada", async () => {
@@ -311,13 +310,13 @@ describe("PUT /agendas/:id de agenda vinculada: unidade/serviço/fuso travados n
 
 describe("PUT /campanhas/:id", () => {
   it("patch parcial: só os campos enviados são gravados; auditoria leva os NOMES dos campos, nunca valores", async () => {
-    const res = await call("PUT", "/campanhas/1", { name: "Novo nome", coordinatorEmail: "novo@example.com", goalBags: null });
+    const res = await call("PUT", "/campanhas/1", { name: "Novo nome", internalNotes: "novo segredo", goalBags: null });
     expect(res.status).toBe(200);
-    expect(lastCampaignUpdate()).toEqual({ name: "Novo nome", coordinatorEmail: "novo@example.com", goalBags: null });
+    expect(lastCampaignUpdate()).toEqual({ name: "Novo nome", internalNotes: "novo segredo", goalBags: null });
     expect(auditRows()).toEqual([
-      expect.objectContaining({ action: "UPDATE_CAMPAIGN", userId: 42, details: { campaignId: 1, fields: ["coordinatorEmail", "goalBags", "name"] } }),
+      expect.objectContaining({ action: "UPDATE_CAMPAIGN", userId: 42, details: { campaignId: 1, fields: ["goalBags", "internalNotes", "name"] } }),
     ]);
-    expect(JSON.stringify(auditRows())).not.toMatch(/novo@example|Novo nome/);
+    expect(JSON.stringify(auditRows())).not.toMatch(/novo segredo|Novo nome/);
     expect(prismaMock.lockLog).toEqual(["campanha:UPDATE"]);
   });
 
@@ -347,7 +346,8 @@ describe("PUT /campanhas/:id", () => {
     expect((await res.json()).fields.endsOn).toBeTruthy();
     prismaMock.captacaoCampanha.findUnique.mockResolvedValue(campanhaRow({ minAge: 30 }));
     expect((await (await call("PUT", "/campanhas/1", { maxAge: 20 })).json()).fields.maxAge).toBeTruthy();
-    expect((await (await call("PUT", "/campanhas/1", { audienceKind: "FECHADO_PARCEIRO" })).json()).fields.partnerName).toBeTruthy();
+    expect((await (await call("PUT", "/campanhas/1", { audienceKind: "FECHADO_PARCEIRO" })).json()).fields.partnerId).toBe("Público fechado exige um parceiro");
+    expect((await (await call("PUT", "/campanhas/1", { locationType: "PARCEIRO" })).json()).fields.partnerId).toBe("Local parceiro exige um parceiro");
     expect(prismaMock.captacaoCampanha.update).not.toHaveBeenCalled();
   });
 

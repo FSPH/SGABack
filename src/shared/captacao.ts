@@ -43,6 +43,9 @@ export const OPERATORS_BY_TYPE: Record<QuestionType, readonly RuleOperator[]> = 
 
 export const CHOICE_TYPES: readonly QuestionType[] = ["SINGLE_CHOICE", "MULTI_CHOICE"];
 
+/** Limites do endereço (campanha e parceiro usam os mesmos; espelham os CHECKs das migrations). */
+const ADDRESS_LIMITS = { addressLine: 200, addressNumber: 20, addressComplement: 100, district: 100, city: 100 } as const;
+
 export const LIMITS = {
   slotIntervalMinutes: { min: 5, max: 720 },
   maxAdvanceDays: { min: 1, max: 365 },
@@ -71,20 +74,12 @@ export const LIMITS = {
     name: { min: 2, max: 150 },
     slug: { min: 2, max: 80 },
     code: { min: 3, max: 20 },
-    coordinatorName: { min: 2, max: 120 },
     description: 2000,
     publicText: 5000,
     locationNotes: 1000,
     preDonationGuidance: 3000,
     internalNotes: 5000,
-    addressLine: 200,
-    addressNumber: 20,
-    addressComplement: 100,
-    district: 100,
-    city: 100,
-    email: 254,
-    phone: 30,
-    partnerName: 120,
+    ...ADDRESS_LIMITS,
     url: 500,
     utm: 100,
     materialUrlsMax: 20,
@@ -92,6 +87,20 @@ export const LIMITS = {
     minWeightKgMax: 300,
     budgetMax: 9_999_999_999.99,
     /** Página máxima da listagem de campanhas. */
+    pageMax: 100,
+  },
+  /** Parceiros (espelham os CHECKs da migration 20261110000001_captacao_parceiros). O endereço usa os mesmos limites da campanha. */
+  partner: {
+    name: { min: 2, max: 120 },
+    /** Chave de unicidade do nome (normalizePartnerName): nunca maior que o nome. */
+    nameKeyMax: 120,
+    cnpjDigits: 14,
+    coordinatorName: { min: 2, max: 120 },
+    email: 254,
+    phone: 30,
+    url: 500,
+    ...ADDRESS_LIMITS,
+    /** Página máxima da listagem de parceiros. */
     pageMax: 100,
   },
 } as const;

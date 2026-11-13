@@ -4,6 +4,11 @@ import type { CampaignListQuery } from "../shared/captacaoCampanha.ts";
 import type { Client } from "./CaptacaoAgenda.ts";
 import { holdingWhere } from "./CaptacaoAgendamento.ts";
 
+/** Parceiro vinculado (referência mínima), carregado junto da campanha: sem N+1 na listagem. */
+const withPartner = { partner: { select: { id: true, name: true, active: true } } } satisfies Prisma.CaptacaoCampanhaInclude;
+
+export type CampanhaRow = Prisma.CaptacaoCampanhaGetPayload<{ include: typeof withPartner }>;
+
 /** Contagens agregadas por campanha (SEM dado pessoal): agendas e agendamentos por status. */
 export type CampaignCounts = { totalAgendas: number; byStatus: Record<string, number> };
 
@@ -13,7 +18,7 @@ export type CampaignConflicts = { slug: boolean; campaignCode: boolean };
 /** Repositório das campanhas de captação. A campanha não grava nada no agendamento: tudo se deriva por `agendaId`. */
 export class CaptacaoCampanhaModel {
   static findById(id: number, client: Client = db()) {
-    return client.captacaoCampanha.findUnique({ where: { id } });
+    return client.captacaoCampanha.findUnique({ where: { id }, include: withPartner });
   }
 
   /** Slug ou código já usados por outra campanha (mensagem por campo antes do INSERT; o UNIQUE do banco segue como rede). */
@@ -58,6 +63,7 @@ export class CaptacaoCampanhaModel {
     const [items, total] = await Promise.all([
       client.captacaoCampanha.findMany({
         where,
+        include: withPartner,
         orderBy: [{ startsOn: "desc" }, { id: "desc" }],
         skip: (query.page - 1) * query.limit,
         take: query.limit,
@@ -68,11 +74,11 @@ export class CaptacaoCampanhaModel {
   }
 
   static create(data: Prisma.CaptacaoCampanhaUncheckedCreateInput, client: Client = db()) {
-    return client.captacaoCampanha.create({ data });
+    return client.captacaoCampanha.create({ data, include: withPartner });
   }
 
   static update(id: number, data: Prisma.CaptacaoCampanhaUncheckedUpdateInput, client: Client = db()) {
-    return client.captacaoCampanha.update({ where: { id }, data });
+    return client.captacaoCampanha.update({ where: { id }, data, include: withPartner });
   }
 
   static delete(id: number, client: Client = db()) {

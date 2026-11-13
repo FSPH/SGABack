@@ -526,12 +526,9 @@ model CaptacaoCampanha {
   /// ABERTO | FECHADO_PARCEIRO
   audienceKind        String    @default("ABERTO") @map("audience_kind")
   preDonationGuidance String?   @map("pre_donation_guidance")
-  coordinatorName     String    @map("coordinator_name")
-  coordinatorEmail    String?   @map("coordinator_email")
-  coordinatorPhone    String?   @map("coordinator_phone")
   responsibleUserId   Int?      @map("responsible_user_id")
-  partnerName         String?   @map("partner_name")
-  partnerLogoUrl      String?   @map("partner_logo_url")
+  /// Parceiro (obrigatório pela regra de negócio com local PARCEIRO ou público FECHADO_PARCEIRO; sem CHECK: campanhas legadas).
+  partnerId           Int?      @map("partner_id")
   utmSource           String?   @map("utm_source")
   utmMedium           String?   @map("utm_medium")
   utmCampaign         String?   @map("utm_campaign")
@@ -542,6 +539,7 @@ model CaptacaoCampanha {
   createdBy           Int?      @map("created_by")
 
   agendas CaptacaoAgenda[]
+  partner CaptacaoParceiro? @relation(fields: [partnerId], references: [id], onDelete: Restrict)
 
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
@@ -549,7 +547,39 @@ model CaptacaoCampanha {
   @@index([status])
   @@index([unitId])
   @@index([startsOn, endsOn])
+  @@index([partnerId])
   @@map("captacao_campanhas")
+}
+
+/// Parceiro da captação (empresa/instituição que recebe ou apoia ações). INTERNO: nunca aparece na rota pública. Concentra
+/// logo, CNPJ (só dígitos), coordenador e endereço. nameKey = normalizePartnerName (shared/captacaoParceiro.ts), UNIQUE.
+/// FK das campanhas RESTRICT: parceiro com campanha só é inativado. CHECKs: migration 20261110000001_captacao_parceiros.
+model CaptacaoParceiro {
+  id                Int      @id @default(autoincrement())
+  name              String
+  nameKey           String   @unique @map("name_key")
+  logoUrl           String?  @map("logo_url")
+  cnpj              String?  @unique
+  coordinatorName   String?  @map("coordinator_name")
+  coordinatorEmail  String?  @map("coordinator_email")
+  coordinatorPhone  String?  @map("coordinator_phone")
+  addressLine       String?  @map("address_line")
+  addressNumber     String?  @map("address_number")
+  addressComplement String?  @map("address_complement")
+  district          String?
+  city              String?
+  state             String?
+  zip               String?
+  active            Boolean  @default(true)
+  createdBy         Int?     @map("created_by")
+
+  campanhas CaptacaoCampanha[]
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@index([active])
+  @@map("captacao_parceiros")
 }
 
 

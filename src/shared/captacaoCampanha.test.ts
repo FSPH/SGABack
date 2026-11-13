@@ -13,8 +13,11 @@ import {
   campaignBookingWindow,
   campaignIndicators,
   campaignInvariantErrors,
+  campaignKeepsPartner,
   canTransitionCampaign,
   effectiveCampaignStatus,
+  PARTNER_REQUIRED_AUDIENCE,
+  PARTNER_REQUIRED_LOCATION,
   progressPct,
 } from "./captacaoCampanha.ts";
 
@@ -31,7 +34,6 @@ const valid = {
   serviceId: 2,
   locationType: "UNIDADE_FIXA",
   goalDonors: 500,
-  coordinatorName: "Ana Souza",
 };
 
 describe("transições de status", () => {
@@ -136,12 +138,30 @@ describe("invariantes do estado final", () => {
     expect(campaignInvariantErrors({ minAge: 18, acceptsMinors: false })).toEqual({});
   });
 
-  it("fechamento das inscrições depois da abertura; público fechado exige parceiro", () => {
+  it("fechamento das inscrições depois da abertura", () => {
     const a = new Date("2026-06-01T10:00:00Z");
     expect(campaignInvariantErrors({ bookingOpensAt: a, bookingClosesAt: a }).bookingClosesAt).toBeTruthy();
     expect(campaignInvariantErrors({ bookingOpensAt: a, bookingClosesAt: new Date("2026-06-02T10:00:00Z") })).toEqual({});
-    expect(campaignInvariantErrors({ audienceKind: "FECHADO_PARCEIRO" }).partnerName).toBeTruthy();
-    expect(campaignInvariantErrors({ audienceKind: "FECHADO_PARCEIRO", partnerName: "Empresa X" })).toEqual({});
+  });
+
+  it("parceiro: público FECHADO_PARCEIRO e local PARCEIRO exigem partnerId (fields.partnerId); ABERTO em unidade não exige", () => {
+    expect(campaignInvariantErrors({ audienceKind: "FECHADO_PARCEIRO" }).partnerId).toBe(PARTNER_REQUIRED_AUDIENCE);
+    expect(campaignInvariantErrors({ audienceKind: "FECHADO_PARCEIRO", partnerId: null }).partnerId).toBe("Público fechado exige um parceiro");
+    expect(campaignInvariantErrors({ locationType: "PARCEIRO", audienceKind: "ABERTO" }).partnerId).toBe(PARTNER_REQUIRED_LOCATION);
+    expect(PARTNER_REQUIRED_LOCATION).toBe("Local parceiro exige um parceiro");
+    // os dois ao mesmo tempo: a mensagem do público fechado prevalece (um único erro por campo)
+    expect(campaignInvariantErrors({ locationType: "PARCEIRO", audienceKind: "FECHADO_PARCEIRO" }).partnerId).toBe(PARTNER_REQUIRED_AUDIENCE);
+    expect(campaignInvariantErrors({ audienceKind: "FECHADO_PARCEIRO", partnerId: 3 })).toEqual({});
+    expect(campaignInvariantErrors({ locationType: "PARCEIRO", partnerId: 3 })).toEqual({});
+    expect(campaignInvariantErrors({ audienceKind: "ABERTO", locationType: "UNIDADE_FIXA" })).toEqual({});
+  });
+
+  it("campaignKeepsPartner: só com local PARCEIRO ou público FECHADO_PARCEIRO", () => {
+    expect(campaignKeepsPartner({ audienceKind: "ABERTO", locationType: "UNIDADE_FIXA" })).toBe(false);
+    expect(campaignKeepsPartner({ audienceKind: "ABERTO", locationType: "UNIDADE_MOVEL" })).toBe(false);
+    expect(campaignKeepsPartner({ audienceKind: "ABERTO", locationType: "PARCEIRO" })).toBe(true);
+    expect(campaignKeepsPartner({ audienceKind: "FECHADO_PARCEIRO", locationType: "UNIDADE_FIXA" })).toBe(true);
+    expect(campaignKeepsPartner({})).toBe(false);
   });
 });
 
@@ -165,10 +185,27 @@ describe("CampaignInputSchema (strict)", () => {
     }
   });
 
-  it("obrigatórios: name, slug, campaignCode, actionType, startsOn, endsOn, unitId, serviceId, locationType, goalDonors, coordinatorName", () => {
+  it("obrigatórios: name, slug, campaignCode, actionType, startsOn, endsOn, unitId, serviceId, locationType, goalDonors", () => {
     for (const key of Object.keys(valid)) {
       const rest = Object.fromEntries(Object.entries(valid).filter(([k]) => k !== key));
       expect(CampaignInputSchema.safeParse(rest).success, key).toBe(false);
+    }
+  });
+
+  it("coordenador e parceiro em texto livre saíram da campanha (.strict): agora é partnerId inteiro positivo, anulável", () => {
+    for (const extra of [{ coordinatorName: "Ana" }, { coordinatorEmail: "a@b.co" }, { coordinatorPhone: "11999999999" }, { partnerName: "X" }, { partnerLogoUrl: "https://x.example/a.png" }]) {
+      expect(CampaignInputSchema.safeParse({ ...valid, ...extra }).success, JSON.stringify(extra)).toBe(false);
+    }
+    expect(CampaignInputSchema.parse({ ...valid, locationType: "PARCEIRO", partnerId: 5 }).partnerId).toBe(5);
+    expect(CampaignInputSchema.parse({ ...valid, partnerId: null }).partnerId).toBeNull();
+    for (const partnerId of [0, -1, 1.5, "5"]) expect(CampaignInputSchema.safeParse({ ...valid, partnerId }).success, String(partnerId)).toBe(false);
+  });
+
+  it("estado: local PARCEIRO ou público FECHADO_PARCEIRO sem partnerId => erro em partnerId", () => {
+    for (const patch of [{ locationType: "PARCEIRO" }, { audienceKind: "FECHADO_PARCEIRO" }, { audienceKind: "FECHADO_PARCEIRO", partnerId: null }]) {
+      const r = CampaignInputSchema.safeParse({ ...valid, ...patch });
+      expect(r.success, JSON.stringify(patch)).toBe(false);
+      expect(!r.success && r.error.issues.some((i) => i.path[0] === "partnerId")).toBe(true);
     }
   });
 
@@ -215,8 +252,8 @@ describe("CampaignInputSchema (strict)", () => {
     expect(BLOOD_TYPES).toHaveLength(8);
   });
 
-  it("URLs só https (logo e materiais), sem credenciais; máximo de materiais", () => {
-    const url = (u: string) => CampaignInputSchema.safeParse({ ...valid, partnerLogoUrl: u }).success;
+  it("URLs só https (materiais), sem credenciais; máximo de materiais", () => {
+    const url = (u: string) => CampaignInputSchema.safeParse({ ...valid, materialUrls: [u] }).success;
     expect(url("https://cdn.example/logo.png")).toBe(true);
     for (const bad of ["http://cdn.example/logo.png", "javascript:alert(1)", "https://user:pw@x.example/a", "not a url", "//x.example"]) {
       expect(url(bad), bad).toBe(false);
@@ -224,7 +261,6 @@ describe("CampaignInputSchema (strict)", () => {
     // B1: o CHECK do banco é `LIKE 'https://%'` (minúsculo): o cru precisa começar por https:// e é gravado normalizado
     expect(url("https:x.example")).toBe(false);
     expect(url("https:/x.example")).toBe(false);
-    expect(CampaignInputSchema.parse({ ...valid, partnerLogoUrl: "HTTPS://CDN.Example/Logo.png" }).partnerLogoUrl).toBe("https://cdn.example/Logo.png");
     expect(CampaignInputSchema.parse({ ...valid, materialUrls: [" HTTPS://x.example "] }).materialUrls).toEqual(["https://x.example/"]);
     expect(CampaignInputSchema.safeParse({ ...valid, materialUrls: ["https://x.example/a", "ftp://x"] }).success).toBe(false);
     expect(CampaignInputSchema.safeParse({ ...valid, materialUrls: Array(21).fill("https://x.example/a") }).success).toBe(false);
@@ -238,20 +274,11 @@ describe("CampaignInputSchema (strict)", () => {
     expect(text("Doe​sangue")).toBe(false);
   });
 
-  it("contato e endereço: e-mail válido em minúsculas, UF de 2 letras, CEP de 8 dígitos (máscara removida), em branco vira null", () => {
-    const r = CampaignInputSchema.parse({
-      ...valid,
-      coordinatorEmail: " ANA@Example.COM ",
-      state: "sp",
-      zip: "01310-100",
-      city: "   ",
-      coordinatorPhone: "(11) 99999-0000",
-    });
-    expect(r).toMatchObject({ coordinatorEmail: "ana@example.com", state: "SP", zip: "01310100", city: null });
+  it("endereço: UF de 2 letras, CEP de 8 dígitos (máscara removida), em branco vira null", () => {
+    const r = CampaignInputSchema.parse({ ...valid, state: "sp", zip: "01310-100", city: "   " });
+    expect(r).toMatchObject({ state: "SP", zip: "01310100", city: null });
     expect(CampaignInputSchema.safeParse({ ...valid, state: "SPP" }).success).toBe(false);
     expect(CampaignInputSchema.safeParse({ ...valid, zip: "123" }).success).toBe(false);
-    expect(CampaignInputSchema.safeParse({ ...valid, coordinatorEmail: "x" }).success).toBe(false);
-    expect(CampaignInputSchema.safeParse({ ...valid, coordinatorPhone: "abc" }).success).toBe(false);
   });
 
   it("complemento opcional (<= 100, em branco vira null) e latitude/longitude não existem mais (.strict)", () => {
