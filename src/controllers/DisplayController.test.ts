@@ -6,6 +6,7 @@ const prisma = {
   ticket: { findFirst: vi.fn(), findMany: vi.fn() },
   serviceRoom: { findMany: vi.fn() },
   workflowStep: { findMany: vi.fn() },
+  priorityType: { findMany: vi.fn() },
 };
 
 vi.mock("../lib/prisma.ts", () => ({ db: () => prisma }));
@@ -34,6 +35,7 @@ beforeEach(() => {
   prisma.ticket.findMany.mockResolvedValue([]);
   prisma.serviceRoom.findMany.mockResolvedValue([]);
   prisma.workflowStep.findMany.mockResolvedValue([]);
+  prisma.priorityType.findMany.mockResolvedValue([]);
 });
 
 describe("DisplayController.getDisplayData", () => {
@@ -102,5 +104,32 @@ describe("DisplayController.getDisplayData", () => {
     );
     const body = await (await app.request("/display/1")).json();
     expect(body.nextCalls.map((t: any) => t.id)).toEqual([2]);
+  });
+
+  it("currentCall/lastCalls/nextCalls trazem tipo, nome e emoji da prioridade e nenhum dado além do já público", async () => {
+    prisma.displaySettings.findUnique.mockResolvedValue(panel({ panelServices: [{ serviceId: 5 }] }));
+    prisma.priorityType.findMany.mockResolvedValue([{ code: "pcd", name: "PCD", emoji: "♿" }]);
+    const mk = (id: number, isPriority: boolean, priorityType: string | null) => ({
+      id, ticketNumber: `A${id}`, workflowId: null, service: { name: "S" }, createdAt: new Date(), isPriority, priorityType,
+    });
+    prisma.ticket.findFirst.mockResolvedValue(mk(1, true, "pcd"));
+    prisma.ticket.findMany.mockImplementation(async (args: any) =>
+      args.where.status === "waiting" ? [mk(3, true, "scheduled")] : [mk(2, false, null)],
+    );
+    const body = await (await app.request("/display/1")).json();
+    expect(body.currentCall).toMatchObject({ is_priority: 1, priority_type: "pcd", priority_name: "PCD", priority_emoji: "♿" });
+    expect(body.lastCalls[0]).toMatchObject({ is_priority: 0, priority_type: null, priority_name: null, priority_emoji: null });
+    expect(body.nextCalls[0]).toMatchObject({ priority_type: "scheduled", priority_name: "Agendado" });
+  });
+
+  it("falha ao ler o catálogo não derruba o painel (fallback ao código)", async () => {
+    prisma.displaySettings.findUnique.mockResolvedValue(panel({ panelServices: [{ serviceId: 5 }] }));
+    prisma.priorityType.findMany.mockRejectedValue(new Error("db"));
+    prisma.ticket.findFirst.mockResolvedValue({
+      id: 1, ticketNumber: "A1", service: {}, createdAt: new Date(), isPriority: true, priorityType: "pcd",
+    });
+    const res = await app.request("/display/1");
+    expect(res.status).toBe(200);
+    expect((await res.json()).currentCall).toMatchObject({ priority_name: "pcd", priority_emoji: null });
   });
 });

@@ -12,6 +12,7 @@ import { SettingsService } from "../services/SettingsService.ts";
 import { getTombstone, setTombstone } from "../services/OccupancyTombstones.ts";
 import { getStartOfToday } from "../lib/dateUtils.ts";
 import { TicketEventRecorder } from "../services/TicketEventRecorder.ts";
+import { loadPriorityCatalog, resolvePriorityInfo } from "../lib/priorityInfo.ts";
 
 /** Busca o nome do operador pelo ID para registrar nas observações. */
 async function getOperatorName(operatorId: number): Promise<string> {
@@ -387,6 +388,8 @@ export class OperatorController {
       take: 200,
     });
 
+    const priorityCatalog = await loadPriorityCatalog();
+
     return c.json({
       server_time: new Date().toISOString(),
       currentTickets: activeTickets.map((t: any) => ({
@@ -395,6 +398,7 @@ export class OperatorController {
         service_name: t.service?.name,
         color: t.service?.color,
         is_priority: t.isPriority ? 1 : 0,
+        ...resolvePriorityInfo(t, priorityCatalog),
         waiting_time: calculateWaitingTime(t.createdAt),
         customer_name: t.customerName,
         called_at: t.calledAt ? t.calledAt.toISOString() : null,
@@ -408,6 +412,7 @@ export class OperatorController {
         service_name: t.service?.name,
         color: t.service?.color,
         is_priority: t.isPriority ? 1 : 0,
+        ...resolvePriorityInfo(t, priorityCatalog),
         waiting_time: calculateWaitingTime(t.createdAt),
         customer_name: t.customerName,
       })),
@@ -415,6 +420,8 @@ export class OperatorController {
         ...t,
         ticket_number: t.ticketNumber,
         service_name: t.service?.name,
+        is_priority: t.isPriority ? 1 : 0,
+        ...resolvePriorityInfo(t, priorityCatalog),
         customer_name: t.customerName,
         // Garante que o status exibido no front é coerente: waiting após este operador = step_done
         _display_status: t.status === "waiting" ? "step_done" : t.status,
@@ -524,6 +531,7 @@ export class OperatorController {
       color: updatedTicket.service?.color,
       room_name: updatedTicket.room?.name,
       is_priority: updatedTicket.isPriority ? 1 : 0,
+      ...resolvePriorityInfo(updatedTicket, await loadPriorityCatalog()),
       waiting_time: calculateWaitingTime(updatedTicket.createdAt),
       customer_name: updatedTicket.customerName,
     };
@@ -680,6 +688,7 @@ export class OperatorController {
       color: updated.service?.color,
       room_name: updated.room?.name,
       is_priority: updated.isPriority ? 1 : 0,
+      ...resolvePriorityInfo(updated, await loadPriorityCatalog()),
       waiting_time: calculateWaitingTime(updated.createdAt),
       customer_name: updated.customerName,
     };
@@ -746,6 +755,7 @@ export class OperatorController {
       color: ticket.service?.color,
       room_name: ticket.room?.name,
       is_priority: ticket.isPriority ? 1 : 0,
+      ...resolvePriorityInfo(ticket, await loadPriorityCatalog()),
       waiting_time: calculateWaitingTime(ticket.createdAt),
       customer_name: ticket.customerName,
     };

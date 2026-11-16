@@ -26,6 +26,7 @@ const prismaMock: any = {
   ticket: { count: vi.fn(), findMany: vi.fn(), update: vi.fn(), updateMany: vi.fn(), findUnique: vi.fn() },
   serviceRoom: { findMany: vi.fn() },
   $queryRawUnsafe: vi.fn(),
+  priorityType: { findMany: vi.fn(async () => []) },
   roomCancelReason: { findFirst: vi.fn() },
 };
 const settingsMock = { getAll: vi.fn() };
@@ -570,6 +571,26 @@ describe("13. getState: visibilidade de senhas ausentes", () => {
     const q = stateCalls()[2].where;
     expect(q.status).toBe("waiting");
     expect(q.serviceId).toEqual({ in: [5] });
+  });
+
+  it("currentTickets, fila e histórico trazem tipo/nome/emoji da prioridade (fallback ao código; Agendado)", async () => {
+    workflowMock.getRoomSteps.mockResolvedValue([]);
+    prismaMock.priorityType.findMany.mockResolvedValue([{ code: "idoso", name: "Idoso", emoji: "👵" }]);
+    const mk = (id: number, isPriority: boolean, priorityType: string | null) => ({
+      id, ticketNumber: `P${id}`, isPriority, priorityType, status: "waiting", service: { name: "S", color: "#111" },
+      createdAt: new Date(),
+    });
+    prismaMock.ticket.findMany
+      .mockResolvedValueOnce([mk(1, true, "idoso")])
+      .mockResolvedValueOnce([mk(2, true, "scheduled")])
+      .mockResolvedValueOnce([mk(3, true, "outro"), mk(4, false, null)]);
+    prismaMock.$queryRawUnsafe.mockResolvedValue([{ avg_seconds: 0 }]);
+    prismaMock.ticket.count.mockResolvedValue(0);
+    const body = await (await get("/state?room_id=1")).json();
+    expect(body.currentTickets[0]).toMatchObject({ is_priority: 1, priority_type: "idoso", priority_name: "Idoso", priority_emoji: "👵" });
+    expect(body.history[0]).toMatchObject({ is_priority: 1, priority_type: "scheduled", priority_name: "Agendado", priority_emoji: null });
+    expect(body.queue[0]).toMatchObject({ priority_name: "outro" });
+    expect(body.queue[1]).toMatchObject({ is_priority: 0, priority_type: null, priority_name: null });
   });
 
   it("sala inativa/inexistente -> 404; sem room_id -> 400; sem operador -> 401", async () => {

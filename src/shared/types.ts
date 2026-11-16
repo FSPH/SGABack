@@ -72,6 +72,9 @@ export const TicketSchema = z.object({
   unit_id: z.number(),
   is_priority: z.number(),
   priority_type: z.string().nullable(),
+  /** Nome legível do tipo de prioridade (catálogo; null em senha normal). Painéis Display/Operador. */
+  priority_name: z.string().nullable().optional(),
+  priority_emoji: z.string().nullable().optional(),
   status: z.string(),
   called_at: z.string().nullable(),
   started_at: z.string().nullable(),

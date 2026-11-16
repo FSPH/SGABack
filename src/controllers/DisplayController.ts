@@ -1,6 +1,7 @@
 import { Context } from "hono";
 import { db } from "../lib/prisma.ts";
 import { getStartOfToday } from "../lib/dateUtils";
+import { loadPriorityCatalog, resolvePriorityInfo } from "../lib/priorityInfo.ts";
 
 function parsePlaylist(raw: string | null): unknown[] {
   if (!raw) return [];
@@ -139,6 +140,8 @@ export class DisplayController {
         })
         .slice(0, 5);
 
+      const priorityCatalog = await loadPriorityCatalog();
+
       // Map to snake_case for frontend safely without prototype spread issues
       const mapTicket = (t: any) => {
         if (!t) return null;
@@ -176,7 +179,8 @@ export class DisplayController {
           color: t.service?.color || '#2563eb',
           customer_name: t.customerName || '',
           status: computedStatus, // Envia o status computado/etapa específico para o painel!
-          priority_type: t.priorityType,
+          // Painel público: só tipo/nome/emoji da prioridade (catálogo), nunca dado pessoal
+          ...resolvePriorityInfo(t, priorityCatalog),
           created_at: t.createdAt ? t.createdAt.toISOString() : null
         };
       };

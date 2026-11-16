@@ -24,6 +24,7 @@ const prismaMock: any = {
   ticket: { count: vi.fn(), findMany: vi.fn(), update: vi.fn(), updateMany: vi.fn(), findUnique: vi.fn() },
   serviceRoom: { findMany: vi.fn(async () => [{ serviceId: 5 }]) },
   $queryRawUnsafe: vi.fn(),
+  priorityType: { findMany: vi.fn(async () => []) },
   roomCancelReason: { findFirst: vi.fn() },
   roomOccupancy: { create: vi.fn() },
 };
