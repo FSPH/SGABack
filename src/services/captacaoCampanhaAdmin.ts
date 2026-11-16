@@ -443,6 +443,24 @@ export async function deleteCampaign(id: number, actor: Actor): Promise<void> {
 const CAMPAIGN_CLOSED = () =>
   new CaptacaoError(409, "CAMPAIGN_CLOSED", "A campanha está encerrada ou cancelada; não gera novas agendas");
 
+/** Campanha ENDED (inclui o fim passado derivado) ou CANCELLED não recebe novas agendas, geradas ou vinculadas. */
+function assertCampaignOpen(campaign: CampanhaRow, now: Date) {
+  const status = effectiveCampaignStatus(campaign.status, campaign.endsOn, toLocal(now, campaign.timezone).date);
+  if (status === "ENDED" || status === "CANCELLED") throw CAMPAIGN_CLOSED();
+}
+
+/**
+ * Unidade, serviço e fuso da agenda precisam ser os da campanha (a oferta pública usa o fuso da AGENDA, com a janela da
+ * campanha em datas locais dela). 400 com `fields` por campo divergente.
+ */
+function assertAgendaMatchesCampaign(agenda: { unitId?: number; serviceId?: number; timezone?: string }, campaign: CampanhaRow) {
+  const mismatch: Record<string, string> = {};
+  if (agenda.unitId !== campaign.unitId) mismatch.unitId = "Deve ser a unidade da campanha";
+  if (agenda.serviceId !== campaign.serviceId) mismatch.serviceId = "Deve ser o serviço da campanha";
+  if (agenda.timezone !== campaign.timezone) mismatch.timezone = "Deve ser o fuso da campanha";
+  if (Object.keys(mismatch).length) throw validationError(mismatch);
+}
+
 /**
  * Gera uma agenda DRAFT vinculada à campanha. O corpo é o payload COMPLETO de agenda (os mesmos campos de POST /agendas)
  * mais `regras` e `bloqueios` opcionais, validado pela MESMA regra (createAgendaInTx). unitId/serviceId precisam ser os da
@@ -463,14 +481,8 @@ export async function generateCampaignAgenda(id: number, body: unknown, actor: A
     const agenda = await db().$transaction(async (tx) => {
       const consent = await lockGlobalConsent(tx);
       const campaign = await lockCampaign(tx, id);
-      const status = effectiveCampaignStatus(campaign.status, campaign.endsOn, toLocal(actor.now, campaign.timezone).date);
-      if (status === "ENDED" || status === "CANCELLED") throw CAMPAIGN_CLOSED();
-      const mismatch: Record<string, string> = {};
-      if (input.unitId !== campaign.unitId) mismatch.unitId = "Deve ser a unidade da campanha";
-      if (input.serviceId !== campaign.serviceId) mismatch.serviceId = "Deve ser o serviço da campanha";
-      // A oferta pública usa o fuso da AGENDA (janela da campanha em datas locais dela): precisa ser o da campanha.
-      if (input.timezone !== campaign.timezone) mismatch.timezone = "Deve ser o fuso da campanha";
-      if (Object.keys(mismatch).length) throw validationError(mismatch);
+      assertCampaignOpen(campaign, actor.now);
+      assertAgendaMatchesCampaign(input, campaign);
       const created = await createAgendaInTx(tx, input, consent, { campanhaId: id, regras: parsedRegras, bloqueios: parsedBloqueios });
       await audit("GENERATE_CAMPAIGN_AGENDA", actor.userId, actor.now, [{ agendaId: created.id, details: { campaignId: id } }], tx);
       return (await CaptacaoAgendaModel.findById(created.id, tx)) ?? created;
@@ -480,4 +492,77 @@ export async function generateCampaignAgenda(id: number, body: unknown, actor: A
     if (prismaCode(err) === "P2002") throw SLUG_TAKEN();
     return mapPendingConsentMigration(err);
   }
+}
+
+const AGENDA_NOT_FOUND = () => new CaptacaoError(404, "AGENDA_NOT_FOUND", "Agenda não encontrada");
+
+const AGENDA_ALREADY_LINKED = (campaignId: number) =>
+  new CaptacaoError(409, "AGENDA_ALREADY_LINKED", "A agenda está vinculada a outra campanha; desvincule-a dela antes", undefined, { campaignId });
+
+const AGENDA_OUTSIDE_PERIOD = (count: number) =>
+  new CaptacaoError(
+    409,
+    "APPOINTMENTS_OUTSIDE_PERIOD",
+    `${count} agendamento(s) da agenda estão fora do período da campanha; reagende ou cancele-os antes de vincular`,
+    undefined,
+    { appointmentsOutside: count },
+  );
+
+type LockedAgenda = NonNullable<Awaited<ReturnType<typeof CaptacaoAgendaModel.findById>>>;
+
+/**
+ * Transação comum de vincular/desvincular: locks consentimento global -> campanha -> agenda, depois relê a agenda.
+ * `decide` devolve o novo `campanhaId` (ou undefined se for no-op idempotente: nada gravado nem auditado).
+ */
+async function changeAgendaLink(
+  id: number,
+  agendaId: number,
+  actor: Actor,
+  action: "LINK_CAMPAIGN_AGENDA" | "UNLINK_CAMPAIGN_AGENDA",
+  decide: (tx: Prisma.TransactionClient, campaign: CampanhaRow, agenda: LockedAgenda) => Promise<number | null | undefined>,
+) {
+  await requireCampaign(id);
+  const { agenda, changed } = await db().$transaction(async (tx) => {
+    await lockGlobalConsent(tx);
+    const campaign = await lockCampaign(tx, id);
+    if (!(await CaptacaoAgendaModel.lockForUpdate(tx, agendaId))) throw AGENDA_NOT_FOUND();
+    const current = await CaptacaoAgendaModel.findById(agendaId, tx);
+    if (!current) throw AGENDA_NOT_FOUND();
+    const next = await decide(tx, campaign, current);
+    if (next === undefined) return { agenda: current, changed: false };
+    await CaptacaoAgendaModel.update(agendaId, { campanhaId: next }, tx);
+    await audit(action, actor.userId, actor.now, [{ agendaId, details: { campaignId: id, campaignStatus: campaign.status, agendaStatus: current.status } }], tx);
+    return { agenda: (await CaptacaoAgendaModel.findById(agendaId, tx)) ?? current, changed: true };
+  });
+  // A oferta pública passa (ou deixa) de ser limitada pela campanha: o cache da agenda não vale mais.
+  if (changed) invalidateAvailability(agendaId);
+  return { campaignId: id, agenda: toAgendaDto(agenda) };
+}
+
+/**
+ * PUT /campanhas/:id/agendas/:agendaId: vincula uma agenda comum (sem campanha) à campanha. Idempotente se já é desta
+ * campanha. Exige campanha aberta, mesma unidade/serviço/fuso e nenhum agendamento retendo vaga fora do período da campanha.
+ * Os indicadores passam a incluir o histórico inteiro da agenda (derivado, sem snapshot).
+ */
+export async function linkCampaignAgenda(id: number, agendaId: number, actor: Actor) {
+  assertManagement(actor);
+  return changeAgendaLink(id, agendaId, actor, "LINK_CAMPAIGN_AGENDA", async (tx, campaign, agenda) => {
+    if (agenda.campanhaId === id) return undefined;
+    assertCampaignOpen(campaign, actor.now);
+    if (agenda.campanhaId != null) throw AGENDA_ALREADY_LINKED(agenda.campanhaId);
+    assertAgendaMatchesCampaign(agenda, campaign);
+    const outside = await CaptacaoCampanhaModel.countAgendaHoldingOutside(agendaId, campaign.startsOn, campaign.endsOn, actor.now, tx);
+    if (outside > 0) throw AGENDA_OUTSIDE_PERIOD(outside);
+    return id;
+  });
+}
+
+/** DELETE /campanhas/:id/agendas/:agendaId: desvincula (idempotente se já sem campanha; 409 se é de OUTRA campanha). */
+export async function unlinkCampaignAgenda(id: number, agendaId: number, actor: Actor) {
+  assertManagement(actor);
+  return changeAgendaLink(id, agendaId, actor, "UNLINK_CAMPAIGN_AGENDA", async (_tx, _campaign, agenda) => {
+    if (agenda.campanhaId == null) return undefined;
+    if (agenda.campanhaId !== id) throw AGENDA_ALREADY_LINKED(agenda.campanhaId);
+    return null;
+  });
 }

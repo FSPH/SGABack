@@ -19,6 +19,14 @@ export const CaptacaoCampanhaAdminController = {
     return c.json({ success: true });
   }),
 
+  linkAgenda: withCaptacaoErrors(async (c) =>
+    c.json(await service.linkCampaignAgenda(idParam(c), Number(c.req.param("agendaId")), actor(c))),
+  ),
+
+  unlinkAgenda: withCaptacaoErrors(async (c) =>
+    c.json(await service.unlinkCampaignAgenda(idParam(c), Number(c.req.param("agendaId")), actor(c))),
+  ),
+
   generateAgenda: withCaptacaoErrors(async (c) =>
     c.json(await service.generateCampaignAgenda(idParam(c), await readJson(c), actor(c)), 201),
   ),

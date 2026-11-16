@@ -48,6 +48,8 @@ const ROUTES: Array<[string, string]> = [
   ["DELETE", "/campanhas/1"],
   ["PATCH", "/campanhas/1/status"],
   ["POST", "/campanhas/1/agenda"],
+  ["PUT", "/campanhas/1/agendas/5"],
+  ["DELETE", "/campanhas/1/agendas/5"],
 ];
 
 const noCampaignWrites = () => {

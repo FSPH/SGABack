@@ -30,17 +30,29 @@ const F_TEXTOS = "20261107000001_captacao_textos_email";
 const G_DOADOR = "20261108000001_captacao_doador";
 const H_CAMPANHAS = "20261109000001_captacao_campanhas";
 const I_PARCEIROS = "20261110000001_captacao_parceiros";
+const K_VINCULAR_AGENDA = "20261112000001_captacao_campanha_vincular_agenda";
 const J_DADOS_DOADOR = "20261111000001_captacao_campanha_dados_doador";
 const DONOR_ACTIONS = ["DONOR_PROFILE_SAVE", "DONOR_PROFILE_PREFILL", "DONOR_PROFILE_ERASE"];
 const CAMPAIGN_ACTIONS = ["CREATE_CAMPAIGN", "UPDATE_CAMPAIGN", "DELETE_CAMPAIGN", "SET_CAMPAIGN_STATUS", "GENERATE_CAMPAIGN_AGENDA"];
 const PARTNER_ACTIONS = ["CREATE_PARTNER", "UPDATE_PARTNER", "SET_PARTNER_ACTIVE", "DELETE_PARTNER"];
+const LINK_ACTIONS = ["LINK_CAMPAIGN_AGENDA", "UNLINK_CAMPAIGN_AGENDA"];
 /** Ações que só entram depois da migration do doador (campanhas e parceiros). */
-const AFTER_DONOR = [...CAMPAIGN_ACTIONS, ...PARTNER_ACTIONS];
+const AFTER_DONOR = [...CAMPAIGN_ACTIONS, ...PARTNER_ACTIONS, ...LINK_ACTIONS];
 /** Colunas de captacao_campanhas dropadas pela migration de parceiros (viraram dado do parceiro). */
 const DROPPED_CAMPAIGN_COLUMNS = ["coordinator_name", "coordinator_email", "coordinator_phone", "partner_name", "partner_logo_url"];
 
 const actionsIn = (body: string) =>
   [...(/CHECK \("action" IN \(([^)]*)\)\)/.exec(body)![1]).matchAll(/'([A-Z_]+)'/g)].map((m) => m[1]);
+
+describe("migration campanha_vincular_agenda (auditoria)", () => {
+  it("só recria a CHECK da auditoria (DROP IF EXISTS antes do ADD), == AUDIT_ACTIONS completo, sem DDL de tabela/coluna", () => {
+    const body = noComments(sql(K_VINCULAR_AGENDA));
+    expect(body.indexOf("DROP CONSTRAINT IF EXISTS")).toBeLessThan(body.indexOf("ADD CONSTRAINT"));
+    expect(body).not.toMatch(/CREATE\s|ADD\s+COLUMN|DROP\s+(TABLE|COLUMN)|DELETE\s+FROM|UPDATE\s/i);
+    expect([...actionsIn(body)].sort()).toEqual([...AUDIT_ACTIONS].sort());
+    for (const a of LINK_ACTIONS) expect(AUDIT_ACTIONS).toContain(a);
+  });
+});
 
 describe("migration campanha_dados_doador (required_fields)", () => {
   it("aditiva e idempotente: coluna JSONB nula sem default/backfill e CHECK de objeto recriada com DROP IF EXISTS", () => {
@@ -58,12 +70,12 @@ describe("migrations 20261030*", () => {
     const mine = names.filter((n) => n.startsWith("20261030"));
     expect(mine).toEqual([A_INTERVALO, A_GLOBAL, A_AUDIT, B_DROP, C_HARDENING]);
     expect(names.indexOf(mine[0])).toBe(names.indexOf("20261029000005_captacao_pentest_hardening") + 1);
-    expect(names.slice(names.indexOf(C_HARDENING))).toEqual([C_HARDENING, D_POLITICA, E_CHECKIN, F_TEXTOS, G_DOADOR, H_CAMPANHAS, I_PARCEIROS, J_DADOS_DOADOR]);
-    expect(names.at(-1)).toBe(J_DADOS_DOADOR);
+    expect(names.slice(names.indexOf(C_HARDENING))).toEqual([C_HARDENING, D_POLITICA, E_CHECKIN, F_TEXTOS, G_DOADOR, H_CAMPANHAS, I_PARCEIROS, J_DADOS_DOADOR, K_VINCULAR_AGENDA]);
+    expect(names.at(-1)).toBe(K_VINCULAR_AGENDA);
   });
 
   it("aditivas: nenhuma migration nova dropa tabela ou coluna nem apaga dados", () => {
-    for (const name of [A_INTERVALO, A_GLOBAL, A_AUDIT, B_DROP, C_HARDENING, D_POLITICA, E_CHECKIN, F_TEXTOS, G_DOADOR, H_CAMPANHAS, J_DADOS_DOADOR]) {
+    for (const name of [A_INTERVALO, A_GLOBAL, A_AUDIT, B_DROP, C_HARDENING, D_POLITICA, E_CHECKIN, F_TEXTOS, G_DOADOR, H_CAMPANHAS, J_DADOS_DOADOR, K_VINCULAR_AGENDA]) {
       const body = noComments(sql(name));
       expect(body, name).not.toMatch(/DROP\s+(TABLE|COLUMN)/i);
       expect(body, name).not.toMatch(/DELETE\s+FROM/i);
@@ -358,7 +370,7 @@ describe("migration 20261109000001 (campanhas)", () => {
   });
 
   it("CHECK da auditoria == AUDIT_ACTIONS sem as de parceiro (que entram na migration seguinte)", () => {
-    expect([...actionsIn(raw())].sort()).toEqual(AUDIT_ACTIONS.filter((a) => !PARTNER_ACTIONS.includes(a)).sort());
+    expect([...actionsIn(raw())].sort()).toEqual(AUDIT_ACTIONS.filter((a) => !PARTNER_ACTIONS.includes(a) && !LINK_ACTIONS.includes(a)).sort());
     for (const a of CAMPAIGN_ACTIONS) expect(AUDIT_ACTIONS).toContain(a);
   });
 
@@ -468,7 +480,7 @@ describe("migration 20261110000001 (parceiros)", () => {
   it("name_key e cnpj UNIQUE; CHECK da auditoria == AUDIT_ACTIONS completo (inclui as 4 ações de parceiro)", () => {
     expect(code()).toContain('CREATE UNIQUE INDEX IF NOT EXISTS "captacao_parceiros_name_key_key" ON "captacao_parceiros"("name_key")');
     expect(code()).toContain('CREATE UNIQUE INDEX IF NOT EXISTS "captacao_parceiros_cnpj_key" ON "captacao_parceiros"("cnpj")');
-    expect([...actionsIn(raw())].sort()).toEqual([...AUDIT_ACTIONS].sort());
+    expect([...actionsIn(raw())].sort()).toEqual(AUDIT_ACTIONS.filter((a) => !LINK_ACTIONS.includes(a)).sort());
     for (const a of PARTNER_ACTIONS) expect(AUDIT_ACTIONS).toContain(a);
   });
 

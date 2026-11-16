@@ -129,6 +129,16 @@ export class CaptacaoCampanhaModel {
     });
   }
 
+  /** Como countHoldingOutside, mas para UMA agenda (a que está sendo vinculada à campanha). */
+  static countAgendaHoldingOutside(agendaId: number, startsOn: Date, endsOn: Date, now: Date, client: Client = db()) {
+    return client.captacaoAgendamento.count({
+      where: {
+        agendaId,
+        AND: [holdingWhere(now), { OR: [{ slotDate: { lt: startsOn } }, { slotDate: { gt: endsOn } }] }],
+      },
+    });
+  }
+
   /**
    * Contagens AGREGADAS por campanha: nº de agendas e de agendamentos por status, via `agendaId` (a campanha não grava
    * nada no agendamento). Só números: nenhum dado pessoal é lido.

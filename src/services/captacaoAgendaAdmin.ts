@@ -279,9 +279,14 @@ async function requireAgenda(id: number): Promise<AgendaWithSchedule> {
   return agenda;
 }
 
-export async function listAgendas(query: { unitId?: string; status?: string }) {
-  const unitId = query.unitId && /^\d{1,9}$/.test(query.unitId) ? Number(query.unitId) : undefined;
-  const rows = await CaptacaoAgendaModel.findAll({ unitId, status: query.status?.toUpperCase() });
+export async function listAgendas(query: { unitId?: string; serviceId?: string; status?: string; semCampanha?: string }) {
+  const id = (raw?: string) => (raw && /^\d{1,9}$/.test(raw) ? Number(raw) : undefined);
+  const rows = await CaptacaoAgendaModel.findAll({
+    unitId: id(query.unitId),
+    serviceId: id(query.serviceId),
+    status: query.status?.toUpperCase(),
+    semCampanha: query.semCampanha === "true",
+  });
   return rows.map((a) => toAgendaDto(a));
 }
 

@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { CaptacaoCampanhaAdminController as ctl } from "../controllers/captacaoCampanhaAdmin.ts";
-import { requireNumericId } from "../utils/params.ts";
+import { requireNumericId, requireNumericParam } from "../utils/params.ts";
 
 /**
  * Campanhas da Captação, montadas por routes/captacaoAdmin.ts DEPOIS do guard por nível (requireCaptacaoByLevel) e FORA da
@@ -16,5 +16,7 @@ campanhas.put("/:id", requireNumericId, ctl.update);
 campanhas.delete("/:id", requireNumericId, ctl.remove);
 campanhas.patch("/:id/status", requireNumericId, ctl.setStatus);
 campanhas.post("/:id/agenda", requireNumericId, ctl.generateAgenda);
+campanhas.put("/:id/agendas/:agendaId", requireNumericId, requireNumericParam("agendaId"), ctl.linkAgenda);
+campanhas.delete("/:id/agendas/:agendaId", requireNumericId, requireNumericParam("agendaId"), ctl.unlinkAgenda);
 
 export default campanhas;

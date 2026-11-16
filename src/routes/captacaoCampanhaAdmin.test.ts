@@ -842,11 +842,253 @@ describe("authz em duas camadas: o service também recusa o nível atendimento",
       () => service.changeCampaignStatus(1, { status: "ACTIVE" }, attendance),
       () => service.deleteCampaign(1, attendance),
       () => service.generateCampaignAgenda(1, validAgenda, attendance),
+      () => service.linkCampaignAgenda(1, 5, attendance),
+      () => service.unlinkCampaignAgenda(1, 5, attendance),
     ];
     for (const op of ops) await expect(op()).rejects.toMatchObject({ status: 403, code: "MANAGEMENT_ONLY" });
     expect(prismaMock.captacaoCampanha.findUnique).not.toHaveBeenCalled();
     expect(prismaMock.captacaoCampanha.findMany).not.toHaveBeenCalled();
     expect(prismaMock.captacaoCampanha.create).not.toHaveBeenCalled();
     expect(prismaMock.$transaction).not.toHaveBeenCalled();
+  });
+});
+
+describe("vincular/desvincular agenda comum: PUT/DELETE /campanhas/:id/agendas/:agendaId", () => {
+  const ACTIVE_CAMPAIGN = () => campanhaRow({ status: "ACTIVE" });
+  const free = (over: Record<string, unknown> = {}) => agendaRow({ id: 5, campanhaId: null, ...over });
+  const linked = (campanhaId = 1) => agendaRow({ id: 5, campanhaId });
+
+  beforeEach(() => {
+    prismaMock.captacaoCampanha.findUnique.mockResolvedValue(ACTIVE_CAMPAIGN());
+    prismaMock.captacaoAgenda.findUnique.mockResolvedValue(free());
+    prismaMock.captacaoAgenda.update.mockResolvedValue(free());
+    prismaMock.captacaoAgendamento.count.mockResolvedValue(0);
+  });
+
+  it("vincula: grava campanhaId, audita agendaId + campaignId, responde {campaignId, agenda} e invalida o cache da agenda", async () => {
+    prismaMock.captacaoAgenda.findUnique.mockResolvedValueOnce(free()).mockResolvedValue(linked());
+    setCachedAvailability("doacao-sangue", "2026-11-03", "2026-11-03", 5, { cached: true });
+    const res = await call("PUT", "/campanhas/1/agendas/5");
+    expect(res.status).toBe(200);
+    expect(prismaMock.captacaoAgenda.update.mock.calls[0][0]).toMatchObject({ where: { id: 5 }, data: { campanhaId: 1 } });
+    expect(auditRows()).toEqual([expect.objectContaining({ action: "LINK_CAMPAIGN_AGENDA", userId: 42, agendaId: 5, details: { campaignId: 1, campaignStatus: expect.any(String), agendaStatus: expect.any(String) } })]);
+    expect(await res.json()).toMatchObject({ campaignId: 1, agenda: { id: 5, campanhaId: 1 } });
+    expect(getCachedAvailability("doacao-sangue", "2026-11-03", "2026-11-03")).toBeUndefined();
+  });
+
+  it("ORDEM DE LOCK: consentimento global -> campanha -> agenda", async () => {
+    await call("PUT", "/campanhas/1/agendas/5");
+    expect(prismaMock.lockLog).toEqual(["head:SHARE", "campanha:UPDATE", "agenda:UPDATE"]);
+  });
+
+  it("campanha ainda DRAFT também aceita o vínculo", async () => {
+    prismaMock.captacaoCampanha.findUnique.mockResolvedValue(campanhaRow({ status: "DRAFT" }));
+    expect((await call("PUT", "/campanhas/1/agendas/5")).status).toBe(200);
+  });
+
+  it("idempotente: já vinculada a ESTA campanha => 200 sem gravar nem auditar", async () => {
+    prismaMock.captacaoAgenda.findUnique.mockResolvedValue(linked());
+    const res = await call("PUT", "/campanhas/1/agendas/5");
+    expect(res.status).toBe(200);
+    expect(prismaMock.captacaoAgenda.update).not.toHaveBeenCalled();
+    expect(auditRows()).toEqual([]);
+  });
+
+  it("agenda de OUTRA campanha => 409 AGENDA_ALREADY_LINKED com o id da campanha atual; nada gravado", async () => {
+    prismaMock.captacaoAgenda.findUnique.mockResolvedValue(linked(9));
+    const res = await call("PUT", "/campanhas/1/agendas/5");
+    expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({ code: "AGENDA_ALREADY_LINKED", campaignId: 9 });
+    expect(prismaMock.captacaoAgenda.update).not.toHaveBeenCalled();
+    expect(rollbacks).toBe(1);
+  });
+
+  it("campanha ENCERRADA, CANCELADA ou com fim passado => 409 CAMPAIGN_CLOSED", async () => {
+    for (const row of [campanhaRow({ status: "ENDED" }), campanhaRow({ status: "CANCELLED" }), campanhaRow({ status: "ACTIVE", endsOn: new Date("2026-10-01T00:00:00Z") })]) {
+      prismaMock.captacaoCampanha.findUnique.mockResolvedValue(row);
+      const res = await call("PUT", "/campanhas/1/agendas/5");
+      expect(res.status).toBe(409);
+      expect((await res.json()).code).toBe("CAMPAIGN_CLOSED");
+    }
+    expect(prismaMock.captacaoAgenda.update).not.toHaveBeenCalled();
+  });
+
+  it("unidade, serviço e fuso divergentes => 400 com fields por campo", async () => {
+    prismaMock.captacaoAgenda.findUnique.mockResolvedValue(free({ unitId: 3, serviceId: 7, timezone: "America/Manaus" }));
+    const res = await call("PUT", "/campanhas/1/agendas/5");
+    expect(res.status).toBe(400);
+    expect(Object.keys((await res.json()).fields).sort()).toEqual(["serviceId", "timezone", "unitId"]);
+    expect(prismaMock.captacaoAgenda.update).not.toHaveBeenCalled();
+  });
+
+  it("agendamentos retendo vaga fora do período => 409 APPOINTMENTS_OUTSIDE_PERIOD com a contagem, só da agenda", async () => {
+    prismaMock.captacaoAgendamento.count.mockResolvedValue(2);
+    const res = await call("PUT", "/campanhas/1/agendas/5");
+    expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({ code: "APPOINTMENTS_OUTSIDE_PERIOD", appointmentsOutside: 2 });
+    const where = prismaMock.captacaoAgendamento.count.mock.calls[0][0].where;
+    expect(where.agendaId).toBe(5);
+    expect(where.AND[1].OR).toEqual([{ slotDate: { lt: new Date("2026-11-01T00:00:00Z") } }, { slotDate: { gt: new Date("2026-11-30T00:00:00Z") } }]);
+    expect(prismaMock.captacaoAgenda.update).not.toHaveBeenCalled();
+    expect(auditRows()).toEqual([]);
+  });
+
+  it("404: campanha inexistente e agenda inexistente (AGENDA_NOT_FOUND, no vínculo e no desvínculo)", async () => {
+    prismaMock.captacaoCampanha.findUnique.mockResolvedValue(null);
+    expect((await call("PUT", "/campanhas/1/agendas/5")).status).toBe(404);
+    prismaMock.captacaoCampanha.findUnique.mockResolvedValue(ACTIVE_CAMPAIGN());
+    prismaMock.captacaoAgenda.findUnique.mockResolvedValue(null);
+    const res = await call("PUT", "/campanhas/1/agendas/5");
+    expect(res.status).toBe(404);
+    expect((await res.json()).code).toBe("AGENDA_NOT_FOUND");
+    expect((await call("DELETE", "/campanhas/1/agendas/5")).status).toBe(404);
+  });
+
+  it("agendaId e id não numéricos => 400 INVALID_ID", async () => {
+    expect((await call("PUT", "/campanhas/1/agendas/abc")).status).toBe(400);
+    expect((await call("DELETE", "/campanhas/1/agendas/0")).status).toBe(400);
+    expect((await call("PUT", "/campanhas/x/agendas/5")).status).toBe(400);
+  });
+
+  it("auditoria fail-closed: sem trilha o vínculo é desfeito e o cache não é invalidado", async () => {
+    prismaMock.captacaoAuditLog.createMany.mockRejectedValue(new Error("audit down"));
+    setCachedAvailability("doacao-sangue", "2026-11-03", "2026-11-03", 5, { cached: true });
+    expect((await call("PUT", "/campanhas/1/agendas/5")).status).toBe(500);
+    expect(rollbacks).toBe(1);
+    expect(getCachedAvailability("doacao-sangue", "2026-11-03", "2026-11-03")).toEqual({ cached: true });
+  });
+
+  it("desvincula: grava campanhaId null, audita UNLINK, devolve campanhaId null e invalida o cache", async () => {
+    prismaMock.captacaoAgenda.findUnique.mockResolvedValueOnce(linked()).mockResolvedValue(free());
+    setCachedAvailability("doacao-sangue", "2026-11-03", "2026-11-03", 5, { cached: true });
+    const res = await call("DELETE", "/campanhas/1/agendas/5");
+    expect(res.status).toBe(200);
+    expect(prismaMock.captacaoAgenda.update.mock.calls[0][0]).toMatchObject({ where: { id: 5 }, data: { campanhaId: null } });
+    expect(auditRows()).toEqual([expect.objectContaining({ action: "UNLINK_CAMPAIGN_AGENDA", agendaId: 5, details: { campaignId: 1, campaignStatus: expect.any(String), agendaStatus: expect.any(String) } })]);
+    expect(await res.json()).toMatchObject({ campaignId: 1, agenda: { id: 5, campanhaId: null } });
+    expect(getCachedAvailability("doacao-sangue", "2026-11-03", "2026-11-03")).toBeUndefined();
+  });
+
+  it("desvincular: idempotente se já sem campanha (200, sem auditar); agenda de OUTRA campanha => 409", async () => {
+    expect((await call("DELETE", "/campanhas/1/agendas/5")).status).toBe(200);
+    expect(prismaMock.captacaoAgenda.update).not.toHaveBeenCalled();
+    expect(auditRows()).toEqual([]);
+    prismaMock.captacaoAgenda.findUnique.mockResolvedValue(linked(9));
+    const res = await call("DELETE", "/campanhas/1/agendas/5");
+    expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({ code: "AGENDA_ALREADY_LINKED", campaignId: 9 });
+  });
+
+  it("desvincular é permitido mesmo com a campanha encerrada (libera a agenda)", async () => {
+    prismaMock.captacaoCampanha.findUnique.mockResolvedValue(campanhaRow({ status: "ENDED" }));
+    prismaMock.captacaoAgenda.findUnique.mockResolvedValue(linked());
+    expect((await call("DELETE", "/campanhas/1/agendas/5")).status).toBe(200);
+    expect(prismaMock.captacaoAgenda.update).toHaveBeenCalled();
+  });
+});
+
+describe("GET /agendas: filtros semCampanha e serviceId", () => {
+  it("repassa semCampanha=true (campanhaId null), serviceId e unitId; sem filtro nada é restringido", async () => {
+    prismaMock.captacaoAgenda.findMany.mockResolvedValue([]);
+    await call("GET", "/agendas?unitId=1&serviceId=2&semCampanha=true");
+    expect(prismaMock.captacaoAgenda.findMany.mock.calls[0][0].where).toEqual({ unitId: 1, serviceId: 2, campanhaId: null });
+    prismaMock.captacaoAgenda.findMany.mockClear();
+    await call("GET", "/agendas?semCampanha=false&serviceId=abc");
+    expect(prismaMock.captacaoAgenda.findMany.mock.calls[0][0].where).toEqual({});
+  });
+});
+
+describe("vincular/desvincular agenda: bordas de fuso, cache e consistência", () => {
+  const free = (over: Record<string, unknown> = {}) => agendaRow({ id: 5, campanhaId: null, ...over });
+  const linked = (campanhaId = 1) => agendaRow({ id: 5, campanhaId });
+
+  beforeEach(() => {
+    prismaMock.captacaoCampanha.findUnique.mockResolvedValue(campanhaRow({ status: "ACTIVE" }));
+    prismaMock.captacaoAgenda.findUnique.mockResolvedValue(free());
+    prismaMock.captacaoAgenda.update.mockResolvedValue(free());
+    prismaMock.captacaoAgendamento.count.mockResolvedValue(0);
+  });
+
+  it("último dia da campanha em data LOCAL (America/Sao_Paulo): 01:00Z de 01/12 ainda é 30/11 => vincula; 03:00Z já é 01/12 => CAMPAIGN_CLOSED", async () => {
+    vi.setSystemTime(new Date("2026-12-01T01:00:00Z"));
+    expect((await call("PUT", "/campanhas/1/agendas/5")).status).toBe(200);
+    prismaMock.captacaoAgenda.update.mockClear();
+    vi.setSystemTime(new Date("2026-12-01T03:00:00Z"));
+    const res = await call("PUT", "/campanhas/1/agendas/5");
+    expect(res.status).toBe(409);
+    expect((await res.json()).code).toBe("CAMPAIGN_CLOSED");
+    expect(prismaMock.captacaoAgenda.update).not.toHaveBeenCalled();
+  });
+
+  it("a contagem de agendamentos fora do período usa o instante atual (prazo do pendente) e as datas da campanha", async () => {
+    await call("PUT", "/campanhas/1/agendas/5");
+    const where = prismaMock.captacaoAgendamento.count.mock.calls[0][0].where;
+    expect(where.AND[0].OR).toEqual([{ status: "AGENDADO" }, { status: "PENDENTE_CONFIRMACAO", confirmExpiresAt: { gt: NOW } }]);
+  });
+
+  it("agenda já vinculada a ESTA campanha: não conta agendamentos (no-op) e não invalida o cache", async () => {
+    prismaMock.captacaoAgenda.findUnique.mockResolvedValue(linked());
+    setCachedAvailability("doacao-sangue", "2026-11-03", "2026-11-03", 5, { cached: true });
+    expect((await call("PUT", "/campanhas/1/agendas/5")).status).toBe(200);
+    expect(prismaMock.captacaoAgendamento.count).not.toHaveBeenCalled();
+    expect(getCachedAvailability("doacao-sangue", "2026-11-03", "2026-11-03")).toEqual({ cached: true });
+  });
+
+  it("idempotência é verificada ANTES de campanha encerrada: re-vincular agenda já vinculada a campanha ENDED responde 200 sem gravar", async () => {
+    prismaMock.captacaoCampanha.findUnique.mockResolvedValue(campanhaRow({ status: "ENDED" }));
+    prismaMock.captacaoAgenda.findUnique.mockResolvedValue(linked());
+    expect((await call("PUT", "/campanhas/1/agendas/5")).status).toBe(200);
+    expect(prismaMock.captacaoAgenda.update).not.toHaveBeenCalled();
+  });
+
+  it("campanha encerrada tem precedência sobre agenda de outra campanha (CAMPAIGN_CLOSED, não AGENDA_ALREADY_LINKED)", async () => {
+    prismaMock.captacaoCampanha.findUnique.mockResolvedValue(campanhaRow({ status: "CANCELLED" }));
+    prismaMock.captacaoAgenda.findUnique.mockResolvedValue(linked(9));
+    expect((await (await call("PUT", "/campanhas/1/agendas/5")).json()).code).toBe("CAMPAIGN_CLOSED");
+  });
+
+  it("divergência de um único campo reporta só aquele campo (fuso)", async () => {
+    prismaMock.captacaoAgenda.findUnique.mockResolvedValue(free({ timezone: "America/Manaus" }));
+    const res = await call("PUT", "/campanhas/1/agendas/5");
+    expect(res.status).toBe(400);
+    expect(Object.keys((await res.json()).fields)).toEqual(["timezone"]);
+  });
+
+  it("divergência é checada antes dos agendamentos fora do período (não consulta contagem)", async () => {
+    prismaMock.captacaoAgenda.findUnique.mockResolvedValue(free({ unitId: 3 }));
+    await call("PUT", "/campanhas/1/agendas/5");
+    expect(prismaMock.captacaoAgendamento.count).not.toHaveBeenCalled();
+  });
+
+  it("desvincular sem efeito (já sem campanha / de outra campanha) não invalida o cache", async () => {
+    setCachedAvailability("doacao-sangue", "2026-11-03", "2026-11-03", 5, { cached: true });
+    await call("DELETE", "/campanhas/1/agendas/5");
+    prismaMock.captacaoAgenda.findUnique.mockResolvedValue(linked(9));
+    await call("DELETE", "/campanhas/1/agendas/5");
+    expect(getCachedAvailability("doacao-sangue", "2026-11-03", "2026-11-03")).toEqual({ cached: true });
+  });
+
+  it("desvincular de campanha CANCELADA também funciona e não consulta agendamentos", async () => {
+    prismaMock.captacaoCampanha.findUnique.mockResolvedValue(campanhaRow({ status: "CANCELLED" }));
+    prismaMock.captacaoAgenda.findUnique.mockResolvedValueOnce(linked()).mockResolvedValue(free());
+    const res = await call("DELETE", "/campanhas/1/agendas/5");
+    expect(res.status).toBe(200);
+    expect(prismaMock.captacaoAgendamento.count).not.toHaveBeenCalled();
+    expect(auditRows()).toEqual([expect.objectContaining({ action: "UNLINK_CAMPAIGN_AGENDA" })]);
+  });
+
+  it("desvincular: auditoria fail-closed (rollback e cache preservado)", async () => {
+    prismaMock.captacaoAgenda.findUnique.mockResolvedValue(linked());
+    prismaMock.captacaoAuditLog.createMany.mockRejectedValue(new Error("audit down"));
+    setCachedAvailability("doacao-sangue", "2026-11-03", "2026-11-03", 5, { cached: true });
+    expect((await call("DELETE", "/campanhas/1/agendas/5")).status).toBe(500);
+    expect(rollbacks).toBe(1);
+    expect(getCachedAvailability("doacao-sangue", "2026-11-03", "2026-11-03")).toEqual({ cached: true });
+  });
+
+  it("GET /agendas: status é normalizado em maiúsculas e combina com semCampanha", async () => {
+    prismaMock.captacaoAgenda.findMany.mockResolvedValue([]);
+    await call("GET", "/agendas?status=active&semCampanha=true");
+    expect(prismaMock.captacaoAgenda.findMany.mock.calls[0][0].where).toEqual({ status: "ACTIVE", campanhaId: null });
   });
 });

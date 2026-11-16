@@ -28,10 +28,12 @@ export type AgendaWithSchedule = Prisma.CaptacaoAgendaGetPayload<{ include: type
 
 /** Repositório das agendas de captação (e de suas regras/bloqueios, que pertencem ao agregado). */
 export class CaptacaoAgendaModel {
-  static findAll(filter: { unitId?: number; status?: string } = {}) {
+  static findAll(filter: { unitId?: number; serviceId?: number; status?: string; semCampanha?: boolean } = {}) {
     return db().captacaoAgenda.findMany({
       where: {
         ...(filter.unitId ? { unitId: filter.unitId } : {}),
+        ...(filter.serviceId ? { serviceId: filter.serviceId } : {}),
+        ...(filter.semCampanha ? { campanhaId: null } : {}),
         ...(filter.status ? { status: filter.status } : {}),
       },
       orderBy: { name: "asc" },
