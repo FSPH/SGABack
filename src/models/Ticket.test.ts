@@ -158,3 +158,30 @@ describe("TicketModel.markOldAsLost", () => {
     expect(dbMock.ticketEvent.createMany).not.toHaveBeenCalled();
   });
 });
+
+describe("TicketModel.updateStatusIf", () => {
+  it("UPDATE condicional aos status de origem; true só quando exatamente uma linha mudou", async () => {
+    dbMock.ticket.updateMany.mockResolvedValue({ count: 1 });
+    expect(await TicketModel.updateStatusIf(7, ["called", "paused"], "absent", { finishedAt: new Date(0) })).toBe(true);
+    expect(dbMock.ticket.updateMany).toHaveBeenCalledWith({
+      where: { id: 7, status: { in: ["called", "paused"] } },
+      data: { status: "absent", finishedAt: new Date(0) },
+    });
+  });
+
+  it("false quando outra requisição já mudou o status (count 0)", async () => {
+    dbMock.ticket.updateMany.mockResolvedValue({ count: 0 });
+    expect(await TicketModel.updateStatusIf(7, ["called"], "in_service")).toBe(false);
+  });
+});
+
+describe("TicketModel.updateStatusIf: extraWhere e precedência do status", () => {
+  it("extraWhere entra no WHERE (sem sobrescrever id/status) e additionalData nunca sobrescreve status", async () => {
+    dbMock.ticket.updateMany.mockResolvedValue({ count: 1 });
+    await TicketModel.updateStatusIf(7, ["absent"], "called", { status: "finished", calledAt: new Date(1) }, { roomId: 3, id: 999, status: "x" } as any);
+    expect(dbMock.ticket.updateMany).toHaveBeenCalledWith({
+      where: { roomId: 3, id: 7, status: { in: ["absent"] } },
+      data: { calledAt: new Date(1), status: "called" },
+    });
+  });
+});

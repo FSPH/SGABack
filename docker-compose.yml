@@ -65,6 +65,8 @@ services:
       CAPTACAO_ALLOW_NO_PROXY: ${CAPTACAO_ALLOW_NO_PROXY:-}
       # Segredo (>= 32 chars) do HMAC de personKey/ipHash; sem ele a busca por CPF/e-mail devolve 503.
       CAPTACAO_PEPPER: ${CAPTACAO_PEPPER:-}
+      # Chave (>= 32 chars) que cifra CPF/telefone/nascimento do cadastro de doador; sem ela o recurso fica desligado.
+      CAPTACAO_DONOR_KEY: ${CAPTACAO_DONOR_KEY:-}
 
     depends_on:
       postgres:

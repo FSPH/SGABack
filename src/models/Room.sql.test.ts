@@ -56,37 +56,15 @@ describe("SQL cru de Room.ts conforme o schema Prisma real", () => {
     expect(migrations).toMatch(/ALTER TABLE "room_occupancies" ADD COLUMN IF NOT EXISTS "idle" BOOLEAN NOT NULL DEFAULT false/);
   });
 
-  it("touch idle:true: UPDATE só de \"idle\", com filtro de TTL e SEM tocar em \"updatedAt\" no SET", async () => {
-    dbMock.$executeRaw.mockResolvedValue(1);
-    const { table, cols } = occupancyColumns();
-
-    await RoomModel.touch(3, 11, { idle: true, timeoutMs: 60_000 });
-
-    const call = dbMock.$executeRaw.mock.calls[0];
-    const sql = sqlOf(call);
-    const set = sql.match(/SET([\s\S]*?)WHERE/i)![1];
-    expect(sql).toContain(`UPDATE "${table}"`);
-    expect(set).toMatch(/"idle"\s*=\s*true/);
-    expect(set).not.toMatch(/updatedAt/i); // não renova o heartbeat ativo
-    expect(set.split(",")).toHaveLength(1);
-    expect(sql).toContain(`"${cols.get("roomId")!.column}"`);
-    expect(sql).toContain(`"${cols.get("operatorId")!.column}"`);
-    expect(sql).toMatch(/"updatedAt"\s*>/); // só afeta ocupação ainda válida
-    // parâmetros em ordem: roomId, operatorId, cutoff
-    expect(call[1]).toBe(3);
-    expect(call[2]).toBe(11);
-    const cutoff = call[3] as Date;
-    expect(cutoff).toBeInstanceOf(Date);
-    expect(Date.now() - cutoff.getTime()).toBeGreaterThanOrEqual(59_000);
-    expect(Date.now() - cutoff.getTime()).toBeLessThan(61_000);
-  });
-
-  it("touch ativo usa updateMany com updatedAt EXPLÍCITO (não depende de efeito colateral) e idle=false", async () => {
+  it("touch usa updateMany com updatedAt EXPLÍCITO (não depende de efeito colateral); idle:true só registra idle", async () => {
     dbMock.roomOccupancy.updateMany.mockResolvedValue({ count: 1 });
     await RoomModel.touch(3, 11, { timeoutMs: 60_000 });
-    const arg = dbMock.roomOccupancy.updateMany.mock.calls[0][0];
-    expect(arg.data.updatedAt).toBeInstanceOf(Date);
-    expect(arg.data.idle).toBe(false);
+    await RoomModel.touch(3, 11, { timeoutMs: 60_000, idle: true });
+    const [active, idle] = dbMock.roomOccupancy.updateMany.mock.calls.map((c: any) => c[0]);
+    expect(active.data.updatedAt).toBeInstanceOf(Date);
+    expect(active.data.idle).toBe(false);
+    expect(idle.data.updatedAt).toBeInstanceOf(Date);
+    expect(idle.data.idle).toBe(true);
     expect(dbMock.$executeRaw).not.toHaveBeenCalled();
   });
 
@@ -98,6 +76,8 @@ describe("SQL cru de Room.ts conforme o schema Prisma real", () => {
 
     const sql = sqlOf(dbMock.$queryRaw.mock.calls[0]);
     expect(sql).toContain(`DELETE FROM "${table}"`);
+    // preserva quem tem senha ativa (até o teto absoluto)
+    expect(sql).toMatch(/NOT EXISTS[\s\S]*FROM "tickets"[\s\S]*'called', 'in_service', 'paused'/);
     expect(sql).toMatch(/"updatedAt"\s*</);
     const returning = sql.split("RETURNING")[1];
     for (const k of ["id", "roomId", "operatorId", "operatorName", "claimedAt", "updatedAt", "idle"]) {

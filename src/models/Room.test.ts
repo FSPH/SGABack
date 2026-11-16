@@ -73,7 +73,7 @@ describe("RoomModel.claim", () => {
 
     const result = await RoomModel.claim(1, 10, "New Name");
 
-    expect(result).toEqual({ status: "ok", room });
+    expect(result).toEqual({ status: "ok", room, releasedRoomIds: [] });
     expect(dbMock.roomOccupancy.update).toHaveBeenCalledWith({
       where: { id: 55 },
       data: expect.objectContaining({ operatorName: "New Name", idle: false, updatedAt: expect.any(Date) }),
@@ -115,7 +115,7 @@ describe("RoomModel.claim", () => {
 
     const result = await RoomModel.claim(1, 99, "Novo");
 
-    expect(result).toEqual({ status: "ok", room });
+    expect(result).toEqual({ status: "ok", room, releasedRoomIds: [] });
     expect(dbMock.roomOccupancy.deleteMany).toHaveBeenCalledWith({ where: { id: { in: [1] } } });
     expect(dbMock.roomOccupancy.create).toHaveBeenCalledWith({
       data: { roomId: 1, operatorId: 99, operatorName: "Novo" },
@@ -152,11 +152,61 @@ describe("RoomModel.claim", () => {
     expect(getTombstone(1, 30)).toBeNull();
   });
 
-  it("faz o lock pessimista da linha via SELECT ... FOR UPDATE", async () => {
+  it("faz o lock pessimista da linha (FOR UPDATE) e o advisory lock do operador", async () => {
     dbMock.room.findUnique.mockResolvedValue(activeRoom());
     dbMock.roomOccupancy.findMany.mockResolvedValue([]);
     await RoomModel.claim(1, 30);
-    expect(dbMock.$queryRaw).toHaveBeenCalledTimes(1);
+    const sqls = dbMock.$queryRaw.mock.calls.map((c: any) => (c[0] as string[]).join("?"));
+    expect(sqls).toHaveLength(2);
+    expect(sqls[0]).toContain("pg_advisory_xact_lock");
+    expect(dbMock.$queryRaw.mock.calls[0][1]).toBe(30); // serializa claims do MESMO operador
+    expect(sqls[1]).toContain("FOR UPDATE");
+  });
+
+  it("libera ocupações do operador em outras salas ao ocupar a nova (uma sala por vez)", async () => {
+    const room = activeRoom({ id: 2 });
+    dbMock.room.findUnique.mockResolvedValue(room);
+    dbMock.roomOccupancy.findMany.mockImplementation(async ({ where }: any) =>
+      where.operatorId ? [{ id: 7, roomId: 1, operatorId: 10 }] : []);
+    dbMock.ticket.findFirst.mockResolvedValue(null);
+    dbMock.roomOccupancy.create.mockResolvedValue({});
+
+    const result = await RoomModel.claim(2, 10);
+
+    expect(result).toEqual({ status: "ok", room, releasedRoomIds: [1] });
+    expect(dbMock.roomOccupancy.deleteMany).toHaveBeenCalledWith({ where: { id: { in: [7] } } });
+    expect(dbMock.roomOccupancy.create).toHaveBeenCalled();
+  });
+
+  it("recusa (already_in_other_room) quando há senha called/in_service/paused em outra sala; nada é removido nem criado", async () => {
+    dbMock.room.findUnique.mockImplementation(async ({ where }: any) => activeRoom({ id: where.id, name: where.id === 1 ? "Sala 1" : "Sala 2" }));
+    dbMock.roomOccupancy.findMany.mockImplementation(async ({ where }: any) =>
+      where.operatorId ? [{ id: 7, roomId: 1, operatorId: 10 }] : []);
+    dbMock.ticket.findFirst.mockResolvedValue({ roomId: 1 });
+
+    expect(await RoomModel.claim(2, 10)).toEqual({ status: "already_in_other_room", roomName: "Sala 1" });
+    expect(dbMock.ticket.findFirst.mock.calls[0][0].where).toMatchObject({
+      operatorId: 10, roomId: { in: [1] }, status: { in: ["called", "in_service", "paused"] },
+    });
+    expect(dbMock.roomOccupancy.deleteMany).not.toHaveBeenCalled();
+    expect(dbMock.roomOccupancy.create).not.toHaveBeenCalled();
+  });
+
+  it("renovação na mesma sala também libera outras salas; sala cheia NÃO libera nada", async () => {
+    const room = activeRoom({ id: 2 });
+    dbMock.room.findUnique.mockResolvedValue(room);
+    dbMock.ticket.findFirst.mockResolvedValue(null);
+    dbMock.roomOccupancy.findMany.mockImplementation(async ({ where }: any) =>
+      where.operatorId
+        ? [{ id: 7, roomId: 1, operatorId: 10 }, { id: 8, roomId: 2, operatorId: 10 }]
+        : [{ id: 8, roomId: 2, operatorId: 10, updatedAt: new Date() }]);
+    expect(await RoomModel.claim(2, 10)).toEqual({ status: "ok", room, releasedRoomIds: [1] });
+
+    dbMock.roomOccupancy.deleteMany.mockClear();
+    dbMock.roomOccupancy.findMany.mockImplementation(async ({ where }: any) =>
+      where.operatorId ? [{ id: 7, roomId: 1, operatorId: 10 }] : [{ id: 9, roomId: 2, operatorId: 99, updatedAt: new Date() }]);
+    expect((await RoomModel.claim(2, 10)).status).toBe("full");
+    expect(dbMock.roomOccupancy.deleteMany).not.toHaveBeenCalled();
   });
 
   it("propaga a rejeição quando a transação falha", async () => {
@@ -179,15 +229,14 @@ describe("RoomModel.touch", () => {
     expect(await RoomModel.touch(1, 10)).toBe(false);
   });
 
-  it("idle=true NÃO renova updatedAt (SQL direto só com idle) e não usa updateMany", async () => {
-    dbMock.$executeRaw.mockResolvedValue(1);
+  it("idle=true também renova updatedAt (mantém idle=true só como informação)", async () => {
+    dbMock.roomOccupancy.updateMany.mockResolvedValue({ count: 1 });
     expect(await RoomModel.touch(1, 10, { idle: true })).toBe(true);
-    expect(dbMock.roomOccupancy.updateMany).not.toHaveBeenCalled();
-    expect(dbMock.$executeRaw).toHaveBeenCalledTimes(1);
+    expect(dbMock.roomOccupancy.updateMany.mock.calls[0][0].data).toEqual({ updatedAt: expect.any(Date), idle: true });
   });
 
   it("idle=true retorna false quando nenhuma linha válida foi afetada", async () => {
-    dbMock.$executeRaw.mockResolvedValue(0);
+    dbMock.roomOccupancy.updateMany.mockResolvedValue({ count: 0 });
     expect(await RoomModel.touch(1, 10, { idle: true })).toBe(false);
   });
 });

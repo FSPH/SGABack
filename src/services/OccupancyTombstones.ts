@@ -20,8 +20,16 @@ function purge(now: number) {
 }
 
 export function setTombstone(roomId: number, operatorId: number, reason: TombstoneReason, now = Date.now()) {
+  const k = key(roomId, operatorId);
+  tombstones.delete(k); // reinserir move a chave para o fim (ordem de inserção = mais recente por último)
   if (tombstones.size >= MAX_ENTRIES) purge(now);
-  tombstones.set(key(roomId, operatorId), { reason, at: now });
+  // Teto rígido: se ainda cheio após o purge, despeja as mais antigas (Map preserva a ordem de inserção)
+  while (tombstones.size >= MAX_ENTRIES) {
+    const oldest = tombstones.keys().next().value;
+    if (oldest === undefined) break;
+    tombstones.delete(oldest);
+  }
+  tombstones.set(k, { reason, at: now });
 }
 
 export function getTombstone(roomId: number, operatorId: number, now = Date.now()) {

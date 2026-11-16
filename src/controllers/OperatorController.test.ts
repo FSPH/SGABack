@@ -9,6 +9,7 @@ const roomModelMock = {
   touch: vi.fn(),
   release: vi.fn(),
   isOccupant: vi.fn(),
+  hasActiveTicket: vi.fn(),
 };
 const roomEvents = {
   claimed: vi.fn(),
@@ -18,12 +19,12 @@ const roomEvents = {
 const broadcastUpdate = vi.fn();
 const directory = { remember: vi.fn(async (_id: number, _name?: string) => true) };
 const recorder = { record: vi.fn(async (_input: any) => {}) };
-const ticketModelMock = { findById: vi.fn(), updateStatus: vi.fn() };
+const ticketModelMock = { findById: vi.fn(), updateStatusIf: vi.fn() };
 const prismaMock: any = {
   ticket: { count: vi.fn(), findMany: vi.fn(), update: vi.fn(), updateMany: vi.fn(), findUnique: vi.fn() },
   serviceRoom: { findMany: vi.fn(async () => [{ serviceId: 5 }]) },
   $queryRawUnsafe: vi.fn(),
-  roomCancelReason: { findUnique: vi.fn() },
+  roomCancelReason: { findFirst: vi.fn() },
   roomOccupancy: { create: vi.fn() },
 };
 
@@ -76,6 +77,7 @@ const post = (path: string, body: unknown, user: unknown = { id: 5 }) =>
 beforeEach(() => {
   vi.resetAllMocks();
   appAccess.mockImplementation(async (_c: any, next: any) => next());
+  ticketModelMock.updateStatusIf.mockResolvedValue(true);
   clearAllTombstones();
 });
 
@@ -130,7 +132,7 @@ describe("POST /rooms/:id/claim", () => {
   });
 
   it("200: usa SOMENTE o usuário autenticado, emite room_claimed + rooms_updated", async () => {
-    roomModelMock.claim.mockResolvedValue({ status: "ok", room: { id: 1 } });
+    roomModelMock.claim.mockResolvedValue({ status: "ok", room: { id: 1 }, releasedRoomIds: [] });
     roomModelMock.formatWithOccupants.mockResolvedValue({ id: 1, occupied_count: 1 });
 
     const res = await post("/rooms/1/claim", { user_id: 999, operator_name: "Ana" }, { id: 5 });
@@ -144,7 +146,7 @@ describe("POST /rooms/:id/claim", () => {
   });
 
   it("falha do diretório de nomes (best-effort) não quebra o claim; claim negado não grava o nome", async () => {
-    roomModelMock.claim.mockResolvedValue({ status: "ok", room: { id: 1 } });
+    roomModelMock.claim.mockResolvedValue({ status: "ok", room: { id: 1 }, releasedRoomIds: [] });
     roomModelMock.formatWithOccupants.mockResolvedValue({});
     directory.remember.mockResolvedValueOnce(false);
     expect((await post("/rooms/1/claim", { operator_name: "Ana" }, { id: 5 })).status).toBe(200);
@@ -155,7 +157,7 @@ describe("POST /rooms/:id/claim", () => {
   });
 
   it("operator_name do corpo é só fallback (120 chars); o nome do servidor sempre prevalece", async () => {
-    roomModelMock.claim.mockResolvedValue({ status: "ok", room: { id: 1 } });
+    roomModelMock.claim.mockResolvedValue({ status: "ok", room: { id: 1 }, releasedRoomIds: [] });
     roomModelMock.formatWithOccupants.mockResolvedValue({});
 
     await post("/rooms/1/claim", { operator_name: "x".repeat(300) });
@@ -178,7 +180,7 @@ describe("POST /rooms/:id/claim", () => {
   });
 
   it("diretório persistente só recebe o nome autenticado, nunca o operator_name do corpo", async () => {
-    roomModelMock.claim.mockResolvedValue({ status: "ok", room: { id: 1 } });
+    roomModelMock.claim.mockResolvedValue({ status: "ok", room: { id: 1 }, releasedRoomIds: [] });
     roomModelMock.formatWithOccupants.mockResolvedValue({});
 
     await post("/rooms/1/claim", { operator_name: "Fulano Falso" }, { id: 5, fullname: "Maria Real" });
@@ -203,6 +205,16 @@ describe("POST /rooms/:id/release", () => {
     expect(roomModelMock.release).toHaveBeenCalledWith(1, 5);
     expect(roomEvents.released).toHaveBeenCalledWith(1, 5, { forced: false });
     expect(roomEvents.roomsUpdated).toHaveBeenCalled();
+  });
+
+  it.each([["called"], ["in_service"]])("409 ROOM_HAS_ACTIVE_TICKET com senha %s na sala: não libera nem emite evento", async () => {
+    roomModelMock.hasActiveTicket.mockResolvedValue(true);
+    const res = await post("/rooms/1/release", {});
+    expect(res.status).toBe(409);
+    expect((await res.json()).code).toBe("ROOM_HAS_ACTIVE_TICKET");
+    expect(roomModelMock.hasActiveTicket).toHaveBeenCalledWith(1, 5, ["called", "in_service"]); // paused pode sair
+    expect(roomModelMock.release).not.toHaveBeenCalled();
+    expect(roomEvents.released).not.toHaveBeenCalled();
   });
 
   it("idempotente: 200 was_occupant=false e sem eventos quando não era ocupante", async () => {
@@ -301,7 +313,7 @@ describe("POST /call-next — exige ocupação, nunca ocupa implicitamente", () 
     expect(prismaMock.ticket.update).not.toHaveBeenCalled();
   });
 
-  it("ocupante válido segue o fluxo (fila vazia => 404 No tickets in queue)", async () => {
+  it("ocupante válido segue o fluxo (fila vazia => 404 Nenhuma senha na fila)", async () => {
     roomModelMock.findById.mockResolvedValue({ id: 1, maxCapacity: 1, priorityAlternationCount: 0 });
     roomModelMock.isOccupant.mockResolvedValue(true);
     prismaMock.ticket.count.mockResolvedValue(0);
@@ -310,7 +322,7 @@ describe("POST /call-next — exige ocupação, nunca ocupa implicitamente", () 
     const res = await post("/call-next", { room_id: 1 });
 
     expect(res.status).toBe(404);
-    expect((await res.json()).error).toBe("No tickets in queue");
+    expect((await res.json()).error).toBe("Nenhuma senha na fila");
     expect(roomModelMock.claim).not.toHaveBeenCalled();
   });
 
@@ -392,6 +404,8 @@ const get = (path: string, user: unknown = { id: 5 }) =>
 describe("identidade do operador vem só do contexto autenticado (user_id forjado é ignorado)", () => {
   const FORGED = 999;
   const ticket = { id: 42, roomId: 1, status: "in_service", operatorId: 5, notes: null, currentStep: 1, workflowId: null };
+  /** Status de origem válido de cada ação (o controller rejeita as demais com 409). */
+  const statusFor = (action: string) => (action === "start" ? "called" : action === "resume" ? "paused" : "in_service");
 
   beforeEach(() => {
     ticketModelMock.findById.mockResolvedValue(ticket);
@@ -403,6 +417,7 @@ describe("identidade do operador vem só do contexto autenticado (user_id forjad
     "%s: usa o id autenticado e ignora user_id do corpo",
     async (action) => {
       prismaMock.ticket.count.mockResolvedValue(0);
+      ticketModelMock.findById.mockResolvedValue({ ...ticket, status: statusFor(action) });
       const res = await post(`/tickets/42/${action}`, { user_id: FORGED });
       expect(res.status).toBe(200);
       expect(roomModelMock.isOccupant).toHaveBeenCalledWith(1, 5);
@@ -417,7 +432,7 @@ describe("identidade do operador vem só do contexto autenticado (user_id forjad
       const res = await post(`/tickets/42/${action}`, { user_id: FORGED }, null);
       expect(res.status).toBe(401);
       expect((await res.json()).error).toBe("Operador não identificado.");
-      expect(ticketModelMock.updateStatus).not.toHaveBeenCalled();
+      expect(ticketModelMock.updateStatusIf).not.toHaveBeenCalled();
     }
   );
 
@@ -425,7 +440,7 @@ describe("identidade do operador vem só do contexto autenticado (user_id forjad
     roomModelMock.isOccupant.mockImplementation(async (_r: number, id: number) => id === FORGED);
     const res = await post("/tickets/42/start", { user_id: FORGED });
     expect(res.status).toBe(403);
-    expect(ticketModelMock.updateStatus).not.toHaveBeenCalled();
+    expect(ticketModelMock.updateStatusIf).not.toHaveBeenCalled();
   });
 
   it.each(["start", "pause", "resume", "absent", "cancel", "finish", "recall", "forward"])(
@@ -436,8 +451,7 @@ describe("identidade do operador vem só do contexto autenticado (user_id forjad
       prismaMock.ticket.findUnique.mockResolvedValue({ ...noRoom, status: "called" });
       const res = await post(`/tickets/42/${action}`, {});
       expect(res.status).toBe(403);
-      expect(ticketModelMock.updateStatus).not.toHaveBeenCalled();
-      expect(prismaMock.ticket.update).not.toHaveBeenCalled();
+      expect(ticketModelMock.updateStatusIf).not.toHaveBeenCalled();
       expect(broadcastUpdate).not.toHaveBeenCalled();
     }
   );
@@ -449,7 +463,7 @@ describe("identidade do operador vem só do contexto autenticado (user_id forjad
     prismaMock.ticket.findUnique.mockResolvedValue({ id: 42, roomId: 1, status: "called", calledAt: null });
     roomModelMock.isOccupant.mockResolvedValue(false);
     expect((await post("/tickets/42/recall", {})).status).toBe(403);
-    expect(prismaMock.ticket.update).not.toHaveBeenCalled();
+    expect(ticketModelMock.updateStatusIf).not.toHaveBeenCalled();
   });
 
   it("forward: 404 quando o ticket não existe (não 500); 403 sem ocupação da sala", async () => {
@@ -459,12 +473,11 @@ describe("identidade do operador vem só do contexto autenticado (user_id forjad
     ticketModelMock.findById.mockResolvedValue(ticket);
     roomModelMock.isOccupant.mockResolvedValue(false);
     expect((await post("/tickets/42/forward", {})).status).toBe(403);
-    expect(ticketModelMock.updateStatus).not.toHaveBeenCalled();
+    expect(ticketModelMock.updateStatusIf).not.toHaveBeenCalled();
   });
 
   it("recall: usa o id autenticado no broadcast", async () => {
-    prismaMock.ticket.findUnique.mockResolvedValue({ id: 42, roomId: 1, status: "called", calledAt: null });
-    prismaMock.ticket.update.mockResolvedValue({ id: 42, ticketNumber: "A1", createdAt: new Date() });
+    prismaMock.ticket.findUnique.mockResolvedValue({ id: 42, roomId: 1, status: "called", calledAt: null, ticketNumber: "A1", createdAt: new Date() });
     const res = await post("/tickets/42/recall", { user_id: FORGED });
     expect(res.status).toBe(200);
     expect(broadcastUpdate).toHaveBeenCalledWith(null, expect.objectContaining({ operatorId: 5 }));
@@ -472,13 +485,13 @@ describe("identidade do operador vem só do contexto autenticado (user_id forjad
 
   it("forward: nota assinada com o id autenticado, não o do corpo; operator_name limitado a 120", async () => {
     await post("/tickets/42/forward", { user_id: FORGED, notes: "ok" });
-    const saved = ticketModelMock.updateStatus.mock.calls[0][2].notes as string;
+    const saved = ticketModelMock.updateStatusIf.mock.calls[0][3].notes as string;
     expect(saved).toContain("Operador #5");
     expect(saved).not.toContain(String(FORGED));
 
-    ticketModelMock.updateStatus.mockClear();
+    ticketModelMock.updateStatusIf.mockClear();
     await post("/tickets/42/forward", { notes: "ok", operator_name: "x".repeat(300) });
-    const named = ticketModelMock.updateStatus.mock.calls[0][2].notes as string;
+    const named = ticketModelMock.updateStatusIf.mock.calls[0][3].notes as string;
     expect(named).toContain("x".repeat(120));
     expect(named).not.toContain("x".repeat(121));
   });
@@ -486,23 +499,23 @@ describe("identidade do operador vem só do contexto autenticado (user_id forjad
   it("forward: 401 sem autenticação (nunca cai no operador do ticket nem no corpo)", async () => {
     const res = await post("/tickets/42/forward", { user_id: FORGED, notes: "ok" }, null);
     expect(res.status).toBe(401);
-    expect(ticketModelMock.updateStatus).not.toHaveBeenCalled();
+    expect(ticketModelMock.updateStatusIf).not.toHaveBeenCalled();
   });
 
   it("finish/cancel/forward: assinatura usa o nome do usuário autenticado, não o operator_name do corpo", async () => {
     const user = { id: 5, fullname: "Maria Real" };
     await post("/tickets/42/forward", { notes: "ok", operator_name: "Falso" }, user);
-    expect(ticketModelMock.updateStatus.mock.calls[0][2].notes).toContain("Maria Real");
-    expect(ticketModelMock.updateStatus.mock.calls[0][2].notes).not.toContain("Falso");
+    expect(ticketModelMock.updateStatusIf.mock.calls[0][3].notes).toContain("Maria Real");
+    expect(ticketModelMock.updateStatusIf.mock.calls[0][3].notes).not.toContain("Falso");
 
-    ticketModelMock.updateStatus.mockClear();
+    ticketModelMock.updateStatusIf.mockClear();
     await post("/tickets/42/finish", { notes: "ok", operator_name: "Falso" }, user);
-    expect(ticketModelMock.updateStatus.mock.calls[0][2].notes).toContain("Maria Real");
+    expect(ticketModelMock.updateStatusIf.mock.calls[0][3].notes).toContain("Maria Real");
 
-    ticketModelMock.updateStatus.mockClear();
+    ticketModelMock.updateStatusIf.mockClear();
     await post("/tickets/42/cancel", { notes: "motivo", operator_name: "Falso" }, user);
-    expect(ticketModelMock.updateStatus.mock.calls[0][2].notes).toContain("Maria Real");
-    expect(ticketModelMock.updateStatus.mock.calls[0][2].notes).not.toContain("Falso");
+    expect(ticketModelMock.updateStatusIf.mock.calls[0][3].notes).toContain("Maria Real");
+    expect(ticketModelMock.updateStatusIf.mock.calls[0][3].notes).not.toContain("Falso");
   });
 
   it("GET /state: 404 quando a sala não existe ou está inativa", async () => {
@@ -532,7 +545,9 @@ describe("identidade do operador vem só do contexto autenticado (user_id forjad
     prismaMock.$queryRawUnsafe.mockResolvedValue([{ avg_seconds: null }]);
     await get(`/state?room_id=1&user_id=${FORGED}`);
     const histWhere = prismaMock.ticket.findMany.mock.calls[1][0].where;
-    expect(histWhere.operatorId).toBe(5);
+    // ausentes da sala: qualquer operador; demais itens: só do autenticado
+    expect(histWhere.OR[0]).toEqual({ status: "absent", createdAt: expect.any(Object) });
+    expect(histWhere.OR[1].operatorId).toBe(5);
     expect(prismaMock.$queryRawUnsafe.mock.calls[0]).toContain(5);
     expect(prismaMock.$queryRawUnsafe.mock.calls[0]).not.toContain(FORGED);
   });
@@ -562,12 +577,13 @@ describe("instrumentação de eventos de ticket (analytics)", () => {
     ["finish", "finished"],
     ["forward", "forwarded"],
   ])("%s grava o evento %s depois do update", async (action, eventType) => {
+    ticketModelMock.findById.mockResolvedValue({ ...ticket, status: action === "start" ? "called" : action === "resume" ? "paused" : "in_service" });
     const res = await post(`/tickets/42/${action}`, {});
     expect(res.status).toBe(200);
     expect(recorder.record).toHaveBeenCalledTimes(1);
     expect(recorder.record).toHaveBeenCalledWith(expect.objectContaining({ ticketId: 42, eventType, roomId: 1, operatorId: 5 }));
     // ordem: update do ticket antes do registro do evento
-    expect(ticketModelMock.updateStatus.mock.invocationCallOrder[0]).toBeLessThan(recorder.record.mock.invocationCallOrder[0]);
+    expect(ticketModelMock.updateStatusIf.mock.invocationCallOrder[0]).toBeLessThan(recorder.record.mock.invocationCallOrder[0]);
   });
 
   it("finish de workflow com próxima etapa registra 'forwarded' (e não 'finished')", async () => {
@@ -583,20 +599,21 @@ describe("instrumentação de eventos de ticket (analytics)", () => {
     expect(recorder.record.mock.calls[0][0].reason).toBeNull();
 
     recorder.record.mockClear();
-    prismaMock.roomCancelReason.findUnique.mockResolvedValue({ id: 9, label: "Desistência" });
+    prismaMock.roomCancelReason.findFirst.mockResolvedValue({ id: 9, label: "Desistência" });
     await post("/tickets/42/cancel", { notes: "livre", cancel_reason_id: 9 });
     expect(recorder.record.mock.calls[0][0].reason).toBe("Desistência");
   });
 
   it("cancel: cancel_reason_id inexistente + texto livre NÃO vaza texto para o evento", async () => {
-    prismaMock.roomCancelReason.findUnique.mockResolvedValue(null);
-    await post("/tickets/42/cancel", { notes: "Fulano de Tal CPF 123", cancel_reason_id: 999 });
-    expect(recorder.record.mock.calls[0][0].reason).toBeNull();
+    prismaMock.roomCancelReason.findFirst.mockResolvedValue(null);
+    const res = await post("/tickets/42/cancel", { notes: "Fulano de Tal CPF 123", cancel_reason_id: 999 });
+    expect(res.status).toBe(400); // motivo inexistente/de outra sala/inativo é recusado
+    expect(recorder.record).not.toHaveBeenCalled();
+    expect(ticketModelMock.updateStatusIf).not.toHaveBeenCalled();
   });
 
   it("recall grava 'recalled'", async () => {
-    prismaMock.ticket.findUnique.mockResolvedValue({ id: 42, roomId: 1, status: "called", calledAt: null, currentStep: 1 });
-    prismaMock.ticket.update.mockResolvedValue({ id: 42, ticketNumber: "A1", createdAt: new Date() });
+    prismaMock.ticket.findUnique.mockResolvedValue({ id: 42, roomId: 1, status: "called", calledAt: null, currentStep: 1, ticketNumber: "A1", createdAt: new Date() });
     await post("/tickets/42/recall", {});
     expect(recorder.record).toHaveBeenCalledWith(expect.objectContaining({ eventType: "recalled", toStatus: "called" }));
   });

@@ -8,7 +8,8 @@ const SWEEP_INTERVAL_MS = 10_000;
 /**
  * Libera salas de operadores que saíram sem avisar (sem heartbeat ativo) e notifica
  * os frontends via WebSocket, para que a sala apareça livre sem recarregar a página.
- * A remoção é atômica (DELETE ... RETURNING): só as linhas realmente removidas aqui geram evento.
+ * Operador com senha called/in_service/paused só perde a sala após o teto absoluto sem heartbeat
+ * (ver `RoomModel.deleteStaleOccupancies`). A remoção é atômica (DELETE ... RETURNING): só as linhas realmente removidas aqui geram evento.
  */
 export class RoomOccupancySweeper {
   static async sweep(now = Date.now()) {

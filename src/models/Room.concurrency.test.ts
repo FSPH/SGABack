@@ -27,8 +27,11 @@ function createFakeDb(room: { id: number; isActive: boolean; maxOperators: numbe
     let held = false;
     const tx: any = {
       $queryRaw: async () => {
-        await acquire();
-        held = true;
+        // advisory lock do operador + lock da sala: a transação só "entra" uma vez
+        if (!held) {
+          await acquire();
+          held = true;
+        }
         return [];
       },
       room: {

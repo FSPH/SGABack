@@ -43,15 +43,23 @@ export class TicketModel {
     });
   }
 
-  static async updateStatus(id: number, status: string, additionalData: any = {}) {
-    console.log(`[TicketModel.updateStatus] id=${id} status=${status} additionalData=${JSON.stringify(additionalData)}`);
-    return db().ticket.update({
-      where: { id },
-      data: {
-        status,
-        ...additionalData
-      }
+  /**
+   * Transição atômica: só grava se a senha ainda está em um dos status de origem (UPDATE condicional).
+   * `extraWhere` acrescenta condições (ex.: `roomId`, `calledAt` lido) ao UPDATE.
+   * Retorna false quando outra requisição já mudou o status (o chamador responde 409 sem gravar evento).
+   */
+  static async updateStatusIf(
+    id: number,
+    allowedFrom: string[],
+    status: string,
+    additionalData: any = {},
+    extraWhere: Prisma.TicketWhereInput = {},
+  ): Promise<boolean> {
+    const { count } = await db().ticket.updateMany({
+      where: { ...extraWhere, id, status: { in: allowedFrom } },
+      data: { ...additionalData, status }, // status por último: additionalData nunca o sobrescreve
     });
+    return count === 1;
   }
 
   /**
