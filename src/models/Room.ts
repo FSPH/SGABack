@@ -176,14 +176,20 @@ export class RoomModel {
    * que dois operadores concorrentes não passem ambos pela verificação de limite.
    * Sala inativa é rejeitada; operador já ocupante apenas renova. Um operador ocupa uma sala por vez:
    * ao ocupar esta, as ocupações dele em outras salas são liberadas; se ele tem senha ativa em outra
-   * sala, o claim é recusado (`already_in_other_room`).
+   * sala, o claim é recusado (`already_in_other_room`). `opts.allowOverMax` ignora o limite de operadores
+   * (admin entra como ocupante adicional; sala inativa continua recusada).
    */
-  static async claim(id: number, operatorId: number, operatorName?: string): Promise<ClaimResult> {
+  static async claim(
+    id: number,
+    operatorId: number,
+    operatorName?: string,
+    opts: { allowOverMax?: boolean } = {}
+  ): Promise<ClaimResult> {
     const timeoutMs = await SettingsService.getOccupancyTimeoutMs();
 
     const result = await db().$transaction(async (tx): Promise<ClaimResult> => {
       // Serializa claims do MESMO operador (duas salas ao mesmo tempo): lock da transação, liberado no commit
-      await tx.$queryRaw`SELECT pg_advisory_xact_lock(${operatorId})`;
+      await tx.$queryRaw`SELECT pg_advisory_xact_lock(${operatorId}::bigint)::text`;
       await tx.$queryRaw`SELECT id FROM "rooms" WHERE id = ${id} FOR UPDATE`;
 
       const room = await tx.room.findUnique({ where: { id } });
@@ -234,7 +240,8 @@ export class RoomModel {
       }
 
       // Reduzir max_operators abaixo da ocupação não derruba ninguém: só bloqueia novos claims
-      if (occupants.length - stale.length >= max) {
+      // `allowOverMax` (só administrador, decidido pelo controller) entra como ocupante adicional sem alterar o máximo
+      if (!opts.allowOverMax && occupants.length - stale.length >= max) {
         return { status: "full" };
       }
 

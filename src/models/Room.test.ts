@@ -99,6 +99,34 @@ describe("RoomModel.claim", () => {
     expect(dbMock.roomOccupancy.deleteMany).not.toHaveBeenCalled();
   });
 
+  it("allowOverMax: entra como ocupante adicional acima do máximo, sem apagar ninguém nem mexer no max", async () => {
+    const room = activeRoom({ maxOperators: 1 });
+    dbMock.room.findUnique.mockResolvedValue(room);
+    dbMock.roomOccupancy.findMany.mockResolvedValue([{ id: 1, roomId: 1, operatorId: 20, updatedAt: new Date() }]);
+
+    const result = await RoomModel.claim(1, 99, "Adm", { allowOverMax: true });
+
+    expect(result).toEqual({ status: "ok", room, releasedRoomIds: [] });
+    expect(dbMock.roomOccupancy.create).toHaveBeenCalledWith({ data: { roomId: 1, operatorId: 99, operatorName: "Adm" } });
+    expect(dbMock.roomOccupancy.deleteMany).not.toHaveBeenCalled();
+  });
+
+  it("allowOverMax não burla sala inativa", async () => {
+    dbMock.room.findUnique.mockResolvedValue(activeRoom({ isActive: false }));
+    expect(await RoomModel.claim(1, 99, undefined, { allowOverMax: true })).toEqual({ status: "inactive" });
+    expect(dbMock.roomOccupancy.create).not.toHaveBeenCalled();
+  });
+
+  it("allowOverMax mantém ALREADY_IN_OTHER_ROOM quando há senha ativa em outra sala", async () => {
+    dbMock.room.findUnique.mockImplementation(async ({ where }: any) => activeRoom({ id: where.id, name: "Sala 1", maxOperators: 1 }));
+    dbMock.roomOccupancy.findMany.mockImplementation(async ({ where }: any) =>
+      where.operatorId ? [{ id: 7, roomId: 1, operatorId: 10 }] : [{ id: 8, roomId: 2, operatorId: 20, updatedAt: new Date() }]);
+    dbMock.ticket.findFirst.mockResolvedValue({ roomId: 1 });
+
+    expect(await RoomModel.claim(2, 10, undefined, { allowOverMax: true })).toEqual({ status: "already_in_other_room", roomName: "Sala 1" });
+    expect(dbMock.roomOccupancy.create).not.toHaveBeenCalled();
+  });
+
   it("usa o padrão global quando a sala não tem override (maxOperators null)", async () => {
     // mock de resolveMaxOperators: null => 1
     dbMock.room.findUnique.mockResolvedValue(activeRoom({ maxOperators: null }));
@@ -159,6 +187,8 @@ describe("RoomModel.claim", () => {
     const sqls = dbMock.$queryRaw.mock.calls.map((c: any) => (c[0] as string[]).join("?"));
     expect(sqls).toHaveLength(2);
     expect(sqls[0]).toContain("pg_advisory_xact_lock");
+    // pg_advisory_xact_lock devolve `void`: o Prisma não desserializa essa coluna em $queryRaw (500 em prod), então o SELECT faz cast.
+    expect(sqls[0]).toContain("::text");
     expect(dbMock.$queryRaw.mock.calls[0][1]).toBe(30); // serializa claims do MESMO operador
     expect(sqls[1]).toContain("FOR UPDATE");
   });

@@ -10,6 +10,7 @@ import { broadcastUpdate } from "../lib/websocket.ts";
 import { RoomEvents } from "../services/RoomEvents.ts";
 import { SettingsService } from "../services/SettingsService.ts";
 import { getTombstone, setTombstone } from "../services/OccupancyTombstones.ts";
+import { isAdminUser } from "../utils/requireAdmin.ts";
 import { getStartOfToday } from "../lib/dateUtils.ts";
 import { TicketEventRecorder } from "../services/TicketEventRecorder.ts";
 import { loadPriorityCatalog, resolvePriorityInfo } from "../lib/priorityInfo.ts";
@@ -164,6 +165,19 @@ function claimErrorResponse(c: Context, result: Exclude<ClaimResult, { status: "
   return c.json({ error: "Essa sala já está com o número máximo de operadores", code: "ROOM_FULL" }, 409);
 }
 
+/** Admin pelo barramento. Fail-closed: sem token, barramento indisponível ou erro => não-admin (log sem PII). */
+async function isAdminForRoomOverride(c: Context): Promise<boolean> {
+  const token = c.get("authToken") as string | undefined;
+  if (!token) return false;
+  try {
+    const check = await isAdminUser(token, c.get("user"), c.req.header("user-agent") || undefined);
+    return check.admin;
+  } catch (e) {
+    console.error(`[claimRoom] verificação de admin indisponível: ${e instanceof Error ? e.message : String(e)}`);
+    return false;
+  }
+}
+
 /** Chamar senha exige ocupação válida da sala (nunca ocupa implicitamente). */
 async function requireOccupancy(c: Context, roomId: number, operatorId: number) {
   const deny = await assertRoomOccupant({ roomId }, operatorId, "Você precisa ocupar a sala para chamar senhas");
@@ -182,7 +196,13 @@ export class OperatorController {
     }
     const operatorName = resolveOperatorName(c, body?.operator_name);
 
-    const claimed = await RoomModel.claim(id, operatorId, operatorName);
+    let claimed = await RoomModel.claim(id, operatorId, operatorName);
+    // Sala lotada: administrador (decidido SÓ pelo barramento, só quando necessário) entra como ocupante extra.
+    // O novo claim reavalia tudo sob o lock da sala/operador (sem corrida).
+    if (claimed.status === "full" && (await isAdminForRoomOverride(c))) {
+      claimed = await RoomModel.claim(id, operatorId, operatorName, { allowOverMax: true });
+      if (claimed.status === "ok") console.log(`[claimRoom] admin override room=${id} operatorId=${operatorId}`);
+    }
     if (claimed.status !== "ok") return claimErrorResponse(c, claimed);
     // Best-effort (nunca lança): alimenta o nome do operador para o ranking do analytics.
     // Só o nome autenticado é persistido (o operator_name do corpo é controlado pelo cliente).
