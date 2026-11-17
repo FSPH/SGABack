@@ -1,0 +1,34 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: sga-postgres-homolog
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: sga_user
+      POSTGRES_PASSWORD: sga_password
+      POSTGRES_DB: sga_db
+    volumes:
+      - postgres_data_homolog:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL","pg_isready -U sga_user -d sga_db"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  api:
+    image: alltechsistemas/sga-back-homolog:latest
+    container_name: sga-api-homolog
+    restart: unless-stopped
+    ports:
+      - "3002:3001"
+    volumes:
+      - ./videos:/app/videos
+    environment:
+      DATABASE_URL: postgresql://sga_user:sga_password@postgres:5432/sga_db?schema=public
+      URL_AUTH_BARRAMENTO: ${URL_AUTH_BARRAMENTO}
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+volumes:
+  postgres_data_homolog:
