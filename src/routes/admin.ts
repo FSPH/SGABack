@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { AdminController } from "../controllers/AdminController.ts";
+import { AdminTicketFlowController } from "../controllers/AdminTicketFlowController.ts";
 import { UnitModel } from "../models/Unit.ts";
 import { ServiceModel } from "../models/Service.ts";
 import { RoomModel } from "../models/Room.ts";
@@ -341,6 +342,12 @@ admin.delete("/totems/:id", async (c) => {
 // ── Ticket History & Search ──────────────────────────────────────────────────
 admin.get("/tickets", AdminController.getTickets);
 admin.get("/tickets/:id/timeline", AdminController.getTicketTimeline);
+// Movimentação de etapa pelo admin (fora da allowlist => admin obrigatório)
+admin.get("/tickets/active", AdminTicketFlowController.listActive);
+admin.post("/tickets/:id/move", bodyLimit({
+  maxSize: 2 * 1024,
+  onError: (c) => c.json({ error: "Corpo da requisição grande demais", code: "BODY_TOO_LARGE" }, 413),
+}), AdminTicketFlowController.move);
 
 
 // ── Priority Types ───────────────────────────────────────────────────────────

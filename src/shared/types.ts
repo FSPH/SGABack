@@ -206,3 +206,59 @@ export const TicketTimelineDTOSchema = z.object({
   events: z.array(TimelineEventDTOSchema),
 });
 export type TicketTimelineDTO = z.infer<typeof TicketTimelineDTOSchema>;
+
+// ---------------------------------------------------------------------------
+// Movimentação de etapa pelo admin (GET /admin/tickets/active e POST /admin/tickets/:id/move)
+// ---------------------------------------------------------------------------
+export const MOVE_REASON_MIN = 5;
+export const MOVE_REASON_MAX = 120;
+
+export const StepRefSchema = z.object({ step: z.number(), name: z.string() });
+export type StepRef = z.infer<typeof StepRefSchema>;
+
+/** Senha ativa do dia (sem customer_name/notes: dados pessoais ficam fora desta tela). */
+export const ActiveTicketDTOSchema = z.object({
+  id: z.number(),
+  ticket_number: z.string(),
+  status: z.string(),
+  service_id: z.number(),
+  service_name: z.string(),
+  color: z.string().nullable(),
+  unit_id: z.number(),
+  room_id: z.number().nullable(),
+  room_name: z.string().nullable(),
+  operator_id: z.number().nullable(),
+  operator_name: z.string().nullable(),
+  workflow_id: z.number().nullable(),
+  workflow_name: z.string().nullable(),
+  current_step: z.number().nullable(),
+  current_step_name: z.string().nullable(),
+  prev_step: StepRefSchema.nullable(),
+  next_step: StepRefSchema.nullable(),
+  is_priority: z.number(),
+  priority_type: z.string().nullable(),
+  created_at: z.string().nullable(),
+  called_at: z.string().nullable(),
+  started_at: z.string().nullable(),
+  paused_at: z.string().nullable(),
+});
+export type ActiveTicketDTO = z.infer<typeof ActiveTicketDTOSchema>;
+
+export const MoveTicketRequestSchema = z.object({
+  direction: z.enum(["forward", "back"]),
+  from_step: z.number().int(),
+  /** Motivo livre curto; NUNCA dados pessoais. */
+  reason: z.string().trim().min(MOVE_REASON_MIN).max(MOVE_REASON_MAX),
+});
+export type MoveTicketRequest = z.infer<typeof MoveTicketRequestSchema>;
+
+export const MoveTicketResponseSchema = z.object({
+  success: z.literal(true),
+  ticket_id: z.number(),
+  from_step: z.number(),
+  to_step: z.number(),
+  to_step_name: z.string(),
+  from_status: z.string(),
+  to_status: z.literal("waiting"),
+});
+export type MoveTicketResponse = z.infer<typeof MoveTicketResponseSchema>;

@@ -187,7 +187,7 @@ model Ticket {
 model TicketEvent {
   id         BigInt   @id @default(autoincrement())
   ticketId   Int      @map("ticket_id")
-  eventType  String   @map("event_type") // created|called|recalled|started|paused|resumed|finished|absent|cancelled|forwarded
+  eventType  String   @map("event_type") // created|called|recalled|started|paused|resumed|finished|absent|cancelled|forwarded|lost|admin_skipped|admin_reverted
   occurredAt DateTime @default(now()) @map("occurred_at") @db.Timestamptz(3)
   roomId     Int?     @map("room_id")
   operatorId Int?     @map("operator_id")

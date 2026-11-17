@@ -1,4 +1,4 @@
-import { MAX_PLAUSIBLE_MIN, walkTimeline, pausedMsUntil, type ServiceSpan, type TimelineEvent } from "./workflowTimings.ts";
+import { MAX_PLAUSIBLE_MIN, stepEnteredBy, walkTimeline, pausedMsUntil, type ServiceSpan, type TimelineEvent } from "./workflowTimings.ts";
 import { round } from "./stats.ts";
 import type {
   OperatorRef, StepSegmentDTO, TicketSummaryDTO, TicketTimelineDTO, TimelineEventDTO,
@@ -106,7 +106,7 @@ function buildSegment(
   const inStep = events.filter((e) => stepOf(e) === step);
   const entry = step === 1
     ? events.find((e) => e.eventType === "created")
-    : events.find((e) => e.eventType === "forwarded" && stepOf(e) === step - 1);
+    : events.find((e) => stepEnteredBy({ eventType: e.eventType, step: stepOf(e) }) === step);
   const called = inStep.find((e) => e.eventType === "called");
   const stepSpans = spans.filter((s) => stepOf(s.start) === step);
   const first = stepSpans[0];
@@ -179,7 +179,8 @@ export function buildTicketTimeline(
   const stepNumbers = new Set<number>([1]);
   for (const e of events) {
     stepNumbers.add(stepOf(e));
-    if (e.eventType === "forwarded") stepNumbers.add(stepOf(e) + 1);
+    const entered = stepEnteredBy({ eventType: e.eventType, step: stepOf(e) });
+    if (entered !== null && entered >= 1) stepNumbers.add(entered);
   }
   let incomplete = walk.anomalous;
   const steps: StepSegmentDTO[] = [];

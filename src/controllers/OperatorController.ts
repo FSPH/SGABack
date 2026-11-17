@@ -13,6 +13,7 @@ import { getTombstone, setTombstone } from "../services/OccupancyTombstones.ts";
 import { isAdminUser } from "../utils/requireAdmin.ts";
 import { getStartOfToday } from "../lib/dateUtils.ts";
 import { TicketEventRecorder } from "../services/TicketEventRecorder.ts";
+import { authenticatedOperatorName, firstName } from "../lib/operatorName.ts";
 import { loadPriorityCatalog, resolvePriorityInfo } from "../lib/priorityInfo.ts";
 
 /** Busca o nome do operador pelo ID para registrar nas observações. */
@@ -49,7 +50,6 @@ async function assertRoomOccupant(
 }
 
 const NOT_IDENTIFIED = "Operador não identificado.";
-const OPERATOR_NAME_MAX = 120;
 
 /**
  * Nome do operador: SEMPRE o do usuário autenticado (barramento) quando existir; o `operator_name`
@@ -57,21 +57,6 @@ const OPERATOR_NAME_MAX = 120;
  */
 function resolveOperatorName(c: Context, bodyName: unknown): string | undefined {
   return firstName([authenticatedOperatorName(c), bodyName]);
-}
-
-/** Nome vindo só do usuário autenticado (barramento): a única fonte aceita para o diretório persistente. */
-function authenticatedOperatorName(c: Context): string | undefined {
-  const user = c.get("user") as any;
-  return firstName([user?.fullname, user?.displayName, user?.name]);
-}
-
-function firstName(candidates: unknown[]): string | undefined {
-  for (const candidate of candidates) {
-    if (typeof candidate === "string" && candidate.trim()) {
-      return candidate.trim().slice(0, OPERATOR_NAME_MAX);
-    }
-  }
-  return undefined;
 }
 
 /** Converte falha de `RoomModel.claim` na resposta HTTP correspondente. */

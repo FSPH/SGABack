@@ -11,7 +11,9 @@ export type TicketEventType =
   | "absent"
   | "cancelled"
   | "forwarded"
-  | "lost";
+  | "lost"
+  | "admin_skipped"
+  | "admin_reverted";
 
 export interface TicketEventInput {
   ticketId: number;

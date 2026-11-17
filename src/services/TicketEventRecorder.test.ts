@@ -18,6 +18,16 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+describe("TicketEventRecorder: tipos do admin", () => {
+  it("aceita admin_skipped/admin_reverted e trunca o motivo em 120", async () => {
+    await TicketEventRecorder.record({ ticketId: 5, eventType: "admin_skipped", operatorId: 9, step: 1, reason: "x".repeat(300) });
+    await TicketEventRecorder.record({ ticketId: 5, eventType: "admin_reverted", operatorId: 9, step: 2 });
+    const rows = dbMock.ticketEvent.create.mock.calls.map((c: any) => c[0].data);
+    expect(rows.map((r: any) => r.eventType)).toEqual(["admin_skipped", "admin_reverted"]);
+    expect(rows[0].reason).toHaveLength(120);
+  });
+});
+
 describe("TicketEventRecorder", () => {
   it("grava o evento com occurredAt do servidor e campos normalizados", async () => {
     vi.useFakeTimers();

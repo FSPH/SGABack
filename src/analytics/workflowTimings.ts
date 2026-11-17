@@ -11,7 +11,8 @@ export const MAX_PLAUSIBLE_MIN = 24 * 60;
 export const SINGLE_STEP_NAME = "Etapa única";
 
 export type TimelineEventType =
-  | "created" | "called" | "recalled" | "started" | "paused" | "resumed" | "finished" | "absent" | "cancelled" | "forwarded" | "lost";
+  | "created" | "called" | "recalled" | "started" | "paused" | "resumed" | "finished" | "absent" | "cancelled" | "forwarded" | "lost"
+  | "admin_skipped" | "admin_reverted";
 
 export interface TimelineEvent {
   id: number;
@@ -87,8 +88,19 @@ function clean(values: number[], discarded: Discarded): number[] {
 
 const first = (events: TimelineEvent[], pred: (e: TimelineEvent) => boolean) => events.find(pred);
 
+/** Movimentações do admin (sem painel do operador): `step` é a etapa de ORIGEM. */
+export const ADMIN_MOVE_EVENTS: readonly string[] = ["admin_skipped", "admin_reverted"];
+
+/** Etapa em que a senha entra por este evento (forwarded/admin_skipped => origem+1; admin_reverted => origem-1); null se não é movimentação. */
+export function stepEnteredBy(e: { eventType: string; step: number | null }): number | null {
+  if (e.step === null) return null;
+  if (e.eventType === "forwarded" || e.eventType === "admin_skipped") return e.step + 1;
+  if (e.eventType === "admin_reverted") return e.step - 1;
+  return null;
+}
+
 /**
- * Espera por etapa. Entrada: etapa 1 = 'created'; etapa N>1 = 'forwarded' da etapa N-1.
+ * Espera por etapa. Entrada: etapa 1 = 'created'; etapa N>1 = 'forwarded'/'admin_skipped' da etapa N-1 (ou 'admin_reverted' da N+1).
  * Saída: 1ª 'called' da etapa N ('recalled' NÃO conta). Ticket sem 'created', sem chamada em alguma etapa
  * entrada ou com chamada em etapa sem entrada é "incompleto": conta em incompleteTickets e é excluído.
  */
@@ -105,9 +117,10 @@ export function stepWaits(timelines: TicketTimeline[]): TimingResult<StepStat> {
     let complete = true;
     const steps = new Set<number>([1]);
     for (const e of tl.events) {
-      if (e.eventType === "forwarded") {
-        if (e.step === null) { complete = false; break; }
-        steps.add(e.step + 1);
+      if (e.eventType === "forwarded" || ADMIN_MOVE_EVENTS.includes(e.eventType)) {
+        const entered = stepEnteredBy(e);
+        if (entered === null) { complete = false; break; }
+        steps.add(entered);
       } else if (e.eventType === "called") {
         if (e.step === null) { complete = false; break; }
         steps.add(e.step);
@@ -117,7 +130,7 @@ export function stepWaits(timelines: TicketTimeline[]): TimingResult<StepStat> {
       for (const step of [...steps].sort((a, b) => a - b)) {
         const entry = step === 1
           ? created
-          : first(tl.events, (e) => e.eventType === "forwarded" && e.step === step - 1);
+          : first(tl.events, (e) => stepEnteredBy(e) === step);
         const exit = first(tl.events, (e) => e.eventType === "called" && e.step === step);
         if (!entry || !exit) { complete = false; break; }
         waits.push({ step, min: minutes(entry.occurredAt, exit.occurredAt) });
@@ -195,6 +208,17 @@ export function walkTimeline<E extends TimelineEvent>(events: E[]): TimelineWalk
         open = { start: e, calledAt: lastCalled, end: null, pausedMs: 0, pausedSince: null };
         spans.push(open);
         lastCalled = null;
+        break;
+      case "admin_skipped":
+      case "admin_reverted":
+        // Movimentação do admin encerra o atendimento aberto (se houver); sem atendimento aberto não é anomalia.
+        lastCalled = null;
+        if (open) {
+          open.pausedMs = pausedMsUntil(open, e.occurredAt);
+          open.pausedSince = null;
+          open.end = e;
+          open = null;
+        }
         break;
       case "paused":
         if (open && !open.pausedSince) open.pausedSince = e.occurredAt;

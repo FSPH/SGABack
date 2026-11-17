@@ -89,6 +89,8 @@ describe("/api/admin RBAC (allowlist fail-closed)", () => {
       ["GET", "/settings"],
       ["PUT", "/settings"],
       ["GET", "/tickets"],
+      ["GET", "/tickets/active?unitId=1"],
+      ["POST", "/tickets/1/move"],
       ["GET", "/display-panels/videos/list"],
       ["GET", "/rooms/1/cancel-reasons"],
       ["GET", "/rooms/cancel-reasons/1"],
