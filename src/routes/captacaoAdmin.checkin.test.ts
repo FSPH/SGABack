@@ -16,6 +16,8 @@ vi.mock("../utils/authMiddleware.ts", () => ({
 const guard = vi.hoisted(() => ({ level: "gestao" as "gestao" | "atendimento" }));
 vi.mock("../utils/requireAdmin.ts", () => ({
   default: async (_c: any, next: any) => next(),
+}));
+vi.mock("../captacaoAuth.ts", () => ({
   requireCaptacao: async (_c: any, next: any) => next(),
   requireCaptacaoByLevel: () => async (c: any, next: any) => {
     c.set("captacaoLevel", guard.level);

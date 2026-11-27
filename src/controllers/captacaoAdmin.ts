@@ -1,5 +1,5 @@
 import type { Context } from "hono";
-import type { CaptacaoLevel } from "../utils/requireAdmin.ts";
+import type { CaptacaoLevel } from "../captacaoAuth.ts";
 import { getOperatorId } from "../lib/utils.ts";
 import * as service from "../services/captacaoAgendaAdmin.ts";
 import { getConsentConfig, updateConsentConfig } from "../services/captacaoConsentGlobal.ts";
