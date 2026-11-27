@@ -20,10 +20,10 @@
  *   pendentes (5 min) e não gastam cota; (4) o teto por rede (CAPTACAO_EMAIL_MAX_PER_IP_HOUR) limita
  *   quanto uma origem consegue pôr na fila.
  */
-import { CaptacaoEmailOutboxModel, type ClaimedEmail } from "../models/CaptacaoEmailOutbox.ts";
-import { safeErrorCode } from "../platform/http/logRedact.ts";
-import { captacaoSetting } from "./captacaoConfig.ts";
-import { getTransport, type MailTransport } from "../platform/mail/mailer.ts";
+import { CaptacaoEmailOutboxModel, type ClaimedEmail } from "./CaptacaoEmailOutbox.ts";
+import { safeErrorCode } from "../../../platform/http/logRedact.ts";
+import { captacaoSetting } from "../application/captacaoConfig.ts";
+import { getTransport, type MailTransport } from "../../../platform/mail/mailer.ts";
 
 export const MAX_ATTEMPTS = 5;
 /** Espera após a 1ª, 2ª, 3ª e 4ª falha. */

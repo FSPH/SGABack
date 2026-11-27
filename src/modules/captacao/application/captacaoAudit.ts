@@ -3,8 +3,8 @@
  * agendamentos. Só ids e ação: o registro nunca contém nome, e-mail, CPF ou resposta.
  * Falha ao gravar a auditoria propaga (fail-closed: sem trilha, sem acesso ao dado).
  */
-import type { Client } from "../models/CaptacaoAgenda.ts";
-import { CaptacaoAuditLogModel } from "../models/CaptacaoAuditLog.ts";
+import type { Client } from "../infra/CaptacaoAgenda.ts";
+import { CaptacaoAuditLogModel } from "../infra/CaptacaoAuditLog.ts";
 
 /** Mesmo conjunto da CHECK em prisma/migrations (20261112000001_captacao_campanha_vincular_agenda, a mais recente). */
 export const AUDIT_ACTIONS = [

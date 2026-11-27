@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { Hono } from "hono";
-import { createPrismaMock, setGlobalConsent } from "../test/prismaMock.ts";
+import { createPrismaMock, setGlobalConsent } from "../../../../test/prismaMock.ts";
 import {
   GUARDIAN_CONSENT_TEXT,
   HEALTH_CONSENT_TEXT,
@@ -11,22 +11,22 @@ import {
   agendaRow,
   appointmentBody,
   questionarioRow,
-} from "../test/captacaoFixtures.ts";
+} from "../../../../test/captacaoFixtures.ts";
 
 // Decisões A–C: confirmação por e-mail (double opt-in), faixa etária por agenda e consentimentos
 // específicos (dados de saúde, responsável legal).
 let prismaMock: any = createPrismaMock();
-vi.mock("../platform/db/prisma.ts", () => ({ db: () => prismaMock }));
+vi.mock("../../../../platform/db/prisma.ts", () => ({ db: () => prismaMock }));
 const notifyEmailQueued = vi.fn();
-vi.mock("../services/emailWorker.ts", () => ({ notifyEmailQueued: (id: unknown) => notifyEmailQueued(id) }));
+vi.mock("../../infra/emailWorker.ts", () => ({ notifyEmailQueued: (id: unknown) => notifyEmailQueued(id) }));
 
 const captacaoPublic = (await import("./captacaoPublic.ts")).default;
 const { resetPublicRateLimits } = await import("./captacaoPublic.ts");
-const { errorHandler } = await import("../platform/http/errorHandler.ts");
-const { generateToken, hashToken } = await import("../services/captacaoToken.ts");
-const { noticeSha256 } = await import("../services/captacaoConsent.ts");
-const { setTransport } = await import("../platform/mail/mailer.ts");
-const { checkAge } = await import("../services/captacaoBooking.ts");
+const { errorHandler } = await import("../../../../platform/http/errorHandler.ts");
+const { generateToken, hashToken } = await import("../../infra/captacaoToken.ts");
+const { noticeSha256 } = await import("../../application/captacaoConsent.ts");
+const { setTransport } = await import("../../../../platform/mail/mailer.ts");
+const { checkAge } = await import("../../application/captacaoBooking.ts");
 
 const BASE = "/api/public/captacao";
 const MINUTE = 60_000;

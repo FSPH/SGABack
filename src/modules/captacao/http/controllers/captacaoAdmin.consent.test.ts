@@ -1,8 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
 const updateConsentConfig = vi.fn();
-vi.mock("../services/captacaoConsentGlobal.ts", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../services/captacaoConsentGlobal.ts")>()),
+vi.mock("../../application/captacaoConsentGlobal.ts", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../application/captacaoConsentGlobal.ts")>()),
   updateConsentConfig,
 }));
 

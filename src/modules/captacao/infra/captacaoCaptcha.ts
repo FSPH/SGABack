@@ -10,9 +10,9 @@
  * - O token e o segredo nunca vão para o log nem para a resposta. O IP enviado é o do cliente já resolvido
  *   (clientIp), nunca o do proxy.
  */
-import { CAPTCHA_TOKEN_MAX } from "../shared/captacao.ts";
-import { captchaBypassAllowed } from "./captacaoConfig.ts";
-import { CaptacaoError } from "./captacaoErrors.ts";
+import { CAPTCHA_TOKEN_MAX } from "../domain/captacao.ts";
+import { captchaBypassAllowed } from "../application/captacaoConfig.ts";
+import { CaptacaoError } from "../application/captacaoErrors.ts";
 
 export const TURNSTILE_VERIFY_URL = "https://challenges.cloudflare.com/turnstile/v0/siteverify";
 export const CAPTCHA_TIMEOUT_MS = 3000;

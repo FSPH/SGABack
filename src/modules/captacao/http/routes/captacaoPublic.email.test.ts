@@ -1,18 +1,18 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { Hono } from "hono";
-import { createPrismaMock } from "../test/prismaMock.ts";
-import { NOW, PEPPER, agendaRow, appointmentBody, questionarioRow } from "../test/captacaoFixtures.ts";
+import { createPrismaMock } from "../../../../test/prismaMock.ts";
+import { NOW, PEPPER, agendaRow, appointmentBody, questionarioRow } from "../../../../test/captacaoFixtures.ts";
 
 // Fluxo real rota -> booking -> outbox -> worker (tentativa imediata), com SMTP falhando.
 // Regra: falha de e-mail NUNCA altera o agendamento; o 201 sai antes e o outbox fica PENDING/FAILED.
 let prismaMock: any = createPrismaMock();
-vi.mock("../platform/db/prisma.ts", () => ({ db: () => prismaMock }));
+vi.mock("../../../../platform/db/prisma.ts", () => ({ db: () => prismaMock }));
 
 const captacaoPublic = (await import("./captacaoPublic.ts")).default;
 const { resetPublicRateLimits } = await import("./captacaoPublic.ts");
-const { errorHandler } = await import("../platform/http/errorHandler.ts");
-const { setTransport } = await import("../platform/mail/mailer.ts");
-const { idleEmailWorker, MAX_ATTEMPTS } = await import("../services/emailWorker.ts");
+const { errorHandler } = await import("../../../../platform/http/errorHandler.ts");
+const { setTransport } = await import("../../../../platform/mail/mailer.ts");
+const { idleEmailWorker, MAX_ATTEMPTS } = await import("../../infra/emailWorker.ts");
 
 const BASE = "/api/public/captacao";
 let ipSeq = 0;

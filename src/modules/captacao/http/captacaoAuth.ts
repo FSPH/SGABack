@@ -4,7 +4,7 @@
  * do dia. Os guards gravam o nível concedido em `captacaoLevel` no contexto.
  */
 import type { Context, Next } from "hono";
-import { ADMIN_ROUTES, guard, hasAnyRoute, type AdminCheck, type Check } from "./platform/auth/requireAdmin.ts";
+import { ADMIN_ROUTES, guard, hasAnyRoute, type AdminCheck, type Check } from "../../../platform/auth/requireAdmin.ts";
 
 /** Nível de acesso à Captação: gestão (tudo) ou atendimento (só check-in do dia). */
 export type CaptacaoLevel = "gestao" | "atendimento";

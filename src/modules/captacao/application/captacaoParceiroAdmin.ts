@@ -11,8 +11,8 @@
  *   NOMES dos campos enviados; nunca e-mail, telefone, CNPJ ou nome do coordenador.
  */
 import type { Prisma } from "@prisma/client";
-import { db } from "../platform/db/prisma.ts";
-import { CaptacaoParceiroModel, type PartnerRow } from "../models/CaptacaoParceiro.ts";
+import { db } from "../../../platform/db/prisma.ts";
+import { CaptacaoParceiroModel, type PartnerRow } from "../infra/CaptacaoParceiro.ts";
 import {
   PartnerInputSchema,
   PartnerListQuerySchema,
@@ -21,7 +21,7 @@ import {
   type PartnerDeleteResponse,
   type PartnerDto,
   type PartnerListResponse,
-} from "../shared/captacaoParceiro.ts";
+} from "../domain/captacaoParceiro.ts";
 import { assertManagement, type Actor } from "./captacaoAgendaAdmin.ts";
 import { audit } from "./captacaoAudit.ts";
 import { CaptacaoError, notFound, parseOrThrow, prismaCode } from "./captacaoErrors.ts";

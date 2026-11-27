@@ -6,8 +6,8 @@
  */
 import dotenv from "dotenv";
 import { db } from "../src/platform/db/prisma.ts";
-import { CaptacaoError } from "../src/services/captacaoErrors.ts";
-import { SeedError, parseSeedArgs, seedGlobalConsent } from "../src/services/captacaoConsentSeed.ts";
+import { CaptacaoError } from "../src/modules/captacao/application/captacaoErrors.ts";
+import { SeedError, parseSeedArgs, seedGlobalConsent } from "../src/modules/captacao/application/captacaoConsentSeed.ts";
 
 dotenv.config();
 

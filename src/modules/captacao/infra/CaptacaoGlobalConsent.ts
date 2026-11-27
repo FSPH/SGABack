@@ -1,4 +1,4 @@
-import { db } from "../platform/db/prisma.ts";
+import { db } from "../../../platform/db/prisma.ts";
 import type { Client } from "./CaptacaoAgenda.ts";
 
 /** Texto de consentimento versionado: aviso de privacidade, dados de saúde, autorização do responsável. */

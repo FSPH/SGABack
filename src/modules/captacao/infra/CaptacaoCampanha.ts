@@ -1,6 +1,6 @@
 import type { Prisma } from "@prisma/client";
-import { db } from "../platform/db/prisma.ts";
-import type { CampaignListQuery } from "../shared/captacaoCampanha.ts";
+import { db } from "../../../platform/db/prisma.ts";
+import type { CampaignListQuery } from "../domain/captacaoCampanha.ts";
 import type { Client } from "./CaptacaoAgenda.ts";
 import { holdingWhere } from "./CaptacaoAgendamento.ts";
 

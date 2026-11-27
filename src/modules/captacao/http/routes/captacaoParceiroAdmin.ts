@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { CaptacaoParceiroAdminController as ctl } from "../controllers/captacaoParceiroAdmin.ts";
-import { requireNumericId } from "../platform/http/params.ts";
+import { requireNumericId } from "../../../../platform/http/params.ts";
 
 /**
  * Parceiros da Captação, montados por routes/captacaoAdmin.ts DEPOIS do guard por nível (requireCaptacaoByLevel) e FORA da

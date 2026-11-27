@@ -20,20 +20,20 @@
  * - Auditoria sem PII (DONOR_PROFILE_*): só ação e metadados não pessoais.
  */
 import { createCipheriv, createDecipheriv, hkdfSync, randomBytes, randomInt, timingSafeEqual } from "crypto";
-import { db } from "../platform/db/prisma.ts";
-import type { Client } from "../models/CaptacaoAgenda.ts";
-import { CaptacaoAgendamentoModel } from "../models/CaptacaoAgendamento.ts";
-import { CaptacaoDoadorModel, type DonorRecord } from "../models/CaptacaoDoador.ts";
-import { CaptacaoEmailOutboxModel } from "../models/CaptacaoEmailOutbox.ts";
-import { LIMITS, ageOn } from "../shared/captacao.ts";
+import { db } from "../../../platform/db/prisma.ts";
+import type { Client } from "../infra/CaptacaoAgenda.ts";
+import { CaptacaoAgendamentoModel } from "../infra/CaptacaoAgendamento.ts";
+import { CaptacaoDoadorModel, type DonorRecord } from "../infra/CaptacaoDoador.ts";
+import { CaptacaoEmailOutboxModel } from "../infra/CaptacaoEmailOutbox.ts";
+import { LIMITS, ageOn } from "../domain/captacao.ts";
 import { audit } from "./captacaoAudit.ts";
 import { donorKeyProblem } from "./captacaoConfig.ts";
 import { reserveEmailBudget } from "./captacaoEmailQueue.ts";
 import { CaptacaoError } from "./captacaoErrors.ts";
-import { CaptacaoPepperError, captacaoHasherFromEnv, requireCaptacaoHasher, type CaptacaoHasher } from "./captacaoToken.ts";
-import { renderDonorRecoveryCode } from "./emailTemplates.ts";
-import { notifyEmailQueued } from "./emailWorker.ts";
-import { isMailerEnabled } from "../platform/mail/mailer.ts";
+import { CaptacaoPepperError, captacaoHasherFromEnv, requireCaptacaoHasher, type CaptacaoHasher } from "../infra/captacaoToken.ts";
+import { renderDonorRecoveryCode } from "../infra/emailTemplates.ts";
+import { notifyEmailQueued } from "../infra/emailWorker.ts";
+import { isMailerEnabled } from "../../../platform/mail/mailer.ts";
 
 export const DONOR_CODE_TTL_MINUTES = 10;
 export const DONOR_CODE_MAX_ATTEMPTS = 5;

@@ -1,6 +1,6 @@
 import type { Prisma } from "@prisma/client";
-import { db } from "../platform/db/prisma.ts";
-import type { AgendaRegraInput, BloqueioInput } from "../shared/captacao.ts";
+import { db } from "../../../platform/db/prisma.ts";
+import type { AgendaRegraInput, BloqueioInput } from "../domain/captacao.ts";
 
 export type Client = Prisma.TransactionClient;
 

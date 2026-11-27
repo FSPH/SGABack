@@ -10,8 +10,8 @@ import {
   buildPublicAppointmentSchema,
   isValidCpf,
 } from "./captacao.ts";
-import { donorProfileEnabled, MIN_DONOR_KEY_LENGTH } from "../services/captacaoConfig.ts";
-import { generateDonorCode } from "../services/captacaoDonor.ts";
+import { donorProfileEnabled, MIN_DONOR_KEY_LENGTH } from "../application/captacaoConfig.ts";
+import { generateDonorCode } from "../application/captacaoDonor.ts";
 
 /**
  * Paridade back/front do contrato do cadastro de doador (/doadores/*, saveProfile, donorProfileEnabled).

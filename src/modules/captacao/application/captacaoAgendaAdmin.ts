@@ -9,13 +9,13 @@
  * (normalizado ao gravar).
  */
 import type { CaptacaoAgenda, CaptacaoAgendaRegra, CaptacaoBloqueio, Prisma } from "@prisma/client";
-import { db } from "../platform/db/prisma.ts";
-import { CaptacaoAgendaModel, type AgendaWithSchedule } from "../models/CaptacaoAgenda.ts";
-import { CaptacaoCampanhaModel } from "../models/CaptacaoCampanha.ts";
-import { CaptacaoAgendamentoModel, type CalendarFilter, type AppointmentDetail, type AppointmentListRow, type DayListRow, type DaySearch } from "../models/CaptacaoAgendamento.ts";
-import { CaptacaoEmailOutboxModel } from "../models/CaptacaoEmailOutbox.ts";
-import { CaptacaoGlobalConsentModel } from "../models/CaptacaoGlobalConsent.ts";
-import { CaptacaoQuestionarioModel, type QuestionarioFull } from "../models/CaptacaoQuestionario.ts";
+import { db } from "../../../platform/db/prisma.ts";
+import { CaptacaoAgendaModel, type AgendaWithSchedule } from "../infra/CaptacaoAgenda.ts";
+import { CaptacaoCampanhaModel } from "../infra/CaptacaoCampanha.ts";
+import { CaptacaoAgendamentoModel, type CalendarFilter, type AppointmentDetail, type AppointmentListRow, type DayListRow, type DaySearch } from "../infra/CaptacaoAgendamento.ts";
+import { CaptacaoEmailOutboxModel } from "../infra/CaptacaoEmailOutbox.ts";
+import { CaptacaoGlobalConsentModel } from "../infra/CaptacaoGlobalConsent.ts";
+import { CaptacaoQuestionarioModel, type QuestionarioFull } from "../infra/CaptacaoQuestionario.ts";
 import {
   AdminAppointmentsQuerySchema,
   AdminCalendarItemsQuerySchema,
@@ -55,7 +55,7 @@ import {
   type AttendanceTicket,
   type AgendaUpdate,
   type RequiredFields,
-} from "../shared/captacao.ts";
+} from "../domain/captacao.ts";
 import {
   DEFAULT_DELIVERY_POLICY,
   agendaDeliveryPolicy,
@@ -64,20 +64,20 @@ import {
   type ConfirmationMode,
   type DeliveryPolicy,
   type DonorEmailMode,
-} from "../shared/captacaoDelivery.ts";
-import type { CaptacaoLevel } from "../captacaoAuth.ts";
+} from "../domain/captacaoDelivery.ts";
+import type { CaptacaoLevel } from "../http/captacaoAuth.ts";
 import { audit } from "./captacaoAudit.ts";
 import { eraseProfile, eraseProfileOfAppointment, findProfileMeta } from "./captacaoDonor.ts";
-import { chamada, type Tx } from "../modules/chamada/public/index.ts";
+import { chamada, type Tx } from "../../chamada/public/index.ts";
 import { invalidateAvailability } from "./captacaoAvailabilityCache.ts";
 import { cancelAppointment, effectiveStatus, holdsSlot, scheduleInput } from "./captacaoBooking.ts";
 import { EMPTY_GLOBAL_CONSENT, resolveGlobalConsent, type GlobalConsent } from "./captacaoConsentGlobal.ts";
 import { CaptacaoError, checkViolation, notFound, parseOrThrow, prismaCode, validationError } from "./captacaoErrors.ts";
-import { anonymizeAppointmentNow } from "./captacaoRetention.ts";
+import { anonymizeAppointmentNow } from "../infra/captacaoRetention.ts";
 import { addDays, computeAvailability, toDateKey, toLocal } from "./captacaoSlots.ts";
-import { requireCaptacaoHasher } from "./captacaoToken.ts";
-import { notifyEmailQueued } from "./emailWorker.ts";
-import { isMailerEnabled } from "../platform/mail/mailer.ts";
+import { requireCaptacaoHasher } from "../infra/captacaoToken.ts";
+import { notifyEmailQueued } from "../infra/emailWorker.ts";
+import { isMailerEnabled } from "../../../platform/mail/mailer.ts";
 
 const AGENDA_NOT_FOUND = "Agenda não encontrada";
 const APPOINTMENT_NOT_FOUND = "Agendamento não encontrado";

@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { createPrismaMock } from "../test/prismaMock.ts";
-import { NOW, PEPPER } from "../test/captacaoFixtures.ts";
+import { createPrismaMock } from "../../../test/prismaMock.ts";
+import { NOW, PEPPER } from "../../../test/captacaoFixtures.ts";
 
 /**
  * Revisão de QA do cadastro de doador (complementa captacaoDonor.test.ts): cifra com IV único e integridade,
@@ -8,12 +8,12 @@ import { NOW, PEPPER } from "../test/captacaoFixtures.ts";
  * contador de tentativas contra uma tabela de códigos simulada com a atomicidade do UPDATE ... WHERE.
  */
 let prismaMock: any = createPrismaMock();
-vi.mock("../platform/db/prisma.ts", () => ({ db: () => prismaMock }));
-vi.mock("./emailWorker.ts", () => ({ notifyEmailQueued: vi.fn() }));
+vi.mock("../../../platform/db/prisma.ts", () => ({ db: () => prismaMock }));
+vi.mock("../infra/emailWorker.ts", () => ({ notifyEmailQueued: vi.fn() }));
 
 const donor = await import("./captacaoDonor.ts");
-const { createCaptacaoHasher } = await import("./captacaoToken.ts");
-const { setTransport } = await import("../platform/mail/mailer.ts");
+const { createCaptacaoHasher } = await import("../infra/captacaoToken.ts");
+const { setTransport } = await import("../../../platform/mail/mailer.ts");
 
 const KEY = "k".repeat(40);
 const CPF = "52998224725";

@@ -50,11 +50,11 @@
  */
 import type { CaptacaoAgendamento } from "@prisma/client";
 import { z } from "zod";
-import { db } from "../platform/db/prisma.ts";
-import { CaptacaoAgendaModel, dateKeyToDb, type AgendaWithSchedule, type Client } from "../models/CaptacaoAgenda.ts";
-import { CaptacaoAgendamentoModel } from "../models/CaptacaoAgendamento.ts";
-import { CaptacaoEmailOutboxModel } from "../models/CaptacaoEmailOutbox.ts";
-import { CaptacaoQuestionarioModel, type QuestionarioFull } from "../models/CaptacaoQuestionario.ts";
+import { db } from "../../../platform/db/prisma.ts";
+import { CaptacaoAgendaModel, dateKeyToDb, type AgendaWithSchedule, type Client } from "../infra/CaptacaoAgenda.ts";
+import { CaptacaoAgendamentoModel } from "../infra/CaptacaoAgendamento.ts";
+import { CaptacaoEmailOutboxModel } from "../infra/CaptacaoEmailOutbox.ts";
+import { CaptacaoQuestionarioModel, type QuestionarioFull } from "../infra/CaptacaoQuestionario.ts";
 import {
   LIMITS,
   PublicAvailabilityQuerySchema,
@@ -72,7 +72,7 @@ import {
   type AgePolicy,
   type PublicAppointmentInput,
   type RequiredFields,
-} from "../shared/captacao.ts";
+} from "../domain/captacao.ts";
 import {
   agendaDeliveryPolicy,
   nextStepOf,
@@ -80,14 +80,14 @@ import {
   resolveBooking,
   type BookingResolution,
   type DeliveryPolicy,
-} from "../shared/captacaoDelivery.ts";
-import { campaignBlocksOffer, campaignBookingWindow, type CampaignGate, type PublicCampaign } from "../shared/captacaoCampanha.ts";
-import { CaptacaoCampanhaModel } from "../models/CaptacaoCampanha.ts";
+} from "../domain/captacaoDelivery.ts";
+import { campaignBlocksOffer, campaignBookingWindow, type CampaignGate, type PublicCampaign } from "../domain/captacaoCampanha.ts";
+import { CaptacaoCampanhaModel } from "../infra/CaptacaoCampanha.ts";
 import { audit } from "./captacaoAudit.ts";
 import { getCachedAvailability, invalidateAvailability, setCachedAvailability } from "./captacaoAvailabilityCache.ts";
 import { captacaoSetting, donorProfileEnabled, publicLinksProblem } from "./captacaoConfig.ts";
 import { eraseProfileOfAppointment, profileEligible, saveProfileFromAppointment } from "./captacaoDonor.ts";
-import { CaptacaoGlobalConsentModel } from "../models/CaptacaoGlobalConsent.ts";
+import { CaptacaoGlobalConsentModel } from "../infra/CaptacaoGlobalConsent.ts";
 import {
   freshGlobalConsent,
   publicGlobalConsent,
@@ -105,18 +105,18 @@ import {
   type AvailabilityInput,
   type SlotBooking,
 } from "./captacaoSlots.ts";
-import { generateToken, hashToken, isWellFormedToken, type CaptacaoHasher } from "./captacaoToken.ts";
+import { generateToken, hashToken, isWellFormedToken, type CaptacaoHasher } from "../infra/captacaoToken.ts";
 import {
   buildManageUrl,
   renderCancellation,
   renderConfirmation,
   renderConfirmationRequest,
   renderDuplicateAttempt,
-} from "./emailTemplates.ts";
-import { anonymizeInTx } from "./captacaoRetention.ts";
-import { notifyEmailQueued } from "./emailWorker.ts";
-import { isMailerEnabled } from "../platform/mail/mailer.ts";
-import { chamada } from "../modules/chamada/public/index.ts";
+} from "../infra/emailTemplates.ts";
+import { anonymizeInTx } from "../infra/captacaoRetention.ts";
+import { notifyEmailQueued } from "../infra/emailWorker.ts";
+import { isMailerEnabled } from "../../../platform/mail/mailer.ts";
+import { chamada } from "../../chamada/public/index.ts";
 
 const SLUG_PARAM_RE = /^[a-z0-9-]{1,80}$/;
 const AGENDA_NOT_FOUND = "Agenda não encontrada";

@@ -1,9 +1,9 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { createPrismaMock, setGlobalConsent } from "../test/prismaMock.ts";
-import { GUARDIAN_CONSENT_TEXT, HEALTH_CONSENT_TEXT, NOW, PRIVACY_NOTICE, sha256Hex } from "../test/captacaoFixtures.ts";
+import { createPrismaMock, setGlobalConsent } from "../../../test/prismaMock.ts";
+import { GUARDIAN_CONSENT_TEXT, HEALTH_CONSENT_TEXT, NOW, PRIVACY_NOTICE, sha256Hex } from "../../../test/captacaoFixtures.ts";
 
 let prismaMock: any = createPrismaMock();
-vi.mock("../platform/db/prisma.ts", () => ({ db: () => prismaMock }));
+vi.mock("../../../platform/db/prisma.ts", () => ({ db: () => prismaMock }));
 
 const {
   activeAgendaConsentErrors,

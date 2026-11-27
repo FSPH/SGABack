@@ -1,9 +1,9 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { Prisma } from "@prisma/client";
-import { createPrismaMock } from "../test/prismaMock.ts";
+import { createPrismaMock } from "../../../test/prismaMock.ts";
 
 let prismaMock: any = createPrismaMock();
-vi.mock("../platform/db/prisma.ts", () => ({ db: () => prismaMock }));
+vi.mock("../../../platform/db/prisma.ts", () => ({ db: () => prismaMock }));
 
 const {
   BACKOFF_MINUTES,
@@ -17,7 +17,7 @@ const {
   processOutbox,
   startEmailWorker,
 } = await import("./emailWorker.ts");
-const { setTransport } = await import("../platform/mail/mailer.ts");
+const { setTransport } = await import("../../../platform/mail/mailer.ts");
 
 const NOW = new Date("2026-11-02T12:00:00.000Z");
 const clock = () => NOW;

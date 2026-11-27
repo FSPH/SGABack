@@ -19,8 +19,8 @@ import workflows from "./modules/chamada/http/routes/workflows.ts";
 import admin from "./modules/chamada/http/routes/admin.ts";
 import dashboard from "./modules/chamada/http/routes/dashboard.ts";
 import analytics from "./modules/chamada/http/routes/analytics.ts";
-import captacaoAdmin from "./routes/captacaoAdmin.ts";
-import captacaoPublic from "./routes/captacaoPublic.ts";
+import captacaoAdmin from "./modules/captacao/http/routes/captacaoAdmin.ts";
+import captacaoPublic from "./modules/captacao/http/routes/captacaoPublic.ts";
 
 export function createApp() {
   const app = new Hono();

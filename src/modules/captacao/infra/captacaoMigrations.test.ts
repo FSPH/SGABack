@@ -1,15 +1,15 @@
 import { describe, it, expect } from "vitest";
 import { readFileSync, readdirSync } from "fs";
 import { join } from "path";
-import { AUDIT_ACTIONS } from "./captacaoAudit.ts";
-import { EMAIL_BODY_MAX, EMAIL_REQUEST_BODY_MAX, EMAIL_SUBJECT_MAX, LIMITS } from "../shared/captacao.ts";
+import { AUDIT_ACTIONS } from "../application/captacaoAudit.ts";
+import { EMAIL_BODY_MAX, EMAIL_REQUEST_BODY_MAX, EMAIL_SUBJECT_MAX, LIMITS } from "../domain/captacao.ts";
 import {
   BLOOD_TYPES,
   CAMPAIGN_ACTION_TYPES,
   CAMPAIGN_AUDIENCE_KINDS,
   CAMPAIGN_LOCATION_TYPES,
   CAMPAIGN_STATUSES,
-} from "../shared/captacaoCampanha.ts";
+} from "../domain/captacaoCampanha.ts";
 
 /**
  * Revisão estática das migrations SQL da Captação (não há Postgres nos testes): numeração, idempotência e as
@@ -175,7 +175,7 @@ describe("migrations 20261030*", () => {
   });
 
   it("hardening: ordem do PUT (INSERT das linhas antes do UPDATE do ponteiro) compatível com os triggers", () => {
-    const src = readFileSync(join(process.cwd(), "src", "services", "captacaoConsentGlobal.ts"), "utf8");
+    const src = readFileSync(join(process.cwd(), "src", "modules", "captacao", "application", "captacaoConsentGlobal.ts"), "utf8");
     expect(src.indexOf("CaptacaoGlobalConsentModel.createVersion(")).toBeGreaterThan(0);
     expect(src.indexOf("CaptacaoGlobalConsentModel.createVersion(")).toBeLessThan(src.indexOf("CaptacaoGlobalConsentModel.moveHead("));
   });

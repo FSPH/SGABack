@@ -4,7 +4,7 @@
  * 2) evaluateRules: regra casada = inelegível. As regras nunca saem daqui para a API pública.
  * Os tipos de entrada batem com as linhas do Prisma (pergunta com `opcoes`, regra com `perguntaId`).
  */
-import { LIMITS, type QuestionType, type RuleOperator } from "../shared/captacao.ts";
+import { LIMITS, type QuestionType, type RuleOperator } from "../domain/captacao.ts";
 
 export type EligibilityQuestion = {
   id: number;

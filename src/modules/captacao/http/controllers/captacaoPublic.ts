@@ -16,14 +16,14 @@ import {
   loadFreshConsent,
   parseAppointmentRequest,
   persistAppointment,
-} from "../services/captacaoBooking.ts";
-import { verifyCaptcha } from "../services/captacaoCaptcha.ts";
-import { assertDonorProfileEnabled, eraseDonorWithCode, requestDonorCode, verifyDonorCode } from "../services/captacaoDonor.ts";
-import { parseOrThrow, readJson, withCaptacaoErrors } from "../services/captacaoErrors.ts";
-import { DonorCodeRequestSchema, DonorCodeVerifySchema, type DonorCodeRequestInput, type DonorCodeVerifyInput } from "../shared/captacao.ts";
-import { agendaDeliveryPolicy } from "../shared/captacaoDelivery.ts";
-import { CaptacaoPepperError, captacaoHasherFromEnv, requireCaptacaoHasher } from "../services/captacaoToken.ts";
-import { clientIp, createRateLimiter, tooManyRequests } from "../platform/http/rateLimit.ts";
+} from "../../application/captacaoBooking.ts";
+import { verifyCaptcha } from "../../infra/captacaoCaptcha.ts";
+import { assertDonorProfileEnabled, eraseDonorWithCode, requestDonorCode, verifyDonorCode } from "../../application/captacaoDonor.ts";
+import { parseOrThrow, readJson, withCaptacaoErrors } from "../../application/captacaoErrors.ts";
+import { DonorCodeRequestSchema, DonorCodeVerifySchema, type DonorCodeRequestInput, type DonorCodeVerifyInput } from "../../domain/captacao.ts";
+import { agendaDeliveryPolicy } from "../../domain/captacaoDelivery.ts";
+import { CaptacaoPepperError, captacaoHasherFromEnv, requireCaptacaoHasher } from "../../infra/captacaoToken.ts";
+import { clientIp, createRateLimiter, tooManyRequests } from "../../../../platform/http/rateLimit.ts";
 
 /**
  * Mesma pessoa (personKey) na mesma agenda A PARTIR DA MESMA REDE (ipHash): tentativas por hora que passaram

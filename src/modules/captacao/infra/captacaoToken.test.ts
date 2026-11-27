@@ -133,7 +133,7 @@ describe("captacaoToken - hasher (pepper)", () => {
 describe("requireCaptacaoHasher (fluxos HTTP)", () => {
   it("devolve o hasher do env; sem segredo => CaptacaoError 503 SERVICE_UNAVAILABLE, log sem o valor", async () => {
     const { requireCaptacaoHasher } = await import("./captacaoToken.ts");
-    const { CaptacaoError } = await import("./captacaoErrors.ts");
+    const { CaptacaoError } = await import("../application/captacaoErrors.ts");
     const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
     expect(requireCaptacaoHasher({ CAPTACAO_PEPPER: "q".repeat(40) } as NodeJS.ProcessEnv).personKey({ email: "a@b.co" })).toMatch(/^[a-f0-9]{64}$/);
     let err: unknown;

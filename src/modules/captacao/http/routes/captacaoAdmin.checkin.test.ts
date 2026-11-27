@@ -1,20 +1,20 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { Hono } from "hono";
-import { createPrismaMock } from "../test/prismaMock.ts";
-import { NOW } from "../test/captacaoFixtures.ts";
+import { createPrismaMock } from "../../../../test/prismaMock.ts";
+import { NOW } from "../../../../test/captacaoFixtures.ts";
 
 // Check-in (PATCH /agendamentos/:id/status -> COMPARECEU) emite a senha prioritária "Agendado".
 // Auth/RBAC simulados (nível por teste); o guard real está em captacaoAdmin.rbac.test.ts.
 let prismaMock: any = createPrismaMock();
-vi.mock("../platform/db/prisma.ts", () => ({ db: () => prismaMock }));
-vi.mock("../platform/auth/authMiddleware.ts", () => ({
+vi.mock("../../../../platform/db/prisma.ts", () => ({ db: () => prismaMock }));
+vi.mock("../../../../platform/auth/authMiddleware.ts", () => ({
   default: async (c: any, next: any) => {
     c.set("user", { id: 42 });
     await next();
   },
 }));
 const guard = vi.hoisted(() => ({ level: "gestao" as "gestao" | "atendimento" }));
-vi.mock("../platform/auth/requireAdmin.ts", () => ({
+vi.mock("../../../../platform/auth/requireAdmin.ts", () => ({
   default: async (_c: any, next: any) => next(),
 }));
 vi.mock("../captacaoAuth.ts", () => ({
@@ -26,11 +26,11 @@ vi.mock("../captacaoAuth.ts", () => ({
 }));
 const recorder = vi.hoisted(() => ({ record: vi.fn(async (_e: unknown) => {}) }));
 const broadcastUpdate = vi.hoisted(() => vi.fn(async (..._a: unknown[]) => {}));
-vi.mock("../modules/chamada/application/TicketEventRecorder.ts", () => ({ TicketEventRecorder: recorder }));
-vi.mock("../modules/chamada/infra/realtime/websocket", () => ({ broadcastUpdate }));
+vi.mock("../../../chamada/application/TicketEventRecorder.ts", () => ({ TicketEventRecorder: recorder }));
+vi.mock("../../../chamada/infra/realtime/websocket", () => ({ broadcastUpdate }));
 
 const captacaoAdmin = (await import("./captacaoAdmin.ts")).default;
-const { errorHandler } = await import("../platform/http/errorHandler.ts");
+const { errorHandler } = await import("../../../../platform/http/errorHandler.ts");
 
 const BASE = "/api/admin/captacao";
 const patch = (status: string) => {

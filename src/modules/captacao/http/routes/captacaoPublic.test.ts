@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { Hono } from "hono";
-import { createPrismaMock, setGlobalConsent } from "../test/prismaMock.ts";
-import { invalidateGlobalConsentCache } from "../services/captacaoConsentCache.ts";
+import { createPrismaMock, setGlobalConsent } from "../../../../test/prismaMock.ts";
+import { invalidateGlobalConsentCache } from "../../application/captacaoConsentCache.ts";
 import {
   GUARDIAN_CONSENT_TEXT,
   HEALTH_CONSENT_TEXT,
@@ -12,20 +12,20 @@ import {
   agendaRow,
   appointmentBody,
   questionarioRow,
-} from "../test/captacaoFixtures.ts";
+} from "../../../../test/captacaoFixtures.ts";
 
 let prismaMock: any = createPrismaMock();
-vi.mock("../platform/db/prisma.ts", () => ({ db: () => prismaMock }));
+vi.mock("../../../../platform/db/prisma.ts", () => ({ db: () => prismaMock }));
 // A tentativa imediata de envio é do worker (testado em services/emailWorker.test.ts); aqui só o disparo.
 const notifyEmailQueued = vi.fn();
-vi.mock("../services/emailWorker.ts", () => ({ notifyEmailQueued: (id: unknown) => notifyEmailQueued(id) }));
+vi.mock("../../infra/emailWorker.ts", () => ({ notifyEmailQueued: (id: unknown) => notifyEmailQueued(id) }));
 
 const captacaoPublic = (await import("./captacaoPublic.ts")).default;
 const { resetPublicRateLimits } = await import("./captacaoPublic.ts");
-const { errorHandler } = await import("../platform/http/errorHandler.ts");
-const { generateToken, hashToken } = await import("../services/captacaoToken.ts");
-const { noticeSha256 } = await import("../services/captacaoConsent.ts");
-const { setTransport } = await import("../platform/mail/mailer.ts");
+const { errorHandler } = await import("../../../../platform/http/errorHandler.ts");
+const { generateToken, hashToken } = await import("../../infra/captacaoToken.ts");
+const { noticeSha256 } = await import("../../application/captacaoConsent.ts");
+const { setTransport } = await import("../../../../platform/mail/mailer.ts");
 const fakeTransport = { send: vi.fn(async () => {}) };
 
 const BASE = "/api/public/captacao";

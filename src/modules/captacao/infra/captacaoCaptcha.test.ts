@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { CAPTCHA_TIMEOUT_MS, TURNSTILE_VERIFY_URL, resetCaptchaWarning, verifyCaptcha, type CaptchaFetch } from "./captacaoCaptcha.ts";
-import { CaptacaoError } from "./captacaoErrors.ts";
+import { CaptacaoError } from "../application/captacaoErrors.ts";
 
 const env = (extra: Record<string, string> = {}) => ({ CAPTACAO_CAPTCHA_SECRET: "sec", ...extra }) as NodeJS.ProcessEnv;
 const reply = (json: unknown, ok = true) => vi.fn<CaptchaFetch>(async () => ({ ok, json: async () => json }));

@@ -12,10 +12,10 @@ import { serve } from "@hono/node-server";
 import { createApp } from "./app.ts";
 import { createWebSocketServer } from "./modules/chamada/infra/realtime/websocket.ts";
 import { RoomOccupancySweeper } from "./modules/chamada/infra/jobs/RoomOccupancySweeper.ts";
-import { startEmailWorker } from "./services/emailWorker.ts";
-import { startRetentionJob } from "./services/captacaoRetention.ts";
-import { warnCaptacaoBootConfig } from "./services/captacaoConfig.ts";
-import { checkConsentIntegrityAtBoot } from "./services/captacaoReadiness.ts";
+import { startEmailWorker } from "./modules/captacao/infra/emailWorker.ts";
+import { startRetentionJob } from "./modules/captacao/infra/captacaoRetention.ts";
+import { warnCaptacaoBootConfig } from "./modules/captacao/application/captacaoConfig.ts";
+import { checkConsentIntegrityAtBoot } from "./modules/captacao/application/captacaoReadiness.ts";
 import { assertProxyConfig } from "./platform/http/rateLimit.ts";
 
 // IP do cliente atrás de proxy (rate limit / teto por rede da Captação): em produção sem TRUST_PROXY_HOPS

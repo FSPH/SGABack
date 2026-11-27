@@ -1,6 +1,6 @@
 import type { Prisma } from "@prisma/client";
-import { db } from "../platform/db/prisma.ts";
-import type { QuestionarioInput } from "../shared/captacao.ts";
+import { db } from "../../../platform/db/prisma.ts";
+import type { QuestionarioInput } from "../domain/captacao.ts";
 import type { Client } from "./CaptacaoAgenda.ts";
 
 const fullInclude = {

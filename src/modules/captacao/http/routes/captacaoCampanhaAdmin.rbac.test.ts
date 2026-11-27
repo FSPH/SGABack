@@ -1,15 +1,15 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { createPrismaMock } from "../test/prismaMock.ts";
-import { campanhaRow } from "../test/captacaoFixtures.ts";
+import { createPrismaMock } from "../../../../test/prismaMock.ts";
+import { campanhaRow } from "../../../../test/captacaoFixtures.ts";
 
 // RBAC das campanhas com a ORDEM DE MONTAGEM REAL (createApp): authMiddleware e o guard por nível reais; só o
 // barramento (fetch) e a persistência são simulados. Campanhas são SÓ da gestão (nunca do atendimento).
 let prismaMock: any = createPrismaMock();
-vi.mock("../platform/db/prisma.ts", () => ({ db: () => prismaMock }));
-vi.mock("../modules/chamada/infra/realtime/websocket.ts", () => ({ broadcastUpdate: vi.fn(), isOperatorConnected: vi.fn() }));
+vi.mock("../../../../platform/db/prisma.ts", () => ({ db: () => prismaMock }));
+vi.mock("../../../chamada/infra/realtime/websocket.ts", () => ({ broadcastUpdate: vi.fn(), isOperatorConnected: vi.fn() }));
 
-const { createApp } = await import("../app.ts");
-const { clearAdminCache } = await import("../platform/auth/requireAdmin.ts");
+const { createApp } = await import("../../../../app.ts");
+const { clearAdminCache } = await import("../../../../platform/auth/requireAdmin.ts");
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });

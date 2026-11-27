@@ -5,7 +5,7 @@
  */
 import dotenv from "dotenv";
 import { db } from "../src/platform/db/prisma.ts";
-import { formatConsentReport, loadConsentReport } from "../src/services/captacaoConsentReport.ts";
+import { formatConsentReport, loadConsentReport } from "../src/modules/captacao/application/captacaoConsentReport.ts";
 
 dotenv.config();
 

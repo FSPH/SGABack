@@ -3,8 +3,8 @@
  * mas NÃO os triggers das migrations SQL; sem eles a prova de consentimento deixa de ser imutável. No boot em
  * produção só LOGA (CRITICAL), sem derrubar o processo: o módulo é opcional e o resto do SGA precisa subir.
  */
-import type { Client } from "../models/CaptacaoAgenda.ts";
-import { db } from "../platform/db/prisma.ts";
+import type { Client } from "../infra/CaptacaoAgenda.ts";
+import { db } from "../../../platform/db/prisma.ts";
 
 /** Triggers esperados por migration SQL (nome do trigger no catálogo do Postgres). */
 export const REQUIRED_CONSENT_TRIGGERS = {

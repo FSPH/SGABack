@@ -1,5 +1,5 @@
-import * as service from "../services/captacaoParceiroAdmin.ts";
-import { withCaptacaoErrors, readJson } from "../services/captacaoErrors.ts";
+import * as service from "../../application/captacaoParceiroAdmin.ts";
+import { withCaptacaoErrors, readJson } from "../../application/captacaoErrors.ts";
 import { actor, idParam } from "./captacaoAdmin.ts";
 
 /** Controller fino dos parceiros da Captação (só gestão): lê HTTP, delega ao service, devolve JSON. */

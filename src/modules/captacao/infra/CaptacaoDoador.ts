@@ -1,5 +1,5 @@
 import type { Client } from "./CaptacaoAgenda.ts";
-import { db } from "../platform/db/prisma.ts";
+import { db } from "../../../platform/db/prisma.ts";
 
 /** Campos já cifrados/derivados (a cifra e a chave vivem em services/captacaoDonor.ts). */
 export type DonorRecord = {

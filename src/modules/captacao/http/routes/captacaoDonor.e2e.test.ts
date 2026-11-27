@@ -3,8 +3,8 @@ import { existsSync } from "fs";
 import { join } from "path";
 import { pathToFileURL } from "url";
 import { Hono } from "hono";
-import { createPrismaMock } from "../test/prismaMock.ts";
-import { NOW, PEPPER, SLOT, agendaRow, appointmentBody, appointmentBodyNoEmail, POLICY, questionarioRow } from "../test/captacaoFixtures.ts";
+import { createPrismaMock } from "../../../../test/prismaMock.ts";
+import { NOW, PEPPER, SLOT, agendaRow, appointmentBody, appointmentBodyNoEmail, POLICY, questionarioRow } from "../../../../test/captacaoFixtures.ts";
 
 /**
  * Fluxo ponta a ponta do cadastro de doador pelas ROTAS REAIS (controller + service + model), com o Prisma
@@ -14,14 +14,14 @@ import { NOW, PEPPER, SLOT, agendaRow, appointmentBody, appointmentBodyNoEmail, 
  * exclusão pelo código e resposta uniforme do pedido (com e sem cadastro).
  */
 let prismaMock: any = createPrismaMock();
-vi.mock("../platform/db/prisma.ts", () => ({ db: () => prismaMock }));
-vi.mock("../services/emailWorker.ts", () => ({ notifyEmailQueued: vi.fn() }));
+vi.mock("../../../../platform/db/prisma.ts", () => ({ db: () => prismaMock }));
+vi.mock("../../infra/emailWorker.ts", () => ({ notifyEmailQueued: vi.fn() }));
 
 const captacaoPublic = (await import("./captacaoPublic.ts")).default;
 const { resetPublicRateLimits } = await import("./captacaoPublic.ts");
-const { errorHandler } = await import("../platform/http/errorHandler.ts");
-const { generateToken, createCaptacaoHasher } = await import("../services/captacaoToken.ts");
-const { setTransport } = await import("../platform/mail/mailer.ts");
+const { errorHandler } = await import("../../../../platform/http/errorHandler.ts");
+const { generateToken, createCaptacaoHasher } = await import("../../infra/captacaoToken.ts");
+const { setTransport } = await import("../../../../platform/mail/mailer.ts");
 
 const BASE = "/api/public/captacao";
 const CPF = "52998224725";

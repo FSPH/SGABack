@@ -1,13 +1,13 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { Hono } from "hono";
-import { createPrismaMock } from "../test/prismaMock.ts";
-import { NOW, PEPPER } from "../test/captacaoFixtures.ts";
+import { createPrismaMock } from "../../../../test/prismaMock.ts";
+import { NOW, PEPPER } from "../../../../test/captacaoFixtures.ts";
 
 // GET /api/admin/captacao/agendamentos ("Agendados do dia"). Auth/RBAC simulados aqui; guard real em
 // captacaoAdmin.rbac.test.ts.
 let prismaMock: any = createPrismaMock();
-vi.mock("../platform/db/prisma.ts", () => ({ db: () => prismaMock }));
-vi.mock("../platform/auth/authMiddleware.ts", () => ({
+vi.mock("../../../../platform/db/prisma.ts", () => ({ db: () => prismaMock }));
+vi.mock("../../../../platform/auth/authMiddleware.ts", () => ({
   default: async (c: any, next: any) => {
     c.set("user", { id: 42 });
     await next();
@@ -15,7 +15,7 @@ vi.mock("../platform/auth/authMiddleware.ts", () => ({
 }));
 // O nível (gestao|atendimento) que o guard real gravaria no contexto; muda por teste.
 const guard = vi.hoisted(() => ({ level: "gestao" as "gestao" | "atendimento" }));
-vi.mock("../platform/auth/requireAdmin.ts", () => ({
+vi.mock("../../../../platform/auth/requireAdmin.ts", () => ({
   default: async (_c: any, next: any) => next(),
 }));
 vi.mock("../captacaoAuth.ts", () => ({
@@ -27,8 +27,8 @@ vi.mock("../captacaoAuth.ts", () => ({
 }));
 
 const captacaoAdmin = (await import("./captacaoAdmin.ts")).default;
-const { errorHandler } = await import("../platform/http/errorHandler.ts");
-const { createCaptacaoHasher } = await import("../services/captacaoToken.ts");
+const { errorHandler } = await import("../../../../platform/http/errorHandler.ts");
+const { createCaptacaoHasher } = await import("../../infra/captacaoToken.ts");
 
 const BASE = "/api/admin/captacao";
 

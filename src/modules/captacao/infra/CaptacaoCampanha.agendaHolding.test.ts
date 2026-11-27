@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from "vitest";
 
 const count = vi.fn();
-vi.mock("../platform/db/prisma.ts", () => ({ db: () => ({ captacaoAgendamento: { count } }) }));
+vi.mock("../../../platform/db/prisma.ts", () => ({ db: () => ({ captacaoAgendamento: { count } }) }));
 
 const { CaptacaoCampanhaModel } = await import("./CaptacaoCampanha.ts");
 

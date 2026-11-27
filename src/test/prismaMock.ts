@@ -1,5 +1,5 @@
 import { vi } from "vitest";
-import { invalidateGlobalConsentCache } from "../services/captacaoConsentCache.ts";
+import { invalidateGlobalConsentCache } from "../modules/captacao/application/captacaoConsentCache.ts";
 import { GLOBAL_VERSION, GUARDIAN_CONSENT_TEXT, HEALTH_CONSENT_TEXT, NOW, PRIVACY_NOTICE, globalConsentRows, type GlobalConsentTexts } from "./captacaoFixtures.ts";
 
 /** Delegate genérico com as operações usadas pelos models (unit/service/captacao*). */

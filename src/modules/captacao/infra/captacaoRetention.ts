@@ -24,18 +24,18 @@
  *   prazo (decisão do controlador): só sai a pedido do titular/admin (captacaoDonor).
  * Tudo idempotente: rodar de novo não muda nada nem conta de novo.
  */
-import { db } from "../platform/db/prisma.ts";
-import type { Client } from "../models/CaptacaoAgenda.ts";
-import { CaptacaoAgendamentoModel } from "../models/CaptacaoAgendamento.ts";
-import { CaptacaoDoadorModel } from "../models/CaptacaoDoador.ts";
-import { chamada } from "../modules/chamada/public/index.ts";
-import { CaptacaoAuditLogModel } from "../models/CaptacaoAuditLog.ts";
-import { CaptacaoEmailOutboxModel } from "../models/CaptacaoEmailOutbox.ts";
-import { CaptacaoEmailQuotaModel } from "../models/CaptacaoEmailQuota.ts";
-import { safeErrorCode } from "../platform/http/logRedact.ts";
-import { invalidateAvailability } from "./captacaoAvailabilityCache.ts";
-import { CAPTACAO_ENV, captacaoSetting, intFromEnv } from "./captacaoConfig.ts";
-import { DONOR_CODE_TTL_MINUTES } from "./captacaoDonor.ts";
+import { db } from "../../../platform/db/prisma.ts";
+import type { Client } from "./CaptacaoAgenda.ts";
+import { CaptacaoAgendamentoModel } from "./CaptacaoAgendamento.ts";
+import { CaptacaoDoadorModel } from "./CaptacaoDoador.ts";
+import { chamada } from "../../chamada/public/index.ts";
+import { CaptacaoAuditLogModel } from "./CaptacaoAuditLog.ts";
+import { CaptacaoEmailOutboxModel } from "./CaptacaoEmailOutbox.ts";
+import { CaptacaoEmailQuotaModel } from "./CaptacaoEmailQuota.ts";
+import { safeErrorCode } from "../../../platform/http/logRedact.ts";
+import { invalidateAvailability } from "../application/captacaoAvailabilityCache.ts";
+import { CAPTACAO_ENV, captacaoSetting, intFromEnv } from "../application/captacaoConfig.ts";
+import { DONOR_CODE_TTL_MINUTES } from "../application/captacaoDonor.ts";
 
 export const DEFAULT_RETENTION_DAYS = CAPTACAO_ENV.retentionDays.fallback;
 export const SENT_OUTBOX_RETENTION_DAYS = 30;

@@ -1,9 +1,9 @@
 import type { Context } from "hono";
 import type { CaptacaoLevel } from "../captacaoAuth.ts";
-import { getOperatorId } from "../platform/auth/operatorId.ts";
-import * as service from "../services/captacaoAgendaAdmin.ts";
-import { getConsentConfig, updateConsentConfig } from "../services/captacaoConsentGlobal.ts";
-import { CaptacaoError, readJson, withCaptacaoErrors } from "../services/captacaoErrors.ts";
+import { getOperatorId } from "../../../../platform/auth/operatorId.ts";
+import * as service from "../../application/captacaoAgendaAdmin.ts";
+import { getConsentConfig, updateConsentConfig } from "../../application/captacaoConsentGlobal.ts";
+import { CaptacaoError, readJson, withCaptacaoErrors } from "../../application/captacaoErrors.ts";
 
 /** `:id` já validado por requireNumericId na rota. */
 export const idParam = (c: Context) => Number(c.req.param("id"));

@@ -7,7 +7,7 @@
  * - O assunto passa por `sanitizeHeader` (sem CR/LF/controles => sem injeção de cabeçalho).
  * - O link de cancelamento só é montado com base http(s) e token codificado.
  */
-import { fillTemplate, HIDDEN_CHARS_GLOBAL_RE, tokenizeTemplate } from "../shared/captacaoEmailTemplate.ts";
+import { fillTemplate, HIDDEN_CHARS_GLOBAL_RE, tokenizeTemplate } from "../domain/captacaoEmailTemplate.ts";
 
 export type EmailContent = { subject: string; text: string; html: string };
 

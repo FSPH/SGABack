@@ -1,6 +1,6 @@
 import type { Prisma } from "@prisma/client";
-import { db } from "../platform/db/prisma.ts";
-import { normalizePartnerName, type PartnerListQuery } from "../shared/captacaoParceiro.ts";
+import { db } from "../../../platform/db/prisma.ts";
+import { normalizePartnerName, type PartnerListQuery } from "../domain/captacaoParceiro.ts";
 import type { Client } from "./CaptacaoAgenda.ts";
 
 /** Sempre com a contagem de campanhas (uma só consulta, sem N+1). */

@@ -13,12 +13,12 @@
  *   responde 503 sem o pepper; só confirmações/cancelamentos seguem sem teto nesse ambiente mal configurado).
  * O corpo só é renderizado quando vai mesmo para o outbox.
  */
-import type { Client } from "../models/CaptacaoAgenda.ts";
-import { CaptacaoEmailOutboxModel, type CaptacaoEmailKind, type OutboxContent } from "../models/CaptacaoEmailOutbox.ts";
-import { CaptacaoEmailQuotaModel } from "../models/CaptacaoEmailQuota.ts";
+import type { Client } from "../infra/CaptacaoAgenda.ts";
+import { CaptacaoEmailOutboxModel, type CaptacaoEmailKind, type OutboxContent } from "../infra/CaptacaoEmailOutbox.ts";
+import { CaptacaoEmailQuotaModel } from "../infra/CaptacaoEmailQuota.ts";
 import { captacaoSetting } from "./captacaoConfig.ts";
-import { CaptacaoPepperError, captacaoHasherFromEnv, type CaptacaoHasher } from "./captacaoToken.ts";
-import { isMailerEnabled } from "../platform/mail/mailer.ts";
+import { CaptacaoPepperError, captacaoHasherFromEnv, type CaptacaoHasher } from "../infra/captacaoToken.ts";
+import { isMailerEnabled } from "../../../platform/mail/mailer.ts";
 
 const HOUR_MS = 60 * 60_000;
 const DAY_MS = 24 * HOUR_MS;

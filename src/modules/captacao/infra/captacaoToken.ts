@@ -10,9 +10,9 @@
  *   revertível por força bruta.
  */
 import { createHash, createHmac, randomBytes } from "crypto";
-import { canonicalEmail, onlyDigits } from "../shared/captacao.ts";
-import { networkKey } from "../platform/http/ipNetwork.ts";
-import { CaptacaoError } from "./captacaoErrors.ts";
+import { canonicalEmail, onlyDigits } from "../domain/captacao.ts";
+import { networkKey } from "../../../platform/http/ipNetwork.ts";
+import { CaptacaoError } from "../application/captacaoErrors.ts";
 
 export const TOKEN_BYTES = 32;
 /** 32 bytes em base64url sem padding = 43 caracteres. */

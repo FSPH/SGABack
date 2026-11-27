@@ -1,17 +1,17 @@
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { CaptacaoAdminController as ctl } from "../controllers/captacaoAdmin.ts";
-import authMiddleware from "../platform/auth/authMiddleware.ts";
+import authMiddleware from "../../../../platform/auth/authMiddleware.ts";
 import campanhas from "./captacaoCampanhaAdmin.ts";
 import parceiros from "./captacaoParceiroAdmin.ts";
-import { requireNumericId } from "../platform/http/params.ts";
-import requireAdmin from "../platform/auth/requireAdmin.ts";
+import { requireNumericId } from "../../../../platform/http/params.ts";
+import requireAdmin from "../../../../platform/auth/requireAdmin.ts";
 import { requireCaptacaoByLevel, type AttendanceRoute } from "../captacaoAuth.ts";
 
 /**
  * Admin da Captação, montado em /api/admin/captacao ANTES do router /api/admin (ver app.ts): a cadeia
  * de autorização é só esta (authMiddleware + requireCaptacao) e não herda a allowlist de leitura de
- * routes/admin.ts. requireCaptacaoByLevel em TUDO (inclusive leituras): exige o link `/captacao` (ou `/admin`) no
+ * modules/chamada/http/routes/admin.ts. requireCaptacaoByLevel em TUDO (inclusive leituras): exige o link `/captacao` (ou `/admin`) no
  * barramento (gestão), ou `/captacao/atendimento` só nas 3 rotas de check-in; o módulo expõe dados pessoais e de saúde (respostas da triagem), então nada é aberto a quem
  * só tem acesso à aplicação. O csrfOriginGuard de /api/admin/* cobre as mutações.
  *

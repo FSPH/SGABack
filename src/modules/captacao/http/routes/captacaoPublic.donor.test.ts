@@ -1,19 +1,19 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { Hono } from "hono";
-import { createPrismaMock } from "../test/prismaMock.ts";
-import { NOW, PEPPER, SLOT, agendaRow, appointmentBody, appointmentBodyNoEmail, POLICY, questionarioRow } from "../test/captacaoFixtures.ts";
+import { createPrismaMock } from "../../../../test/prismaMock.ts";
+import { NOW, PEPPER, SLOT, agendaRow, appointmentBody, appointmentBodyNoEmail, POLICY, questionarioRow } from "../../../../test/captacaoFixtures.ts";
 
 // Cadastro de doador reutilizável: rotas /doadores, saveProfile no agendamento, gravação na confirmação,
 // exclusão ligada ao agendamento e payload público.
 let prismaMock: any = createPrismaMock();
-vi.mock("../platform/db/prisma.ts", () => ({ db: () => prismaMock }));
-vi.mock("../services/emailWorker.ts", () => ({ notifyEmailQueued: vi.fn() }));
+vi.mock("../../../../platform/db/prisma.ts", () => ({ db: () => prismaMock }));
+vi.mock("../../infra/emailWorker.ts", () => ({ notifyEmailQueued: vi.fn() }));
 
 const captacaoPublic = (await import("./captacaoPublic.ts")).default;
 const { resetPublicRateLimits } = await import("./captacaoPublic.ts");
-const { errorHandler } = await import("../platform/http/errorHandler.ts");
-const { generateToken, createCaptacaoHasher } = await import("../services/captacaoToken.ts");
-const { setTransport } = await import("../platform/mail/mailer.ts");
+const { errorHandler } = await import("../../../../platform/http/errorHandler.ts");
+const { generateToken, createCaptacaoHasher } = await import("../../infra/captacaoToken.ts");
+const { setTransport } = await import("../../../../platform/mail/mailer.ts");
 
 const BASE = "/api/public/captacao";
 const CPF = "52998224725";
@@ -143,7 +143,7 @@ describe("POST /doadores/verificar e /excluir", () => {
   });
 
   it("sucesso: verificar devolve {donor} e excluir devolve {erased:true}", async () => {
-    const { createDonorCipher } = await import("../services/captacaoDonor.ts");
+    const { createDonorCipher } = await import("../../application/captacaoDonor.ts");
     const lk = hasher.donorLookupKey(CPF, EMAIL);
     const cipher = createDonorCipher(KEY);
     const row = { id: 3, lookupKey: lk, name: "Maria Silva", phoneEnc: cipher.encrypt("11999998888", `${lk}:phone`), birthDateEnc: null };

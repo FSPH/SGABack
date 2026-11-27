@@ -12,8 +12,8 @@
  * - Horários são de parede no fuso da agenda (Intl). Em mudança de horário (DST), hora inexistente
  *   é pulada e hora ambígua usa a primeira ocorrência.
  */
-import { timeToMinutes } from "../shared/captacao.ts";
-import type { BookingWindow } from "../shared/captacaoCampanha.ts";
+import { timeToMinutes } from "../domain/captacao.ts";
+import type { BookingWindow } from "../domain/captacaoCampanha.ts";
 
 export type SlotAgendaConfig = {
   timezone: string;

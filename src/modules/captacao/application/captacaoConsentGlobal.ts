@@ -17,16 +17,16 @@
  * - A auditoria (UPDATE_GLOBAL_CONSENT) guarda tipos, versão anterior/nova e sha256 anterior/novo; NUNCA o texto.
  * - Cache em memória (TTL curto) SÓ para os GETs públicos; o POST de agendamento e o admin nunca usam cache.
  */
-import { db } from "../platform/db/prisma.ts";
-import type { Client } from "../models/CaptacaoAgenda.ts";
+import { db } from "../../../platform/db/prisma.ts";
+import type { Client } from "../infra/CaptacaoAgenda.ts";
 import {
   CONSENT_KINDS,
   CaptacaoGlobalConsentModel,
   type ConsentKind,
   type GlobalConsentHead,
   type GlobalConsentVersionRow,
-} from "../models/CaptacaoGlobalConsent.ts";
-import { chamada } from "../modules/chamada/public/index.ts";
+} from "../infra/CaptacaoGlobalConsent.ts";
+import { chamada } from "../../chamada/public/index.ts";
 import {
   GLOBAL_CONSENT_TEXT_MAX,
   GlobalConsentPutSchema,
@@ -36,7 +36,7 @@ import {
   consentTextErrors,
   normalizeGlobalConsentText,
   privacyNoticeError,
-} from "../shared/captacao.ts";
+} from "../domain/captacao.ts";
 import { audit } from "./captacaoAudit.ts";
 import { invalidateAvailability } from "./captacaoAvailabilityCache.ts";
 import { noticeSha256 } from "./captacaoConsent.ts";
