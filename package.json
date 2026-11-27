@@ -41,7 +41,9 @@
     "seed:captacao": "tsx prisma/seed-captacao.ts",
     "test": "vitest run",
     "test:watch": "vitest",
-    "test:coverage": "vitest run --coverage"
+    "test:coverage": "vitest run --coverage",
+    "lint": "eslint .",
+    "typecheck": "tsc --noEmit -p ."
   },
   "prisma": {
     "seed": "tsx prisma/seed.ts"
