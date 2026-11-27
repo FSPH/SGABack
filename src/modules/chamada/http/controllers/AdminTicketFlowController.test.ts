@@ -5,11 +5,11 @@ const svc = { listActive: vi.fn(), move: vi.fn() };
 const broadcast = vi.fn();
 let user: any = { id: 99, fullname: "Admin Fulano" };
 
-vi.mock("../services/TicketStepAdminService.ts", async (orig) => ({
-  ...(await orig<typeof import("../services/TicketStepAdminService.ts")>()),
+vi.mock("../../application/TicketStepAdminService.ts", async (orig) => ({
+  ...(await orig<typeof import("../../application/TicketStepAdminService.ts")>()),
   TicketStepAdminService: svc,
 }));
-vi.mock("../lib/websocket.ts", () => ({ broadcastUpdate: broadcast }));
+vi.mock("../../infra/realtime/websocket.ts", () => ({ broadcastUpdate: broadcast }));
 
 const { AdminTicketFlowController } = await import("./AdminTicketFlowController.ts");
 

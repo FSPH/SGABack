@@ -1,9 +1,9 @@
 import { WebSocketServer } from "ws";
 import { Server, IncomingMessage } from "http";
 import type { Duplex } from "stream";
-import { getTokenFromCookie, isValidToken, requestBarramentoValidation } from "../platform/auth/barramento.ts";
-import { isSameHostOrigin, normalizeOrigin, parseOriginList } from "../platform/http/origin.ts";
-import { getUserIdFromUser } from "../platform/auth/operatorId.ts";
+import { getTokenFromCookie, isValidToken, requestBarramentoValidation } from "../../../../platform/auth/barramento.ts";
+import { isSameHostOrigin, normalizeOrigin, parseOriginList } from "../../../../platform/http/origin.ts";
+import { getUserIdFromUser } from "../../../../platform/auth/operatorId.ts";
 
 let wss: WebSocketServer | null = null;
 const operatorSockets = new Map<string, Set<any>>();

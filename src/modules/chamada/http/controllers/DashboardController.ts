@@ -1,5 +1,5 @@
 import { Context } from "hono";
-import { DashboardModel } from "../models/Dashboard.ts";
+import { DashboardModel } from "../../infra/Dashboard.ts";
 
 export class DashboardController {
   static async getSummary(c: Context) {

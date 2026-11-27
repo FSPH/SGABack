@@ -6,7 +6,7 @@ let prismaMock: any = createPrismaMock();
 vi.mock("../../../platform/db/prisma.ts", () => ({ db: () => prismaMock }));
 
 const createTicket = vi.fn();
-vi.mock("../../../services/TicketService.ts", () => ({ createTicket: (...args: unknown[]) => createTicket(...args) }));
+vi.mock("../application/TicketService.ts", () => ({ createTicket: (...args: unknown[]) => createTicket(...args) }));
 
 const { chamada, CLEAR_NAMES_BATCH } = await import("./index.ts");
 

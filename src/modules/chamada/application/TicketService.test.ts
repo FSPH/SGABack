@@ -3,7 +3,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 const recorder = { record: vi.fn(async () => {}) };
 const broadcastUpdate = vi.fn(async () => {});
 vi.mock("./TicketEventRecorder.ts", () => ({ TicketEventRecorder: recorder }));
-vi.mock("../lib/websocket", () => ({ broadcastUpdate }));
+vi.mock("../infra/realtime/websocket", () => ({ broadcastUpdate }));
 
 /**
  * Banco simulado com advisory lock real (por chave) liberado no fim da transação, e leitura/escrita de tickets
@@ -57,7 +57,7 @@ function fakeDb() {
 }
 
 let state: ReturnType<typeof fakeDb>;
-vi.mock("../platform/db/prisma.ts", () => ({ db: () => state.db }));
+vi.mock("../../../platform/db/prisma.ts", () => ({ db: () => state.db }));
 
 const { createTicket, TicketServiceNotFoundError } = await import("./TicketService.ts");
 const base = { serviceId: 1, unitId: 1, isPriority: false, priorityType: null };

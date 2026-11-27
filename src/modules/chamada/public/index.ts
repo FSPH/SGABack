@@ -8,12 +8,12 @@
  * chamador executa depois do commit.
  */
 import type { Prisma } from "@prisma/client";
-import { OperatorDirectoryModel } from "../../../models/OperatorDirectory.ts";
-import { ServiceModel } from "../../../models/Service.ts";
-import { TicketModel } from "../../../models/Ticket.ts";
-import { UnitModel } from "../../../models/Unit.ts";
-import { createTicket } from "../../../services/TicketService.ts";
-import { SCHEDULED_PRIORITY_CODE } from "../../../shared/types.ts";
+import { OperatorDirectoryModel } from "../infra/OperatorDirectory.ts";
+import { ServiceModel } from "../infra/Service.ts";
+import { TicketModel } from "../infra/Ticket.ts";
+import { UnitModel } from "../infra/Unit.ts";
+import { createTicket } from "../application/TicketService.ts";
+import { SCHEDULED_PRIORITY_CODE } from "../domain/types.ts";
 
 export type Tx = Prisma.TransactionClient;
 

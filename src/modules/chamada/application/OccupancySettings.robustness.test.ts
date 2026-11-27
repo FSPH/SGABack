@@ -12,7 +12,7 @@ const settingModel = {
     }
   }),
 };
-vi.mock("../models/SystemSetting.ts", () => ({ SystemSettingModel: settingModel }));
+vi.mock("../infra/SystemSetting.ts", () => ({ SystemSettingModel: settingModel }));
 
 const { SettingsService } = await import("./SettingsService.ts");
 const { setTombstone, getTombstone, clearAllTombstones } = await import("./OccupancyTombstones.ts");

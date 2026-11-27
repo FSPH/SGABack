@@ -26,8 +26,8 @@ vi.mock("../captacaoAuth.ts", () => ({
 }));
 const recorder = vi.hoisted(() => ({ record: vi.fn(async (_e: unknown) => {}) }));
 const broadcastUpdate = vi.hoisted(() => vi.fn(async (..._a: unknown[]) => {}));
-vi.mock("../services/TicketEventRecorder.ts", () => ({ TicketEventRecorder: recorder }));
-vi.mock("../lib/websocket", () => ({ broadcastUpdate }));
+vi.mock("../modules/chamada/application/TicketEventRecorder.ts", () => ({ TicketEventRecorder: recorder }));
+vi.mock("../modules/chamada/infra/realtime/websocket", () => ({ broadcastUpdate }));
 
 const captacaoAdmin = (await import("./captacaoAdmin.ts")).default;
 const { errorHandler } = await import("../platform/http/errorHandler.ts");

@@ -1,21 +1,21 @@
 import { Context } from "hono";
-import { db } from "../platform/db/prisma.ts";
-import { TicketModel } from "../models/Ticket.ts";
-import { WorkflowModel } from "../models/Workflow.ts";
-import { RoomModel, type ClaimResult } from "../models/Room.ts";
-import { ACTIVE_TICKET_STATUSES } from "../lib/ticketStatus.ts";
-import { OperatorDirectoryModel } from "../models/OperatorDirectory.ts";
-import { calculateWaitingTime, getNextTicket } from "../lib/utils.ts";
-import { getOperatorId } from "../platform/auth/operatorId.ts";
-import { broadcastUpdate } from "../lib/websocket.ts";
-import { RoomEvents } from "../services/RoomEvents.ts";
-import { SettingsService } from "../services/SettingsService.ts";
-import { getTombstone, setTombstone } from "../services/OccupancyTombstones.ts";
-import { isAdminUser } from "../platform/auth/requireAdmin.ts";
-import { getStartOfToday } from "../lib/dateUtils.ts";
-import { TicketEventRecorder } from "../services/TicketEventRecorder.ts";
-import { authenticatedOperatorName, firstName } from "../lib/operatorName.ts";
-import { loadPriorityCatalog, resolvePriorityInfo } from "../lib/priorityInfo.ts";
+import { db } from "../../../../platform/db/prisma.ts";
+import { TicketModel } from "../../infra/Ticket.ts";
+import { WorkflowModel } from "../../infra/Workflow.ts";
+import { RoomModel, type ClaimResult } from "../../infra/Room.ts";
+import { ACTIVE_TICKET_STATUSES } from "../../domain/ticketStatus.ts";
+import { OperatorDirectoryModel } from "../../infra/OperatorDirectory.ts";
+import { calculateWaitingTime, getNextTicket } from "../../domain/ticketQueue.ts";
+import { getOperatorId } from "../../../../platform/auth/operatorId.ts";
+import { broadcastUpdate } from "../../infra/realtime/websocket.ts";
+import { RoomEvents } from "../../application/RoomEvents.ts";
+import { SettingsService } from "../../application/SettingsService.ts";
+import { getTombstone, setTombstone } from "../../application/OccupancyTombstones.ts";
+import { isAdminUser } from "../../../../platform/auth/requireAdmin.ts";
+import { getStartOfToday } from "../../domain/dateUtils.ts";
+import { TicketEventRecorder } from "../../application/TicketEventRecorder.ts";
+import { authenticatedOperatorName, firstName } from "../../domain/operatorName.ts";
+import { loadPriorityCatalog, resolvePriorityInfo } from "../../domain/priorityInfo.ts";
 
 /** Busca o nome do operador pelo ID para registrar nas observações. */
 async function getOperatorName(operatorId: number): Promise<string> {

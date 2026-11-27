@@ -29,22 +29,22 @@ const prismaMock: any = {
   roomOccupancy: { create: vi.fn() },
 };
 
-vi.mock("../models/Ticket.ts", () => ({ TicketModel: ticketModelMock }));
-vi.mock("../models/Room.ts", () => ({ RoomModel: roomModelMock }));
-vi.mock("../models/OperatorDirectory.ts", () => ({ OperatorDirectoryModel: directory }));
-vi.mock("../services/RoomEvents.ts", () => ({ RoomEvents: roomEvents }));
-vi.mock("../lib/websocket.ts", () => ({ broadcastUpdate }));
-vi.mock("../services/TicketEventRecorder.ts", () => ({ TicketEventRecorder: recorder }));
-vi.mock("../models/Workflow.ts", () => ({ WorkflowModel: { getRoomSteps: vi.fn(async () => []) } }));
-vi.mock("../platform/db/prisma.ts", () => ({ db: () => prismaMock }));
-vi.mock("../services/SettingsService.ts", () => ({
+vi.mock("../../infra/Ticket.ts", () => ({ TicketModel: ticketModelMock }));
+vi.mock("../../infra/Room.ts", () => ({ RoomModel: roomModelMock }));
+vi.mock("../../infra/OperatorDirectory.ts", () => ({ OperatorDirectoryModel: directory }));
+vi.mock("../../application/RoomEvents.ts", () => ({ RoomEvents: roomEvents }));
+vi.mock("../../infra/realtime/websocket.ts", () => ({ broadcastUpdate }));
+vi.mock("../../application/TicketEventRecorder.ts", () => ({ TicketEventRecorder: recorder }));
+vi.mock("../../infra/Workflow.ts", () => ({ WorkflowModel: { getRoomSteps: vi.fn(async () => []) } }));
+vi.mock("../../../../platform/db/prisma.ts", () => ({ db: () => prismaMock }));
+vi.mock("../../application/SettingsService.ts", () => ({
   SettingsService: {
     getAll: vi.fn(async () => ({ idle_timeout_s: 600, idle_warning_s: 60, heartbeat_interval_s: 15 })),
   },
 }));
 // A rota real aplica authMiddleware (chama o barramento externo); substituímos por um
 // passthrough que injeta o usuário a partir do header x-user (JSON).
-vi.mock("../platform/auth/authMiddleware.ts", () => ({
+vi.mock("../../../../platform/auth/authMiddleware.ts", () => ({
   default: async (c: any, next: any) => {
     const raw = c.req.header("x-user");
     if (raw) c.set("user", JSON.parse(raw));
@@ -57,14 +57,14 @@ vi.mock("../platform/auth/authMiddleware.ts", () => ({
 // RBAC de aplicação (barramento) é coberto em requireAdmin.test.ts; aqui só o encaixe na rota.
 const appAccess = vi.fn(async (_c: any, next: any) => next());
 const isAdminUser = vi.fn();
-vi.mock("../platform/auth/requireAdmin.ts", () => ({
+vi.mock("../../../../platform/auth/requireAdmin.ts", () => ({
   requireAppAccess: (c: any, next: any) => appAccess(c, next),
   isAdminUser: (...args: any[]) => isAdminUser(...args),
   default: async (_c: any, next: any) => next(),
 }));
 
 const operatorRoutes = (await import("../routes/operator.ts")).default;
-const { setTombstone, clearAllTombstones } = await import("../services/OccupancyTombstones.ts");
+const { setTombstone, clearAllTombstones } = await import("../../application/OccupancyTombstones.ts");
 
 function buildApp() {
   const app = new Hono();
@@ -669,7 +669,7 @@ describe("instrumentação de eventos de ticket (analytics)", () => {
 
   it("finish de workflow com próxima etapa registra 'forwarded' (e não 'finished')", async () => {
     ticketModelMock.findById.mockResolvedValue({ ...ticket, workflowId: 3, currentStep: 1 });
-    const { WorkflowModel } = await import("../models/Workflow.ts");
+    const { WorkflowModel } = await import("../../infra/Workflow.ts");
     (WorkflowModel as any).getMaxStep = vi.fn(async () => 3);
     await post("/tickets/42/finish", {});
     expect(recorder.record).toHaveBeenCalledWith(expect.objectContaining({ eventType: "forwarded", toStatus: "waiting" }));

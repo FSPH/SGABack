@@ -1,4 +1,4 @@
-import { ACTIVE_TICKET_STATUSES } from "../lib/ticketStatus.ts";
+import { ACTIVE_TICKET_STATUSES } from "../domain/ticketStatus.ts";
 
 /**
  * Regra pura da movimentação de etapa pelo admin (sem Prisma/Hono): decide se a senha pode andar

@@ -1,4 +1,4 @@
-import { db } from "../platform/db/prisma.ts";
+import { db } from "../../../platform/db/prisma.ts";
 
 export type TicketEventType =
   | "created"

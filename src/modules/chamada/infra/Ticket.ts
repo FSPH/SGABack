@@ -1,7 +1,7 @@
 import { Prisma } from "@prisma/client";
-import { db } from "../platform/db/prisma.ts";
-import { getStartOfToday } from "../lib/dateUtils";
-import { TicketEventRecorder } from "../services/TicketEventRecorder.ts";
+import { db } from "../../../platform/db/prisma.ts";
+import { getStartOfToday } from "../domain/dateUtils";
+import { TicketEventRecorder } from "../application/TicketEventRecorder.ts";
 
 const OPEN_STATUSES = ["waiting", "called", "paused", "in_service"];
 const LOST_CHUNK_SIZE = 500;

@@ -4,11 +4,11 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 const roomModel = { deleteStaleOccupancies: vi.fn() };
 const roomEvents = { released: vi.fn(), roomsUpdated: vi.fn() };
 
-vi.mock("../models/Room.ts", () => ({ RoomModel: roomModel }));
-vi.mock("./RoomEvents.ts", () => ({ RoomEvents: roomEvents }));
+vi.mock("../Room.ts", () => ({ RoomModel: roomModel }));
+vi.mock("../../application/RoomEvents.ts", () => ({ RoomEvents: roomEvents }));
 
 const { RoomOccupancySweeper } = await import("./RoomOccupancySweeper.ts");
-const { getTombstone, clearAllTombstones } = await import("./OccupancyTombstones.ts");
+const { getTombstone, clearAllTombstones } = await import("../../application/OccupancyTombstones.ts");
 
 const NOW = 1_700_000_000_000;
 const expired = (extra: any = {}) => ({

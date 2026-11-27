@@ -1,9 +1,9 @@
 import type { Context } from "hono";
-import { SettingsService, SettingsValidationError } from "../services/SettingsService.ts";
-import { RoomModel } from "../models/Room.ts";
-import { RoomEvents } from "../services/RoomEvents.ts";
-import { broadcastUpdate } from "../lib/websocket.ts";
-import { getOperatorId } from "../platform/auth/operatorId.ts";
+import { SettingsService, SettingsValidationError } from "../../application/SettingsService.ts";
+import { RoomModel } from "../../infra/Room.ts";
+import { RoomEvents } from "../../application/RoomEvents.ts";
+import { broadcastUpdate } from "../../infra/realtime/websocket.ts";
+import { getOperatorId } from "../../../../platform/auth/operatorId.ts";
 
 export class SettingsController {
   static async get(c: Context) {

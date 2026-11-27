@@ -11,14 +11,14 @@ import { apiCors } from "./platform/http/publicCors.ts";
 import { errorHandler } from "./platform/http/errorHandler.ts";
 import { redactedPrint } from "./platform/http/logRedact.ts";
 
-import tickets from "./routes/tickets.ts";
-import services from "./routes/services.ts";
-import operator from "./routes/operator.ts";
-import display from "./routes/display.ts";
-import workflows from "./routes/workflows.ts";
-import admin from "./routes/admin.ts";
-import dashboard from "./routes/dashboard.ts";
-import analytics from "./routes/analytics.ts";
+import tickets from "./modules/chamada/http/routes/tickets.ts";
+import services from "./modules/chamada/http/routes/services.ts";
+import operator from "./modules/chamada/http/routes/operator.ts";
+import display from "./modules/chamada/http/routes/display.ts";
+import workflows from "./modules/chamada/http/routes/workflows.ts";
+import admin from "./modules/chamada/http/routes/admin.ts";
+import dashboard from "./modules/chamada/http/routes/dashboard.ts";
+import analytics from "./modules/chamada/http/routes/analytics.ts";
 import captacaoAdmin from "./routes/captacaoAdmin.ts";
 import captacaoPublic from "./routes/captacaoPublic.ts";
 

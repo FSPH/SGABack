@@ -1,8 +1,8 @@
 import type { Prisma } from "@prisma/client";
-import { db } from "../platform/db/prisma.ts";
-import { getStartOfToday } from "../lib/dateUtils";
-import { broadcastUpdate } from "../lib/websocket";
-import { TicketModel } from "../models/Ticket";
+import { db } from "../../../platform/db/prisma.ts";
+import { getStartOfToday } from "../domain/dateUtils";
+import { broadcastUpdate } from "../infra/realtime/websocket";
+import { TicketModel } from "../infra/Ticket";
 import { TicketEventRecorder } from "./TicketEventRecorder.ts";
 
 export type Tx = Prisma.TransactionClient;

@@ -13,14 +13,14 @@ const workflowController = {
 };
 const dashboardController = { getSummary: ok, getPerformance: ok };
 
-vi.mock("../models/Ticket.ts", () => ({ TicketModel: ticketModelMock }));
-vi.mock("../models/Ticket", () => ({ TicketModel: ticketModelMock }));
-vi.mock("../platform/db/prisma.ts", () => ({ db: () => prismaMock }));
-vi.mock("../lib/websocket.ts", () => ({ broadcastUpdate: vi.fn(), isOperatorConnected: vi.fn() }));
-vi.mock("../lib/websocket", () => ({ broadcastUpdate: vi.fn(), isOperatorConnected: vi.fn() }));
+vi.mock("../../infra/Ticket.ts", () => ({ TicketModel: ticketModelMock }));
+vi.mock("../../infra/Ticket", () => ({ TicketModel: ticketModelMock }));
+vi.mock("../../../../platform/db/prisma.ts", () => ({ db: () => prismaMock }));
+vi.mock("../../infra/realtime/websocket.ts", () => ({ broadcastUpdate: vi.fn(), isOperatorConnected: vi.fn() }));
+vi.mock("../../infra/realtime/websocket", () => ({ broadcastUpdate: vi.fn(), isOperatorConnected: vi.fn() }));
 vi.mock("../controllers/WorkflowController.ts", () => ({ WorkflowController: workflowController }));
 vi.mock("../controllers/DashboardController.ts", () => ({ DashboardController: dashboardController }));
-vi.mock("../platform/auth/authMiddleware.ts", () => ({
+vi.mock("../../../../platform/auth/authMiddleware.ts", () => ({
   default: async (c: any, next: any) => {
     c.set("user", { id: 1 });
     c.set("authToken", `h.${Buffer.from(JSON.stringify({ groups_ids: [3] })).toString("base64url")}.s`);
@@ -32,7 +32,7 @@ const workflows = (await import("./workflows.ts")).default;
 const dashboard = (await import("./dashboard.ts")).default;
 const admin = (await import("./admin.ts")).default;
 const tickets = (await import("./tickets.ts")).default;
-const { clearAdminCache } = await import("../platform/auth/requireAdmin.ts");
+const { clearAdminCache } = await import("../../../../platform/auth/requireAdmin.ts");
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });

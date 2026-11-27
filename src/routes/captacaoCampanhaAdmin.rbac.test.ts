@@ -6,7 +6,7 @@ import { campanhaRow } from "../test/captacaoFixtures.ts";
 // barramento (fetch) e a persistência são simulados. Campanhas são SÓ da gestão (nunca do atendimento).
 let prismaMock: any = createPrismaMock();
 vi.mock("../platform/db/prisma.ts", () => ({ db: () => prismaMock }));
-vi.mock("../lib/websocket.ts", () => ({ broadcastUpdate: vi.fn(), isOperatorConnected: vi.fn() }));
+vi.mock("../modules/chamada/infra/realtime/websocket.ts", () => ({ broadcastUpdate: vi.fn(), isOperatorConnected: vi.fn() }));
 
 const { createApp } = await import("../app.ts");
 const { clearAdminCache } = await import("../platform/auth/requireAdmin.ts");

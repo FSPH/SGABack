@@ -9,8 +9,8 @@ const prisma = {
   priorityType: { findMany: vi.fn() },
 };
 
-vi.mock("../platform/db/prisma.ts", () => ({ db: () => prisma }));
-vi.mock("../lib/dateUtils", () => ({ getStartOfToday: () => new Date("2026-01-01T00:00:00Z") }));
+vi.mock("../../../../platform/db/prisma.ts", () => ({ db: () => prisma }));
+vi.mock("../../domain/dateUtils", () => ({ getStartOfToday: () => new Date("2026-01-01T00:00:00Z") }));
 
 const { DisplayController } = await import("./DisplayController.ts");
 

@@ -1,6 +1,6 @@
 import { Context } from "hono";
-import { db } from "../platform/db/prisma.ts";
-import { broadcastUpdate } from "../lib/websocket";
+import { db } from "../../../../platform/db/prisma.ts";
+import { broadcastUpdate } from "../../infra/realtime/websocket";
 
 export class WorkflowController {
   static async listWorkflows(c: Context) {

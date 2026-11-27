@@ -1,6 +1,6 @@
-import { RoomModel } from "../models/Room.ts";
-import { RoomEvents } from "./RoomEvents.ts";
-import { setTombstone } from "./OccupancyTombstones.ts";
+import { RoomModel } from "../Room.ts";
+import { RoomEvents } from "../../application/RoomEvents.ts";
+import { setTombstone } from "../../application/OccupancyTombstones.ts";
 
 /** Intervalo da varredura que libera ocupações expiradas. */
 const SWEEP_INTERVAL_MS = 10_000;

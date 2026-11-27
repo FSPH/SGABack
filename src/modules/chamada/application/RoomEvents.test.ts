@@ -3,8 +3,8 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 const getOccupancyState = vi.fn();
 const broadcastUpdate = vi.fn();
 
-vi.mock("../models/Room.ts", () => ({ RoomModel: { getOccupancyState } }));
-vi.mock("../lib/websocket.ts", () => ({ broadcastUpdate }));
+vi.mock("../infra/Room.ts", () => ({ RoomModel: { getOccupancyState } }));
+vi.mock("../infra/realtime/websocket.ts", () => ({ broadcastUpdate }));
 
 const { RoomEvents } = await import("./RoomEvents.ts");
 

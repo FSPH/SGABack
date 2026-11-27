@@ -1,10 +1,10 @@
 import { Context } from "hono";
-import { getOperatorId } from "../platform/auth/operatorId.ts";
-import { authenticatedOperatorName } from "../lib/operatorName.ts";
-import { broadcastUpdate } from "../lib/websocket.ts";
-import { parseId } from "../platform/http/params.ts";
-import { MOVE_REASON_MAX, MOVE_REASON_MIN } from "../shared/types.ts";
-import { TicketStepAdminService, moveFailureHttp } from "../services/TicketStepAdminService.ts";
+import { getOperatorId } from "../../../../platform/auth/operatorId.ts";
+import { authenticatedOperatorName } from "../../domain/operatorName.ts";
+import { broadcastUpdate } from "../../infra/realtime/websocket.ts";
+import { parseId } from "../../../../platform/http/params.ts";
+import { MOVE_REASON_MAX, MOVE_REASON_MIN } from "../../domain/types.ts";
+import { TicketStepAdminService, moveFailureHttp } from "../../application/TicketStepAdminService.ts";
 
 const bad = (c: Context, error: string, code: string) => c.json({ error, code }, 400);
 

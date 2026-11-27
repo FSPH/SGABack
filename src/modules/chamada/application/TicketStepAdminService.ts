@@ -1,7 +1,7 @@
-import { db } from "../platform/db/prisma.ts";
-import { getStartOfToday } from "../lib/dateUtils.ts";
-import { OperatorDirectoryModel } from "../models/OperatorDirectory.ts";
-import type { ActiveTicketDTO, MoveTicketResponse, StepRef } from "../shared/types.ts";
+import { db } from "../../../platform/db/prisma.ts";
+import { getStartOfToday } from "../domain/dateUtils.ts";
+import { OperatorDirectoryModel } from "../infra/OperatorDirectory.ts";
+import type { ActiveTicketDTO, MoveTicketResponse, StepRef } from "../domain/types.ts";
 import {
   MOVABLE_STATUSES, isMovableStatus, isStepReachable, maxStepOf, neighborSteps, planStepMove, stepNameOf,
   type StepMoveDirection, type StepMoveFailureCode, type WorkflowStepInfo,

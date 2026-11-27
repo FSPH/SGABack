@@ -11,10 +11,10 @@ const prismaMock: any = {
   $transaction: vi.fn(async (cb: (tx: any) => any) => cb(prismaMock)),
 };
 
-vi.mock("../services/TicketEventRecorder.ts", () => ({ TicketEventRecorder: recorder }));
-vi.mock("../lib/websocket", () => ({ broadcastUpdate }));
-vi.mock("../models/Ticket", () => ({ TicketModel: ticketModel }));
-vi.mock("../platform/db/prisma.ts", () => ({ db: () => prismaMock }));
+vi.mock("../../application/TicketEventRecorder.ts", () => ({ TicketEventRecorder: recorder }));
+vi.mock("../../infra/realtime/websocket", () => ({ broadcastUpdate }));
+vi.mock("../../infra/Ticket", () => ({ TicketModel: ticketModel }));
+vi.mock("../../../../platform/db/prisma.ts", () => ({ db: () => prismaMock }));
 
 const { TicketController } = await import("./TicketController.ts");
 

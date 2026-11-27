@@ -3,7 +3,7 @@ import { computeKpis, computeTimeseries } from "./aggregate.ts";
 import {
   evaluateSla, makeResolver, resolveTarget, slaDistribution, slaWorstItems, type CohortRow, type TargetConfig,
 } from "./sla.ts";
-import { AnalyticsService } from "../services/AnalyticsService.ts";
+import { AnalyticsService } from "../../application/AnalyticsService.ts";
 
 // Testes de QA adicionais: valores conferidos à mão e bordas da spec.
 const T0 = new Date("2026-10-19T13:00:00Z");

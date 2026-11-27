@@ -1,5 +1,5 @@
-import { db } from "../platform/db/prisma.ts";
-import { getBusinessDayStart } from "../lib/dateUtils.ts";
+import { db } from "../../../platform/db/prisma.ts";
+import { getBusinessDayStart } from "../domain/dateUtils.ts";
 
 export class DashboardModel {
   static async getSummaryStats(filters: { from?: string; to?: string; unitId?: number }) {

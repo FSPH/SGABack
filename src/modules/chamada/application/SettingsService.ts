@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { SystemSettingModel } from "../models/SystemSetting.ts";
+import { SystemSettingModel } from "../infra/SystemSetting.ts";
 
 /** Intervalo (s) do heartbeat do cliente. Constante exposta; não configurável. */
 export const HEARTBEAT_INTERVAL_S = 15;

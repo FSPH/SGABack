@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 const findAll = vi.fn();
 const upsertMany = vi.fn();
-vi.mock("../models/SystemSetting.ts", () => ({ SystemSettingModel: { findAll, upsertMany } }));
+vi.mock("../infra/SystemSetting.ts", () => ({ SystemSettingModel: { findAll, upsertMany } }));
 
 const { SettingsService, SettingsValidationError, HEARTBEAT_INTERVAL_S, getDefaults } = await import("./SettingsService.ts");
 

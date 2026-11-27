@@ -1,8 +1,8 @@
 import type { Context } from "hono";
-import { AnalyticsService } from "../services/AnalyticsService.ts";
-import { AnalyticsTimingsService } from "../services/AnalyticsTimingsService.ts";
-import { AnalyticsTargetsService, AnalyticsValidationError } from "../services/AnalyticsTargetsService.ts";
-import { getOperatorId } from "../platform/auth/operatorId.ts";
+import { AnalyticsService } from "../../application/AnalyticsService.ts";
+import { AnalyticsTimingsService } from "../../application/AnalyticsTimingsService.ts";
+import { AnalyticsTargetsService, AnalyticsValidationError } from "../../application/AnalyticsTargetsService.ts";
+import { getOperatorId } from "../../../../platform/auth/operatorId.ts";
 
 const query = (c: Context) => c.req.query() as Record<string, string | undefined>;
 

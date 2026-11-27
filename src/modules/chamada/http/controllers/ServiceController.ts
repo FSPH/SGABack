@@ -1,5 +1,5 @@
 import { Context } from "hono";
-import { ServiceModel } from "../models/Service.ts";
+import { ServiceModel } from "../../infra/Service.ts";
 
 export class ServiceController {
   static async listAll(c: Context) {

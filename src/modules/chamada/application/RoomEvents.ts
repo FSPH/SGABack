@@ -1,5 +1,5 @@
-import { RoomModel } from "../models/Room.ts";
-import { broadcastUpdate } from "../lib/websocket.ts";
+import { RoomModel } from "../infra/Room.ts";
+import { broadcastUpdate } from "../infra/realtime/websocket.ts";
 
 export type ReleaseFlags = {
   forced?: boolean;

@@ -12,18 +12,18 @@ const serviceModel = { findAll: vi.fn() };
 const totemModel = { findAll: vi.fn(), findById: vi.fn() };
 const roomModel = { formatWithOccupants: vi.fn(), update: vi.fn(), findById: vi.fn(), forceRelease: vi.fn() };
 
-vi.mock("../platform/db/prisma.ts", () => ({ db: () => prismaMock }));
-vi.mock("../lib/websocket.ts", () => ({ broadcastUpdate: vi.fn(), isOperatorConnected: vi.fn() }));
-vi.mock("../models/Unit.ts", () => ({ UnitModel: unitModel }));
-vi.mock("../models/Service.ts", () => ({ ServiceModel: serviceModel }));
-vi.mock("../models/Totem.ts", () => ({ TotemModel: totemModel }));
-vi.mock("../models/Room.ts", () => ({ RoomModel: roomModel }));
+vi.mock("../../../../platform/db/prisma.ts", () => ({ db: () => prismaMock }));
+vi.mock("../../infra/realtime/websocket.ts", () => ({ broadcastUpdate: vi.fn(), isOperatorConnected: vi.fn() }));
+vi.mock("../../infra/Unit.ts", () => ({ UnitModel: unitModel }));
+vi.mock("../../infra/Service.ts", () => ({ ServiceModel: serviceModel }));
+vi.mock("../../infra/Totem.ts", () => ({ TotemModel: totemModel }));
+vi.mock("../../infra/Room.ts", () => ({ RoomModel: roomModel }));
 vi.mock("../controllers/SettingsController.ts", () => ({
   SettingsController: { get: (c: any) => c.json({ secret: true }), update: (c: any) => c.json({ ok: true }) },
 }));
 
 const admin = (await import("./admin.ts")).default;
-const { clearAdminCache } = await import("../platform/auth/requireAdmin.ts");
+const { clearAdminCache } = await import("../../../../platform/auth/requireAdmin.ts");
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });

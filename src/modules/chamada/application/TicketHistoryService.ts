@@ -1,10 +1,10 @@
-import { db } from "../platform/db/prisma.ts";
-import { OperatorDirectoryModel } from "../models/OperatorDirectory.ts";
-import { SINGLE_STEP_NAME } from "../analytics/workflowTimings.ts";
+import { db } from "../../../platform/db/prisma.ts";
+import { OperatorDirectoryModel } from "../infra/OperatorDirectory.ts";
+import { SINGLE_STEP_NAME } from "../domain/analytics/workflowTimings.ts";
 import {
   buildTicketTimeline, type DetailedTimelineEvent, type TicketTimelineInput, type TimelineNames,
-} from "../analytics/ticketTimeline.ts";
-import type { TicketSummaryDTO, TicketTimelineDTO } from "../shared/types.ts";
+} from "../domain/analytics/ticketTimeline.ts";
+import type { TicketSummaryDTO, TicketTimelineDTO } from "../domain/types.ts";
 
 /**
  * Histórico de senhas com rastreabilidade (admin): carrega eventos/nomes e delega o cálculo ao núcleo puro

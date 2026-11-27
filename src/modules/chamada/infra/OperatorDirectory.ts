@@ -1,4 +1,4 @@
-import { db } from "../platform/db/prisma.ts";
+import { db } from "../../../platform/db/prisma.ts";
 
 /**
  * Diretório id -> nome dos operadores (o cadastro de usuários vive no barramento externo).

@@ -31,29 +31,29 @@ const prismaMock: any = {
 };
 const settingsMock = { getAll: vi.fn() };
 
-vi.mock("../models/Ticket.ts", () => ({ TicketModel: ticketModelMock }));
-vi.mock("../models/Room.ts", () => ({ RoomModel: roomModelMock }));
-vi.mock("../models/OperatorDirectory.ts", () => ({ OperatorDirectoryModel: directory }));
-vi.mock("../services/RoomEvents.ts", () => ({ RoomEvents: roomEvents }));
-vi.mock("../lib/websocket.ts", () => ({ broadcastUpdate }));
-vi.mock("../services/TicketEventRecorder.ts", () => ({ TicketEventRecorder: recorder }));
-vi.mock("../models/Workflow.ts", () => ({ WorkflowModel: workflowMock }));
-vi.mock("../platform/db/prisma.ts", () => ({ db: () => prismaMock }));
-vi.mock("../services/SettingsService.ts", () => ({ SettingsService: settingsMock }));
-vi.mock("../platform/auth/authMiddleware.ts", () => ({
+vi.mock("../../infra/Ticket.ts", () => ({ TicketModel: ticketModelMock }));
+vi.mock("../../infra/Room.ts", () => ({ RoomModel: roomModelMock }));
+vi.mock("../../infra/OperatorDirectory.ts", () => ({ OperatorDirectoryModel: directory }));
+vi.mock("../../application/RoomEvents.ts", () => ({ RoomEvents: roomEvents }));
+vi.mock("../../infra/realtime/websocket.ts", () => ({ broadcastUpdate }));
+vi.mock("../../application/TicketEventRecorder.ts", () => ({ TicketEventRecorder: recorder }));
+vi.mock("../../infra/Workflow.ts", () => ({ WorkflowModel: workflowMock }));
+vi.mock("../../../../platform/db/prisma.ts", () => ({ db: () => prismaMock }));
+vi.mock("../../application/SettingsService.ts", () => ({ SettingsService: settingsMock }));
+vi.mock("../../../../platform/auth/authMiddleware.ts", () => ({
   default: async (c: any, next: any) => {
     const raw = c.req.header("x-user");
     if (raw) c.set("user", JSON.parse(raw));
     await next();
   },
 }));
-vi.mock("../platform/auth/requireAdmin.ts", () => ({
+vi.mock("../../../../platform/auth/requireAdmin.ts", () => ({
   requireAppAccess: (_c: any, next: any) => next(),
   default: async (_c: any, next: any) => next(),
 }));
 
 const operatorRoutes = (await import("../routes/operator.ts")).default;
-const { setTombstone, getTombstone, clearAllTombstones } = await import("../services/OccupancyTombstones.ts");
+const { setTombstone, getTombstone, clearAllTombstones } = await import("../../application/OccupancyTombstones.ts");
 
 function buildApp() {
   const app = new Hono();

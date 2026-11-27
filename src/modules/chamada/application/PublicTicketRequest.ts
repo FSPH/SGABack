@@ -1,5 +1,5 @@
-import { db } from "../platform/db/prisma.ts";
-import { SCHEDULED_PRIORITY_CODE } from "../shared/types.ts";
+import { db } from "../../../platform/db/prisma.ts";
+import { SCHEDULED_PRIORITY_CODE } from "../domain/types.ts";
 import type { CreateTicketInput } from "./TicketService.ts";
 
 /** Erro de validação do POST público /api/tickets (vira 400/404 com mensagem fixa, nunca vaza detalhe interno). */

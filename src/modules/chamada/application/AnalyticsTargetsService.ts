@@ -1,9 +1,9 @@
 import { Prisma } from "@prisma/client";
 import { z } from "zod";
-import { SystemSettingModel } from "../models/SystemSetting.ts";
-import { AnalyticsModel } from "../models/AnalyticsModel.ts";
-import { DEFAULT_TIMEZONE, isValidTimezone, zodIssues, type FilterIssue } from "../analytics/filters.ts";
-import type { TargetConfig, TargetOverride } from "../analytics/sla.ts";
+import { SystemSettingModel } from "../infra/SystemSetting.ts";
+import { AnalyticsModel } from "../infra/AnalyticsModel.ts";
+import { DEFAULT_TIMEZONE, isValidTimezone, zodIssues, type FilterIssue } from "../domain/analytics/filters.ts";
+import type { TargetConfig, TargetOverride } from "../domain/analytics/sla.ts";
 
 /** Metas de SLA e fuso do analytics (system_settings, chaves `analytics.*`; separado do SettingsService de ocupação). */
 

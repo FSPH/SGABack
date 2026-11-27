@@ -2,7 +2,7 @@ import { MAX_PLAUSIBLE_MIN, stepEnteredBy, walkTimeline, pausedMsUntil, type Ser
 import { round } from "./stats.ts";
 import type {
   OperatorRef, StepSegmentDTO, TicketSummaryDTO, TicketTimelineDTO, TimelineEventDTO,
-} from "../shared/types.ts";
+} from "../types.ts";
 
 /**
  * Linha do tempo de UMA senha (histórico com rastreabilidade): resumo, tempo por etapa e eventos.

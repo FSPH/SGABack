@@ -1,18 +1,18 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { createPrismaMock } from "../test/prismaMock.ts";
+import { createPrismaMock } from "../../../test/prismaMock.ts";
 
 const dbMock = createPrismaMock();
 const TIMEOUT_MS = 90_000;
 
-vi.mock("../platform/db/prisma.ts", () => ({
+vi.mock("../../../platform/db/prisma.ts", () => ({
   db: () => dbMock,
 }));
 
-vi.mock("../lib/websocket.ts", () => ({
+vi.mock("./realtime/websocket.ts", () => ({
   isOperatorConnected: vi.fn(() => false),
 }));
 
-vi.mock("../services/SettingsService.ts", () => ({
+vi.mock("../application/SettingsService.ts", () => ({
   SettingsService: {
     getOccupancyTimeoutMs: vi.fn(async () => 90_000),
     resolveMaxOperators: vi.fn(async (room: any) => room.maxOperators ?? 1),
@@ -20,8 +20,8 @@ vi.mock("../services/SettingsService.ts", () => ({
 }));
 
 const { RoomModel, isOccupancyActive } = await import("./Room.ts");
-const { isOperatorConnected } = await import("../lib/websocket.ts");
-const { getTombstone, clearAllTombstones, setTombstone } = await import("../services/OccupancyTombstones.ts");
+const { isOperatorConnected } = await import("./realtime/websocket.ts");
+const { getTombstone, clearAllTombstones, setTombstone } = await import("../application/OccupancyTombstones.ts");
 
 beforeEach(() => {
   vi.resetAllMocks();

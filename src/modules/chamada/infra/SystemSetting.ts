@@ -1,5 +1,5 @@
 import { Prisma } from "@prisma/client";
-import { db } from "../platform/db/prisma.ts";
+import { db } from "../../../platform/db/prisma.ts";
 
 /** Repositório de parâmetros do sistema (chave/valor JSON). */
 export class SystemSettingModel {

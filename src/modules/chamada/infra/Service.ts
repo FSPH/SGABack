@@ -1,5 +1,5 @@
 import type { Prisma } from "@prisma/client";
-import { db } from "../platform/db/prisma.ts";
+import { db } from "../../../platform/db/prisma.ts";
 
 export class ServiceModel {
   static async findAll() {

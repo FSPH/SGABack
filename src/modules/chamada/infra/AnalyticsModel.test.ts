@@ -1,17 +1,17 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { createPrismaMock } from "../test/prismaMock.ts";
+import { createPrismaMock } from "../../../test/prismaMock.ts";
 
 const dbMock = createPrismaMock();
-vi.mock("../platform/db/prisma.ts", () => ({ db: () => dbMock }));
+vi.mock("../../../platform/db/prisma.ts", () => ({ db: () => dbMock }));
 
 const { AnalyticsModel, isMissingEventsTable, isMissingTable } = await import("./AnalyticsModel.ts");
-const { parseFilters } = await import("../analytics/filters.ts");
+const { parseFilters } = await import("../domain/analytics/filters.ts");
 
 const schema = readFileSync(resolve(process.cwd(), "prisma/schema.prisma"), "utf8");
 const migration = readFileSync(resolve(process.cwd(), "prisma/migrations/20261020000001_analytics_events/migration.sql"), "utf8");
-const source = readFileSync(resolve(process.cwd(), "src/models/AnalyticsModel.ts"), "utf8");
+const source = readFileSync(resolve(process.cwd(), "src/modules/chamada/infra/AnalyticsModel.ts"), "utf8");
 
 function block(model: string) {
   return schema.match(new RegExp(`model ${model} \\{([\\s\\S]*?)\\n\\}`))![1];

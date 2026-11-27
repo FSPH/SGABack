@@ -1,9 +1,9 @@
-import { db } from "../platform/db/prisma.ts";
-import { isOperatorConnected } from "../lib/websocket.ts";
-import { SettingsService } from "../services/SettingsService.ts";
-import { clearTombstone, setTombstone } from "../services/OccupancyTombstones.ts";
-import { getStartOfToday } from "../lib/dateUtils.ts";
-import { ACTIVE_TICKET_STATUSES, occupancyGraceTtlMs } from "../lib/ticketStatus.ts";
+import { db } from "../../../platform/db/prisma.ts";
+import { isOperatorConnected } from "./realtime/websocket.ts";
+import { SettingsService } from "../application/SettingsService.ts";
+import { clearTombstone, setTombstone } from "../application/OccupancyTombstones.ts";
+import { getStartOfToday } from "../domain/dateUtils.ts";
+import { ACTIVE_TICKET_STATUSES, occupancyGraceTtlMs } from "../domain/ticketStatus.ts";
 
 /**
  * Ocupação válida = heartbeat autenticado recente. O `updatedAt` da ocupação guarda o

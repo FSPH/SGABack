@@ -14,13 +14,13 @@ class SettingsValidationError extends Error {
   }
 }
 
-vi.mock("../services/SettingsService.ts", () => ({
+vi.mock("../../application/SettingsService.ts", () => ({
   SettingsService: { getAll, update },
   SettingsValidationError,
 }));
-vi.mock("../models/Room.ts", () => ({ RoomModel: { findUsingDefaultMax } }));
-vi.mock("../services/RoomEvents.ts", () => ({ RoomEvents: { roomState, roomsUpdated } }));
-vi.mock("../lib/websocket.ts", () => ({ broadcastUpdate }));
+vi.mock("../../infra/Room.ts", () => ({ RoomModel: { findUsingDefaultMax } }));
+vi.mock("../../application/RoomEvents.ts", () => ({ RoomEvents: { roomState, roomsUpdated } }));
+vi.mock("../../infra/realtime/websocket.ts", () => ({ broadcastUpdate }));
 
 const { SettingsController } = await import("./SettingsController.ts");
 

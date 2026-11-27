@@ -7,7 +7,7 @@ import { agendaRow } from "../test/captacaoFixtures.ts";
 // só o barramento (fetch) e a persistência são simulados.
 let prismaMock: any = createPrismaMock();
 vi.mock("../platform/db/prisma.ts", () => ({ db: () => prismaMock }));
-vi.mock("../lib/websocket.ts", () => ({ broadcastUpdate: vi.fn(), isOperatorConnected: vi.fn() }));
+vi.mock("../modules/chamada/infra/realtime/websocket.ts", () => ({ broadcastUpdate: vi.fn(), isOperatorConnected: vi.fn() }));
 
 const { createApp } = await import("../app.ts");
 const { clearAdminCache } = await import("../platform/auth/requireAdmin.ts");

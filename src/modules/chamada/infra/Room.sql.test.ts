@@ -1,12 +1,12 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { createPrismaMock } from "../test/prismaMock.ts";
+import { createPrismaMock } from "../../../test/prismaMock.ts";
 
 const dbMock = createPrismaMock();
-vi.mock("../platform/db/prisma.ts", () => ({ db: () => dbMock }));
-vi.mock("../lib/websocket.ts", () => ({ isOperatorConnected: vi.fn(() => false) }));
-vi.mock("../services/SettingsService.ts", () => ({
+vi.mock("../../../platform/db/prisma.ts", () => ({ db: () => dbMock }));
+vi.mock("./realtime/websocket.ts", () => ({ isOperatorConnected: vi.fn(() => false) }));
+vi.mock("../application/SettingsService.ts", () => ({
   SettingsService: {
     getOccupancyTimeoutMs: vi.fn(async () => 90_000),
     resolveMaxOperators: vi.fn(async (room: any) => room.maxOperators ?? 1),

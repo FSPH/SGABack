@@ -1,8 +1,8 @@
-import { AnalyticsModel, isMissingEventsTable } from "../models/AnalyticsModel.ts";
+import { AnalyticsModel, isMissingEventsTable } from "../infra/AnalyticsModel.ts";
 import { AnalyticsService, type Prepared } from "./AnalyticsService.ts";
 import {
   buildTimeline, operatorTimings, stepWaits, SINGLE_STEP_NAME, type TimelineEvent,
-} from "../analytics/workflowTimings.ts";
+} from "../domain/analytics/workflowTimings.ts";
 
 /**
  * Tempos por etapa e por operador (aba Estatísticas > SLA), calculados a partir de ticket_events.

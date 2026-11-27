@@ -10,8 +10,8 @@ import { serve } from "@hono/node-server";
 
 // Libs
 import { createApp } from "./app.ts";
-import { createWebSocketServer } from "./lib/websocket.ts";
-import { RoomOccupancySweeper } from "./services/RoomOccupancySweeper.ts";
+import { createWebSocketServer } from "./modules/chamada/infra/realtime/websocket.ts";
+import { RoomOccupancySweeper } from "./modules/chamada/infra/jobs/RoomOccupancySweeper.ts";
 import { startEmailWorker } from "./services/emailWorker.ts";
 import { startRetentionJob } from "./services/captacaoRetention.ts";
 import { warnCaptacaoBootConfig } from "./services/captacaoConfig.ts";

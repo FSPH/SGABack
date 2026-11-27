@@ -81,9 +81,9 @@ function createFakeDb(room: { id: number; isActive: boolean; maxOperators: numbe
 
 let fake: ReturnType<typeof createFakeDb>;
 
-vi.mock("../platform/db/prisma.ts", () => ({ db: () => fake }));
-vi.mock("../lib/websocket.ts", () => ({ isOperatorConnected: vi.fn(() => false) }));
-vi.mock("../services/SettingsService.ts", () => ({
+vi.mock("../../../platform/db/prisma.ts", () => ({ db: () => fake }));
+vi.mock("./realtime/websocket.ts", () => ({ isOperatorConnected: vi.fn(() => false) }));
+vi.mock("../application/SettingsService.ts", () => ({
   SettingsService: {
     getOccupancyTimeoutMs: vi.fn(async () => 90_000),
     resolveMaxOperators: vi.fn(async (room: any) => room.maxOperators ?? 1),

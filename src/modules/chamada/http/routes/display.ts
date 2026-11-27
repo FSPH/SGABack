@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { DisplayController } from "../controllers/DisplayController.ts";
-import { db } from "../platform/db/prisma.ts";
+import { db } from "../../../../platform/db/prisma.ts";
 
 
 const display = new Hono();

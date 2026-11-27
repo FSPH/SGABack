@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { WorkflowController } from "../controllers/WorkflowController.ts";
-import authMiddleware from "../platform/auth/authMiddleware.ts";
-import requireAdmin from "../platform/auth/requireAdmin.ts";
+import authMiddleware from "../../../../platform/auth/authMiddleware.ts";
+import requireAdmin from "../../../../platform/auth/requireAdmin.ts";
 
 const workflows = new Hono();
 

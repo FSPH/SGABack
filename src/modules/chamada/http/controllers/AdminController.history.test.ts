@@ -1,14 +1,14 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { Hono } from "hono";
-import { createPrismaMock } from "../test/prismaMock.ts";
+import { createPrismaMock } from "../../../../test/prismaMock.ts";
 
 const prismaMock = createPrismaMock();
 const ticketModelMock = { findById: vi.fn(), markOldAsLost: vi.fn() };
 
-vi.mock("../models/Ticket.ts", () => ({ TicketModel: ticketModelMock }));
-vi.mock("../platform/db/prisma.ts", () => ({ db: () => prismaMock }));
-vi.mock("../lib/websocket.ts", () => ({ broadcastUpdate: vi.fn(), isOperatorConnected: vi.fn() }));
-vi.mock("../platform/auth/authMiddleware.ts", () => ({
+vi.mock("../../infra/Ticket.ts", () => ({ TicketModel: ticketModelMock }));
+vi.mock("../../../../platform/db/prisma.ts", () => ({ db: () => prismaMock }));
+vi.mock("../../infra/realtime/websocket.ts", () => ({ broadcastUpdate: vi.fn(), isOperatorConnected: vi.fn() }));
+vi.mock("../../../../platform/auth/authMiddleware.ts", () => ({
   default: async (c: any, next: any) => {
     c.set("user", { id: 1 });
     c.set("authToken", `h.${Buffer.from(JSON.stringify({ groups_ids: [3] })).toString("base64url")}.s`);
@@ -17,7 +17,7 @@ vi.mock("../platform/auth/authMiddleware.ts", () => ({
 }));
 
 const admin = (await import("../routes/admin.ts")).default;
-const { clearAdminCache } = await import("../platform/auth/requireAdmin.ts");
+const { clearAdminCache } = await import("../../../../platform/auth/requireAdmin.ts");
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });

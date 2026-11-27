@@ -1,17 +1,17 @@
 import { z } from "zod";
-import { AnalyticsModel, isMissingEventsTable, type DemandMetric, type DemandRow } from "../models/AnalyticsModel.ts";
+import { AnalyticsModel, isMissingEventsTable, type DemandMetric, type DemandRow } from "../infra/AnalyticsModel.ts";
 import { AnalyticsTargetsService, AnalyticsValidationError, type TargetsSettings } from "./AnalyticsTargetsService.ts";
 import {
   addDays, describeFilters, diffDays, parseFilters, zodIssues,
   type AnalyticsFilters, type Granularity, type Period,
-} from "../analytics/filters.ts";
-import { computeKpis, computeTimeseries, withComparison, type TimeseriesPoint } from "../analytics/aggregate.ts";
+} from "../domain/analytics/filters.ts";
+import { computeKpis, computeTimeseries, withComparison, type TimeseriesPoint } from "../domain/analytics/aggregate.ts";
 import {
   evaluateSla, makeResolver, slaByService, slaByUnit, slaDistribution, slaEvolution, slaWorstItems, slaWorstItemsForScreen,
   type CohortRow, type TargetResolver,
-} from "../analytics/sla.ts";
-import { rate } from "../analytics/stats.ts";
-import { toCsv, type CsvColumn } from "../analytics/csv.ts";
+} from "../domain/analytics/sla.ts";
+import { rate } from "../domain/analytics/stats.ts";
+import { toCsv, type CsvColumn } from "../domain/analytics/csv.ts";
 
 /** Orquestra filtros, metas, consultas e agregações; monta os payloads do contrato /api/analytics. */
 

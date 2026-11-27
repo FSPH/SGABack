@@ -1,5 +1,5 @@
-import { db } from "../platform/db/prisma.ts";
-import { SCHEDULED_PRIORITY_CODE } from "../shared/types.ts";
+import { db } from "../../../platform/db/prisma.ts";
+import { SCHEDULED_PRIORITY_CODE } from "./types.ts";
 
 /** Catálogo `priority_types` indexado por código (nome/emoji exibíveis). */
 export type PriorityCatalog = Map<string, { name: string; emoji: string }>;

@@ -1,8 +1,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { createPrismaMock } from "../test/prismaMock.ts";
+import { createPrismaMock } from "../../../test/prismaMock.ts";
 
 const dbMock = createPrismaMock();
-vi.mock("../platform/db/prisma.ts", () => ({ db: () => dbMock }));
+vi.mock("../../../platform/db/prisma.ts", () => ({ db: () => dbMock }));
 
 const { TicketHistoryService } = await import("./TicketHistoryService.ts");
 

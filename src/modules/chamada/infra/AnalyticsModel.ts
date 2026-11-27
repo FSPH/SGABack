@@ -1,8 +1,8 @@
 import { Prisma } from "@prisma/client";
-import { db } from "../platform/db/prisma.ts";
-import type { AnalyticsFilters, Period } from "../analytics/filters.ts";
-import type { CohortRow } from "../analytics/sla.ts";
-import type { TimelineEvent } from "../analytics/workflowTimings.ts";
+import { db } from "../../../platform/db/prisma.ts";
+import type { AnalyticsFilters, Period } from "../domain/analytics/filters.ts";
+import type { CohortRow } from "../domain/analytics/sla.ts";
+import type { TimelineEvent } from "../domain/analytics/workflowTimings.ts";
 
 /**
  * Consultas do analytics. Todo SQL é parametrizado (Prisma.sql / tagged template), sem concatenação.

@@ -1,8 +1,8 @@
 import { Hono } from "hono";
 import { OperatorController } from "../controllers/OperatorController.ts";
-import authMiddleware from "../platform/auth/authMiddleware.ts";
-import { requireAppAccess } from "../platform/auth/requireAdmin.ts";
-import { requireNumericId } from "../platform/http/params.ts";
+import authMiddleware from "../../../../platform/auth/authMiddleware.ts";
+import { requireAppAccess } from "../../../../platform/auth/requireAdmin.ts";
+import { requireNumericId } from "../../../../platform/http/params.ts";
 
 const operator = new Hono();
 

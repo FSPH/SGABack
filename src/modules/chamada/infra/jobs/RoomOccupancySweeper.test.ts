@@ -4,16 +4,16 @@ const deleteStaleOccupancies = vi.fn();
 const released = vi.fn();
 const roomsUpdated = vi.fn();
 
-vi.mock("../models/Room.ts", () => ({
+vi.mock("../Room.ts", () => ({
   RoomModel: { deleteStaleOccupancies },
 }));
 
-vi.mock("./RoomEvents.ts", () => ({
+vi.mock("../../application/RoomEvents.ts", () => ({
   RoomEvents: { released, roomsUpdated },
 }));
 
 const { RoomOccupancySweeper } = await import("./RoomOccupancySweeper.ts");
-const { getTombstone, clearAllTombstones } = await import("./OccupancyTombstones.ts");
+const { getTombstone, clearAllTombstones } = await import("../../application/OccupancyTombstones.ts");
 
 beforeEach(() => {
   vi.clearAllMocks();

@@ -207,7 +207,7 @@ describe("migrations 20261030*", () => {
     expect(body).not.toMatch(/FOREIGN KEY|REFERENCES/i);
     expect(body).not.toMatch(/UPDATE\s|DELETE\s/i);
     // o code do tipo do sistema é o mesmo da constante compartilhada
-    expect(readFileSync(join(process.cwd(), "src", "shared", "types.ts"), "utf8")).toContain('SCHEDULED_PRIORITY_CODE = "scheduled"');
+    expect(readFileSync(join(process.cwd(), "src", "modules", "chamada", "domain", "types.ts"), "utf8")).toContain('SCHEDULED_PRIORITY_CODE = "scheduled"');
   });
 });
 

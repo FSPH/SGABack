@@ -1,7 +1,7 @@
 import { Context } from "hono";
-import { db } from "../platform/db/prisma.ts";
-import { getStartOfToday } from "../lib/dateUtils";
-import { loadPriorityCatalog, resolvePriorityInfo } from "../lib/priorityInfo.ts";
+import { db } from "../../../../platform/db/prisma.ts";
+import { getStartOfToday } from "../../domain/dateUtils";
+import { loadPriorityCatalog, resolvePriorityInfo } from "../../domain/priorityInfo.ts";
 
 function parsePlaylist(raw: string | null): unknown[] {
   if (!raw) return [];
