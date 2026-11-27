@@ -10,6 +10,7 @@ const NAME_MAX = 120;
 /** Nome gravável: não vazio e diferente do fallback legível `Operador #id`. */
 export function recordableName(operatorId: number, name: string | null | undefined): string | null {
   const n = typeof name === "string"
+    // eslint-disable-next-line no-control-regex -- remove de propósito caracteres de controle do nome
     ? name.normalize("NFC").replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, NAME_MAX)
     : "";
   if (!n || n === `Operador #${operatorId}`) return null;

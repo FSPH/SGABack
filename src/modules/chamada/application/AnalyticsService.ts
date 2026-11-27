@@ -348,7 +348,7 @@ export class AnalyticsService {
       { header: "dentro_pct", value: (r) => (r.withinPct === null ? null : Math.round(r.withinPct * 1000) / 10) },
     ];
     // Blocos seguidos no mesmo arquivo: BOM e preâmbulo só no 1º; os demais ganham linha de título "# bloco".
-    const stripBom = (s: string) => s.replace(/^﻿/, "");
+    const stripBom = (s: string) => s.replace(/^\uFEFF/, "");
     const body = [
       toCsv([summary], summaryCols, { preamble: [...this.preamble(p, c, warn), "bloco: resumo"] }),
       stripBom(toCsv(slaByService(ev.items), serviceCols, { preamble: ["bloco: por servico"] })),
