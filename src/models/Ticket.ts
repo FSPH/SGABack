@@ -1,5 +1,5 @@
 import { Prisma } from "@prisma/client";
-import { db } from "../lib/prisma.ts";
+import { db } from "../platform/db/prisma.ts";
 import { getStartOfToday } from "../lib/dateUtils";
 import { TicketEventRecorder } from "../services/TicketEventRecorder.ts";
 

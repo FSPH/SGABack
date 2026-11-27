@@ -2,12 +2,12 @@ import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { CaptacaoPublicController as ctl, donorCodeKeyLimiter, donorVerifyKeyLimiter, personLimiter } from "../controllers/captacaoPublic.ts";
 import { invalidateAvailability } from "../services/captacaoAvailabilityCache.ts";
-import { publicPostGuard } from "../utils/publicRequestGuard.ts";
-import { createRateLimiter, rateLimitByIp } from "../utils/rateLimit.ts";
+import { publicPostGuard } from "../platform/http/publicRequestGuard.ts";
+import { createRateLimiter, rateLimitByIp } from "../platform/http/rateLimit.ts";
 
 /**
  * Rotas públicas da Captação, montadas em /api/public/captacao (consumidas pelo site da instituição).
- * SEM authMiddleware e sem cookies; CORS próprio (utils/publicCors.ts, aplicado em app.ts).
+ * SEM authMiddleware e sem cookies; CORS próprio (platform/http/publicCors.ts, aplicado em app.ts).
  * Proteções: rate limit por rede (IPv4 /32, IPv6 /64; + por pessoa+rede na criação), POSTs só JSON e de
  * Origin permitida (publicPostGuard), bodyLimit, honeypot, Cache-Control no-store.
  */

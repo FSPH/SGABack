@@ -14,7 +14,7 @@
  * - Depois do commit de mudança de período/status, o cache de disponibilidade das agendas vinculadas é invalidado.
  */
 import { Prisma, type CaptacaoCampanha } from "@prisma/client";
-import { db } from "../lib/prisma.ts";
+import { db } from "../platform/db/prisma.ts";
 import { CaptacaoAgendaModel, dateKeyToDb } from "../models/CaptacaoAgenda.ts";
 import { CaptacaoCampanhaModel, type CampaignCounts, type CampanhaRow } from "../models/CaptacaoCampanha.ts";
 import { CaptacaoParceiroModel } from "../models/CaptacaoParceiro.ts";

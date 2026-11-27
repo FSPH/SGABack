@@ -16,7 +16,7 @@ import { startEmailWorker } from "./services/emailWorker.ts";
 import { startRetentionJob } from "./services/captacaoRetention.ts";
 import { warnCaptacaoBootConfig } from "./services/captacaoConfig.ts";
 import { checkConsentIntegrityAtBoot } from "./services/captacaoReadiness.ts";
-import { assertProxyConfig } from "./utils/rateLimit.ts";
+import { assertProxyConfig } from "./platform/http/rateLimit.ts";
 
 // IP do cliente atrás de proxy (rate limit / teto por rede da Captação): em produção sem TRUST_PROXY_HOPS
 // o processo NÃO sobe (lança ProxyConfigError), a menos que CAPTACAO_ALLOW_NO_PROXY=true.

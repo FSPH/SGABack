@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { AnalyticsController } from "../controllers/AnalyticsController.ts";
-import authMiddleware from "../utils/authMiddleware.ts";
-import requireAdmin from "../utils/requireAdmin.ts";
+import authMiddleware from "../platform/auth/authMiddleware.ts";
+import requireAdmin from "../platform/auth/requireAdmin.ts";
 
 const analytics = new Hono();
 

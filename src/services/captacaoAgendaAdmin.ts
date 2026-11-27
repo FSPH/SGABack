@@ -9,7 +9,7 @@
  * (normalizado ao gravar).
  */
 import type { CaptacaoAgenda, CaptacaoAgendaRegra, CaptacaoBloqueio, Prisma } from "@prisma/client";
-import { db } from "../lib/prisma.ts";
+import { db } from "../platform/db/prisma.ts";
 import { CaptacaoAgendaModel, type AgendaWithSchedule } from "../models/CaptacaoAgenda.ts";
 import { CaptacaoCampanhaModel } from "../models/CaptacaoCampanha.ts";
 import { CaptacaoAgendamentoModel, type CalendarFilter, type AppointmentDetail, type AppointmentListRow, type DayListRow, type DaySearch } from "../models/CaptacaoAgendamento.ts";
@@ -77,7 +77,7 @@ import { anonymizeAppointmentNow } from "./captacaoRetention.ts";
 import { addDays, computeAvailability, toDateKey, toLocal } from "./captacaoSlots.ts";
 import { requireCaptacaoHasher } from "./captacaoToken.ts";
 import { notifyEmailQueued } from "./emailWorker.ts";
-import { isMailerEnabled } from "./mailer.ts";
+import { isMailerEnabled } from "../platform/mail/mailer.ts";
 
 const AGENDA_NOT_FOUND = "Agenda não encontrada";
 const APPOINTMENT_NOT_FOUND = "Agendamento não encontrado";

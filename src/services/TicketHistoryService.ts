@@ -1,4 +1,4 @@
-import { db } from "../lib/prisma.ts";
+import { db } from "../platform/db/prisma.ts";
 import { OperatorDirectoryModel } from "../models/OperatorDirectory.ts";
 import { SINGLE_STEP_NAME } from "../analytics/workflowTimings.ts";
 import {

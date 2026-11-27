@@ -3,11 +3,11 @@ import { createPrismaMock } from "../test/prismaMock.ts";
 import { NOW, PEPPER } from "../test/captacaoFixtures.ts";
 
 let prismaMock: any = createPrismaMock();
-vi.mock("../lib/prisma.ts", () => ({ db: () => prismaMock }));
+vi.mock("../platform/db/prisma.ts", () => ({ db: () => prismaMock }));
 
 const { IP_CAP, RECIPIENT_CAP, checkEmailBudget, enqueueCaptacaoEmail, reserveEmailBudget } = await import("./captacaoEmailQueue.ts");
 const { createCaptacaoHasher } = await import("./captacaoToken.ts");
-const { setTransport } = await import("./mailer.ts");
+const { setTransport } = await import("../platform/mail/mailer.ts");
 
 const hasher = createCaptacaoHasher(PEPPER);
 const IP = hasher.ipHash("203.0.113.7");

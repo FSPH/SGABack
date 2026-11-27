@@ -6,15 +6,15 @@ import { NOW } from "../test/captacaoFixtures.ts";
 // Check-in (PATCH /agendamentos/:id/status -> COMPARECEU) emite a senha prioritária "Agendado".
 // Auth/RBAC simulados (nível por teste); o guard real está em captacaoAdmin.rbac.test.ts.
 let prismaMock: any = createPrismaMock();
-vi.mock("../lib/prisma.ts", () => ({ db: () => prismaMock }));
-vi.mock("../utils/authMiddleware.ts", () => ({
+vi.mock("../platform/db/prisma.ts", () => ({ db: () => prismaMock }));
+vi.mock("../platform/auth/authMiddleware.ts", () => ({
   default: async (c: any, next: any) => {
     c.set("user", { id: 42 });
     await next();
   },
 }));
 const guard = vi.hoisted(() => ({ level: "gestao" as "gestao" | "atendimento" }));
-vi.mock("../utils/requireAdmin.ts", () => ({
+vi.mock("../platform/auth/requireAdmin.ts", () => ({
   default: async (_c: any, next: any) => next(),
 }));
 vi.mock("../captacaoAuth.ts", () => ({
@@ -30,7 +30,7 @@ vi.mock("../services/TicketEventRecorder.ts", () => ({ TicketEventRecorder: reco
 vi.mock("../lib/websocket", () => ({ broadcastUpdate }));
 
 const captacaoAdmin = (await import("./captacaoAdmin.ts")).default;
-const { errorHandler } = await import("../utils/errorHandler.ts");
+const { errorHandler } = await import("../platform/http/errorHandler.ts");
 
 const BASE = "/api/admin/captacao";
 const patch = (status: string) => {

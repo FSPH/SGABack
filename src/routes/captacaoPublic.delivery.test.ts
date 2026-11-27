@@ -7,15 +7,15 @@ import { CPF_REQUIRED, NOW, PEPPER, POLICY, SLOT, agendaRow, appointmentBody, ap
 // rota -> controller -> booking -> outbox. A resposta uniforme do EMAIL_CONFIRM também é coberta em
 // captacaoPublic.test.ts / captacaoPublic.pentest.test.ts (inalterados).
 let prismaMock: any = createPrismaMock();
-vi.mock("../lib/prisma.ts", () => ({ db: () => prismaMock }));
+vi.mock("../platform/db/prisma.ts", () => ({ db: () => prismaMock }));
 const notifyEmailQueued = vi.fn();
 vi.mock("../services/emailWorker.ts", () => ({ notifyEmailQueued: (id: unknown) => notifyEmailQueued(id) }));
 
 const captacaoPublic = (await import("./captacaoPublic.ts")).default;
 const { resetPublicRateLimits } = await import("./captacaoPublic.ts");
-const { errorHandler } = await import("../utils/errorHandler.ts");
+const { errorHandler } = await import("../platform/http/errorHandler.ts");
 const { createCaptacaoHasher, generateToken, hashToken } = await import("../services/captacaoToken.ts");
-const { setTransport } = await import("../services/mailer.ts");
+const { setTransport } = await import("../platform/mail/mailer.ts");
 const { resetCaptchaWarning } = await import("../services/captacaoCaptcha.ts");
 
 const BASE = "/api/public/captacao";

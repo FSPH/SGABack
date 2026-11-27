@@ -1,5 +1,5 @@
 import { Context } from "hono";
-import { db } from "../lib/prisma.ts";
+import { db } from "../platform/db/prisma.ts";
 import { UnitModel } from "../models/Unit.ts";
 import { ServiceModel } from "../models/Service.ts";
 import { TicketModel } from "../models/Ticket.ts";
@@ -7,9 +7,9 @@ import { TotemModel } from "../models/Totem.ts";
 import { getBusinessDayStart, getStartOfToday } from "../lib/dateUtils.ts";
 import { RoomModel } from "../models/Room.ts";
 import { RoomEvents } from "../services/RoomEvents.ts";
-import { getOperatorId } from "../lib/utils.ts";
+import { getOperatorId } from "../platform/auth/operatorId.ts";
 import { TicketHistoryService } from "../services/TicketHistoryService.ts";
-import { parseId } from "../utils/params.ts";
+import { parseId } from "../platform/http/params.ts";
 import { z } from "zod";
 
 const MAX_OPERATORS_LIMIT = 50;

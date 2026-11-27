@@ -24,13 +24,13 @@ vi.mock("../models/Service.ts", () => ({ ServiceModel: serviceModelMock }));
 vi.mock("../models/Room.ts", () => ({ RoomModel: roomModelMock }));
 vi.mock("../services/RoomEvents.ts", () => ({ RoomEvents: roomEvents }));
 vi.mock("../lib/websocket.ts", () => ({ broadcastUpdate: vi.fn(), isOperatorConnected: vi.fn() }));
-vi.mock("../lib/prisma.ts", () => ({ db: () => ({}) }));
-vi.mock("../controllers/SettingsController.ts", () => ({ SettingsController: settingsController }));
+vi.mock("../platform/db/prisma.ts", () => ({ db: () => ({}) }));
+vi.mock("./SettingsController.ts", () => ({ SettingsController: settingsController }));
 vi.mock("../services/SettingsService.ts", () => ({
   SettingsService: { getAll: vi.fn(async () => ({ default_max_operators: 1 })) },
 }));
 // Autenticação (barramento) é substituída; requireAdmin é o REAL.
-vi.mock("../utils/authMiddleware.ts", () => ({
+vi.mock("../platform/auth/authMiddleware.ts", () => ({
   default: async (c: any, next: any) => {
     const raw = c.req.header("x-user");
     if (raw) c.set("user", JSON.parse(raw));
@@ -40,7 +40,7 @@ vi.mock("../utils/authMiddleware.ts", () => ({
 }));
 
 const adminRoutes = (await import("../routes/admin.ts")).default;
-const { clearAdminCache } = await import("../utils/requireAdmin.ts");
+const { clearAdminCache } = await import("../platform/auth/requireAdmin.ts");
 
 function buildApp() {
   const app = new Hono();

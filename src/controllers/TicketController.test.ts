@@ -14,7 +14,7 @@ const prismaMock: any = {
 vi.mock("../services/TicketEventRecorder.ts", () => ({ TicketEventRecorder: recorder }));
 vi.mock("../lib/websocket", () => ({ broadcastUpdate }));
 vi.mock("../models/Ticket", () => ({ TicketModel: ticketModel }));
-vi.mock("../lib/prisma.ts", () => ({ db: () => prismaMock }));
+vi.mock("../platform/db/prisma.ts", () => ({ db: () => prismaMock }));
 
 const { TicketController } = await import("./TicketController.ts");
 

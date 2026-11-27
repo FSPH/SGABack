@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { Hono } from "hono";
-import requireAdmin, { clearAdminCache } from "./utils/requireAdmin.ts";
+import requireAdmin, { clearAdminCache } from "./platform/auth/requireAdmin.ts";
 import {
   requireCaptacao,
   CAPTACAO_ROUTES,

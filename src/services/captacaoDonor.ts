@@ -20,7 +20,7 @@
  * - Auditoria sem PII (DONOR_PROFILE_*): só ação e metadados não pessoais.
  */
 import { createCipheriv, createDecipheriv, hkdfSync, randomBytes, randomInt, timingSafeEqual } from "crypto";
-import { db } from "../lib/prisma.ts";
+import { db } from "../platform/db/prisma.ts";
 import type { Client } from "../models/CaptacaoAgenda.ts";
 import { CaptacaoAgendamentoModel } from "../models/CaptacaoAgendamento.ts";
 import { CaptacaoDoadorModel, type DonorRecord } from "../models/CaptacaoDoador.ts";
@@ -33,7 +33,7 @@ import { CaptacaoError } from "./captacaoErrors.ts";
 import { CaptacaoPepperError, captacaoHasherFromEnv, requireCaptacaoHasher, type CaptacaoHasher } from "./captacaoToken.ts";
 import { renderDonorRecoveryCode } from "./emailTemplates.ts";
 import { notifyEmailQueued } from "./emailWorker.ts";
-import { isMailerEnabled } from "./mailer.ts";
+import { isMailerEnabled } from "../platform/mail/mailer.ts";
 
 export const DONOR_CODE_TTL_MINUTES = 10;
 export const DONOR_CODE_MAX_ATTEMPTS = 5;

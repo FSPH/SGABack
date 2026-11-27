@@ -38,16 +38,16 @@ vi.mock("../services/RoomEvents.ts", () => ({ RoomEvents: roomEvents }));
 vi.mock("../lib/websocket.ts", () => ({ broadcastUpdate }));
 vi.mock("../services/TicketEventRecorder.ts", () => ({ TicketEventRecorder: recorder }));
 vi.mock("../models/Workflow.ts", () => ({ WorkflowModel: workflowMock }));
-vi.mock("../lib/prisma.ts", () => ({ db: () => prismaMock }));
+vi.mock("../platform/db/prisma.ts", () => ({ db: () => prismaMock }));
 vi.mock("../services/SettingsService.ts", () => ({ SettingsService: settingsMock }));
-vi.mock("../utils/authMiddleware.ts", () => ({
+vi.mock("../platform/auth/authMiddleware.ts", () => ({
   default: async (c: any, next: any) => {
     const raw = c.req.header("x-user");
     if (raw) c.set("user", JSON.parse(raw));
     await next();
   },
 }));
-vi.mock("../utils/requireAdmin.ts", () => ({
+vi.mock("../platform/auth/requireAdmin.ts", () => ({
   requireAppAccess: (_c: any, next: any) => next(),
   default: async (_c: any, next: any) => next(),
 }));

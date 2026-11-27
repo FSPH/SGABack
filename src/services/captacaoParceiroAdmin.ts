@@ -11,7 +11,7 @@
  *   NOMES dos campos enviados; nunca e-mail, telefone, CNPJ ou nome do coordenador.
  */
 import type { Prisma } from "@prisma/client";
-import { db } from "../lib/prisma.ts";
+import { db } from "../platform/db/prisma.ts";
 import { CaptacaoParceiroModel, type PartnerRow } from "../models/CaptacaoParceiro.ts";
 import {
   PartnerInputSchema,

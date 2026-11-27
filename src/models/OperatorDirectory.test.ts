@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { createPrismaMock } from "../test/prismaMock.ts";
 
 const dbMock = createPrismaMock();
-vi.mock("../lib/prisma.ts", () => ({ db: () => dbMock }));
+vi.mock("../platform/db/prisma.ts", () => ({ db: () => dbMock }));
 
 const { OperatorDirectoryModel, recordableName } = await import("./OperatorDirectory.ts");
 

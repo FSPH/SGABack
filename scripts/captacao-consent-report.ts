@@ -4,7 +4,7 @@
  * Só executa SELECTs; não altera dado nenhum.
  */
 import dotenv from "dotenv";
-import { db } from "../src/lib/prisma.ts";
+import { db } from "../src/platform/db/prisma.ts";
 import { formatConsentReport, loadConsentReport } from "../src/services/captacaoConsentReport.ts";
 
 dotenv.config();

@@ -7,7 +7,7 @@ import { createPrismaMock } from "../test/prismaMock.ts";
 const dbMock = createPrismaMock();
 const settings = { ttlMs: 90_000, max: 1 };
 
-vi.mock("../lib/prisma.ts", () => ({ db: () => dbMock }));
+vi.mock("../platform/db/prisma.ts", () => ({ db: () => dbMock }));
 vi.mock("../lib/websocket.ts", () => ({ isOperatorConnected: vi.fn(() => false) }));
 vi.mock("../services/SettingsService.ts", () => ({
   SettingsService: {

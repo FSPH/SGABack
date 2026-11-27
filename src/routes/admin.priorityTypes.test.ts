@@ -5,10 +5,10 @@ import { Hono } from "hono";
 const prismaMock: any = {
   priorityType: { findUnique: vi.fn(), update: vi.fn(), delete: vi.fn(), create: vi.fn(), findMany: vi.fn() },
 };
-vi.mock("../lib/prisma.ts", () => ({ db: () => prismaMock }));
+vi.mock("../platform/db/prisma.ts", () => ({ db: () => prismaMock }));
 vi.mock("../lib/websocket.ts", () => ({ broadcastUpdate: vi.fn(), isOperatorConnected: vi.fn() }));
-vi.mock("../utils/authMiddleware.ts", () => ({ default: async (_c: any, next: any) => next() }));
-vi.mock("../utils/requireAdmin.ts", () => ({ requireAdminUnlessPublicRead: () => async (_c: any, next: any) => next() }));
+vi.mock("../platform/auth/authMiddleware.ts", () => ({ default: async (_c: any, next: any) => next() }));
+vi.mock("../platform/auth/requireAdmin.ts", () => ({ requireAdminUnlessPublicRead: () => async (_c: any, next: any) => next() }));
 
 const admin = (await import("./admin.ts")).default;
 const app = new Hono();

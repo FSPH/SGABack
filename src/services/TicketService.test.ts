@@ -57,7 +57,7 @@ function fakeDb() {
 }
 
 let state: ReturnType<typeof fakeDb>;
-vi.mock("../lib/prisma.ts", () => ({ db: () => state.db }));
+vi.mock("../platform/db/prisma.ts", () => ({ db: () => state.db }));
 
 const { createTicket, TicketServiceNotFoundError } = await import("./TicketService.ts");
 const base = { serviceId: 1, unitId: 1, isPriority: false, priorityType: null };

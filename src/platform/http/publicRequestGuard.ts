@@ -8,7 +8,7 @@ import { isAllowedPublicOrigin } from "./publicCors.ts";
  *   navegador de outra origem a passar pelo preflight, que o CORS público recusa.
  * - Com header Origin (todo navegador manda em POST), ele precisa estar em CAPTACAO_PUBLIC_ORIGINS (senão
  *   403): o CORS só esconde a resposta, não impede o efeito. Sem Origin (curl, servidor) segue, e o rate
- *   limit vale. Mesma regra do CORS público (utils/publicCors.ts): sem a env, fora de produção aceita
+ *   limit vale. Mesma regra do CORS público (platform/http/publicCors.ts): sem a env, fora de produção aceita
  *   qualquer origem (dev local) e em produção nenhuma.
  */
 export const publicPostGuard: MiddlewareHandler = async (c, next) => {

@@ -3,7 +3,7 @@ import { NOW, agendaRow } from "../test/captacaoFixtures.ts";
 import { campaignBookingWindow } from "../shared/captacaoCampanha.ts";
 import { checkSlot, computeAvailability, type AvailabilityInput } from "./captacaoSlots.ts";
 
-vi.mock("../lib/prisma.ts", () => ({ db: () => ({}) }));
+vi.mock("../platform/db/prisma.ts", () => ({ db: () => ({}) }));
 const { offerProblems, scheduleInput, toPublicCampaign } = await import("./captacaoBooking.ts");
 
 // NOW = segunda 02/11/2026 09:00 em São Paulo. Regras: todo dia 08:00-10:00, blocos de 60 min, 1 vaga.

@@ -4,7 +4,7 @@
  * produção só LOGA (CRITICAL), sem derrubar o processo: o módulo é opcional e o resto do SGA precisa subir.
  */
 import type { Client } from "../models/CaptacaoAgenda.ts";
-import { db } from "../lib/prisma.ts";
+import { db } from "../platform/db/prisma.ts";
 
 /** Triggers esperados por migration SQL (nome do trigger no catálogo do Postgres). */
 export const REQUIRED_CONSENT_TRIGGERS = {

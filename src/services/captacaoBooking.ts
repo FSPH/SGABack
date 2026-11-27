@@ -50,7 +50,7 @@
  */
 import type { CaptacaoAgendamento } from "@prisma/client";
 import { z } from "zod";
-import { db } from "../lib/prisma.ts";
+import { db } from "../platform/db/prisma.ts";
 import { CaptacaoAgendaModel, dateKeyToDb, type AgendaWithSchedule, type Client } from "../models/CaptacaoAgenda.ts";
 import { CaptacaoAgendamentoModel } from "../models/CaptacaoAgendamento.ts";
 import { CaptacaoEmailOutboxModel } from "../models/CaptacaoEmailOutbox.ts";
@@ -115,7 +115,7 @@ import {
 } from "./emailTemplates.ts";
 import { anonymizeInTx } from "./captacaoRetention.ts";
 import { notifyEmailQueued } from "./emailWorker.ts";
-import { isMailerEnabled } from "./mailer.ts";
+import { isMailerEnabled } from "../platform/mail/mailer.ts";
 import { chamada } from "../modules/chamada/public/index.ts";
 
 const SLUG_PARAM_RE = /^[a-z0-9-]{1,80}$/;

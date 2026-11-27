@@ -4,7 +4,7 @@ import { agendaRow } from "./test/captacaoFixtures.ts";
 
 // Composição real do app: CORS público x CORS com credentials, rotas públicas sem auth, logs redigidos.
 let prismaMock: any = createPrismaMock();
-vi.mock("./lib/prisma.ts", () => ({ db: () => prismaMock }));
+vi.mock("./platform/db/prisma.ts", () => ({ db: () => prismaMock }));
 vi.mock("./lib/websocket.ts", () => ({ broadcastUpdate: vi.fn(), isOperatorConnected: vi.fn() }));
 
 const { createApp } = await import("./app.ts");

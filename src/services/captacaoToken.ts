@@ -6,12 +6,12 @@
  * - recipientHash: HMAC do e-mail canônico, usado só no teto de e-mails por destinatário (captacao_email_quota);
  *   sobrevive à anonimização do agendamento, então apagar/anonimizar não zera o teto.
  * - donorLookupKey / donorCodeHash: chave do cadastro de doador (par CPF + e-mail) e HMAC do código de recuperação.
- * - ipHash: HMAC da rede do cliente (IPv4 /32, IPv6 /64; utils/ipNetwork.ts). sha256 puro de IPv4 seria
+ * - ipHash: HMAC da rede do cliente (IPv4 /32, IPv6 /64; platform/http/ipNetwork.ts). sha256 puro de IPv4 seria
  *   revertível por força bruta.
  */
 import { createHash, createHmac, randomBytes } from "crypto";
 import { canonicalEmail, onlyDigits } from "../shared/captacao.ts";
-import { networkKey } from "../utils/ipNetwork.ts";
+import { networkKey } from "../platform/http/ipNetwork.ts";
 import { CaptacaoError } from "./captacaoErrors.ts";
 
 export const TOKEN_BYTES = 32;

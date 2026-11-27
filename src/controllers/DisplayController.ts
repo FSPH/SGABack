@@ -1,5 +1,5 @@
 import { Context } from "hono";
-import { db } from "../lib/prisma.ts";
+import { db } from "../platform/db/prisma.ts";
 import { getStartOfToday } from "../lib/dateUtils";
 import { loadPriorityCatalog, resolvePriorityInfo } from "../lib/priorityInfo.ts";
 

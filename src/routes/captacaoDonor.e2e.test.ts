@@ -14,14 +14,14 @@ import { NOW, PEPPER, SLOT, agendaRow, appointmentBody, appointmentBodyNoEmail, 
  * exclusão pelo código e resposta uniforme do pedido (com e sem cadastro).
  */
 let prismaMock: any = createPrismaMock();
-vi.mock("../lib/prisma.ts", () => ({ db: () => prismaMock }));
+vi.mock("../platform/db/prisma.ts", () => ({ db: () => prismaMock }));
 vi.mock("../services/emailWorker.ts", () => ({ notifyEmailQueued: vi.fn() }));
 
 const captacaoPublic = (await import("./captacaoPublic.ts")).default;
 const { resetPublicRateLimits } = await import("./captacaoPublic.ts");
-const { errorHandler } = await import("../utils/errorHandler.ts");
+const { errorHandler } = await import("../platform/http/errorHandler.ts");
 const { generateToken, createCaptacaoHasher } = await import("../services/captacaoToken.ts");
-const { setTransport } = await import("../services/mailer.ts");
+const { setTransport } = await import("../platform/mail/mailer.ts");
 
 const BASE = "/api/public/captacao";
 const CPF = "52998224725";

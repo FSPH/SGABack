@@ -149,7 +149,7 @@ export function tooManyRequests(c: Context, retryAfterSeconds: number) {
 }
 
 /**
- * Middleware por rede do cliente (IPv4 /32, IPv6 /64: ver utils/ipNetwork.ts). O prefixo separa
+ * Middleware por rede do cliente (IPv4 /32, IPv6 /64: ver ipNetwork.ts). O prefixo separa
  * limitadores que compartilham a mesma instância.
  */
 export function rateLimitByIp(limiter: RateLimiter, prefix: string): MiddlewareHandler {

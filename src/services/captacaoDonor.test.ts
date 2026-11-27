@@ -3,12 +3,12 @@ import { createPrismaMock } from "../test/prismaMock.ts";
 import { NOW, PEPPER } from "../test/captacaoFixtures.ts";
 
 let prismaMock: any = createPrismaMock();
-vi.mock("../lib/prisma.ts", () => ({ db: () => prismaMock }));
+vi.mock("../platform/db/prisma.ts", () => ({ db: () => prismaMock }));
 vi.mock("./emailWorker.ts", () => ({ notifyEmailQueued: vi.fn() }));
 
 const donor = await import("./captacaoDonor.ts");
 const { createCaptacaoHasher } = await import("./captacaoToken.ts");
-const { setTransport } = await import("./mailer.ts");
+const { setTransport } = await import("../platform/mail/mailer.ts");
 const { renderDonorRecoveryCode } = await import("./emailTemplates.ts");
 
 const KEY = "k".repeat(40);

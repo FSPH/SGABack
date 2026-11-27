@@ -1,4 +1,4 @@
-import { db } from "../lib/prisma.ts";
+import { db } from "../platform/db/prisma.ts";
 import { isOperatorConnected } from "../lib/websocket.ts";
 import { SettingsService } from "../services/SettingsService.ts";
 import { clearTombstone, setTombstone } from "../services/OccupancyTombstones.ts";

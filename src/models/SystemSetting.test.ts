@@ -3,7 +3,7 @@ import { createPrismaMock } from "../test/prismaMock.ts";
 
 const dbMock = createPrismaMock();
 dbMock.systemSetting = { findMany: vi.fn(), upsert: vi.fn((args: any) => args) };
-vi.mock("../lib/prisma.ts", () => ({ db: () => dbMock }));
+vi.mock("../platform/db/prisma.ts", () => ({ db: () => dbMock }));
 
 const { SystemSettingModel } = await import("./SystemSetting.ts");
 

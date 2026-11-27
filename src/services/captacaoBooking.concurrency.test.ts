@@ -237,14 +237,14 @@ function createFakeDb(agenda: ReturnType<typeof agendaRow>, seed: Partial<Row>[]
 }
 
 let fake: ReturnType<typeof createFakeDb>;
-vi.mock("../lib/prisma.ts", () => ({ db: () => fake }));
+vi.mock("../platform/db/prisma.ts", () => ({ db: () => fake }));
 vi.mock("./emailWorker.ts", () => ({ notifyEmailQueued: () => {} }));
 
 const { parseAppointmentRequest, evaluateAppointment, persistAppointment, loadFreshConsent } = await import("./captacaoBooking.ts");
 const { updateConsentConfig } = await import("./captacaoConsentGlobal.ts");
 const { createCaptacaoHasher } = await import("./captacaoToken.ts");
 const { CaptacaoError } = await import("./captacaoErrors.ts");
-const { setTransport } = await import("./mailer.ts");
+const { setTransport } = await import("../platform/mail/mailer.ts");
 
 const hasher = createCaptacaoHasher(PEPPER);
 const MINUTE = 60_000;

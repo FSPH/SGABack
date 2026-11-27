@@ -1,4 +1,4 @@
-import { db } from "../lib/prisma.ts";
+import { db } from "../platform/db/prisma.ts";
 import { getStartOfToday } from "../lib/dateUtils.ts";
 import { OperatorDirectoryModel } from "../models/OperatorDirectory.ts";
 import type { ActiveTicketDTO, MoveTicketResponse, StepRef } from "../shared/types.ts";

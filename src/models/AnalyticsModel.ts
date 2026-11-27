@@ -1,5 +1,5 @@
 import { Prisma } from "@prisma/client";
-import { db } from "../lib/prisma.ts";
+import { db } from "../platform/db/prisma.ts";
 import type { AnalyticsFilters, Period } from "../analytics/filters.ts";
 import type { CohortRow } from "../analytics/sla.ts";
 import type { TimelineEvent } from "../analytics/workflowTimings.ts";

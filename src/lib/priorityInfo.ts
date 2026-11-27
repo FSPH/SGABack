@@ -1,4 +1,4 @@
-import { db } from "./prisma.ts";
+import { db } from "../platform/db/prisma.ts";
 import { SCHEDULED_PRIORITY_CODE } from "../shared/types.ts";
 
 /** Catálogo `priority_types` indexado por código (nome/emoji exibíveis). */

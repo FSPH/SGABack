@@ -1,11 +1,11 @@
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { CaptacaoAdminController as ctl } from "../controllers/captacaoAdmin.ts";
-import authMiddleware from "../utils/authMiddleware.ts";
+import authMiddleware from "../platform/auth/authMiddleware.ts";
 import campanhas from "./captacaoCampanhaAdmin.ts";
 import parceiros from "./captacaoParceiroAdmin.ts";
-import { requireNumericId } from "../utils/params.ts";
-import requireAdmin from "../utils/requireAdmin.ts";
+import { requireNumericId } from "../platform/http/params.ts";
+import requireAdmin from "../platform/auth/requireAdmin.ts";
 import { requireCaptacaoByLevel, type AttendanceRoute } from "../captacaoAuth.ts";
 
 /**

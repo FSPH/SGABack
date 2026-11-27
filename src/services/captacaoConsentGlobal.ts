@@ -17,7 +17,7 @@
  * - A auditoria (UPDATE_GLOBAL_CONSENT) guarda tipos, versão anterior/nova e sha256 anterior/novo; NUNCA o texto.
  * - Cache em memória (TTL curto) SÓ para os GETs públicos; o POST de agendamento e o admin nunca usam cache.
  */
-import { db } from "../lib/prisma.ts";
+import { db } from "../platform/db/prisma.ts";
 import type { Client } from "../models/CaptacaoAgenda.ts";
 import {
   CONSENT_KINDS,

@@ -1,7 +1,7 @@
 import type { Context, Next } from "hono";
 import { Buffer } from "buffer";
 import { fetchBarramento, getBarramentoBaseUrl, isValidToken } from "./barramento.ts";
-import { getUserIdFromUser } from "../lib/utils.ts";
+import { getUserIdFromUser } from "./operatorId.ts";
 
 /** Id desta aplicação no barramento (mesmo valor de SGAFront/src/utils/authHelpers.ts). */
 export const APP_ID = 9;

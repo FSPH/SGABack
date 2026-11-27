@@ -107,8 +107,6 @@ function currentDelegateUses(): string[] {
 
 /** Violações conhecidas (caminhos atuais). Esvaziar conforme a reorganização avança. */
 const BASELINE_IMPORTS: string[] = [
-  "controllers/captacaoAdmin.ts -> lib/utils.ts",
-  "utils/requireAdmin.ts -> lib/utils.ts",
 ];
 
 const BASELINE_DELEGATES: string[] = [];

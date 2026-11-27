@@ -2,7 +2,7 @@ import type { Context } from "hono";
 import { AnalyticsService } from "../services/AnalyticsService.ts";
 import { AnalyticsTimingsService } from "../services/AnalyticsTimingsService.ts";
 import { AnalyticsTargetsService, AnalyticsValidationError } from "../services/AnalyticsTargetsService.ts";
-import { getOperatorId } from "../lib/utils.ts";
+import { getOperatorId } from "../platform/auth/operatorId.ts";
 
 const query = (c: Context) => c.req.query() as Record<string, string | undefined>;
 

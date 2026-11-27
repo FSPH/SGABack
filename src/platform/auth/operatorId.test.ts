@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { getUserIdFromUser, getOperatorId } from "./utils.ts";
+import { getUserIdFromUser, getOperatorId } from "./operatorId.ts";
 
 describe("getUserIdFromUser", () => {
   it("usa id, depois user, depois username", () => {

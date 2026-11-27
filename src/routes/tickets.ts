@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { TicketController } from "../controllers/TicketController.ts";
-import authMiddleware from "../utils/authMiddleware.ts";
+import authMiddleware from "../platform/auth/authMiddleware.ts";
 
 const tickets = new Hono();
 

@@ -5,14 +5,14 @@ import { NOW, agendaRow, questionarioRow } from "../test/captacaoFixtures.ts";
 
 // Comportamento das rotas admin (auth/RBAC simulados aqui; integração real em captacaoAdmin.rbac.test.ts).
 let prismaMock: any = createPrismaMock();
-vi.mock("../lib/prisma.ts", () => ({ db: () => prismaMock }));
-vi.mock("../utils/authMiddleware.ts", () => ({
+vi.mock("../platform/db/prisma.ts", () => ({ db: () => prismaMock }));
+vi.mock("../platform/auth/authMiddleware.ts", () => ({
   default: async (c: any, next: any) => {
     c.set("user", { id: 42 });
     await next();
   },
 }));
-vi.mock("../utils/requireAdmin.ts", () => ({
+vi.mock("../platform/auth/requireAdmin.ts", () => ({
   default: async (_c: any, next: any) => next(),
 }));
 vi.mock("../captacaoAuth.ts", () => ({
@@ -27,8 +27,8 @@ const notifyEmailQueued = vi.fn();
 vi.mock("../services/emailWorker.ts", () => ({ notifyEmailQueued: (id: unknown) => notifyEmailQueued(id) }));
 
 const captacaoAdmin = (await import("./captacaoAdmin.ts")).default;
-const { errorHandler } = await import("../utils/errorHandler.ts");
-const { setTransport } = await import("../services/mailer.ts");
+const { errorHandler } = await import("../platform/http/errorHandler.ts");
+const { setTransport } = await import("../platform/mail/mailer.ts");
 
 const BASE = "/api/admin/captacao";
 

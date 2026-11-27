@@ -1,4 +1,4 @@
-import { db } from "../lib/prisma.ts";
+import { db } from "../platform/db/prisma.ts";
 
 export class TotemModel {
   static async findAll(unitId?: number) {

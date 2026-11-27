@@ -36,7 +36,7 @@ vi.mock("../services/RoomEvents.ts", () => ({ RoomEvents: roomEvents }));
 vi.mock("../lib/websocket.ts", () => ({ broadcastUpdate }));
 vi.mock("../services/TicketEventRecorder.ts", () => ({ TicketEventRecorder: recorder }));
 vi.mock("../models/Workflow.ts", () => ({ WorkflowModel: { getRoomSteps: vi.fn(async () => []) } }));
-vi.mock("../lib/prisma.ts", () => ({ db: () => prismaMock }));
+vi.mock("../platform/db/prisma.ts", () => ({ db: () => prismaMock }));
 vi.mock("../services/SettingsService.ts", () => ({
   SettingsService: {
     getAll: vi.fn(async () => ({ idle_timeout_s: 600, idle_warning_s: 60, heartbeat_interval_s: 15 })),
@@ -44,7 +44,7 @@ vi.mock("../services/SettingsService.ts", () => ({
 }));
 // A rota real aplica authMiddleware (chama o barramento externo); substituímos por um
 // passthrough que injeta o usuário a partir do header x-user (JSON).
-vi.mock("../utils/authMiddleware.ts", () => ({
+vi.mock("../platform/auth/authMiddleware.ts", () => ({
   default: async (c: any, next: any) => {
     const raw = c.req.header("x-user");
     if (raw) c.set("user", JSON.parse(raw));
@@ -57,7 +57,7 @@ vi.mock("../utils/authMiddleware.ts", () => ({
 // RBAC de aplicação (barramento) é coberto em requireAdmin.test.ts; aqui só o encaixe na rota.
 const appAccess = vi.fn(async (_c: any, next: any) => next());
 const isAdminUser = vi.fn();
-vi.mock("../utils/requireAdmin.ts", () => ({
+vi.mock("../platform/auth/requireAdmin.ts", () => ({
   requireAppAccess: (c: any, next: any) => appAccess(c, next),
   isAdminUser: (...args: any[]) => isAdminUser(...args),
   default: async (_c: any, next: any) => next(),

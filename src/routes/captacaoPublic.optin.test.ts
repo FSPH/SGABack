@@ -16,16 +16,16 @@ import {
 // Decisões A–C: confirmação por e-mail (double opt-in), faixa etária por agenda e consentimentos
 // específicos (dados de saúde, responsável legal).
 let prismaMock: any = createPrismaMock();
-vi.mock("../lib/prisma.ts", () => ({ db: () => prismaMock }));
+vi.mock("../platform/db/prisma.ts", () => ({ db: () => prismaMock }));
 const notifyEmailQueued = vi.fn();
 vi.mock("../services/emailWorker.ts", () => ({ notifyEmailQueued: (id: unknown) => notifyEmailQueued(id) }));
 
 const captacaoPublic = (await import("./captacaoPublic.ts")).default;
 const { resetPublicRateLimits } = await import("./captacaoPublic.ts");
-const { errorHandler } = await import("../utils/errorHandler.ts");
+const { errorHandler } = await import("../platform/http/errorHandler.ts");
 const { generateToken, hashToken } = await import("../services/captacaoToken.ts");
 const { noticeSha256 } = await import("../services/captacaoConsent.ts");
-const { setTransport } = await import("../services/mailer.ts");
+const { setTransport } = await import("../platform/mail/mailer.ts");
 const { checkAge } = await import("../services/captacaoBooking.ts");
 
 const BASE = "/api/public/captacao";

@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { CaptacaoCampanhaAdminController as ctl } from "../controllers/captacaoCampanhaAdmin.ts";
-import { requireNumericId, requireNumericParam } from "../utils/params.ts";
+import { requireNumericId, requireNumericParam } from "../platform/http/params.ts";
 
 /**
  * Campanhas da Captação, montadas por routes/captacaoAdmin.ts DEPOIS do guard por nível (requireCaptacaoByLevel) e FORA da

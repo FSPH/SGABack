@@ -12,7 +12,7 @@ const serviceModel = { findAll: vi.fn() };
 const totemModel = { findAll: vi.fn(), findById: vi.fn() };
 const roomModel = { formatWithOccupants: vi.fn(), update: vi.fn(), findById: vi.fn(), forceRelease: vi.fn() };
 
-vi.mock("../lib/prisma.ts", () => ({ db: () => prismaMock }));
+vi.mock("../platform/db/prisma.ts", () => ({ db: () => prismaMock }));
 vi.mock("../lib/websocket.ts", () => ({ broadcastUpdate: vi.fn(), isOperatorConnected: vi.fn() }));
 vi.mock("../models/Unit.ts", () => ({ UnitModel: unitModel }));
 vi.mock("../models/Service.ts", () => ({ ServiceModel: serviceModel }));
@@ -23,7 +23,7 @@ vi.mock("../controllers/SettingsController.ts", () => ({
 }));
 
 const admin = (await import("./admin.ts")).default;
-const { clearAdminCache } = await import("../utils/requireAdmin.ts");
+const { clearAdminCache } = await import("../platform/auth/requireAdmin.ts");
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });

@@ -6,10 +6,10 @@ import { Hono } from "hono";
 import { logger } from "hono/logger";
 import { serveStatic } from "@hono/node-server/serve-static";
 
-import { csrfOriginGuard } from "./utils/originGuard.ts";
-import { apiCors } from "./utils/publicCors.ts";
-import { errorHandler } from "./utils/errorHandler.ts";
-import { redactedPrint } from "./utils/logRedact.ts";
+import { csrfOriginGuard } from "./platform/http/originGuard.ts";
+import { apiCors } from "./platform/http/publicCors.ts";
+import { errorHandler } from "./platform/http/errorHandler.ts";
+import { redactedPrint } from "./platform/http/logRedact.ts";
 
 import tickets from "./routes/tickets.ts";
 import services from "./routes/services.ts";
@@ -37,7 +37,7 @@ export function createApp() {
   });
 
   // CORS: /api/public/* tem CORS próprio sem credentials (CAPTACAO_PUBLIC_ORIGINS); o resto de /api/*
-  // mantém a allowlist CORS_ORIGINS com credentials (ver utils/publicCors.ts e utils/originGuard.ts)
+  // mantém a allowlist CORS_ORIGINS com credentials (ver platform/http/publicCors.ts e platform/http/originGuard.ts)
   app.use("/api/*", apiCors);
   // CSRF por Origin nas rotas autenticadas por cookie (não se aplica a /api/tickets público nem ao totem)
   app.use("/api/admin/*", csrfOriginGuard);

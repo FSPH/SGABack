@@ -3,7 +3,7 @@ import { Prisma } from "@prisma/client";
 import { createPrismaMock } from "../../../test/prismaMock.ts";
 
 let prismaMock: any = createPrismaMock();
-vi.mock("../../../lib/prisma.ts", () => ({ db: () => prismaMock }));
+vi.mock("../../../platform/db/prisma.ts", () => ({ db: () => prismaMock }));
 
 const createTicket = vi.fn();
 vi.mock("../../../services/TicketService.ts", () => ({ createTicket: (...args: unknown[]) => createTicket(...args) }));

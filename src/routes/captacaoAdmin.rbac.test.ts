@@ -6,11 +6,11 @@ import { agendaRow } from "../test/captacaoFixtures.ts";
 // (a captação exige administrador em todas as rotas, inclusive leituras);
 // só o barramento (fetch) e a persistência são simulados.
 let prismaMock: any = createPrismaMock();
-vi.mock("../lib/prisma.ts", () => ({ db: () => prismaMock }));
+vi.mock("../platform/db/prisma.ts", () => ({ db: () => prismaMock }));
 vi.mock("../lib/websocket.ts", () => ({ broadcastUpdate: vi.fn(), isOperatorConnected: vi.fn() }));
 
 const { createApp } = await import("../app.ts");
-const { clearAdminCache } = await import("../utils/requireAdmin.ts");
+const { clearAdminCache } = await import("../platform/auth/requireAdmin.ts");
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });

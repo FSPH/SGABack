@@ -18,7 +18,7 @@ import { CaptacaoEmailOutboxModel, type CaptacaoEmailKind, type OutboxContent } 
 import { CaptacaoEmailQuotaModel } from "../models/CaptacaoEmailQuota.ts";
 import { captacaoSetting } from "./captacaoConfig.ts";
 import { CaptacaoPepperError, captacaoHasherFromEnv, type CaptacaoHasher } from "./captacaoToken.ts";
-import { isMailerEnabled } from "./mailer.ts";
+import { isMailerEnabled } from "../platform/mail/mailer.ts";
 
 const HOUR_MS = 60 * 60_000;
 const DAY_MS = 24 * HOUR_MS;

@@ -4,7 +4,7 @@ import { createPrismaMock } from "../test/prismaMock.ts";
 const dbMock = createPrismaMock();
 const TIMEOUT_MS = 90_000;
 
-vi.mock("../lib/prisma.ts", () => ({
+vi.mock("../platform/db/prisma.ts", () => ({
   db: () => dbMock,
 }));
 

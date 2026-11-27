@@ -24,7 +24,7 @@
  *   prazo (decisão do controlador): só sai a pedido do titular/admin (captacaoDonor).
  * Tudo idempotente: rodar de novo não muda nada nem conta de novo.
  */
-import { db } from "../lib/prisma.ts";
+import { db } from "../platform/db/prisma.ts";
 import type { Client } from "../models/CaptacaoAgenda.ts";
 import { CaptacaoAgendamentoModel } from "../models/CaptacaoAgendamento.ts";
 import { CaptacaoDoadorModel } from "../models/CaptacaoDoador.ts";
@@ -32,7 +32,7 @@ import { chamada } from "../modules/chamada/public/index.ts";
 import { CaptacaoAuditLogModel } from "../models/CaptacaoAuditLog.ts";
 import { CaptacaoEmailOutboxModel } from "../models/CaptacaoEmailOutbox.ts";
 import { CaptacaoEmailQuotaModel } from "../models/CaptacaoEmailQuota.ts";
-import { safeErrorCode } from "../utils/logRedact.ts";
+import { safeErrorCode } from "../platform/http/logRedact.ts";
 import { invalidateAvailability } from "./captacaoAvailabilityCache.ts";
 import { CAPTACAO_ENV, captacaoSetting, intFromEnv } from "./captacaoConfig.ts";
 import { DONOR_CODE_TTL_MINUTES } from "./captacaoDonor.ts";

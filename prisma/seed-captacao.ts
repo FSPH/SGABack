@@ -11,7 +11,7 @@
  */
 import dotenv from "dotenv";
 import type { Prisma } from "@prisma/client";
-import { db } from "../src/lib/prisma.ts";
+import { db } from "../src/platform/db/prisma.ts";
 import { updateConsentConfig, freshGlobalConsent } from "../src/services/captacaoConsentGlobal.ts";
 import { createCaptacaoHasher, generateToken, hashToken } from "../src/services/captacaoToken.ts";
 import { toLocal, zonedTimeToUtc } from "../src/services/captacaoSlots.ts";

@@ -6,14 +6,14 @@ import { PRIVACY_NOTICE, NOW, PEPPER, agendaRow } from "../test/captacaoFixtures
 // Admin, decisões A–C: faixa etária por agenda, textos de consentimento de saúde/responsável
 // (obrigatórios em ACTIVE, versionados) e os status PENDENTE_CONFIRMACAO/EXPIRADO.
 let prismaMock: any = createPrismaMock();
-vi.mock("../lib/prisma.ts", () => ({ db: () => prismaMock }));
-vi.mock("../utils/authMiddleware.ts", () => ({
+vi.mock("../platform/db/prisma.ts", () => ({ db: () => prismaMock }));
+vi.mock("../platform/auth/authMiddleware.ts", () => ({
   default: async (c: any, next: any) => {
     c.set("user", { id: 42 });
     await next();
   },
 }));
-vi.mock("../utils/requireAdmin.ts", () => ({
+vi.mock("../platform/auth/requireAdmin.ts", () => ({
   default: async (_c: any, next: any) => next(),
 }));
 vi.mock("../captacaoAuth.ts", () => ({
@@ -27,8 +27,8 @@ const notifyEmailQueued = vi.fn();
 vi.mock("../services/emailWorker.ts", () => ({ notifyEmailQueued: (id: unknown) => notifyEmailQueued(id) }));
 
 const captacaoAdmin = (await import("./captacaoAdmin.ts")).default;
-const { errorHandler } = await import("../utils/errorHandler.ts");
-const { setTransport } = await import("../services/mailer.ts");
+const { errorHandler } = await import("../platform/http/errorHandler.ts");
+const { setTransport } = await import("../platform/mail/mailer.ts");
 
 const BASE = "/api/admin/captacao";
 const MINUTE = 60_000;

@@ -1,4 +1,4 @@
-import { db } from "../lib/prisma.ts";
+import { db } from "../platform/db/prisma.ts";
 import { getBusinessDayStart } from "../lib/dateUtils.ts";
 
 export class DashboardModel {

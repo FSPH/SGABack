@@ -3,7 +3,7 @@ import { SettingsService, SettingsValidationError } from "../services/SettingsSe
 import { RoomModel } from "../models/Room.ts";
 import { RoomEvents } from "../services/RoomEvents.ts";
 import { broadcastUpdate } from "../lib/websocket.ts";
-import { getOperatorId } from "../lib/utils.ts";
+import { getOperatorId } from "../platform/auth/operatorId.ts";
 
 export class SettingsController {
   static async get(c: Context) {

@@ -2,7 +2,7 @@ import { Context } from "hono";
 import { TicketModel } from "../models/Ticket";
 import { createTicket, TicketServiceNotFoundError } from "../services/TicketService.ts";
 import { parsePublicTicketRequest, PublicTicketRequestError } from "../services/PublicTicketRequest.ts";
-import { safeErrorCode } from "../utils/logRedact.ts";
+import { safeErrorCode } from "../platform/http/logRedact.ts";
 
 export class TicketController {
   static async getWaiting(c: Context) {

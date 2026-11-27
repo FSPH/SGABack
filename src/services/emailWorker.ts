@@ -21,9 +21,9 @@
  *   quanto uma origem consegue pôr na fila.
  */
 import { CaptacaoEmailOutboxModel, type ClaimedEmail } from "../models/CaptacaoEmailOutbox.ts";
-import { safeErrorCode } from "../utils/logRedact.ts";
+import { safeErrorCode } from "../platform/http/logRedact.ts";
 import { captacaoSetting } from "./captacaoConfig.ts";
-import { getTransport, type MailTransport } from "./mailer.ts";
+import { getTransport, type MailTransport } from "../platform/mail/mailer.ts";
 
 export const MAX_ATTEMPTS = 5;
 /** Espera após a 1ª, 2ª, 3ª e 4ª falha. */

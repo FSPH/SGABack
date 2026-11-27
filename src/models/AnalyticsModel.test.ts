@@ -4,7 +4,7 @@ import { resolve } from "node:path";
 import { createPrismaMock } from "../test/prismaMock.ts";
 
 const dbMock = createPrismaMock();
-vi.mock("../lib/prisma.ts", () => ({ db: () => dbMock }));
+vi.mock("../platform/db/prisma.ts", () => ({ db: () => dbMock }));
 
 const { AnalyticsModel, isMissingEventsTable, isMissingTable } = await import("./AnalyticsModel.ts");
 const { parseFilters } = await import("../analytics/filters.ts");

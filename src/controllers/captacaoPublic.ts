@@ -23,7 +23,7 @@ import { parseOrThrow, readJson, withCaptacaoErrors } from "../services/captacao
 import { DonorCodeRequestSchema, DonorCodeVerifySchema, type DonorCodeRequestInput, type DonorCodeVerifyInput } from "../shared/captacao.ts";
 import { agendaDeliveryPolicy } from "../shared/captacaoDelivery.ts";
 import { CaptacaoPepperError, captacaoHasherFromEnv, requireCaptacaoHasher } from "../services/captacaoToken.ts";
-import { clientIp, createRateLimiter, tooManyRequests } from "../utils/rateLimit.ts";
+import { clientIp, createRateLimiter, tooManyRequests } from "../platform/http/rateLimit.ts";
 
 /**
  * Mesma pessoa (personKey) na mesma agenda A PARTIR DA MESMA REDE (ipHash): tentativas por hora que passaram

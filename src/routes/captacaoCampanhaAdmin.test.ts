@@ -5,14 +5,14 @@ import { NOW, agendaRow, campanhaRow } from "../test/captacaoFixtures.ts";
 
 // Admin das campanhas (rotas + service + domínio). Auth simulada aqui; RBAC real em captacaoCampanhaAdmin.rbac.test.ts.
 let prismaMock: any = createPrismaMock();
-vi.mock("../lib/prisma.ts", () => ({ db: () => prismaMock }));
-vi.mock("../utils/authMiddleware.ts", () => ({
+vi.mock("../platform/db/prisma.ts", () => ({ db: () => prismaMock }));
+vi.mock("../platform/auth/authMiddleware.ts", () => ({
   default: async (c: any, next: any) => {
     c.set("user", { id: 42 });
     await next();
   },
 }));
-vi.mock("../utils/requireAdmin.ts", () => ({
+vi.mock("../platform/auth/requireAdmin.ts", () => ({
   default: async (_c: any, next: any) => next(),
 }));
 vi.mock("../captacaoAuth.ts", () => ({
@@ -25,7 +25,7 @@ vi.mock("../captacaoAuth.ts", () => ({
 vi.mock("../services/emailWorker.ts", () => ({ notifyEmailQueued: vi.fn() }));
 
 const captacaoAdmin = (await import("./captacaoAdmin.ts")).default;
-const { errorHandler } = await import("../utils/errorHandler.ts");
+const { errorHandler } = await import("../platform/http/errorHandler.ts");
 const { getCachedAvailability, setCachedAvailability } = await import("../services/captacaoAvailabilityCache.ts");
 const service = await import("../services/captacaoCampanhaAdmin.ts");
 

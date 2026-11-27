@@ -5,11 +5,11 @@ import { campanhaRow } from "../test/captacaoFixtures.ts";
 // RBAC das campanhas com a ORDEM DE MONTAGEM REAL (createApp): authMiddleware e o guard por nível reais; só o
 // barramento (fetch) e a persistência são simulados. Campanhas são SÓ da gestão (nunca do atendimento).
 let prismaMock: any = createPrismaMock();
-vi.mock("../lib/prisma.ts", () => ({ db: () => prismaMock }));
+vi.mock("../platform/db/prisma.ts", () => ({ db: () => prismaMock }));
 vi.mock("../lib/websocket.ts", () => ({ broadcastUpdate: vi.fn(), isOperatorConnected: vi.fn() }));
 
 const { createApp } = await import("../app.ts");
-const { clearAdminCache } = await import("../utils/requireAdmin.ts");
+const { clearAdminCache } = await import("../platform/auth/requireAdmin.ts");
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
