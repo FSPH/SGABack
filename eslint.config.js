@@ -31,10 +31,10 @@ export default tseslint.config(
   // ─── Fronteiras entre módulos (espelho estático de src/architecture.test.ts) ───
   {
     // Infra comum não depende de módulo de negócio.
-    files: ["src/platform/**/*.ts", "src/utils/**/*.ts", "src/lib/prisma.ts", "src/services/mailer.ts"],
+    files: ["src/platform/**/*.ts"],
     ignores: ["**/*.test.ts"],
     rules: {
-      "no-restricted-imports": ["warn", { patterns: [{ group: ["**/modules/**"], message: "platform não importa modules/**" }] }],
+      "no-restricted-imports": ["error", { patterns: [{ group: ["**/modules/**"], message: "platform não importa modules/**" }] }],
     },
   },
   {
@@ -42,30 +42,20 @@ export default tseslint.config(
     files: ["src/modules/chamada/**/*.ts"],
     ignores: ["**/*.test.ts"],
     rules: {
-      "no-restricted-imports": ["warn", { patterns: [{ group: ["**/captacao/**"], message: "chamada não importa modules/captacao/**" }] }],
+      "no-restricted-imports": ["error", { patterns: [{ group: ["**/captacao/**"], message: "chamada não importa modules/captacao/**" }] }],
     },
   },
   {
     // Captação só fala com a Chamada pela porta pública (modules/chamada/public).
-    files: [
-      "src/modules/captacao/**/*.ts",
-      "src/**/captacao*.ts",
-      "src/**/Captacao*.ts",
-      "src/services/emailWorker.ts",
-      "src/services/emailTemplates.ts",
-    ],
-    ignores: ["**/*.test.ts", "src/test/**"],
+    files: ["src/modules/captacao/**/*.ts"],
+    ignores: ["**/*.test.ts"],
     rules: {
       "no-restricted-imports": [
-        "warn",
+        "error",
         {
           patterns: [
             {
               group: ["**/chamada/**", "!**/chamada/public", "!**/chamada/public/**"],
-              message: "captacao só importa da chamada via modules/chamada/public",
-            },
-            {
-              group: ["**/models/Unit*", "**/models/Service*", "**/models/Ticket*", "**/models/OperatorDirectory*", "**/services/Ticket*", "./Ticket*", "./OperatorDirectory*", "**/shared/types*"],
               message: "captacao só importa da chamada via modules/chamada/public",
             },
           ],

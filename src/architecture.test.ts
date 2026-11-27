@@ -6,23 +6,17 @@
  * - só src/app.ts e src/index.ts importam modules/<m>/index.ts (composição);
  * - arquivos da Captação não usam os delegates Prisma / tabelas da Chamada (ticket, service, unit, operatorDirectory).
  *
- * Enquanto a reorganização em pastas não termina, os arquivos ainda nos caminhos antigos são classificados
- * por nome (ver `moduleOf`). As violações conhecidas ficam em BASELINE_* e o teste exige igualdade: violação nova
- * falha, e violação corrigida obriga a tirar da baseline.
+ * Todo arquivo-fonte pertence a um dono (raiz, platform ou um módulo); sem baseline: qualquer violação falha.
+ * O mesmo vale no lint (no-restricted-imports em eslint.config.js, nível "error").
  * Testes (*.test.ts) e src/test/** ficam fora: podem montar cenários entre módulos.
  */
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, posix, relative, sep } from "node:path";
 import { describe, expect, it } from "vitest";
 
-type Owner = "root" | "platform" | "chamada" | "chamada-public" | "captacao";
+type Owner = "root" | "platform" | "chamada" | "chamada-public" | "captacao" | "unknown";
 
 const SRC = join(process.cwd(), "src");
-
-/** Caminhos antigos que já são infra comum (viram src/platform/**). */
-const LEGACY_PLATFORM = new Set(["lib/prisma.ts", "services/mailer.ts"]);
-/** Caminhos antigos da Captação cujo nome não contém "captacao". */
-const LEGACY_CAPTACAO = new Set(["services/emailWorker.ts", "services/emailTemplates.ts"]);
 
 export function moduleOf(rel: string): Owner {
   if (rel === "app.ts" || rel === "index.ts") return "root";
@@ -30,10 +24,7 @@ export function moduleOf(rel: string): Owner {
   if (rel.startsWith("modules/chamada/")) return "chamada";
   if (rel.startsWith("modules/captacao/")) return "captacao";
   if (rel.startsWith("platform/")) return "platform";
-  // Caminhos antigos (pré-módulos)
-  if (LEGACY_PLATFORM.has(rel) || rel.startsWith("utils/")) return "platform";
-  if (LEGACY_CAPTACAO.has(rel) || /captacao/i.test(posix.basename(rel))) return "captacao";
-  return "chamada";
+  return "unknown";
 }
 
 function walk(dir: string): string[] {
@@ -105,39 +96,35 @@ function currentDelegateUses(): string[] {
     .sort();
 }
 
-/** Violações conhecidas (caminhos atuais). Esvaziar conforme a reorganização avança. */
-const BASELINE_IMPORTS: string[] = [
-];
-
-const BASELINE_DELEGATES: string[] = [];
-
 describe("arquitetura: fronteiras entre módulos", () => {
   it("encontra os arquivos-fonte", () => {
     expect(sourceFiles).toContain("app.ts");
     expect(sourceFiles.length).toBeGreaterThan(50);
   });
 
-  it("imports entre módulos respeitam as fronteiras (fora a baseline)", () => {
-    expect(currentViolations()).toEqual([...BASELINE_IMPORTS].sort());
+  it("todo arquivo-fonte tem dono (raiz, platform ou módulo)", () => {
+    expect(sourceFiles.filter((rel) => moduleOf(rel) === "unknown")).toEqual([]);
   });
 
-  it("Captação não usa delegates Prisma nem tabelas da Chamada (fora a baseline)", () => {
-    expect(currentDelegateUses()).toEqual([...BASELINE_DELEGATES].sort());
+  it("imports entre módulos respeitam as fronteiras", () => {
+    expect(currentViolations()).toEqual([]);
+  });
+
+  it("Captação não usa delegates Prisma nem tabelas da Chamada", () => {
+    expect(currentDelegateUses()).toEqual([]);
   });
 });
 
 describe("arquitetura: classificador e parser de imports", () => {
-  it("classifica caminhos novos e antigos", () => {
+  it("classifica os caminhos", () => {
     expect(moduleOf("app.ts")).toBe("root");
     expect(moduleOf("platform/db/prisma.ts")).toBe("platform");
     expect(moduleOf("modules/chamada/public/index.ts")).toBe("chamada-public");
     expect(moduleOf("modules/chamada/infra/Ticket.ts")).toBe("chamada");
     expect(moduleOf("modules/captacao/http/captacaoAuth.ts")).toBe("captacao");
-    expect(moduleOf("utils/requireAdmin.ts")).toBe("platform");
-    expect(moduleOf("lib/prisma.ts")).toBe("platform");
-    expect(moduleOf("services/emailWorker.ts")).toBe("captacao");
-    expect(moduleOf("models/CaptacaoAgenda.ts")).toBe("captacao");
-    expect(moduleOf("models/Ticket.ts")).toBe("chamada");
+    expect(moduleOf("index.ts")).toBe("root");
+    expect(moduleOf("modules/captacao/infra/emailWorker.ts")).toBe("captacao");
+    expect(moduleOf("services/Ticket.ts")).toBe("unknown");
   });
 
   it("lê imports estáticos, multilinha, type, reexport, side-effect e dinâmicos", () => {
