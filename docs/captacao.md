@@ -6,7 +6,7 @@ estão em `.env.example`.
 ## Perfis e guard: gestão e atendimento
 
 O acesso vem dos links da aplicação (id 9) cadastrados no barramento, via `authMiddleware` +
-`requireCaptacaoByLevel` (`src/utils/requireAdmin.ts`, `src/routes/captacaoAdmin.ts`). O guard grava o nível
+`requireCaptacaoByLevel` (`src/modules/captacao/http/captacaoAuth.ts`, `src/modules/captacao/http/routes/captacaoAdmin.ts`). O guard grava o nível
 em `c.get("captacaoLevel")` (`"gestao"` | `"atendimento"`). Igualdade exata de rota, fail-closed (dúvida ou
 barramento fora do ar: 403/503).
 
@@ -64,7 +64,7 @@ na **mesma transação** do update de status e da auditoria.
   (rollback). `FALTOU` nunca gera senha. `COMPARECEU -> FALTOU` (gestão) **não** apaga nem cancela a senha emitida.
 - **Pós-commit** (best-effort, nunca falha o check-in): evento `created` do histórico e broadcast `ticket_created`.
 - **Resposta**: `{ id, status, ticket?: { id, ticketNumber, isPriority, priorityType, serviceName } }` (`ticket` só em
-  `COMPARECEU`). Schemas `AttendanceResultSchema`/`AttendanceTicketSchema` em `src/shared/captacao.ts`.
+  `COMPARECEU`). Schemas `AttendanceResultSchema`/`AttendanceTicketSchema` em `src/modules/captacao/domain/captacao.ts`.
 - **Auditoria**: `SET_ATTENDANCE` ganha `details = { ticketId }` (só o id; sem nome nem outro dado pessoal).
 - **RBAC**: inalterado. Atendimento: só hoje (fuso da agenda) e só de `AGENDADO`; gestão: qualquer data e reverte.
 - **Tipo do sistema**: `scheduled` não pode ser excluído, desativado nem ter o `code` alterado em Admin > Prioridades
@@ -112,7 +112,7 @@ com `fields`, 403 sem perfil de gestão.
   `{ from, to, items: AdminDayAppointmentItem[], truncated }`, ordenado por `slotStart,id`, no máximo 1000 itens
   (`truncated=true` se houver mais). Itens com o mesmo shape da lista do dia.
 
-Schemas/tipos em `src/shared/captacao.ts`: `AdminCalendarSummaryQuerySchema`, `AdminCalendarItemsQuerySchema`,
+Schemas/tipos em `src/modules/captacao/domain/captacao.ts`: `AdminCalendarSummaryQuerySchema`, `AdminCalendarItemsQuerySchema`,
 `AdminCalendarSummaryResponse`, `AdminCalendarItemsResponse`, `CALENDAR_*`.
 
 ## Auditoria
@@ -149,7 +149,7 @@ Agendas existentes ficam em `REQUIRED` + `EMAIL_CONFIRM` (DEFAULT da migration):
 - `EMAIL_CONFIRM` exige e-mail `REQUIRED`. Com e-mail `OPTIONAL` ou `OFF` o **estado final** da agenda exige
   `requiredFields.cpf = REQUIRED` (a identidade do doador é o CPF): erro `400` em `fields["requiredFields.cpf"]`
   na criação, na atualização e na ativação (`assertAgendaFinalState`, estado final = patch sobre o atual).
-- A lógica fica num módulo de domínio puro, `src/shared/captacaoDelivery.ts` (`agendaDeliveryPolicy` com default
+- A lógica fica num módulo de domínio puro, `src/modules/captacao/domain/captacaoDelivery.ts` (`agendaDeliveryPolicy` com default
   seguro, `deliveryPolicyError`, `resolveBooking`): o booking não espalha `if` por modo.
 - Mudar a política é auditado (`UPDATE_DELIVERY_POLICY`). A resposta do `PUT /agendas/:id` traz
   `deliveryPolicyChange: { from, to, pendingConfirmations }` (só quando a política mudou). Pedidos
@@ -209,7 +209,7 @@ código/guardar o link.
 
 Nos modos sem confirmação (`requiresCaptcha`), o POST exige `captchaToken`, verificado no servidor em
 `https://challenges.cloudflare.com/turnstile/v0/siteverify` com `CAPTACAO_CAPTCHA_SECRET` e o IP do cliente já
-resolvido (`clientIp`, nunca o do proxy). Serviço: `src/services/captacaoCaptcha.ts` (fetch injetável, timeout de 3 s,
+resolvido (`clientIp`, nunca o do proxy). Serviço: `src/modules/captacao/infra/captacaoCaptcha.ts` (fetch injetável, timeout de 3 s,
 token e segredo nunca vão para o log). A verificação roda depois da validação do corpo e do limite por pessoa+rede.
 Segredo ausente: `503 CAPTCHA_UNAVAILABLE` (**fail-closed em qualquer `NODE_ENV`**, inclusive indefinido). A única
 exceção é o opt-in explícito `CAPTACAO_CAPTCHA_DISABLED=true` **com** `NODE_ENV=development` ou `test` (a verificação é
@@ -555,7 +555,7 @@ e separado da caixa depende de aprovação do jurídico e deve estar publicado A
 Uma **campanha** é uma ação de captação (mutirão, coleta externa, estoque crítico...). Ela é **interna**: gera **várias agendas** (1:N,
 `captacao_agendas.campanha_id`, não único, FK `ON DELETE RESTRICT`) e **limita de verdade** as agendas vinculadas. Parâmetros da agenda
 (capacidade, regras, política de e-mail...) **não** ficam na campanha: há uma só fonte de verdade, a própria agenda. A campanha não grava nada no
-agendamento; os indicadores são derivados por `agendaId`. Contrato: `src/shared/captacaoCampanha.ts` (zod `.strict()`, domínio puro, tipos de resposta).
+agendamento; os indicadores são derivados por `agendaId`. Contrato: `src/modules/captacao/domain/captacaoCampanha.ts` (zod `.strict()`, domínio puro, tipos de resposta).
 
 ### Rotas (`/api/admin/captacao/campanhas`, só gestão; atendimento 403, sem token 401)
 
