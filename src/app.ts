@@ -11,16 +11,8 @@ import { apiCors } from "./platform/http/publicCors.ts";
 import { errorHandler } from "./platform/http/errorHandler.ts";
 import { redactedPrint } from "./platform/http/logRedact.ts";
 
-import tickets from "./modules/chamada/http/routes/tickets.ts";
-import services from "./modules/chamada/http/routes/services.ts";
-import operator from "./modules/chamada/http/routes/operator.ts";
-import display from "./modules/chamada/http/routes/display.ts";
-import workflows from "./modules/chamada/http/routes/workflows.ts";
-import admin from "./modules/chamada/http/routes/admin.ts";
-import dashboard from "./modules/chamada/http/routes/dashboard.ts";
-import analytics from "./modules/chamada/http/routes/analytics.ts";
-import captacaoAdmin from "./modules/captacao/http/routes/captacaoAdmin.ts";
-import captacaoPublic from "./modules/captacao/http/routes/captacaoPublic.ts";
+import * as chamada from "./modules/chamada/index.ts";
+import * as captacao from "./modules/captacao/index.ts";
 
 export function createApp() {
   const app = new Hono();
@@ -61,20 +53,20 @@ export function createApp() {
     await next();
   });
 
-  // Registro de Rotas
-  app.route("/api/tickets", tickets);
-  app.route("/api/services", services);
-  app.route("/api/operator", operator);
-  app.route("/api/display", display);
-  app.route("/api/workflows", workflows);
+  // Registro de Rotas (explícito e nesta ORDEM: o Hono casa na ordem de montagem)
+  app.route("/api/tickets", chamada.routers.tickets);
+  app.route("/api/services", chamada.routers.services);
+  app.route("/api/operator", chamada.routers.operator);
+  app.route("/api/display", chamada.routers.display);
+  app.route("/api/workflows", chamada.routers.workflows);
   // Captação ANTES de /api/admin: a cadeia de auth dela (authMiddleware + requireCaptacao: link
   // /captacao ou /admin) responde primeiro e não herda o requireAdminUnlessPublicRead/allowlist do router admin.
-  app.route("/api/admin/captacao", captacaoAdmin);
-  app.route("/api/admin", admin);
-  app.route("/api/dashboard", dashboard);
-  app.route("/api/analytics", analytics);
+  app.route("/api/admin/captacao", captacao.routers.admin);
+  app.route("/api/admin", chamada.routers.admin);
+  app.route("/api/dashboard", chamada.routers.dashboard);
+  app.route("/api/analytics", chamada.routers.analytics);
   // Público, sem authMiddleware
-  app.route("/api/public/captacao", captacaoPublic);
+  app.route("/api/public/captacao", captacao.routers.public);
 
   // Global Error Handler
   app.onError(errorHandler);

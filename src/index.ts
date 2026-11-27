@@ -10,21 +10,17 @@ import { serve } from "@hono/node-server";
 
 // Libs
 import { createApp } from "./app.ts";
-import { createWebSocketServer } from "./modules/chamada/infra/realtime/websocket.ts";
-import { RoomOccupancySweeper } from "./modules/chamada/infra/jobs/RoomOccupancySweeper.ts";
-import { startEmailWorker } from "./modules/captacao/infra/emailWorker.ts";
-import { startRetentionJob } from "./modules/captacao/infra/captacaoRetention.ts";
-import { warnCaptacaoBootConfig } from "./modules/captacao/application/captacaoConfig.ts";
-import { checkConsentIntegrityAtBoot } from "./modules/captacao/application/captacaoReadiness.ts";
+import * as chamada from "./modules/chamada/index.ts";
+import * as captacao from "./modules/captacao/index.ts";
 import { assertProxyConfig } from "./platform/http/rateLimit.ts";
 
 // IP do cliente atrás de proxy (rate limit / teto por rede da Captação): em produção sem TRUST_PROXY_HOPS
 // o processo NÃO sobe (lança ProxyConfigError), a menos que CAPTACAO_ALLOW_NO_PROXY=true.
 assertProxyConfig();
-// Links dos e-mails da Captação (CAPTACAO_PUBLIC_BASE_URL/CONFIRM_URL): só avisa (o POST público responde 503).
-warnCaptacaoBootConfig();
-// Tabelas/triggers do consentimento global (db push nao cria triggers): so loga CRITICAL em producao, nao derruba.
-void checkConsentIntegrityAtBoot();
+// Captação: links dos e-mails (só avisa; o POST público responde 503) e tabelas/triggers do consentimento
+// global (só loga CRITICAL em produção, não derruba). A Chamada não tem verificação de boot.
+chamada.bootChecks();
+captacao.bootChecks();
 
 const app = createApp();
 
@@ -40,15 +36,11 @@ const server = serve({
   console.log(`🚀 [SGA Server] Rodando em http://0.0.0.0:${info.port}`);
 });
 
-// Inicia WebSocket no mesmo servidor HTTP
-createWebSocketServer(server as any);
-
-// Libera salas de operadores que saíram sem avisar (sem heartbeat) e notifica os frontends
-RoomOccupancySweeper.start();
+// Chamada: WebSocket no mesmo servidor HTTP + liberação de salas de operadores que saíram sem avisar (sem heartbeat)
+chamada.startJobs(server as any);
 
 // Captação: envio do outbox de e-mail (sem SMTP_HOST fica desligado) e retenção/LGPD diária
-const emailWorker = startEmailWorker();
-const retentionJob = startRetentionJob();
+const captacaoJobs = captacao.startJobs();
 
 let shuttingDown = false;
 async function shutdown(signal: string) {
@@ -59,7 +51,7 @@ async function shutdown(signal: string) {
   const force = setTimeout(() => process.exit(1), 10_000);
   force.unref();
   server.close();
-  await Promise.allSettled([emailWorker.stop(), retentionJob.stop()]);
+  await Promise.allSettled(captacaoJobs.map((job) => job.stop()));
   process.exit(0);
 }
 process.once("SIGTERM", () => void shutdown("SIGTERM"));
