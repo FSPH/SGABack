@@ -224,3 +224,75 @@ describe("check-in: regras por nível (inalteradas)", () => {
     expect((await res.json()).ticket.id).toBe(77);
   });
 });
+
+describe("check-in: transação do status é a mesma da senha (tx distinta do client global)", () => {
+  let tx: any;
+  let committed: boolean;
+
+  beforeEach(() => {
+    committed = false;
+    tx = createPrismaMock();
+    tx.captacaoAgendamento.findUnique.mockResolvedValue({ ticketId: null, donorName: DONOR });
+    tx.captacaoAgendamento.updateMany.mockResolvedValue({ count: 1 });
+    tx.service.findUnique.mockResolvedValue({ id: 2, prefix: "D", name: "Doação de sangue", isActive: true });
+    tx.ticket.count.mockResolvedValue(6);
+    tx.ticket.create.mockImplementation(async ({ data }: any) => ({ id: 77, ...data }));
+    // Simula o commit: só vira true depois que o callback da transação termina sem erro.
+    prismaMock.$transaction.mockImplementation(async (cb: (t: any) => unknown) => {
+      const out = await cb(tx);
+      committed = true;
+      return out;
+    });
+  });
+
+  it("status, lock da numeração, senha, vínculo e auditoria vão pela tx; efeitos externos só depois do commit", async () => {
+    const seen: boolean[] = [];
+    recorder.record.mockImplementationOnce(async () => void seen.push(committed));
+    broadcastUpdate.mockImplementationOnce(async () => void seen.push(committed));
+
+    const res = await patch("COMPARECEU");
+    expect(res.status).toBe(200);
+    expect((await res.json()).ticket).toMatchObject({ id: 77, ticketNumber: "D007P" });
+
+    expect(tx.captacaoAgendamento.updateMany).toHaveBeenCalledTimes(1);
+    expect(tx.$executeRaw).toHaveBeenCalled(); // pg_advisory_xact_lock
+    expect(tx.ticket.count).toHaveBeenCalledTimes(1);
+    expect(tx.ticket.create).toHaveBeenCalledTimes(1);
+    expect(tx.captacaoAgendamento.update).toHaveBeenCalledWith({ where: { id: 5 }, data: { ticketId: 77 } });
+    expect(tx.captacaoAuditLog.createMany).toHaveBeenCalledTimes(1);
+    // nada disso no client global (fora da transação)
+    for (const m of [
+      prismaMock.captacaoAgendamento.updateMany,
+      prismaMock.$executeRaw,
+      prismaMock.ticket.count,
+      prismaMock.ticket.create,
+      prismaMock.captacaoAgendamento.update,
+      prismaMock.service.findUnique,
+      prismaMock.captacaoAuditLog.createMany,
+    ]) {
+      expect(m).not.toHaveBeenCalled();
+    }
+    // uma única transação (a senha não abre transação própria)
+    expect(prismaMock.$transaction).toHaveBeenCalledTimes(1);
+    expect(seen).toEqual([true, true]);
+  });
+
+  it("falha DEPOIS de emitir a senha (auditoria) derruba a transação inteira: 500 e nenhum efeito pós-commit", async () => {
+    tx.captacaoAuditLog.createMany.mockRejectedValueOnce(new Error("audit"));
+    const res = await patch("COMPARECEU");
+    expect(res.status).toBe(500);
+    expect(tx.ticket.create).toHaveBeenCalledTimes(1); // a senha chegou a ser criada dentro da tx...
+    expect(committed).toBe(false); // ...mas a transação não comitou
+    expect(recorder.record).not.toHaveBeenCalled();
+    expect(broadcastUpdate).not.toHaveBeenCalled();
+  });
+
+  it("falha ao gravar o vínculo ticketId também desfaz e não dispara efeitos", async () => {
+    tx.captacaoAgendamento.update.mockRejectedValueOnce(new Error("link"));
+    expect((await patch("COMPARECEU")).status).toBe(500);
+    expect(committed).toBe(false);
+    expect(tx.captacaoAuditLog.createMany).not.toHaveBeenCalled();
+    expect(recorder.record).not.toHaveBeenCalled();
+    expect(broadcastUpdate).not.toHaveBeenCalled();
+  });
+});

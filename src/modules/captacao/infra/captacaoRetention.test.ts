@@ -305,6 +305,46 @@ describe("nome do doador na senha do check-in (tickets.customer_name)", () => {
     delete process.env.CAPTACAO_TICKET_NAME_RETENTION_DAYS;
   });
 
+  it("anonimização: leitura do vínculo e UPDATE de tickets rodam na tx da anonimização (nunca no client global)", async () => {
+    const rows = [withTicket(person(1, new Date(NOW.getTime() - 91 * DAY)), 501), person(2, new Date(NOW.getTime() - 91 * DAY))];
+    prismaMock = fakeDb(rows, [], []);
+    const tx = fakeDb(rows, [], []); // mesmo "banco" (arrays compartilhados), outro client
+    prismaMock.$transaction.mockImplementation(async (cb: (t: any) => unknown) => cb(tx));
+    await runRetention(NOW, 90, { ticketNameDays: 1 });
+    const txClears = tx.$executeRaw.mock.calls.map(sqlOf).filter((q: any) => q.sql.includes('UPDATE "tickets"'));
+    expect(txClears).toHaveLength(1);
+    expect(txClears[0].sql).not.toMatch(/createdAt/);
+    expect(txClears[0].values).toEqual([501]);
+    // vínculo lido pela tx, restrito aos ids do lote
+    const txLinkReads = tx.captacaoAgendamento.findMany.mock.calls.filter(([a]: any) => a?.select?.ticketId);
+    expect(txLinkReads.map(([a]: any) => a.where)).toEqual([{ id: { in: [1, 2] }, ticketId: { not: null } }]);
+    // no client global só a limpeza por idade (com corte), nunca a da anonimização
+    for (const q of clearsOf()) expect(q.sql).toMatch(/"createdAt" < \?/);
+  });
+
+  it("limpeza por idade: mais de 1000 senhas vinculadas viram lotes de até 1000 (sem repetidos) e a contagem soma os lotes", async () => {
+    const linked = Array.from({ length: 2101 }, (_, i) => ({
+      ...withTicket(person(i + 1, new Date(NOW.getTime() + DAY)), 10_000 + (i % 2100)), // último repete o 1º ticket
+      anonymizedAt: NOW,
+    }));
+    prismaMock = fakeDb(linked, [], []);
+    prismaMock.$executeRaw.mockResolvedValueOnce(1000).mockResolvedValueOnce(7).mockResolvedValueOnce(0);
+    const r = await runRetention(NOW);
+    expect(r.ticketNamesCleared).toBe(1007);
+    const qs = clearsOf();
+    expect(qs.map((q: any) => q.values.length - 1)).toEqual([1000, 1000, 100]);
+    for (const q of qs) {
+      expect(q.sql).toMatch(/"customer_name" IS NOT NULL\s+AND "createdAt" < \?/);
+      expect(q.values[0]).toEqual(new Date(NOW.getTime() - DAY));
+    }
+    const ids = qs.flatMap((q: any) => q.values.slice(1));
+    expect(new Set(ids).size).toBe(2100);
+    // a leitura de vínculos para a limpeza por idade não filtra por agendamento (todas as senhas de agendados)
+    const ageRead = prismaMock.captacaoAgendamento.findMany.mock.calls.filter(([a]: any) => a?.select?.ticketId && !a.where.id);
+    expect(ageRead).toHaveLength(1);
+    expect(ageRead[0][0].where).toEqual({ ticketId: { not: null } });
+  });
+
   it("limpeza por idade sem senhas vinculadas não roda UPDATE", async () => {
     prismaMock = fakeDb([], [], []);
     const r = await runRetention(NOW);
