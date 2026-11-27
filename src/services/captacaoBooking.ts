@@ -116,6 +116,7 @@ import {
 import { anonymizeInTx } from "./captacaoRetention.ts";
 import { notifyEmailQueued } from "./emailWorker.ts";
 import { isMailerEnabled } from "./mailer.ts";
+import { chamada } from "../modules/chamada/public/index.ts";
 
 const SLUG_PARAM_RE = /^[a-z0-9-]{1,80}$/;
 const AGENDA_NOT_FOUND = "Agenda não encontrada";
@@ -432,7 +433,7 @@ export async function listPublicAgendas(query: unknown = {}) {
   const offered = await offeredAgendas({ unitId, serviceId });
   const rest = after ? offered.filter((a) => compareAgendas(a, after) > 0) : offered;
   const page = rest.slice(0, limit);
-  const names = await CaptacaoAgendaModel.namesByIds(
+  const names = await chamada.namesOf(
     [...new Set(page.map((a) => a.unitId))],
     [...new Set(page.map((a) => a.serviceId))],
   );
@@ -452,7 +453,7 @@ export async function listPublicAgendas(query: unknown = {}) {
 /** Filtros da vitrine: só serviços/unidades com ao menos uma agenda ativa e oferecida, ordenados por nome e id. */
 export async function listPublicFilters() {
   const offered = await offeredAgendas();
-  const names = await CaptacaoAgendaModel.namesByIds(
+  const names = await chamada.namesOf(
     [...new Set(offered.map((a) => a.unitId))],
     [...new Set(offered.map((a) => a.serviceId))],
   );

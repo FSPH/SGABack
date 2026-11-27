@@ -108,19 +108,10 @@ function currentDelegateUses(): string[] {
 /** Violações conhecidas (caminhos atuais). Esvaziar conforme a reorganização avança. */
 const BASELINE_IMPORTS: string[] = [
   "controllers/captacaoAdmin.ts -> lib/utils.ts",
-  "services/captacaoAgendaAdmin.ts -> models/Service.ts",
-  "services/captacaoAgendaAdmin.ts -> models/Unit.ts",
-  "services/captacaoAgendaAdmin.ts -> services/TicketService.ts",
-  "services/captacaoAgendaAdmin.ts -> shared/types.ts",
-  "services/captacaoConsentGlobal.ts -> models/OperatorDirectory.ts",
   "utils/requireAdmin.ts -> lib/utils.ts",
 ];
 
-const BASELINE_DELEGATES: string[] = [
-  "models/CaptacaoAgenda.ts",
-  "models/CaptacaoAgendamento.ts",
-  "services/captacaoAgendaAdmin.ts",
-];
+const BASELINE_DELEGATES: string[] = [];
 
 describe("arquitetura: fronteiras entre módulos", () => {
   it("encontra os arquivos-fonte", () => {

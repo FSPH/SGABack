@@ -9,6 +9,13 @@ export class UnitModel {
     return db().unit.findUnique({ where: { id } });
   }
 
+  /** Nomes por id em lote (só id e name). */
+  static async namesByIds(ids: number[]): Promise<Map<number, string>> {
+    if (ids.length === 0) return new Map();
+    const rows = await db().unit.findMany({ where: { id: { in: ids } }, select: { id: true, name: true } });
+    return new Map(rows.map((r): [number, string] => [r.id, r.name]));
+  }
+
   static async create(data: any) {
     return db().unit.create({ data });
   }

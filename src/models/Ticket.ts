@@ -1,4 +1,4 @@
-import type { Prisma } from "@prisma/client";
+import { Prisma } from "@prisma/client";
 import { db } from "../lib/prisma.ts";
 import { getStartOfToday } from "../lib/dateUtils";
 import { TicketEventRecorder } from "../services/TicketEventRecorder.ts";
@@ -25,6 +25,26 @@ export class TicketModel {
       where: { id },
       include: { service: true, unit: true, room: true }
     });
+  }
+
+  /** Senha com o nome do serviço (na transação do chamador). */
+  static async findWithServiceName(id: number, client: Prisma.TransactionClient = db()) {
+    return client.ticket.findUnique({ where: { id }, include: { service: { select: { name: true } } } });
+  }
+
+  /**
+   * Zera `customer_name` das senhas `ids` (só as que ainda têm nome; `createdBefore` restringe às criadas antes
+   * do corte). Devolve quantas linhas mudaram. Sem lote aqui: o chamador fatia a lista.
+   */
+  static async clearCustomerNames(ids: number[], client: Prisma.TransactionClient = db(), createdBefore?: Date): Promise<number> {
+    if (ids.length === 0) return 0;
+    const age = createdBefore ? Prisma.sql`AND "createdAt" < ${createdBefore}` : Prisma.empty;
+    return Number(
+      await client.$executeRaw`
+      UPDATE "tickets" SET "customer_name" = NULL
+      WHERE "customer_name" IS NOT NULL ${age}
+        AND "id" IN (${Prisma.join(ids)})`,
+    );
   }
 
   static async countByServiceToday(serviceId: number, tx?: Prisma.TransactionClient) {

@@ -78,17 +78,6 @@ export class CaptacaoAgendaModel {
     });
   }
 
-  /** Nomes de unidades e serviços em lote (a agenda guarda os ids sem FK). Só id e name saem daqui. */
-  static async namesByIds(unitIds: number[], serviceIds: number[]) {
-    type Row = { id: number; name: string };
-    const [units, services]: Row[][] = await Promise.all([
-      unitIds.length ? db().unit.findMany({ where: { id: { in: unitIds } }, select: { id: true, name: true } }) : [],
-      serviceIds.length ? db().service.findMany({ where: { id: { in: serviceIds } }, select: { id: true, name: true } }) : [],
-    ]);
-    const toMap = (rows: Row[]) => new Map<number, string>(rows.map((r): [number, string] => [r.id, r.name]));
-    return { units: toMap(units), services: toMap(services) };
-  }
-
   static create(data: Prisma.CaptacaoAgendaUncheckedCreateInput, client: Client = db()) {
     return client.captacaoAgenda.create({ data });
   }

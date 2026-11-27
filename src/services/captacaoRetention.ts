@@ -28,6 +28,7 @@ import { db } from "../lib/prisma.ts";
 import type { Client } from "../models/CaptacaoAgenda.ts";
 import { CaptacaoAgendamentoModel } from "../models/CaptacaoAgendamento.ts";
 import { CaptacaoDoadorModel } from "../models/CaptacaoDoador.ts";
+import { chamada } from "../modules/chamada/public/index.ts";
 import { CaptacaoAuditLogModel } from "../models/CaptacaoAuditLog.ts";
 import { CaptacaoEmailOutboxModel } from "../models/CaptacaoEmailOutbox.ts";
 import { CaptacaoEmailQuotaModel } from "../models/CaptacaoEmailQuota.ts";
@@ -66,7 +67,7 @@ export async function anonymizeInTx(tx: Client, ids: number[], now: Date) {
   const respostas = await CaptacaoAgendamentoModel.deleteRespostas(tx, ids);
   const outbox = await CaptacaoEmailOutboxModel.clearForAppointments(tx, ids, now);
   // Nome do doador copiado para a senha do check-in: some junto (o vínculo ticket_id é mantido).
-  await CaptacaoAgendamentoModel.clearTicketNames(tx, ids);
+  await chamada.clearCustomerNames(await CaptacaoAgendamentoModel.ticketIdsOf(tx, ids), tx);
   return { anonymized: anonymized.length, respostas, outbox };
 }
 
@@ -139,7 +140,10 @@ export async function runRetention(now: Date = new Date(), days?: number, policy
   result.outboxCleared += await CaptacaoEmailOutboxModel.clearContentCreatedBefore(cutoff, now);
   result.outboxDeleted = await CaptacaoEmailOutboxModel.deleteSentBefore(daysBefore(now, SENT_OUTBOX_RETENTION_DAYS));
   result.auditDeleted = await CaptacaoAuditLogModel.deleteBefore(daysBefore(now, p.auditDays));
-  result.ticketNamesCleared = await CaptacaoAgendamentoModel.clearScheduledTicketNamesBefore(daysBefore(now, p.ticketNameDays));
+  result.ticketNamesCleared = await chamada.clearCustomerNamesCreatedBefore(
+    daysBefore(now, p.ticketNameDays),
+    await CaptacaoAgendamentoModel.linkedTicketIds(),
+  );
   return result;
 }
 

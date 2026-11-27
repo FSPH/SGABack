@@ -33,6 +33,7 @@ type Row = {
   personKey: string;
   status: string;
   confirmExpiresAt?: Date | null;
+  ticketId?: number | null;
 };
 type Outbox = { id: number; agendamentoId: number | null; kind: string; status: string; toEmail: string | null; subject: string | null; textBody: string | null; htmlBody: string | null; createdAt: Date; sentAt: Date | null; lastError?: string | null };
 
@@ -72,8 +73,11 @@ function fakeDb(rows: Row[], respostas: { agendamentoId: number }[], outbox: Out
     });
 
   const mock: any = createPrismaMock();
-  mock.captacaoAgendamento.findMany.mockImplementation(async ({ where, take }: any) =>
-    rows
+  mock.captacaoAgendamento.findMany.mockImplementation(async ({ where, take, select }: any) =>
+    // Vínculo com a senha do check-in (ticketIdsOf / linkedTicketIds)
+    select?.ticketId
+      ? rows.filter((r) => r.ticketId != null && (!where.id || where.id.in.includes(r.id))).map((r) => ({ ticketId: r.ticketId }))
+      : rows
       .filter((r) => r.anonymizedAt === null && (where.status ? r.status === where.status : r.slotStart < where.slotStart.lt))
       .slice(0, take)
       .map((r) => ({ id: r.id })),
@@ -259,36 +263,53 @@ describe("runRetention", () => {
 describe("nome do doador na senha do check-in (tickets.customer_name)", () => {
   const sqlOf = (call: any[]) => Prisma.sql(call[0], ...call.slice(1));
 
+  const withTicket = (row: Row, ticketId: number): Row => ({ ...row, ticketId });
+  const clearsOf = () => prismaMock.$executeRaw.mock.calls.map(sqlOf).filter((q: any) => q.sql.includes('UPDATE "tickets"'));
+
   it("a anonimização zera o nome da senha vinculada na mesma transação, sem apagar o vínculo", async () => {
-    prismaMock = fakeDb([person(1, new Date(NOW.getTime() - 91 * DAY))], [], []);
+    prismaMock = fakeDb([withTicket(person(1, new Date(NOW.getTime() - 91 * DAY)), 501)], [], []);
     await runRetention(NOW, 90);
-    const clear = prismaMock.$executeRaw.mock.calls.map(sqlOf).find((q: any) => q.sql.includes('"id" IN (SELECT "ticket_id"'));
+    const [clear] = clearsOf();
     expect(clear.sql).toMatch(/SET "customer_name" = NULL/);
     expect(clear.sql).not.toMatch(/SET "ticket_id"/);
-    expect(clear.values).toContain(1);
+    expect(clear.values).toEqual([501]);
     expect(prismaMock.$transaction).toHaveBeenCalledTimes(1);
   });
 
   it("anonimização manual (gestão/titular) usa o mesmo caminho", async () => {
+    prismaMock = fakeDb([withTicket(person(7, new Date(NOW.getTime() + DAY)), 707)], [], []);
+    await anonymizeAppointmentNow(7, NOW);
+    expect(clearsOf().some((q: any) => q.sql.includes('"customer_name" = NULL') && q.values.includes(707))).toBe(true);
+  });
+
+  it("agendamento sem senha vinculada não toca tickets", async () => {
     prismaMock = fakeDb([person(7, new Date(NOW.getTime() + DAY))], [], []);
     await anonymizeAppointmentNow(7, NOW);
-    expect(prismaMock.$executeRaw.mock.calls.map(sqlOf).some((q: any) => q.sql.includes('"customer_name" = NULL') && q.values.includes(7))).toBe(true);
+    expect(clearsOf()).toEqual([]);
   });
 
   it("limpeza por idade: só tickets de agendados, corte padrão de 1 dia e configurável por env", async () => {
-    prismaMock = fakeDb([], [], []);
+    // Agendamento já anonimizado (fora do lote), mas com senha vinculada: entra na limpeza por idade.
+    prismaMock = fakeDb([{ ...withTicket(person(1, new Date(NOW.getTime() + DAY)), 41), anonymizedAt: NOW }], [], []);
     prismaMock.$executeRaw.mockResolvedValue(3);
     const r = await runRetention(NOW);
     expect(r.ticketNamesCleared).toBe(3);
-    const q = sqlOf(prismaMock.$executeRaw.mock.calls[0]);
-    expect(q.sql).toContain('"id" IN (SELECT "ticket_id" FROM "captacao_agendamentos" WHERE "ticket_id" IS NOT NULL)');
-    expect(q.values).toEqual([new Date(NOW.getTime() - DAY)]);
+    const [q] = clearsOf();
+    expect(q.sql).toMatch(/"customer_name" IS NOT NULL\s+AND "createdAt" < \?/);
+    expect(q.values).toEqual([new Date(NOW.getTime() - DAY), 41]);
 
     process.env.CAPTACAO_TICKET_NAME_RETENTION_DAYS = "5";
     prismaMock.$executeRaw.mockClear();
     await runRetention(NOW);
-    expect(sqlOf(prismaMock.$executeRaw.mock.calls[0]).values).toEqual([new Date(NOW.getTime() - 5 * DAY)]);
+    expect(clearsOf()[0].values).toEqual([new Date(NOW.getTime() - 5 * DAY), 41]);
     delete process.env.CAPTACAO_TICKET_NAME_RETENTION_DAYS;
+  });
+
+  it("limpeza por idade sem senhas vinculadas não roda UPDATE", async () => {
+    prismaMock = fakeDb([], [], []);
+    const r = await runRetention(NOW);
+    expect(r.ticketNamesCleared).toBe(0);
+    expect(clearsOf()).toEqual([]);
   });
 });
 
@@ -441,29 +462,33 @@ describe("startRetentionJob", () => {
     vi.useFakeTimers({ now: NOW });
     let release: () => void = () => {};
     prismaMock = createPrismaMock();
-    prismaMock.captacaoAgendamento.findMany.mockImplementation(() => new Promise((r) => { release = () => r([]); }));
+    // Candidatos à anonimização seguram a rodada; a leitura das senhas vinculadas (select ticketId) responde na hora.
+    prismaMock.captacaoAgendamento.findMany.mockImplementation((args: any) =>
+      args?.select?.ticketId ? Promise.resolve([]) : new Promise((r) => { release = () => r([]); }),
+    );
+    const rounds = () => prismaMock.captacaoAgendamento.findMany.mock.calls.filter(([a]: any) => !a?.select?.ticketId).length;
     prismaMock.captacaoEmailOutbox.updateMany.mockResolvedValue({ count: 1 });
     prismaMock.captacaoEmailOutbox.deleteMany.mockResolvedValue({ count: 0 });
     prismaMock.captacaoResposta.deleteMany.mockResolvedValue({ count: 0 });
     prismaMock.captacaoAuditLog.deleteMany.mockResolvedValue({ count: 3 });
 
     const handle = startRetentionJob(RETENTION_INTERVAL_MS, 1000, RETENTION_INTERVAL_MS * 10);
-    expect(prismaMock.captacaoAgendamento.findMany).not.toHaveBeenCalled();
+    expect(rounds()).toBe(0);
     await vi.advanceTimersByTimeAsync(1000);
-    expect(prismaMock.captacaoAgendamento.findMany).toHaveBeenCalledTimes(1);
+    expect(rounds()).toBe(1);
     await vi.advanceTimersByTimeAsync(RETENTION_INTERVAL_MS); // ainda rodando: ignorado
-    expect(prismaMock.captacaoAgendamento.findMany).toHaveBeenCalledTimes(1);
+    expect(rounds()).toBe(1);
     release();
     await vi.advanceTimersByTimeAsync(0);
     // confirmações vencidas (1) + criados antes do corte (1); auditoria vencida apagada
     expect(console.info).toHaveBeenCalledWith(expect.stringContaining("outboxLimpos=2"));
     expect(console.info).toHaveBeenCalledWith(expect.stringContaining("auditoriaApagada=3"));
     await vi.advanceTimersByTimeAsync(RETENTION_INTERVAL_MS);
-    expect(prismaMock.captacaoAgendamento.findMany).toHaveBeenCalledTimes(2);
+    expect(rounds()).toBe(2);
     release();
     await handle.stop();
     await vi.advanceTimersByTimeAsync(RETENTION_INTERVAL_MS * 2);
-    expect(prismaMock.captacaoAgendamento.findMany).toHaveBeenCalledTimes(2);
+    expect(rounds()).toBe(2);
   });
 
   it("erro vai para o log só com o código", async () => {

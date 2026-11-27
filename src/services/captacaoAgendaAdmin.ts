@@ -16,8 +16,6 @@ import { CaptacaoAgendamentoModel, type CalendarFilter, type AppointmentDetail, 
 import { CaptacaoEmailOutboxModel } from "../models/CaptacaoEmailOutbox.ts";
 import { CaptacaoGlobalConsentModel } from "../models/CaptacaoGlobalConsent.ts";
 import { CaptacaoQuestionarioModel, type QuestionarioFull } from "../models/CaptacaoQuestionario.ts";
-import { ServiceModel } from "../models/Service.ts";
-import { UnitModel } from "../models/Unit.ts";
 import {
   AdminAppointmentsQuerySchema,
   AdminCalendarItemsQuerySchema,
@@ -70,8 +68,7 @@ import {
 import type { CaptacaoLevel } from "../utils/requireAdmin.ts";
 import { audit } from "./captacaoAudit.ts";
 import { eraseProfile, eraseProfileOfAppointment, findProfileMeta } from "./captacaoDonor.ts";
-import { createTicket } from "./TicketService.ts";
-import { SCHEDULED_PRIORITY_CODE } from "../shared/types.ts";
+import { chamada, type Tx } from "../modules/chamada/public/index.ts";
 import { invalidateAvailability } from "./captacaoAvailabilityCache.ts";
 import { cancelAppointment, effectiveStatus, holdsSlot, scheduleInput } from "./captacaoBooking.ts";
 import { EMPTY_GLOBAL_CONSENT, resolveGlobalConsent, type GlobalConsent } from "./captacaoConsentGlobal.ts";
@@ -261,7 +258,7 @@ const toAppointmentDetailDto = (r: AppointmentDetail, sameIpActive: number) => (
 
 /** Unidade existe e está ativa; serviço existe, está ativo e pertence à unidade (sem FK no banco). */
 export async function assertServiceBelongsToUnit(unitId: number, serviceId: number) {
-  const [unit, service] = await Promise.all([UnitModel.findById(unitId), ServiceModel.findById(serviceId)]);
+  const [unit, service] = await Promise.all([chamada.findUnit(unitId), chamada.findService(serviceId)]);
   const fields: Record<string, string> = {};
   if (!unit) fields.unitId = "Unidade não encontrada";
   else if (!unit.isActive) fields.unitId = "Unidade inativa";
@@ -867,49 +864,23 @@ export async function setAttendance(id: number, body: unknown, actor: Actor) {
 async function issueCheckInTicket(
   id: number,
   agenda: { unitId: number; serviceId: number },
-  tx: Prisma.TransactionClient,
+  tx: Tx,
 ): Promise<{ ticket: AttendanceTicket; afterCommit?: () => Promise<void> }> {
   const link = await CaptacaoAgendamentoModel.findTicketLink(id, tx);
   if (link?.ticketId) {
-    const existing = await tx.ticket.findUnique({ where: { id: link.ticketId }, include: { service: { select: { name: true } } } });
-    if (existing) {
-      return {
-        ticket: {
-          id: existing.id,
-          ticketNumber: existing.ticketNumber,
-          isPriority: existing.isPriority,
-          priorityType: existing.priorityType,
-          serviceName: existing.service?.name ?? "",
-        },
-      };
-    }
+    const existing = await chamada.findIssuedTicket(link.ticketId, tx);
+    if (existing) return { ticket: existing };
     // Vínculo órfão (senha apagada): emite uma nova abaixo e regrava o vínculo.
   }
-  const svc = await tx.service.findUnique({ where: { id: agenda.serviceId }, select: { isActive: true } });
-  if (!svc || !svc.isActive) {
+  if (!(await chamada.isServiceActive(agenda.serviceId, tx))) {
     throw new CaptacaoError(409, "TICKET_SERVICE_UNAVAILABLE", "O serviço da agenda está inexistente ou inativo; a senha não pode ser emitida");
   }
-  const created = await createTicket(
-    {
-      serviceId: agenda.serviceId,
-      unitId: agenda.unitId,
-      isPriority: true,
-      priorityType: SCHEDULED_PRIORITY_CODE,
-      customerName: link?.donorName ?? null,
-    },
+  const issued = await chamada.issueScheduledTicket(
+    { serviceId: agenda.serviceId, unitId: agenda.unitId, customerName: link?.donorName ?? null },
     tx,
   );
-  await CaptacaoAgendamentoModel.setTicketId(id, created.ticket.id, tx);
-  return {
-    ticket: {
-      id: created.ticket.id,
-      ticketNumber: created.ticketNumber,
-      isPriority: true,
-      priorityType: SCHEDULED_PRIORITY_CODE,
-      serviceName: created.serviceName,
-    },
-    afterCommit: created.afterCommit,
-  };
+  await CaptacaoAgendamentoModel.setTicketId(id, issued.ticket.id, tx);
+  return issued;
 }
 
 /**

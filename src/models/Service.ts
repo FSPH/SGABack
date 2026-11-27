@@ -1,3 +1,4 @@
+import type { Prisma } from "@prisma/client";
 import { db } from "../lib/prisma.ts";
 
 export class ServiceModel {
@@ -5,8 +6,15 @@ export class ServiceModel {
     return db().service.findMany({ orderBy: { name: "asc" } });
   }
 
-  static async findById(id: number) {
-    return db().service.findUnique({ where: { id } });
+  static async findById(id: number, client: Prisma.TransactionClient = db()) {
+    return client.service.findUnique({ where: { id } });
+  }
+
+  /** Nomes por id em lote (só id e name). */
+  static async namesByIds(ids: number[]): Promise<Map<number, string>> {
+    if (ids.length === 0) return new Map();
+    const rows = await db().service.findMany({ where: { id: { in: ids } }, select: { id: true, name: true } });
+    return new Map(rows.map((r): [number, string] => [r.id, r.name]));
   }
 
   static async create(data: any) {

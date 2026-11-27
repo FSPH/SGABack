@@ -392,25 +392,17 @@ export class CaptacaoAgendamentoModel {
     return count;
   }
 
-  /** Zera o nome do doador copiado para a senha (tickets.customer_name) dos agendamentos `ids`; mantém o vínculo ticket_id. */
-  static async clearTicketNames(tx: Client, ids: number[]): Promise<number> {
-    if (ids.length === 0) return 0;
-    return Number(
-      await tx.$executeRaw`
-      UPDATE "tickets" SET "customer_name" = NULL
-      WHERE "customer_name" IS NOT NULL
-        AND "id" IN (SELECT "ticket_id" FROM "captacao_agendamentos" WHERE "id" IN (${Prisma.join(ids)}) AND "ticket_id" IS NOT NULL)`,
-    );
+  /** Senhas (ticket_id) vinculadas aos agendamentos `ids` (check-in). */
+  static async ticketIdsOf(tx: Client, ids: number[]): Promise<number[]> {
+    if (ids.length === 0) return [];
+    const rows = await tx.captacaoAgendamento.findMany({ where: { id: { in: ids }, ticketId: { not: null } }, select: { ticketId: true } });
+    return rows.map((r) => r.ticketId!);
   }
 
-  /** Zera o nome nas senhas de agendados (ids em captacao_agendamentos.ticket_id) criadas antes do corte. */
-  static async clearScheduledTicketNamesBefore(cutoff: Date): Promise<number> {
-    return Number(
-      await db().$executeRaw`
-      UPDATE "tickets" SET "customer_name" = NULL
-      WHERE "customer_name" IS NOT NULL AND "createdAt" < ${cutoff}
-        AND "id" IN (SELECT "ticket_id" FROM "captacao_agendamentos" WHERE "ticket_id" IS NOT NULL)`,
-    );
+  /** Todas as senhas vinculadas a algum agendamento (check-in), para a limpeza do nome por idade. */
+  static async linkedTicketIds(): Promise<number[]> {
+    const rows = await db().captacaoAgendamento.findMany({ where: { ticketId: { not: null } }, select: { ticketId: true } });
+    return rows.map((r) => r.ticketId!);
   }
 
   /**

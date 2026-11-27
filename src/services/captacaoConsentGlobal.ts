@@ -26,7 +26,7 @@ import {
   type GlobalConsentHead,
   type GlobalConsentVersionRow,
 } from "../models/CaptacaoGlobalConsent.ts";
-import { OperatorDirectoryModel } from "../models/OperatorDirectory.ts";
+import { chamada } from "../modules/chamada/public/index.ts";
 import {
   GLOBAL_CONSENT_TEXT_MAX,
   GlobalConsentPutSchema,
@@ -136,7 +136,7 @@ function impactOf(agendas: ActivePolicy[]): ConsentImpact {
 async function toConfigDto(consent: GlobalConsent, agendas: ActivePolicy[]) {
   const updatedBy =
     consent.updatedBy != null
-      ? { id: consent.updatedBy, name: (await OperatorDirectoryModel.findName(consent.updatedBy)) ?? `Operador #${consent.updatedBy}` }
+      ? { id: consent.updatedBy, name: (await chamada.findOperatorName(consent.updatedBy)) ?? `Operador #${consent.updatedBy}` }
       : null;
   return {
     consentVersion: consent.version,
