@@ -1,0 +1,102 @@
+# Refatoração do banco SGA — diagnóstico e plano em fases
+
+## Contexto
+Pedido: analisar o schema (`SGABack/prisma/schema.prisma`, 36 modelos, módulos **chamada** e **captação**) para uma refatoração cobrindo integridade/deploy, limpeza de legado, normalização e performance. Entrega desta etapa: diagnóstico + plano faseado; cada fase vira um ciclo próprio do `dev-pipeline` (com `migration-safety` + `release-engineer`, `security-engineer`, `compliance-lgpd` onde houver PII/consentimento).
+
+## Diagnóstico (achados principais)
+
+### A. Deploy / integridade — CRÍTICO
+1. **Prod usa `prisma db push`, nunca `migrate deploy`** (`Dockerfile:37`, prisma 7.8.0 fixo ≠ `^7.10.1` do package.json). As migrations SQL são aplicadas **à mão** (`docs/captacao.md:459-461`).
+2. **Índices parciais não estão no schema** → o `db push` a cada boot tende a **dropá-los**: `captacao_agendamentos_person_day_active_key` (1 agendamento ativo/pessoa/dia), `one_draft_key`/`one_published_key` (questionário), `ticket_id_key` (check-in idempotente), `retention_idx`, `pending_expiry_idx`, `sent_at_idx`, `pending_created_at_idx`. Nada alerta (`captacaoReadiness.ts` só checa triggers). **Não confirmado contra o banco real** — fase 0 confirma.
+3. **Sem baseline**: não há migration que crie units/tickets/services/rooms…; a 1ª migration já faz ALTER. `migrate deploy` em banco vazio falha; banco novo via README (só push) nasce **sem CHECKs/triggers/índices parciais**. Migrations 20260818 e 20260922 não são idempotentes.
+4. Nenhum teste roda migrations em Postgres real (`captacaoMigrations.test.ts` é regex sobre texto).
+5. Drop de coluna sem `--accept-data-loss` trava o boot (`&&` + `restart: unless-stopped` → loop).
+
+### B. Chamada
+- **Cascade destrutivo**: `DELETE /admin/units/:id` e `/admin/services/:id` apagam **todo o histórico** de tickets e `ticket_events` (`onDelete: Cascade`, schema:163-164). Fallback "Serviço removido" (`AdminController.ts:190`) nunca dispara.
+- **Junções sem UNIQUE**: `service_rooms`, `workflow_step_rooms`, `display_panel_services`, `display_panel_rooms`; `skipDuplicates` (`admin.ts:223`) é no-op sem unique; diff de salas sem transação. Falta unique `workflow_steps(workflow_id, step_order)`.
+- **`Ticket.calledRooms`** CSV com LIKE não indexável (`DisplayController.ts:58-70`) e **incompleto** (`callNext` não grava, `OperatorController.ts:520`). `ticket_events` (event `called` + `room_id`) já tem o dado completo.
+- **Colunas mortas**: `DisplaySettings.priorityText1..4/priorityEmoji1..4` (display usa `PriorityType`), `Ticket.rating`; semi-mortas: `WorkflowStep.isOptional`, `DisplaySettings.serviceId` (fallback legado).
+- **Strings sem domínio**: `Ticket.status` (inclui `perdida` vs `perdido` legado), `Room.roomType` (front `guiche/sala/consultorio` vs seed `desk/office/med`), `mediaType`. `Ticket.priorityType` sem FK para `priority_types.code`; `Service.priorityCriteria` é CSV de codes.
+- **FKs**: operadores vêm do barramento externo → sem FK possível (ok). `Service.unitId` sem FK (null = global; Totem filtra `=== unitId` e esconde globais — bug à parte).
+- **Tipos/nomes**: tabelas da chamada com colunas `"createdAt"/"updatedAt"` camelCase e `timestamp` sem fuso (código compensa com `AT TIME ZONE 'UTC'`); captação já é `created_at` + `timestamptz(3)`.
+- **Índices** (fila/display/numeração filtram `createdAt >= startOfDay`):
+  - faltam: `tickets(status, service_id, createdAt)`, `tickets(service_id, createdAt)`, `tickets(room_id, status, createdAt)`, `tickets(room_id, called_at desc)`.
+  - redundantes: `tickets[unit_id]` (coberto por `[unit_id, createdAt]`), `tickets[status]` isolado, `workflow_steps[workflow_id]`, `room_occupancies[room_id]`.
+
+### C. Captação
+- **Legado na agenda**: `slot_interval_minutes` (só o trigger-ponte `captacao_regras_fill_interval` e o `capacity_check` dependem); `privacy_notice`, `consent_version`, `health_consent_text`, `guardian_consent_text` (só lidos por `captacaoConsentReport.ts:59`; e `findAll/findById` sem `select` carregam esses TEXT).
+- **Prova legada** `captacao_consent_versions`: código não lê/escreve; tem bloqueio de UPDATE mas **não de DELETE/TRUNCATE** e FK **CASCADE** (agenda sem agendamento apaga a prova).
+- `consent_source` default ainda `'AGENDA'` (novos são sempre GLOBAL); `consent_source_check` está **NOT VALID**.
+- **Índices**: faltam `agendamentos(slot_date, slot_start, id)` (dia/calendário), `donor_cpf` e `donor_email` parciais `WHERE anonymized_at IS NULL` (busca por pessoa faz seq scan); redundantes `agendamentos(created_at)`, `email_outbox(to_email, created_at)`.
+- `audit_log.action` CHECK recriado a cada feature (DROP/ADD com varredura) → candidato a tabela de lookup.
+- `captacao_campanhas` larga (~45 col.): endereço duplicado com parceiro; ganho só de coesão (sempre lida inteira) → **baixa prioridade**.
+- FKs ausentes intencionais (auditoria — manter); `agenda/campanha.unit_id/service_id` podem ganhar FK RESTRICT depois que a chamada deixar de fazer cascade.
+
+### D. Resultado da fase 0 no banco local (sga-postgres, criado pela imagem com `db push`) — 2026-12-01
+Rodado com `npm run db:diagnostico` (somente leitura):
+- **Nenhum** dos 8 índices parciais esperados existe; **nenhum** dos 8 triggers; **zero** CHECKs e zero funções.
+- Mesmo assim `_prisma_migrations` registra 20260818…20261108 como aplicadas e 20261109 (campanhas) como revertida duas
+  vezes: o histórico de migrations **não reflete** o banco (o push recriou/alterou o schema depois).
+- Junções sem duplicatas; sem órfãos em `services.unit_id`, agendas e campanhas; `tickets.status` usa `perdida`
+  (nenhum `perdido`); `rooms.room_type` só tem `desk/office/med` (seed), divergindo do front (`guiche/sala/consultorio`).
+- Agendamentos só `GLOBAL`; agendas sem texto de consentimento legado; `captacao_consent_versions` vazia.
+
+**Antes da fase 1 em homolog/prod:** rodar `npm run db:diagnostico` com o `DATABASE_URL` de cada ambiente e anexar a
+saída ao PR da fase 1 (decide se há duplicatas a limpar antes dos índices únicos).
+
+## Plano em fases (cada fase = PR/ciclo próprio, expand → contract)
+
+### Fase 0 — Diagnóstico do banco real (somente leitura)
+- Em cópia de prod/homolog: `prisma migrate diff --from-config-datasource --to-schema prisma/schema.prisma --script` + consultar `pg_indexes`, `pg_constraint`, `pg_trigger` para saber quais índices parciais/CHECKs/triggers **existem hoje**.
+- Contar duplicatas nas 4 junções e em `workflow_steps(workflow_id, step_order)`; contar `tickets.status` distintos e `rooms.room_type` distintos.
+- Validar prova legada: todo `(agenda, consent_version, kind)` e todo `consent_notice_sha256` de agendamento AGENDA casa com `captacao_consent_versions`.
+- Resultado decide se a Fase 1 precisa **recriar** índices perdidos com urgência.
+
+### Fase 1 — Trocar `db push` por migrations versionadas (prioridade máxima)
+- Ligar `previewFeatures = ["partialIndexes"]` e declarar no schema todos os índices parciais (para o diff do Prisma não dropá-los).
+- Gerar **baseline** `0_baseline` = estado real de prod (schema + CHECKs + funções/triggers + índices parciais), idempotente; mover migrations antigas para `prisma/migrations_archive/` (ajustar caminhos em `captacaoMigrations.test.ts`, `Room.sql.test.ts`, `AnalyticsModel.test.ts`).
+- Prod/homolog: `prisma migrate resolve --applied 0_baseline` (uma vez, documentado).
+- `Dockerfile`: `prisma migrate deploy && node dist/index.js` com a mesma versão do package.json; README/`docs/captacao.md` sem passo manual.
+- Estender `captacaoReadiness.ts` para checar também índices parciais e CHECKs críticos.
+- Teste de migração em Postgres real (container no CI): `migrate deploy` em banco vazio + `migrate diff` vazio contra o schema.
+- Recriar imediatamente índices parciais ausentes (se Fase 0 mostrar perda), com `CREATE UNIQUE INDEX CONCURRENTLY` após limpar violações.
+
+### Fase 2 — Integridade da chamada
+- `onDelete: Restrict` em `tickets → units/services` (e `workflow_steps → services`); exclusão de unidade/serviço passa a soft-delete (`isActive=false`) ou 409 quando há histórico. Ajustar `admin.ts:78-83,159-164`, `Unit.ts:28`, `Service.ts:29` + front (mensagem).
+- Dedupe + `@@unique` nas 4 junções e em `workflow_steps(workflow_id, step_order)`; `setRooms`/`POST /rooms/:id/services` em transação com dedupe do input.
+- FK nullable `services.unit_id → units` (SetNull/Restrict); FK `captacao_agendas/campanhas.unit_id/service_id` RESTRICT (NOT VALID → VALIDATE).
+- `VALIDATE CONSTRAINT captacao_agendamentos_consent_source_check`; default `consent_source` → `'GLOBAL'`.
+
+### Fase 3 — Performance (índices)
+- Criar (CONCURRENTLY, migration sem transação): os 4 índices de `tickets` acima; `captacao_agendamentos(slot_date, slot_start, id)`; parciais `donor_cpf`/`donor_email WHERE anonymized_at IS NULL`.
+- Remover redundantes listados (após `pg_stat_user_indexes` em prod confirmar `idx_scan` ~0).
+- `CaptacaoAgendaModel.findAll/findById/findBySlug` com `select` explícito (sem os TEXT legados).
+
+### Fase 4 — Limpeza de legado (expand/contract)
+- Congelar `captacao_consent_versions`: triggers anti DELETE/TRUNCATE, FK → RESTRICT; copiar textos vigentes faltantes. Reescrever `captacaoConsentReport.ts` para ler dessa tabela.
+- Dropar `captacao_agendas.privacy_notice/consent_version/health_consent_text/guardian_consent_text`.
+- Dropar trigger `captacao_regras_fill_interval`, recriar `capacity_check` sem a coluna, dropar `captacao_agendas.slot_interval_minutes`.
+- Dropar `display_settings.priority_text_1..4/priority_emoji_1..4` (back `admin.ts:454-521` + front `AdminDisplayPanels.tsx`), `tickets.rating`.
+- `calledRooms` → derivar de `ticket_events` (`event_type='called'`, novo índice `ticket_events(room_id, event_type, occurred_at)`), depois dropar a coluna. Corrige também o caso `callNext`.
+- Cada drop: release N para de ler/escrever → release N+1 dropa (prod nunca quebra no meio).
+
+### Fase 5 — Normalização (maior risco, opcional por item)
+- Domínios: CHECK para `tickets.status` (migrar `perdido`→`perdida`), `rooms.room_type` (unificar valores do seed), `display_settings.media_type`; constante central `TICKET_STATUSES` no domínio.
+- FK `tickets.priority_type → priority_types.code` (ON UPDATE CASCADE, RESTRICT delete) e `service_priority_types` N:N no lugar de `Service.priorityCriteria` CSV.
+- `audit_log.action` → tabela `captacao_audit_actions` com FK (fim do DROP/ADD de CHECK por feature).
+- Padronizar chamada para `created_at/updated_at timestamptz(3)` via `@map` + `ALTER COLUMN TYPE timestamptz USING … AT TIME ZONE 'UTC'` (remove os `AT TIME ZONE` do `AnalyticsModel.ts`). Fazer tabela a tabela; `tickets` em janela de manutenção (rewrite).
+- Campanha: extrair endereço/metas/marketing — **só se** houver necessidade funcional (baixo ganho hoje).
+
+## Arquivos críticos
+- `SGABack/prisma/schema.prisma`, `SGABack/prisma/migrations/*`, `SGABack/Dockerfile`, `SGABack/package.json`, `SGABack/README.md`, `SGABack/docs/captacao.md`
+- `SGABack/src/modules/captacao/application/captacaoReadiness.ts`, `.../infra/captacaoMigrations.test.ts`, `.../application/captacaoConsentReport.ts`, `.../infra/CaptacaoAgenda.ts`
+- `SGABack/src/modules/chamada/http/routes/admin.ts`, `.../controllers/OperatorController.ts`, `.../controllers/DisplayController.ts`, `.../infra/Service.ts`, `.../infra/Unit.ts`, `.../infra/AnalyticsModel.ts`
+- `SGAFront/src/components/admin/AdminDisplayPanels.tsx`, `AdminRooms.tsx`
+- `.github/workflows/docker.yml` (job de migração em Postgres real)
+
+## Verificação (por fase)
+- `npm test`, `tsc --noEmit`, lint e build no SGABack (e SGAFront quando tocado) — sem gate de cobertura.
+- Novo teste CI com Postgres real: `prisma migrate deploy` em banco vazio → `prisma migrate diff` contra o schema retorna vazio; checa presença dos índices parciais/CHECKs/triggers.
+- Em homolog: aplicar `migrate resolve` + `migrate deploy`, subir a API, conferir log do readiness sem `CRITICAL`, fluxo de senha (totem → chamar → finalizar), display, e agendamento público (criar/confirmar/cancelar/check-in).
+- Fase 3: `EXPLAIN ANALYZE` das queries de fila, display e busca por pessoa antes/depois.
