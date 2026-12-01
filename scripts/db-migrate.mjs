@@ -1,9 +1,9 @@
 /**
  * Aplica as migrations no boot do container (substitui o antigo `prisma db push`). JS puro: roda na imagem de
  * produção sem tsx. Fluxo:
- *  1. Banco LEGADO (tabelas criadas por `db push`, sem o registro do 0_baseline): roda `db push` uma última vez
- *     (leva as tabelas ao schema desta versão, como antes; sem --accept-data-loss: mudança destrutiva FALHA), marca o
- *     0_baseline como aplicado e segue. Acontece uma única vez por banco.
+ *  1. Banco LEGADO (tabelas criadas por `db push`, sem o registro do 0_baseline): roda `db push` uma última vez com o
+ *     SNAPSHOT do baseline (prisma/legacy-baseline.prisma, sem os índices parciais; sem --accept-data-loss: mudança
+ *     destrutiva FALHA), marca o 0_baseline como aplicado e segue. Acontece uma única vez por banco.
  *  2. `prisma migrate deploy`: aplica o que falta (em banco novo cria tudo a partir do 0_baseline).
  * Registros antigos e concluídos de _prisma_migrations (migrations hoje em prisma/migrations_archive) são ignorados;
  * registro com FALHA pendente aborta com instrução (o deploy recusaria com P3009). Tudo sob advisory lock: duas
@@ -16,7 +16,9 @@ import { join } from "node:path";
 import pg from "pg";
 
 export const BASELINE = "0_baseline";
-const SCHEMA = "prisma/schema.prisma";
+/** Snapshot do schema no estado do 0_baseline: o push legado leva o banco a ESSE estado (não ao atual), e as migrations
+ * seguintes (UNIQUEs, FKs...) rodam pelo deploy, com limpeza de dados e tolerância que o push não tem. */
+const BASELINE_SCHEMA = "prisma/legacy-baseline.prisma";
 /** Chave do advisory lock da conversão (distinta da que o próprio `migrate deploy` usa). */
 const LOCK_KEY = 74_201_2012;
 
@@ -86,7 +88,7 @@ function runStep(step) {
   if (step === "deploy") return run(["migrate", "deploy"]);
   if (step === "resolve-baseline") return run(["migrate", "resolve", "--applied", BASELINE]);
   const tmpSchema = join(tmpdir(), `sga-legacy-push-${process.pid}.prisma`);
-  writeFileSync(tmpSchema, legacyPushSchema(readFileSync(SCHEMA, "utf8")));
+  writeFileSync(tmpSchema, legacyPushSchema(readFileSync(BASELINE_SCHEMA, "utf8")));
   try {
     run(["db", "push", "--schema", tmpSchema]);
   } finally {

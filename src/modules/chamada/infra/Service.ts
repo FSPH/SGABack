@@ -1,5 +1,6 @@
 import type { Prisma } from "@prisma/client";
 import { db } from "../../../platform/db/prisma.ts";
+import { uniqueIds } from "../domain/ids.ts";
 
 export class ServiceModel {
   static async findAll() {
@@ -46,11 +47,12 @@ export class ServiceModel {
     });
   }
 
+  /** Substitui as salas do serviço (sem repetição: UNIQUE (service_id, room_id) no banco). */
   static async setRooms(serviceId: number, roomIds: number[]) {
     return db().$transaction([
       db().serviceRoom.deleteMany({ where: { serviceId } }),
       db().serviceRoom.createMany({
-        data: roomIds.map((roomId: number) => ({ serviceId, roomId })),
+        data: uniqueIds(roomIds).map((roomId) => ({ serviceId, roomId })),
       })
     ]);
   }

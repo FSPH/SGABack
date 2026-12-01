@@ -80,7 +80,7 @@ describe("scripts/db-migrate.mjs: falhas pendentes e URL", () => {
 
 describe("scripts/db-migrate.mjs: legacyPushSchema", () => {
   it("remove só os índices parciais (push recusaria índice único sem --accept-data-loss)", () => {
-    const schema = readFileSync(join(process.cwd(), "prisma", "schema.prisma"), "utf8");
+    const schema = readFileSync(join(process.cwd(), "prisma", "legacy-baseline.prisma"), "utf8");
     const out = legacyPushSchema(schema);
     expect(schema).toMatch(/where:\s*raw\(/);
     expect(out).not.toMatch(/where:\s*raw\(/);
@@ -88,6 +88,22 @@ describe("scripts/db-migrate.mjs: legacyPushSchema", () => {
     expect(out).toContain('@@map("captacao_agendamentos")');
     const removed = schema.split(/\r?\n/).length - out.split("\n").length;
     expect(removed).toBe(8);
+  });
+});
+
+describe("prisma/legacy-baseline.prisma (snapshot do 0_baseline)", () => {
+  it("o entrypoint usa o snapshot, não o schema atual (UNIQUEs/FKs novos vêm das migrations, não do push)", () => {
+    const script = readFileSync(join(process.cwd(), "scripts", "db-migrate.mjs"), "utf8");
+    expect(script).toContain('"prisma/legacy-baseline.prisma"');
+    expect(script).not.toContain('"prisma/schema.prisma"');
+  });
+
+  it("o snapshot cria as mesmas tabelas que o 0_baseline (CI confere o SQL inteiro com migrate diff)", () => {
+    const snapshot = readFileSync(join(process.cwd(), "prisma", "legacy-baseline.prisma"), "utf8");
+    const baseline = readFileSync(join(process.cwd(), "prisma", "migrations", "0_baseline", "migration.sql"), "utf8");
+    const maps = [...snapshot.matchAll(/@@map\("([^"]+)"\)/g)].map((m) => m[1]).sort();
+    const tables = [...baseline.matchAll(/CREATE TABLE "([^"]+)"/g)].map((m) => m[1]).sort();
+    expect(maps).toEqual(tables);
   });
 });
 
