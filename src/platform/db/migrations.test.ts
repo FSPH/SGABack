@@ -125,3 +125,32 @@ describe("20261202000001_integridade_chamada", () => {
     expect(sql).not.toMatch(/UPDATE "workflow_steps"/);
   });
 });
+
+describe("20261203000001_indices_desempenho", () => {
+  const sql = read("20261203000001_indices_desempenho");
+  const baseline = read("0_baseline") + read("20261202000001_integridade_chamada");
+
+  it("transacional, idempotente e sem CONCURRENTLY (o Prisma roda o arquivo como script único)", () => {
+    expect(sql).toMatch(/^BEGIN;\nSET LOCAL lock_timeout = '15s';/m);
+    expect(sql.trimEnd().endsWith("COMMIT;")).toBe(true);
+    expect(sql.replace(/--.*$/gm, "")).not.toMatch(/CONCURRENTLY/);
+    expect(sql).not.toMatch(/CREATE INDEX (?!IF NOT EXISTS)/);
+    expect(sql).not.toMatch(/DROP INDEX (?!IF EXISTS)/);
+  });
+
+  it("só remove índice coberto por outro índice/UNIQUE com as mesmas colunas iniciais", () => {
+    const covering: Record<string, RegExp> = {
+      tickets_service_id_idx: /"tickets_service_id_createdAt_idx" ON "tickets"\("service_id", "createdAt"\)/,
+      tickets_unit_id_idx: /"tickets_unit_id_createdAt_idx" ON "tickets"\("unit_id", "createdAt"\)/,
+      tickets_status_idx: /"tickets_status_service_id_createdAt_idx" ON "tickets"\("status", "service_id", "createdAt"\)/,
+      room_occupancies_room_id_idx: /UNIQUE INDEX "room_occupancies_room_id_operator_id_key" ON "room_occupancies"\("room_id", "operator_id"\)/,
+      service_rooms_service_id_idx: /UNIQUE INDEX IF NOT EXISTS "service_rooms_service_id_room_id_key" ON "service_rooms"\("service_id", "room_id"\)/,
+      workflow_step_rooms_workflow_step_id_idx: /UNIQUE INDEX IF NOT EXISTS "workflow_step_rooms_workflow_step_id_room_id_key"/,
+      display_panel_services_panel_id_idx: /UNIQUE INDEX IF NOT EXISTS "display_panel_services_panel_id_service_id_key"/,
+      display_panel_rooms_panel_id_idx: /UNIQUE INDEX IF NOT EXISTS "display_panel_rooms_panel_id_room_id_key"/,
+    };
+    const dropped = [...sql.matchAll(/DROP INDEX IF EXISTS "([^"]+)"/g)].map((m) => m[1]).sort();
+    expect(dropped).toEqual(Object.keys(covering).sort());
+    for (const [name, cover] of Object.entries(covering)) expect(sql + baseline, name).toMatch(cover);
+  });
+});

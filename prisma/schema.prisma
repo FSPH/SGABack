@@ -121,7 +121,6 @@ model RoomOccupancy {
   updatedAt DateTime @updatedAt
 
   @@unique([roomId, operatorId])
-  @@index([roomId])
   @@index([operatorId])
   @@map("room_occupancies")
 }
@@ -180,11 +179,16 @@ model Ticket {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  @@index([serviceId])
-  @@index([unitId])
   @@index([roomId])
   @@index([workflowId])
-  @@index([status])
+  /// Fila/callNext/display "próximas": status + serviço + dia (substitui o índice só de status).
+  @@index([status, serviceId, createdAt], map: "tickets_status_service_id_createdAt_idx")
+  /// Numeração da senha (por serviço no dia).
+  @@index([serviceId, createdAt], map: "tickets_service_id_createdAt_idx")
+  /// Ativas/capacidade da sala no dia.
+  @@index([roomId, status, createdAt], map: "tickets_room_id_status_createdAt_idx")
+  /// Alternância e últimas chamadas da sala.
+  @@index([roomId, calledAt(sort: Desc)], map: "tickets_room_id_called_at_idx")
   @@index([unitId, createdAt], map: "tickets_unit_id_createdAt_idx")
   @@index([createdAt], map: "tickets_createdAt_idx")
   @@index([finishedAt], map: "tickets_finished_at_idx")
@@ -263,7 +267,6 @@ model WorkflowStepRoom {
   createdAt DateTime @default(now())
 
   @@unique([workflowStepId, roomId])
-  @@index([workflowStepId])
   @@index([roomId])
   @@map("workflow_step_rooms")
 }
@@ -308,7 +311,6 @@ model DisplayPanelService {
   service   Service         @relation(fields: [serviceId], references: [id], onDelete: Cascade)
 
   @@unique([panelId, serviceId])
-  @@index([panelId])
   @@index([serviceId])
   @@map("display_panel_services")
 }
@@ -321,7 +323,6 @@ model DisplayPanelRoom {
   room    Room            @relation(fields: [roomId], references: [id], onDelete: Cascade)
 
   @@unique([panelId, roomId])
-  @@index([panelId])
   @@index([roomId])
   @@map("display_panel_rooms")
 }
@@ -352,7 +353,6 @@ model ServiceRoom {
   createdAt DateTime @default(now())
 
   @@unique([serviceId, roomId])
-  @@index([serviceId])
   @@index([roomId])
   @@map("service_rooms")
 }
@@ -765,8 +765,13 @@ model CaptacaoAgendamento {
   /// Um agendamento ativo por pessoa/agenda/dia; check-in idempotente (uma senha por agendamento).
   @@unique([agendaId, personKey, slotDate], map: "captacao_agendamentos_person_day_active_key", where: raw("status = ANY (ARRAY['AGENDADO'::text, 'PENDENTE_CONFIRMACAO'::text])"))
   @@unique([ticketId], map: "captacao_agendamentos_ticket_id_key", where: raw("ticket_id IS NOT NULL"))
+  /// Busca por pessoa (CPF/e-mail) só em agendamentos não anonimizados.
+  @@index([donorCpf], map: "captacao_agendamentos_donor_cpf_idx", where: raw("anonymized_at IS NULL"))
+  @@index([donorEmail], map: "captacao_agendamentos_donor_email_idx", where: raw("anonymized_at IS NULL"))
   @@index([agendaId, slotDate, status])
   @@index([agendaId, slotStart])
+  /// Agendamentos do dia / calendário (filtram por slot_date sem agenda, ordenam por slot_start, id).
+  @@index([slotDate, slotStart, id])
   @@index([createdAt])
   @@index([personKey])
   @@index([agendaId, ipHash, slotDate])

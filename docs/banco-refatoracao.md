@@ -177,3 +177,19 @@ com `--accept-data-loss`, perderia a ocupação atual (a migration `202609220000
   confere que o snapshot gera exatamente o `0_baseline`.
 - Validado em Postgres real: banco novo, clone legado (2095 tickets preservados), clone com duplicatas e órfão (deploy
   não cai; duplicatas removidas; FK órfã `NOT VALID`), e exclusão real de unidade/serviço com histórico -> `P2003`.
+
+## Fase 3 — entregue (branch `db/fase-3-indices`)
+
+- Migration `20261203000001_indices_desempenho` (transacional, `lock_timeout`, sem `CONCURRENTLY` — o Prisma roda o
+  arquivo como script único; no deploy a API está parada):
+  - novos: `tickets(status, service_id, createdAt)`, `tickets(service_id, createdAt)`, `tickets(room_id, status, createdAt)`,
+    `tickets(room_id, called_at DESC)`, `captacao_agendamentos(slot_date, slot_start, id)` e parciais
+    `donor_cpf` / `donor_email WHERE anonymized_at IS NULL`;
+  - removidos só os estruturalmente redundantes (prefixo de outro índice/UNIQUE): `tickets_service_id_idx`,
+    `tickets_unit_id_idx`, `tickets_status_idx`, `room_occupancies_room_id_idx` e o 1º índice das 4 junções.
+- **Não removidos (dependem de uso real):** `captacao_agendamentos(created_at)` e `captacao_email_outbox(to_email,
+  created_at)`. Antes de remover: `npm run db:diagnostico` em produção (seção "Uso dos índices") com `idx_scan` ~0
+  depois de um período representativo.
+- Ganho de desempenho **não medido**: o banco local tem pouco volume (o planejador ainda escolhe outros índices). Medir
+  com `EXPLAIN (ANALYZE, BUFFERS)` da fila/display/busca por pessoa num clone de produção.
+- O `select` explícito em `CaptacaoAgendaModel` (sem os TEXT legados) saiu do escopo: a fase 4 remove essas colunas.
