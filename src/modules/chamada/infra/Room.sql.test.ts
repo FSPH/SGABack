@@ -17,7 +17,7 @@ const { RoomModel } = await import("./Room.ts");
 
 const schema = readFileSync(resolve(process.cwd(), "prisma/schema.prisma"), "utf8");
 const migrations = readFileSync(
-  resolve(process.cwd(), "prisma/migrations/20261019000001_occupancy_settings/migration.sql"),
+  resolve(process.cwd(), "prisma/migrations_archive/20261019000001_occupancy_settings/migration.sql"),
   "utf8",
 );
 

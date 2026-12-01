@@ -14,7 +14,8 @@ export const routers = { admin: captacaoAdmin, public: captacaoPublic };
 
 /**
  * Boot: links dos e-mails (CAPTACAO_PUBLIC_BASE_URL/CONFIRM_URL) só avisam (o POST público responde 503);
- * tabelas/triggers do consentimento global (db push não cria triggers) só logam CRITICAL em produção, não derrubam.
+ * integridade do banco (triggers do consentimento, índices parciais, CHECKs NOT VALID) só loga CRITICAL em produção,
+ * não derruba.
  */
 export function bootChecks(): void {
   warnCaptacaoBootConfig();

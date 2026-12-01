@@ -100,3 +100,61 @@ saída ao PR da fase 1 (decide se há duplicatas a limpar antes dos índices ún
 - Novo teste CI com Postgres real: `prisma migrate deploy` em banco vazio → `prisma migrate diff` contra o schema retorna vazio; checa presença dos índices parciais/CHECKs/triggers.
 - Em homolog: aplicar `migrate resolve` + `migrate deploy`, subir a API, conferir log do readiness sem `CRITICAL`, fluxo de senha (totem → chamar → finalizar), display, e agendamento público (criar/confirmar/cancelar/check-in).
 - Fase 3: `EXPLAIN ANALYZE` das queries de fila, display e busca por pessoa antes/depois.
+
+## Fase 1 — entregue (branch `db/fase-1-migrations`)
+
+**O que mudou**
+- `prisma/migrations/` passou a ser versionado (estava no `.gitignore`: as migrations nunca chegavam ao CI/imagem).
+- Histórico movido para `prisma/migrations_archive/` (só leitura; testes estáticos continuam lendo de lá).
+- `0_baseline` (gerado por `prisma migrate diff --from-empty`) + `20261201000001_restaura_integridade` (gerada do delta
+  de catálogo entre "só push" e "todas as migrations": 45 CHECKs, 8 funções com `search_path` fixo, 8 triggers,
+  8 índices parciais, seeds `captacao_global_consent_head(1)` e prioridade `scheduled`; transacional, `lock_timeout` 15s).
+- `schema.prisma` declara os 8 índices parciais (`previewFeatures = ["partialIndexes"]`): `migrate diff` sem drift.
+- Boot: `node scripts/db-migrate.mjs` (advisory lock; banco legado = `db push` uma última vez sem os índices parciais +
+  `migrate resolve --applied 0_baseline` + `migrate deploy`; banco novo = `migrate deploy`; aborta com instrução se houver
+  migration com falha pendente). Prisma CLI virou dependência de produção (sem `npx -y` no boot).
+- Prontidão (`captacaoReadiness.ts`, `npm run db:verify`): compara a definição EXATA de cada trigger/índice
+  (`src/platform/db/expectedDbObjects.ts`), acusa ausente/divergente/desabilitado e CHECK `NOT VALID`.
+- CI: job `migrations` (Postgres 16 de serviço; banco novo e legado; idempotência; `migrate diff --exit-code`;
+  `db:verify`); a imagem só é publicada se ele passar, com tag `latest` e `${{ github.sha }}`.
+
+**Validado localmente:** banco novo, clone do banco local (legado, 2095 tickets preservados), banco com duplicatas e
+CHECK violado (deploy não cai; prontidão acusa), trigger desabilitado (acusado), migration com falha (aborta), e a imagem
+Docker real contra banco novo e legado.
+
+### Runbook do primeiro deploy
+
+**Homolog** (schema de `homologacao` = baseline; só os índices parciais mudam):
+1. `pg_dump` de homolog → restaurar num Postgres 16 local. No clone: `SELECT migration_name, finished_at, rolled_back_at
+   FROM _prisma_migrations;` (falha pendente → `prisma migrate resolve --rolled-back <nome>`), `npm run db:diagnostico`,
+   `npm run db:migrate` 2x, `npx prisma migrate diff --from-config-datasource --to-schema prisma/schema.prisma --exit-code`,
+   `npm run db:verify`.
+2. CI verde (quality + migrations + docker) no SHA.
+3. `pg_dump` de homolog; conferir `pg_stat_activity` (nenhuma sessão `idle in transaction` em `captacao_*`).
+4. `docker compose pull && up -d`; `docker logs -f`: esperado "banco legado (db push)", push sem mudança destrutiva,
+   resolve, deploy da `20261201000001`. Depois `db:verify` (ou o log `[captacao] CRITICAL` do boot).
+5. Falha na `20261201000001` (ex.: `lock_timeout`): nada muda no banco (transação). `docker compose run --rm
+   --entrypoint sh api -c "npx --no-install prisma migrate resolve --rolled-back 20261201000001_restaura_integridade"`,
+   corrigir a causa, subir de novo.
+6. **Rollback = restaurar o dump.** Voltar só a imagem antiga NÃO basta: o `db push` dela apaga os índices parciais e o
+   deploy seguinte não os recria (a migration já consta como aplicada) — a prontidão acusa; recriar com o bloco de
+   índices da `20261201000001` via `psql`.
+
+**Produção — BLOQUEADOR (já existia antes desta fase):** o banco de prod está no schema de `origin/main` (15 models;
+`rooms.operator_id/operator_name` ainda existem). O push legado recusa dropar essas colunas (boot em loop) e, se forçado
+com `--accept-data-loss`, perderia a ocupação atual (a migration `20260922000001` fazia o backfill em
+`room_occupancies` antes do DROP). Antes de trocar a imagem em prod:
+1. Clone do dump de prod; descobrir a última migration arquivada aplicada (colunas de `rooms`, existência de
+   `room_occupancies`, `system_settings`, `ticket_events`, `captacao_*`).
+2. No clone: aplicar com `psql -v ON_ERROR_STOP=1` as migrations de `prisma/migrations_archive/` que faltam, em ordem;
+   depois o fluxo novo (`db:migrate` 2x, `migrate diff --exit-code`, `db:verify`); comparar contagens de `rooms` e
+   `room_occupancies`.
+3. Janela de manutenção: dump, parar a API, repetir o passo 2 em prod, subir a imagem nova, seguir 4–6 de homolog.
+
+### Pendências apontadas nas revisões (para as próximas fases)
+- **Segurança (fase 2):** role de migração separada da role da aplicação (`MIGRATION_DATABASE_URL`); a de runtime só com
+  DML e `REVOKE UPDATE, DELETE, TRUNCATE` nas tabelas de consentimento — hoje a mesma role é dona das tabelas e poderia
+  desabilitar os triggers.
+- **Integridade (fase 2):** se a prontidão acusar índice único ausente por duplicata, migration de limpeza + criação sem
+  tolerância; alerta monitorado (não só log).
+- **Release:** `USER node` no Dockerfile; `permissions: contents: read` e actions fixadas por SHA nos workflows.
