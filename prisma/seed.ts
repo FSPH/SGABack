@@ -48,16 +48,16 @@ async function main() {
 
   // 4. Salas (Locais físicos de atendimento)
   const recepcao = await prisma.room.create({
-    data: { unitId: unit.id, name: "Recepção Central", roomType: "desk" },
+    data: { unitId: unit.id, name: "Recepção Central", roomType: "guiche" },
   });
   const preTriagem = await prisma.room.create({
-    data: { unitId: unit.id, name: "Box de Pré-Triagem (Sinais Vitais)", roomType: "office" },
+    data: { unitId: unit.id, name: "Box de Pré-Triagem (Sinais Vitais)", roomType: "sala" },
   });
   const triagemClinica = await prisma.room.create({
-    data: { unitId: unit.id, name: "Consultório de Triagem Clínica", roomType: "office" },
+    data: { unitId: unit.id, name: "Consultório de Triagem Clínica", roomType: "consultorio" },
   });
   const salaColeta = await prisma.room.create({
-    data: { unitId: unit.id, name: "Salão de Coleta de Sangue", roomType: "med" },
+    data: { unitId: unit.id, name: "Salão de Coleta de Sangue", roomType: "consultorio" },
   });
 
   // 5. Workflow (O Cérebro do Fluxo)

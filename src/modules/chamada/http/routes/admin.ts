@@ -18,6 +18,7 @@ import { SCHEDULED_PRIORITY_CODE } from "../../domain/types.ts";
 import { bodyLimit } from "hono/body-limit";
 import { prismaCode } from "../../../../platform/db/prismaErrors.ts";
 import { uniqueIds } from "../../domain/ids.ts";
+import { MEDIA_TYPES } from "../../domain/domains.ts";
 
 /**
  * Exclusão barrada pelas FKs RESTRICT (histórico de senhas, serviços, etapas de workflow, agendas de captação):
@@ -435,7 +436,11 @@ admin.put("/priority-types/:id", async (c) => {
 admin.delete("/priority-types/:id", async (c) => {
   const id = Number(c.req.param("id"));
   if (await isScheduledType(id)) return c.json(SCHEDULED_PROTECTED, 409);
-  await db().priorityType.delete({ where: { id } });
+  const conflict = await deleteOrConflict(
+    () => db().priorityType.delete({ where: { id } }),
+    "Há senhas com este tipo de prioridade e ele não pode ser excluído. Desative-o.",
+  );
+  if (conflict) return conflict;
   await broadcastUpdate(null, { type: "priorities_updated" });
   return c.json({ success: true });
 });
@@ -512,6 +517,9 @@ admin.post("/display-panels", async (c) => {
   const prisma = db();
   const links = parsePanelLinks(data);
   if (!links) return c.json({ error: "Informe ao menos um serviço ou uma sala para o painel" }, 400);
+  if (data.media_type && !(MEDIA_TYPES as readonly string[]).includes(data.media_type)) {
+    return c.json({ error: `Tipo de mídia inválido. Use: ${MEDIA_TYPES.join(", ")}`, code: "INVALID_MEDIA_TYPE" }, 400);
+  }
   
   const panel = await prisma.$transaction(async (tx) => {
   const panel = await tx.displaySettings.create({
@@ -548,6 +556,9 @@ admin.put("/display-panels/:id", async (c) => {
   const prisma = db();
   const links = parsePanelLinks(data);
   if (!links) return c.json({ error: "Informe ao menos um serviço ou uma sala para o painel" }, 400);
+  if (data.media_type && !(MEDIA_TYPES as readonly string[]).includes(data.media_type)) {
+    return c.json({ error: `Tipo de mídia inválido. Use: ${MEDIA_TYPES.join(", ")}`, code: "INVALID_MEDIA_TYPE" }, 400);
+  }
 
   await prisma.$transaction(async (tx) => {
   await tx.displaySettings.update({
