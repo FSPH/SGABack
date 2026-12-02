@@ -115,6 +115,59 @@ export class WorkflowController {
     return c.json({ success: true });
   }
 
+  /**
+   * Edição granular de UMA etapa (nome, opcional e/ou salas) sem recriar o fluxo: o que não vier no corpo não muda,
+   * `room_ids` substitui o conjunto de salas (diff: remove as que saíram, cria só as novas). Ordem das etapas não muda aqui.
+   */
+  static async updateStep(c: Context) {
+    const prisma = db();
+    const workflowId = Number(c.req.param("id"));
+    const stepId = Number(c.req.param("stepId"));
+    if (!Number.isInteger(workflowId) || workflowId <= 0 || !Number.isInteger(stepId) || stepId <= 0) {
+      return c.json({ success: false, code: "INVALID_STEP", error: "Etapa inválida" }, 400);
+    }
+    const body = await c.req.json().catch(() => null);
+    if (!body || typeof body !== "object") return c.json({ success: false, code: "INVALID_STEP", error: "Corpo inválido" }, 400);
+
+    const data: { name?: string; isOptional?: boolean } = {};
+    if (body.name !== undefined) {
+      const name = typeof body.name === "string" ? body.name.trim() : "";
+      if (!name || name.length > 100) {
+        return c.json({ success: false, code: "INVALID_STEP_NAME", error: "Nome da etapa obrigatório (até 100 caracteres)" }, 400);
+      }
+      data.name = name;
+    }
+    if (body.is_optional !== undefined) data.isOptional = body.is_optional === true || body.is_optional === 1;
+    const roomIds = body.room_ids !== undefined ? uniqueIds(body.room_ids) : null;
+    if (body.room_ids !== undefined && (!Array.isArray(body.room_ids) || roomIds!.length === 0)) {
+      return c.json({ success: false, code: "STEP_NEEDS_ROOM", error: "A etapa precisa de ao menos uma sala" }, 400);
+    }
+
+    const step = await prisma.workflowStep.findFirst({ where: { id: stepId, workflowId }, select: { id: true } });
+    if (!step) return c.json({ success: false, code: "STEP_NOT_FOUND", error: "Etapa não encontrada neste fluxo" }, 404);
+
+    if (roomIds) {
+      const found = await prisma.room.count({ where: { id: { in: roomIds } } });
+      if (found !== roomIds.length) {
+        return c.json({ success: false, code: "ROOM_NOT_FOUND", error: "Alguma sala informada não existe" }, 400);
+      }
+    }
+
+    await prisma.$transaction(async (tx) => {
+      if (Object.keys(data).length > 0) await tx.workflowStep.update({ where: { id: stepId }, data });
+      if (roomIds) {
+        await tx.workflowStepRoom.deleteMany({ where: { workflowStepId: stepId, roomId: { notIn: roomIds } } });
+        await tx.workflowStepRoom.createMany({
+          data: roomIds.map((roomId) => ({ workflowStepId: stepId, roomId })),
+          skipDuplicates: true,
+        });
+      }
+    });
+
+    await broadcastUpdate(null, { type: "workflows_updated" });
+    return c.json({ success: true });
+  }
+
   static async deleteWorkflow(c: Context) {
     const id = Number(c.req.param("id"));
     await db().workflow.delete({ where: { id } });
