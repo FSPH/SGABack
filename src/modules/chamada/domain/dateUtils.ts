@@ -14,24 +14,6 @@ export function getStartOfToday(): Date {
 }
 
 /**
- * Returns a Date object representing the end of the current day (23:59:59.999).
- */
-export function getEndOfToday(): Date {
-  const date = new Date();
-  date.setHours(23, 59, 59, 999);
-  return date;
-}
-
-/**
- * Calculates the start of a specific day for a given date.
- */
-export function getStartOfDay(date: Date | string): Date {
-  const d = new Date(date);
-  d.setHours(0, 0, 0, 0);
-  return d;
-}
-
-/**
  * Standardizes the 3-hour offset logic used in stats.
  */
 export function getBusinessDayStart(): Date {
