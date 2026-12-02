@@ -10,92 +10,12 @@ on:
 
 jobs:
 
-  quality:
-
-    runs-on: ubuntu-latest
-
-    env:
-
-      # prisma.config.ts usa env("DATABASE_URL"); os testes mockam o Prisma (nenhuma conexão real).
-
-      DATABASE_URL: postgresql://dummy:dummy@localhost:5432/dummy
-
-    steps:
-
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-node@v4
-
-        with:
-
-          node-version: 22
-
-          cache: npm
-
-      - run: npm ci
-
-      - run: npx prisma generate
-
-      - run: npm run typecheck
-
-      - run: npm run lint
-
-      - run: npm test
-
-  # Migrations contra Postgres real (os testes unitários mockam o Prisma): banco NOVO e banco LEGADO (db push).
-  migrations:
-    runs-on: ubuntu-latest
-    services:
-      postgres:
-        image: postgres:16-alpine
-        env:
-          POSTGRES_PASSWORD: postgres
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
-    env:
-      PGPASSWORD: postgres
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-      - run: npm ci
-      - run: npx prisma generate
-        env:
-          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/postgres
-      - name: Snapshot do baseline (prisma/legacy-baseline.prisma) igual ao 0_baseline
-        env:
-          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/postgres
-        run: |
-          npx prisma migrate diff --from-empty --to-schema prisma/legacy-baseline.prisma --script > /tmp/snapshot.sql
-          diff <(grep -v '^Loaded' /tmp/snapshot.sql) prisma/migrations/0_baseline/migration.sql
-      - name: Cria os bancos de teste
-        run: psql -h localhost -U postgres -c "CREATE DATABASE novo" -c "CREATE DATABASE legado"
-      - name: Banco novo - deploy, idempotência, sem drift e garantias presentes
-        env:
-          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/novo
-        run: |
-          npm run db:migrate
-          npm run db:migrate
-          npx prisma migrate diff --from-config-datasource --to-schema prisma/schema.prisma --exit-code
-          npm run db:verify
-      - name: Banco legado (criado por db push) - conversão e garantias presentes
-        env:
-          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/legado
-        run: |
-          # banco legado = criado por db push no estado do baseline (snapshot versionado)
-          npx prisma db push --schema prisma/legacy-baseline.prisma
-          npm run db:migrate
-          npm run db:migrate
-          npx prisma migrate diff --from-config-datasource --to-schema prisma/schema.prisma --exit-code
-          npm run db:verify
+  ci:
+    uses: ./.github/workflows/ci.yml
 
   docker:
 
-    needs: [quality, migrations]
+    needs: [ci]
 
     runs-on: ubuntu-latest
 
