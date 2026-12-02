@@ -155,11 +155,9 @@ model Ticket {
   pausedAt   DateTime? @map("paused_at")
   finishedAt DateTime? @map("finished_at")
 
-  roomId      Int?    @map("room_id")
-  operatorId  Int?    @map("operator_id")
-  notes       String?
-  rating      Int?
-  calledRooms String? @default("") @map("called_rooms")
+  roomId     Int?    @map("room_id")
+  operatorId Int?    @map("operator_id")
+  notes      String?
 
   workflowId        Int?    @map("workflow_id")
   currentStep       Int?    @default(1) @map("current_step")
@@ -282,16 +280,6 @@ model DisplaySettings {
   youtubeLoop    Boolean @default(true) @map("youtube_loop") // Loop no YouTube
   playMediaAudio Boolean @default(false) @map("play_media_audio")
 
-  priorityText1 String @default("Pessoas idosas (60 anos ou mais)") @map("priority_text_1")
-  priorityText2 String @default("Gestantes e lactantes") @map("priority_text_2")
-  priorityText3 String @default("Pessoas com deficiência") @map("priority_text_3")
-  priorityText4 String @default("Pessoas com crianças de colo") @map("priority_text_4")
-
-  priorityEmoji1 String @default("👴") @map("priority_emoji_1")
-  priorityEmoji2 String @default("🤰") @map("priority_emoji_2")
-  priorityEmoji3 String @default("♿") @map("priority_emoji_3")
-  priorityEmoji4 String @default("👶") @map("priority_emoji_4")
-
   service       Service?              @relation(fields: [serviceId], references: [id], onDelete: SetNull)
   panelServices DisplayPanelService[]
   panelRooms    DisplayPanelRoom[]
@@ -413,8 +401,6 @@ model CaptacaoAgenda {
   status                   String  @default("DRAFT")
   /// IANA (ex.: America/Sao_Paulo). Todas as regras são horário de parede neste fuso.
   timezone                 String  @default("America/Sao_Paulo")
-  /// LEGADO (intervalo agora vive só nas regras): coluna mantida com default 15 só para INSERTs que a omitem; não é lida.
-  slotIntervalMinutes      Int     @default(15) @map("slot_interval_minutes")
   /// Vagas por bloco.
   slotCapacity             Int     @map("slot_capacity")
   /// Vagas por dia (null = só o limite por bloco).
@@ -426,20 +412,12 @@ model CaptacaoAgenda {
   instructions             String?
   /// Campos do doador pedidos por esta agenda: { campo: "REQUIRED" | "OPTIONAL" } (ver shared/captacao.ts).
   requiredFields           Json    @default("{}") @map("required_fields")
-  /// LEGADO (consentimento agora é global: captacao_global_consent_*): colunas mantidas, não são lidas nem escritas
-  /// pelo código; ficam só para o relatório do jurídico e para a prova dos agendamentos antigos.
-  privacyNotice            String? @map("privacy_notice")
-  consentVersion           String  @default("legacy") @map("consent_version")
   publishedQuestionnaireId Int?    @map("published_questionnaire_id")
   /// Faixa etária aceita (anos completos no dia do horário, fuso da agenda). null = sem limite.
   minAge                   Int?    @map("min_age")
   maxAge                   Int?    @map("max_age")
   /// Aceita menores de 18 (com autorização do responsável). minAge < 18 também implica aceitar.
   acceptsMinors            Boolean @default(false) @map("accepts_minors")
-  /// LEGADO (ver privacyNotice): consentimento de saúde por agenda.
-  healthConsentText        String? @map("health_consent_text")
-  /// LEGADO (ver privacyNotice): autorização do responsável por agenda.
-  guardianConsentText      String? @map("guardian_consent_text")
   /// Política de e-mail do doador (shared/captacaoDelivery.ts): REQUIRED | OPTIONAL | OFF. CHECKs na migration 20261105000001.
   donorEmailMode           String  @default("REQUIRED") @map("donor_email_mode")
   /// EMAIL_CONFIRM (double opt-in; exige donorEmailMode REQUIRED) | NOTIFY_ONLY (nasce AGENDADO; e-mail só avisa).
@@ -783,7 +761,8 @@ model CaptacaoAgendamento {
 
 /// Versão imutável de um texto de consentimento de uma agenda (prova de consentimento).
 /// kind: PRIVACY (aviso) | HEALTH (dados de saúde) | GUARDIAN (responsável); todos sob a consentVersion da agenda.
-/// Gravada quando a versão nasce/muda; UPDATE bloqueado por trigger (migration 20261029000003).
+/// PROVA LEGADA congelada (consentimento por agenda, anterior ao global): o código não grava mais; UPDATE, DELETE e
+/// TRUNCATE bloqueados por trigger (20261204000001). Os textos que viviam em colunas da agenda foram copiados para cá.
 model CaptacaoConsentVersion {
   id           Int      @id @default(autoincrement())
   agendaId     Int      @map("agenda_id")
@@ -793,7 +772,8 @@ model CaptacaoConsentVersion {
   noticeSha256 String   @map("notice_sha256")
   createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
 
-  agenda CaptacaoAgenda @relation(fields: [agendaId], references: [id], onDelete: Cascade)
+  /// RESTRICT: a prova legada nunca é apagada junto com a agenda (antes CASCADE).
+  agenda CaptacaoAgenda @relation(fields: [agendaId], references: [id], onDelete: Restrict)
 
   @@unique([agendaId, kind, version])
   @@map("captacao_consent_versions")

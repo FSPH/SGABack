@@ -3,7 +3,8 @@
  * diagnóstico, para a verificação de prontidão no boot e para o teste das migrations). `def` é a definição EXATA
  * que o Postgres devolve (pg_get_triggerdef / pg_indexes.indexdef): a prontidão compara por igualdade, então um
  * objeto homônimo adulterado (outra tabela, outros eventos, outra função, outro predicado, não-único) é acusado.
- * Criados por prisma/migrations/0_baseline (índices) e 20261201000001_restaura_integridade (todos).
+ * Criados por prisma/migrations/0_baseline (índices), 20261201000001_restaura_integridade e 20261204000001_limpeza_legado
+ * (congelamento da prova legada; o trigger-ponte captacao_regras_fill_interval foi removido nela).
  */
 
 export type ExpectedIndex = { name: string; def: string };
@@ -53,9 +54,14 @@ export const EXPECTED_TRIGGER_DEFS: readonly ExpectedTrigger[] = [
     def: "CREATE TRIGGER captacao_consent_versions_no_update BEFORE UPDATE ON public.captacao_consent_versions FOR EACH ROW EXECUTE FUNCTION captacao_consent_versions_immutable()",
   },
   {
-    name: "captacao_regras_fill_interval",
-    table: "captacao_agenda_regras",
-    def: "CREATE TRIGGER captacao_regras_fill_interval BEFORE INSERT OR UPDATE ON public.captacao_agenda_regras FOR EACH ROW EXECUTE FUNCTION captacao_regras_fill_interval()",
+    name: "captacao_consent_versions_no_delete",
+    table: "captacao_consent_versions",
+    def: "CREATE TRIGGER captacao_consent_versions_no_delete BEFORE DELETE ON public.captacao_consent_versions FOR EACH ROW EXECUTE FUNCTION captacao_consent_versions_immutable()",
+  },
+  {
+    name: "captacao_consent_versions_no_truncate",
+    table: "captacao_consent_versions",
+    def: "CREATE TRIGGER captacao_consent_versions_no_truncate BEFORE TRUNCATE ON public.captacao_consent_versions FOR EACH STATEMENT EXECUTE FUNCTION captacao_consent_versions_immutable()",
   },
   {
     name: "captacao_global_consent_versions_immutable",

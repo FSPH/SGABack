@@ -83,7 +83,6 @@ export const TicketSchema = z.object({
   room_id: z.number().nullable(),
   operator_id: z.number().nullable(),
   notes: z.string().nullable(),
-  rating: z.number().nullable(),
   created_at: z.string(),
   updated_at: z.string(),
   service_name: z.string().optional(),

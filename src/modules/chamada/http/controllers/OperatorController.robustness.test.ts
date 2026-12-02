@@ -72,7 +72,7 @@ const get = (path: string, user: unknown = { id: 5 }) =>
 const ROOM = { id: 1, isActive: true, maxCapacity: 1, priorityAlternationCount: 0, canFinalize: false };
 const mkTicket = (extra: any = {}) => ({
   id: 10, status: "called", roomId: 1, operatorId: 5, serviceId: 5, workflowId: null, currentStep: 1,
-  notes: null, isPriority: false, calledRooms: "", createdAt: new Date(), calledAt: null,
+  notes: null, isPriority: false, createdAt: new Date(), calledAt: null,
   startedAt: null, pausedAt: null, service: { name: "S", color: "#fff" }, room: { name: "R" }, ...extra,
 });
 
@@ -493,18 +493,13 @@ describe("12. callTicket", () => {
     prismaMock.ticket.findUnique.mockResolvedValue(mkTicket({ status: "called" }));
   };
 
-  it("absent: reaplica calledRooms (acrescenta a sala) e a claim é condicional a 'absent'", async () => {
-    prep(mkTicket({ status: "absent", calledRooms: "3" }));
+  it("absent: a claim é condicional a 'absent' e grava sala/operador (o histórico de salas fica em ticket_events)", async () => {
+    prep(mkTicket({ status: "absent" }));
     expect((await post("/tickets/10/call", { room_id: 1 })).status).toBe(200);
     const arg = prismaMock.ticket.updateMany.mock.calls[0][0];
     expect(arg.where).toEqual({ id: 10, status: "absent" });
-    expect(arg.data.calledRooms).toBe("3,1");
-  });
-
-  it("calledRooms não duplica a sala", async () => {
-    prep(mkTicket({ status: "waiting", calledRooms: "1,3" }));
-    await post("/tickets/10/call", { room_id: 1 });
-    expect(prismaMock.ticket.updateMany.mock.calls[0][0].data.calledRooms).toBe("1,3");
+    expect(arg.data).toMatchObject({ status: "called", roomId: 1 });
+    expect(arg.data).not.toHaveProperty("calledRooms");
   });
 
   it("serviço não vinculado à sala -> 403; status inválido/inexistente -> 404", async () => {

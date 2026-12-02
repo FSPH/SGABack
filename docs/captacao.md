@@ -401,7 +401,10 @@ caracteres) tira todas as agendas do ar** (404 em vitrine, página, disponibilid
   por nível da Captação; gestão (`/captacao`) e atendimento recebem 403; barramento fora do ar, 503.
 - Agenda: criar/atualizar com `privacyNotice`, `healthConsentText`, `guardianConsentText` ou `consentVersion` no
   corpo => `400` explícito (não é ignorado). O DTO da agenda não expõe mais esses campos. Colunas legadas
-  (`privacy_notice`, `consent_version`, `health_consent_text`, `guardian_consent_text`) ficam no banco, sem uso.
+  (`privacy_notice`, `consent_version`, `health_consent_text`, `guardian_consent_text`) foram **removidas** na migration
+  `20261204000001_limpeza_legado`; antes do drop, os textos que existiam nelas foram copiados para
+  `captacao_consent_versions` (prova legada, imutável: UPDATE/DELETE/TRUNCATE bloqueados e FK RESTRICT). Por isso uma agenda
+  com prova legada não pode ser excluída, só inativada (409).
 - Público: mesmos campos do JSON (`consentVersion`, `privacyNotice`, `requiresHealthConsent`, `healthConsentText`
   só com questionário, `guardianConsentText` só se aceita menores), agora lidos do global. Os GETs usam cache de
   30 s por processo; o POST **nunca** usa cache.

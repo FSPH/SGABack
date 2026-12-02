@@ -55,16 +55,13 @@ export class DisplayController {
 
       // Filtro único de alocação, aplicado em todas as consultas do painel.
       const serviceCond = serviceIds.length > 0 ? { serviceId: { in: serviceIds } } : {};
+      // Senha está numa sala do painel OU foi chamada por uma delas (linha do tempo ticket_events: toda chamada,
+      // inclusive o "chamar próxima", grava o evento com a sala; substitui a antiga coluna CSV called_rooms).
       const calledInPanelRooms = roomIds.length > 0
         ? {
             OR: [
               { roomId: { in: roomIds } },
-              ...roomIds.flatMap(id => [
-                { calledRooms: { equals: String(id) } },
-                { calledRooms: { startsWith: `${id},` } },
-                { calledRooms: { endsWith: `,${id}` } },
-                { calledRooms: { contains: `,${id},` } }
-              ])
+              { events: { some: { eventType: { in: ["called", "recalled"] }, roomId: { in: roomIds } } } },
             ]
           }
         : {};
