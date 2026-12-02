@@ -180,9 +180,15 @@ describe("PUT /rooms/:id — max_operators", () => {
 describe("POST /rooms (create)", () => {
   it("max_operators ausente => null (padrão global)", async () => {
     roomModelMock.create.mockResolvedValue({ id: 1 });
-    const res = await req("POST", "/rooms", { unit_id: 1, name: "S", room_type: "x", max_capacity: 1 });
+    const res = await req("POST", "/rooms", { unit_id: 1, name: "S", room_type: "sala", max_capacity: 1 });
     expect(res.status).toBe(200);
     expect(roomModelMock.create.mock.calls[0][0].maxOperators).toBeNull();
+  });
+
+  it("room_type fora do domínio (guiche/sala/consultorio) => 400 sem gravar", async () => {
+    const res = await req("POST", "/rooms", { unit_id: 1, name: "S", room_type: "desk", max_capacity: 1 });
+    expect(res.status).toBe(400);
+    expect(roomModelMock.create).not.toHaveBeenCalled();
   });
 
   it("aceita override numérico e rejeita inválido", async () => {

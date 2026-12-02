@@ -110,6 +110,7 @@ export function createPrismaMock() {
     captacaoGlobalConsentVersion: crud(),
     captacaoGlobalConsentHead: crud(),
     // createMany como o Prisma devolve ({ count }): a auditoria grava em quase toda rota admin
+    captacaoAuditAction: crud(),
     captacaoAuditLog: { ...crud(), createMany: vi.fn(async ({ data }: { data: unknown[] }) => ({ count: data.length })) },
     $queryRaw: undefined,
     $executeRaw: vi.fn(),

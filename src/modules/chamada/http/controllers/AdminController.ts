@@ -1,4 +1,5 @@
 import { Context } from "hono";
+import { ROOM_TYPES } from "../../domain/domains.ts";
 import { db } from "../../../../platform/db/prisma.ts";
 import { UnitModel } from "../../infra/Unit.ts";
 import { ServiceModel } from "../../infra/Service.ts";
@@ -41,7 +42,7 @@ const intRange = (min: number, max: number) =>
 const roomBaseShape = {
   unit_id: intRange(1, MAX_INT),
   name: z.string().trim().min(1).max(100),
-  room_type: z.string().trim().min(1).max(50),
+  room_type: z.enum(ROOM_TYPES),
   max_capacity: intRange(1, 100),
   priority_alternation_count: intRange(0, 100),
 };

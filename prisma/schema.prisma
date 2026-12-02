@@ -142,13 +142,15 @@ model RoomCancelReason {
 }
 
 model Ticket {
-  id           Int     @id @default(autoincrement())
-  ticketNumber String  @map("ticket_number")
-  serviceId    Int     @map("service_id")
-  unitId       Int     @map("unit_id")
-  isPriority   Boolean @default(false) @map("is_priority")
-  priorityType String? @map("priority_type")
-  status       String  @default("waiting")
+  id              Int           @id @default(autoincrement())
+  ticketNumber    String        @map("ticket_number")
+  serviceId       Int           @map("service_id")
+  unitId          Int           @map("unit_id")
+  isPriority      Boolean       @default(false) @map("is_priority")
+  priorityType    String?       @map("priority_type")
+  /// FK lógica para priority_types.code (NOT VALID no banco: histórico com código órfão é tolerado).
+  priorityTypeRef PriorityType? @relation(fields: [priorityType], references: [code], onDelete: Restrict, onUpdate: Cascade)
+  status          String        @default("waiting")
 
   calledAt   DateTime? @map("called_at")
   startedAt  DateTime? @map("started_at")
@@ -316,13 +318,14 @@ model DisplayPanelRoom {
 }
 
 model PriorityType {
-  id           Int     @id @default(autoincrement())
+  id           Int      @id @default(autoincrement())
   name         String
   description  String
   emoji        String
-  code         String  @unique
-  isActive     Boolean @default(true) @map("is_active")
-  displayOrder Int     @default(0) @map("display_order")
+  code         String   @unique
+  isActive     Boolean  @default(true) @map("is_active")
+  displayOrder Int      @default(0) @map("display_order")
+  tickets      Ticket[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -811,18 +814,27 @@ model CaptacaoGlobalConsentHead {
 /// Auditoria de acesso/ação sobre agendamentos (admin e exclusão pelo titular). SEM dado pessoal: só ids
 /// e a ação. Sem FK (sobrevive à anonimização). Retenção própria: CAPTACAO_AUDIT_RETENTION_DAYS.
 model CaptacaoAuditLog {
-  id            Int      @id @default(autoincrement())
-  userId        Int?     @map("user_id")
+  id            Int                 @id @default(autoincrement())
+  userId        Int?                @map("user_id")
   action        String
-  agendaId      Int?     @map("agenda_id")
-  agendamentoId Int?     @map("agendamento_id")
+  actionRef     CaptacaoAuditAction @relation(fields: [action], references: [code], onDelete: Restrict, onUpdate: Restrict)
+  agendaId      Int?                @map("agenda_id")
+  agendamentoId Int?                @map("agendamento_id")
   /// Metadados da ação (UPDATE_GLOBAL_CONSENT: tipos, versões, sha256). Nunca texto nem dado pessoal.
   details       Json?
-  at            DateTime @default(now()) @db.Timestamptz(3)
+  at            DateTime            @default(now()) @db.Timestamptz(3)
 
   @@index([at])
   @@index([agendamentoId])
   @@map("captacao_audit_log")
+}
+
+/// Ações de auditoria permitidas (lookup; ação nova = INSERT em migration, espelha AUDIT_ACTIONS).
+model CaptacaoAuditAction {
+  code String             @id
+  logs CaptacaoAuditLog[]
+
+  @@map("captacao_audit_actions")
 }
 
 /// Resposta ao questionário (apagada pela retenção).

@@ -8,6 +8,7 @@ import {
   EXPECTED_TRIGGERS,
 } from "./expectedDbObjects.ts";
 import { AUDIT_ACTIONS } from "../../modules/captacao/application/captacaoAudit.ts";
+import { MEDIA_TYPES, ROOM_TYPES, TICKET_STATUSES } from "../../modules/chamada/domain/domains.ts";
 
 /**
  * Revisão estática de prisma/migrations (a execução real contra Postgres roda no job `migrations` do CI).
@@ -186,5 +187,42 @@ describe("20261204000001_limpeza_legado", () => {
     expect(sql).toMatch(/^BEGIN;\nSET LOCAL lock_timeout = '15s';/m);
     expect(sql.trimEnd().endsWith("COMMIT;")).toBe(true);
     expect(sql.replace(/--.*$/gm, "")).not.toMatch(/DROP COLUMN (?!IF EXISTS)/);
+  });
+});
+
+describe("20261205000001_normalizacao_dominios", () => {
+  const sql = read("20261205000001_normalizacao_dominios");
+  const arrayOf = (constraint: string) => {
+    const m = new RegExp(String.raw`"${constraint}" CHECK \([a-z_]+ = ANY \(ARRAY\[([^\]]*)\]\)\) NOT VALID;`).exec(sql);
+    expect(m, constraint).not.toBeNull();
+    return [...m![1].matchAll(/'([A-Za-z_]+)'::text/g)].map((x) => x[1]);
+  };
+
+  it("CHECKs de domínio == constantes do código (domains.ts)", () => {
+    expect(arrayOf("tickets_status_check")).toEqual([...TICKET_STATUSES]);
+    expect(arrayOf("rooms_room_type_check")).toEqual([...ROOM_TYPES]);
+    expect(arrayOf("display_settings_media_type_check")).toEqual([...MEDIA_TYPES]);
+  });
+
+  it("normaliza os dados legados ANTES de criar as CHECKs", () => {
+    const fix = sql.indexOf(`SET "status" = 'perdida' WHERE "status" = 'perdido'`);
+    expect(fix).toBeGreaterThan(-1);
+    expect(fix).toBeLessThan(sql.indexOf('ADD CONSTRAINT "tickets_status_check"'));
+    expect(sql).toMatch(/WHEN 'desk' THEN 'guiche' WHEN 'office' THEN 'sala' WHEN 'med' THEN 'consultorio'/);
+  });
+
+  it("lookup de ações de auditoria == AUDIT_ACTIONS; a CHECK antiga cai e a FK entra", () => {
+    const block = /INSERT INTO "captacao_audit_actions" \("code"\) VALUES([\s\S]*?)ON CONFLICT/.exec(sql)!;
+    const actions = [...block[1].matchAll(/\('([A-Z_]+)'\)/g)].map((m) => m[1]);
+    expect([...actions].sort()).toEqual([...AUDIT_ACTIONS].sort());
+    expect(sql).toMatch(/DROP CONSTRAINT IF EXISTS "captacao_audit_log_action_check"/);
+    expect(sql).toMatch(/"captacao_audit_log_action_fkey" FOREIGN KEY \("action"\) REFERENCES "captacao_audit_actions"\("code"\)/);
+    expect(sql).toMatch(/"tickets_priority_type_fkey" FOREIGN KEY \("priority_type"\) REFERENCES "priority_types"\("code"\) ON DELETE RESTRICT ON UPDATE CASCADE NOT VALID/);
+  });
+
+  it("transacional e idempotente", () => {
+    expect(sql).toMatch(/^BEGIN;\nSET LOCAL lock_timeout = '15s';/m);
+    expect(sql.trimEnd().endsWith("COMMIT;")).toBe(true);
+    expect(sql).toMatch(/CREATE TABLE IF NOT EXISTS "captacao_audit_actions"/);
   });
 });

@@ -219,3 +219,37 @@ com `--accept-data-loss`, perderia a ocupação atual (a migration `202609220000
     (`npm run captacao:consent-report` lista o que não casa com aceites = 0).
   Registrar data e evidência do deploy aqui.
 - Validado em Postgres real: banco novo, banco legado, divergência de texto (`-pre-drop`) e `db:verify`.
+
+## Fase 5 — entregue em parte (branch `db/fase-5-normalizacao`)
+
+Entregue (migration `20261205000001_normalizacao_dominios`, transacional, idempotente, `lock_timeout`):
+- **Domínios fechados** por CHECK (NOT VALID + VALIDATE tolerante), com a fonte única em
+  `src/modules/chamada/domain/domains.ts` (o teste de migrations compara as duas pontas):
+  `tickets.status` (`waiting, called, in_service, paused, finished, cancelled, absent, perdida, unfit`; `perdido` legado
+  migrado para `perdida`), `rooms.room_type` (`guiche, sala, consultorio`; `desk/office/med` do seed antigo convertidos;
+  valor desconhecido vira `sala` com WARNING, porque uma CHECK NOT VALID ainda bloquearia qualquer UPDATE da linha) e
+  `display_settings.media_type` (`youtube, video, mixed`; desconhecido vira `youtube` com WARNING).
+  A API passa a responder 400 (`room_type` / `INVALID_MEDIA_TYPE`) em vez de gravar valor fora do domínio.
+- **FK `tickets.priority_type → priority_types.code`** (UPDATE CASCADE, DELETE RESTRICT, NOT VALID: histórico com código
+  órfão é tolerado). `DELETE /admin/priority-types/:id` com senhas usando o tipo responde `409 IN_USE` (desativar).
+- **Lookup `captacao_audit_actions`** + FK de `captacao_audit_log.action` no lugar da CHECK recriada a cada feature: ação
+  nova = `INSERT` na tabela em migration nova (sem varrer o log). `AUDIT_ACTIONS` continua sendo a lista do código e o teste
+  a compara com a tabela semeada.
+- Seed (`prisma/seed.ts`) passa a usar `guiche/sala/consultorio`.
+
+Atenção no deploy: se a migration emitir `WARNING ... ficou NOT VALID`, existem linhas antigas fora do domínio (status
+desconhecido em `tickets`, `priority_type` sem cadastro). A constraint já vale para linhas novas; um UPDATE em linha
+antiga violadora é recusado até corrigir o dado. Conferir antes: `SELECT DISTINCT status FROM tickets`,
+`SELECT DISTINCT priority_type FROM tickets WHERE priority_type NOT IN (SELECT code FROM priority_types)`.
+
+**Adiado (decisão consciente, ainda não executado):**
+- `service_priority_types` N:N no lugar de `Service.priorityCriteria` (CSV): exige mudar Totem/AdminServices e um período
+  de escrita dupla (expand/contract); sem ganho de integridade urgente.
+- Padronização `created_at/updated_at timestamptz(3)` das tabelas da chamada e remoção dos `AT TIME ZONE` do
+  `AnalyticsModel`: reescreve `tickets` e muda a semântica de toda query SQL crua com datas; deve ser feita tabela a tabela,
+  em janela de manutenção, com auditoria de cada `$queryRaw`.
+- Split de `captacao_campanhas`: sem necessidade funcional (baixo ganho).
+
+Operação da migration 20261205: o `ADD CONSTRAINT`/`VALIDATE` em `tickets` varre a tabela dentro da transação única do
+Prisma (lock até o COMMIT; o `lock_timeout` só limita a espera pelo lock). Conferir `SELECT count(*) FROM tickets` e aplicar
+em janela de baixo tráfego; se a tabela for grande, separar os VALIDATEs em migration própria.
