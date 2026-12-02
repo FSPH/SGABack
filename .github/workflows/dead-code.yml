@@ -15,3 +15,5 @@ jobs:
       - run: npm ci
       # falha com arquivo ou dependência órfã (exports não usados não bloqueiam)
       - run: npm run knip
+        env:
+          DATABASE_URL: postgresql://knip:knip@localhost:5432/knip
