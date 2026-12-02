@@ -10,7 +10,7 @@ const { AnalyticsModel, isMissingEventsTable, isMissingTable } = await import(".
 const { parseFilters } = await import("../domain/analytics/filters.ts");
 
 const schema = readFileSync(resolve(process.cwd(), "prisma/schema.prisma"), "utf8");
-const migration = readFileSync(resolve(process.cwd(), "prisma/migrations/20261020000001_analytics_events/migration.sql"), "utf8");
+const migration = readFileSync(resolve(process.cwd(), "prisma/migrations_archive/20261020000001_analytics_events/migration.sql"), "utf8");
 const source = readFileSync(resolve(process.cwd(), "src/modules/chamada/infra/AnalyticsModel.ts"), "utf8");
 
 function block(model: string) {
@@ -292,7 +292,7 @@ describe("fetchStepNames / fetchOperatorNames", () => {
 
 describe("operator_directory: schema == migration", () => {
   it("model Prisma e migration idempotente batem (sem backfill)", () => {
-    const m = readFileSync(resolve(process.cwd(), "prisma/migrations/20261028000001_operator_directory/migration.sql"), "utf8");
+    const m = readFileSync(resolve(process.cwd(), "prisma/migrations_archive/20261028000001_operator_directory/migration.sql"), "utf8");
     expect(schema).toMatch(/@@map\("operator_directory"\)/);
     for (const c of ["operator_id", "name", "updated_at"]) {
       expect(columns("OperatorDirectory").has(c), c).toBe(true);

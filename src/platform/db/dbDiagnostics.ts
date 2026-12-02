@@ -5,29 +5,7 @@
  * só contagens, nomes de objetos e valores de domínio (status, tipos).
  */
 
-/** Índices parciais que só existem via migration SQL (o schema.prisma não os declarava). */
-export const EXPECTED_PARTIAL_INDEXES = [
-  "captacao_agendamentos_person_day_active_key",
-  "captacao_questionarios_one_draft_key",
-  "captacao_questionarios_one_published_key",
-  "captacao_agendamentos_ticket_id_key",
-  "captacao_agendamentos_retention_idx",
-  "captacao_agendamentos_pending_expiry_idx",
-  "captacao_email_outbox_sent_at_idx",
-  "captacao_email_outbox_pending_created_at_idx",
-] as const;
-
-/** Triggers de imutabilidade/consistência criados por migration SQL. */
-export const EXPECTED_TRIGGERS = [
-  "captacao_consent_versions_no_update",
-  "captacao_regras_fill_interval",
-  "captacao_global_consent_versions_immutable",
-  "captacao_global_consent_versions_no_truncate",
-  "captacao_global_consent_versions_check_insert",
-  "captacao_global_consent_head_check_update",
-  "captacao_global_consent_head_no_delete",
-  "captacao_global_consent_head_no_truncate",
-] as const;
+import { EXPECTED_PARTIAL_INDEXES, EXPECTED_TRIGGERS } from "./expectedDbObjects.ts";
 
 export type DiagnosticCheck = { label: string; sql: string };
 

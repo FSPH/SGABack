@@ -21,10 +21,12 @@ Este é o servidor de API do **SGA (Sistema de Gestão de Atendimento)**, constr
    PORT=3001
    ```
 
-3. Suba o banco:
+3. Suba o banco (aplica `prisma/migrations`; o container faz o mesmo no boot):
    ```bash
-   npm run prisma:push
+   npm run db:migrate
    ```
+   Mudança de schema: edite `prisma/schema.prisma` e gere a migration com `npm run prisma:migrate -- --name <nome>`
+   (nunca `prisma db push` em banco compartilhado). Diagnóstico somente leitura: `npm run db:diagnostico`.
 
 4. Rode o servidor:
    ```bash

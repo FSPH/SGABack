@@ -1,0 +1,3 @@
+# Migrations com LF sempre: o checksum do Prisma (_prisma_migrations) e os testes estáticos dependem do conteúdo exato.
+prisma/migrations/** text eol=lf
+prisma/migrations_archive/** text eol=lf

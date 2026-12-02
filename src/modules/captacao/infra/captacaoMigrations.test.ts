@@ -16,7 +16,7 @@ import {
  * garantias do banco que o código assume (backfill do intervalo, imutabilidade das versões globais, CHECK da
  * auditoria alinhado a AUDIT_ACTIONS, migration B só com DROP ... IF EXISTS).
  */
-const DIR = join(process.cwd(), "prisma", "migrations");
+const DIR = join(process.cwd(), "prisma", "migrations_archive");
 const sql = (name: string) => readFileSync(join(DIR, name, "migration.sql"), "utf8");
 const noComments = (text: string) => text.replace(/--.*$/gm, "");
 const A_INTERVALO = "20261030000001_captacao_intervalo_so_na_regra";

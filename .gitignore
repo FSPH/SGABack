@@ -13,7 +13,7 @@ dist/
 npm-debug.log*
 
 # Prisma
-/prisma/migrations/
+# prisma/migrations/ é versionado (migrate deploy no boot); ver docs/banco-refatoracao.md
 *.db
 *.db-journal
 

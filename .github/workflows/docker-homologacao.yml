@@ -26,8 +26,53 @@ jobs:
       - run: npm run lint
       - run: npm test
 
+  # Migrations contra Postgres real (os testes unitários mockam o Prisma): banco NOVO e banco LEGADO (db push).
+  migrations:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      PGPASSWORD: postgres
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx prisma generate
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/postgres
+      - name: Cria os bancos de teste
+        run: psql -h localhost -U postgres -c "CREATE DATABASE novo" -c "CREATE DATABASE legado"
+      - name: Banco novo - deploy, idempotência, sem drift e garantias presentes
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/novo
+        run: |
+          npm run db:migrate
+          npm run db:migrate
+          npx prisma migrate diff --from-config-datasource --to-schema prisma/schema.prisma --exit-code
+          npm run db:verify
+      - name: Banco legado (criado por db push) - conversão e garantias presentes
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/legado
+        run: |
+          node -e "const fs=require('fs');const s=fs.readFileSync('prisma/schema.prisma','utf8');fs.writeFileSync('/tmp/legacy.prisma',s.split(/\r?\n/).filter(l=>!/where:\s*raw\(/.test(l)).join('\n'))"
+          npx prisma db push --schema /tmp/legacy.prisma
+          npm run db:migrate
+          npm run db:migrate
+          npx prisma migrate diff --from-config-datasource --to-schema prisma/schema.prisma --exit-code
+          npm run db:verify
+
   docker:
-    needs: quality
+    needs: [quality, migrations]
     runs-on: ubuntu-latest
 
     steps:
@@ -44,4 +89,7 @@ jobs:
         with:
           context: .
           push: true
-          tags: alltechsistemas/sga-back-homolog:latest
+          # latest + SHA do commit: rollback = subir a imagem da tag anterior (ver docs/banco-refatoracao.md)
+          tags: |
+            alltechsistemas/sga-back-homolog:latest
+            alltechsistemas/sga-back-homolog:${{ github.sha }}

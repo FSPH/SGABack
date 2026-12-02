@@ -456,9 +456,11 @@ quebra de linha final: confira com `sha256sum arquivo`) diverge do `--approved-s
 `--ref` em `details.approvalRef` da auditoria `UPDATE_GLOBAL_CONSENT` (`user_id` nulo: execução fora do Admin).
 Nunca imprime nem audita o texto, só versão e sha256.
 
-O deploy usa `prisma db push` (Dockerfile): como ele cria as tabelas mas **não** CHECKs/triggers/índices parciais,
-essas migrations SQL precisam ser aplicadas manualmente no banco (`psql -f prisma/migrations/<nome>/migration.sql`),
-como as anteriores. Sem elas a prova de consentimento deixa de ser imutável.
+> **Desde a refatoração do banco (fase 1, ver `docs/banco-refatoracao.md`)** o deploy NÃO usa mais `prisma db push`:
+> o container roda `scripts/db-migrate.mjs` (`prisma migrate deploy`). As migrations citadas nesta página estão em
+> `prisma/migrations_archive/` (histórico) e foram consolidadas em `prisma/migrations/0_baseline` +
+> `20261201000001_restaura_integridade` (CHECKs, triggers, índices parciais, idempotente). **Não** aplique mais nada
+> com `psql -f`; mudança nova de banco = nova pasta em `prisma/migrations/`.
 
 #### Ordem de deploy da política de e-mail (migration `20261105000001_captacao_politica_email`)
 
@@ -479,7 +481,9 @@ como as anteriores. Sem elas a prova de consentimento deixa de ser imutável.
 Com `NODE_ENV=production` o processo confere, via consulta ao catálogo, se as tabelas `captacao_global_consent_head` e
 `captacao_global_consent_versions` e os triggers das migrations `...0002` e `...0005` existem. Se faltar algo, loga
 `[captacao] CRITICAL: ...` (um por problema, com as migrations pendentes) e **segue de pé** (o resto do SGA não pode
-cair por causa de um módulo opcional). Alerte nesse log. Correção: aplicar as migrations SQL acima.
+cair por causa de um módulo opcional). Alerte nesse log. Também aponta índices parciais ausentes (a migration de
+integridade não os cria se houver duplicatas) e CHECKs `NOT VALID` (linhas antigas que violam). Correção: `npm run
+db:diagnostico`, limpar os dados e criar/validar o objeto (ver `docs/banco-refatoracao.md`).
 
 #### Garantias no banco (migration `...0005`)
 

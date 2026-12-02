@@ -2,7 +2,8 @@
 // learn more about it in the docs: https://pris.ly/d/prisma-schema
 
 generator client {
-  provider = "prisma-client-js"
+  provider        = "prisma-client-js"
+  previewFeatures = ["partialIndexes"]
 }
 
 datasource db {
@@ -622,6 +623,9 @@ model CaptacaoQuestionario {
   updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   @@unique([agendaId, version])
+  /// No máximo um rascunho e um publicado por agenda.
+  @@unique([agendaId], map: "captacao_questionarios_one_draft_key", where: raw("status = 'DRAFT'"))
+  @@unique([agendaId], map: "captacao_questionarios_one_published_key", where: raw("status = 'PUBLISHED'"))
   @@map("captacao_questionarios")
 }
 
@@ -743,6 +747,11 @@ model CaptacaoAgendamento {
   @@index([personKey])
   @@index([agendaId, ipHash, slotDate])
   @@index([consentGlobalVersionId])
+  /// Um agendamento ativo por pessoa/agenda/dia; check-in idempotente (uma senha por agendamento).
+  @@unique([agendaId, personKey, slotDate], map: "captacao_agendamentos_person_day_active_key", where: raw("status = ANY (ARRAY['AGENDADO'::text, 'PENDENTE_CONFIRMACAO'::text])"))
+  @@unique([ticketId], map: "captacao_agendamentos_ticket_id_key", where: raw("ticket_id IS NOT NULL"))
+  @@index([slotStart], map: "captacao_agendamentos_retention_idx", where: raw("anonymized_at IS NULL"))
+  @@index([confirmExpiresAt], map: "captacao_agendamentos_pending_expiry_idx", where: raw("status = 'PENDENTE_CONFIRMACAO'"))
   @@map("captacao_agendamentos")
 }
 
@@ -850,6 +859,8 @@ model CaptacaoEmailOutbox {
   @@index([status, nextAttemptAt])
   @@index([agendamentoId])
   @@index([toEmail, createdAt])
+  @@index([sentAt], map: "captacao_email_outbox_sent_at_idx", where: raw("status = 'SENT'"))
+  @@index([createdAt], map: "captacao_email_outbox_pending_created_at_idx", where: raw("status = 'PENDING'"))
   @@map("captacao_email_outbox")
 }
 
