@@ -355,19 +355,19 @@ describe("PUT /campanhas/:id", () => {
     expect(prismaMock.lockLog).toEqual(["campanha:UPDATE"]);
   });
 
-  it("goalByBloodType null limpa o JSON (Prisma.JsonNull) e o mapa válido é gravado", async () => {
+  it("goalByBloodType null limpa a coluna (Prisma.DbNull = SQL NULL, nunca JsonNull: a CHECK recusa JSON null) e o mapa válido é gravado", async () => {
     await call("PUT", "/campanhas/1", { goalByBloodType: null });
-    expect(String(lastCampaignUpdate().goalByBloodType)).toMatch(/JsonNull|DbNull|Null/i);
+    expect(String(lastCampaignUpdate().goalByBloodType)).toBe("Prisma.DbNull");
     await call("PUT", "/campanhas/1", { goalByBloodType: { "O-": 40 } });
     expect(lastCampaignUpdate().goalByBloodType).toEqual({ "O-": 40 });
   });
 
-  it("requiredFields: null volta ao padrão (JsonNull); só o NOME aparece na auditoria; não invalida a disponibilidade", async () => {
+  it("requiredFields: null volta ao padrão (DbNull); só o NOME aparece na auditoria; não invalida a disponibilidade", async () => {
     setCachedAvailability("a", "2026-11-03", "2026-11-03", 11, { cached: true });
     prismaMock.captacaoAgenda.findMany.mockResolvedValue([{ id: 11, campanhaId: 1 }]);
     const res = await call("PUT", "/campanhas/1", { requiredFields: null });
     expect(res.status).toBe(200);
-    expect(String(lastCampaignUpdate().requiredFields)).toMatch(/JsonNull|DbNull|Null/i);
+    expect(String(lastCampaignUpdate().requiredFields)).toBe("Prisma.DbNull");
     await call("PUT", "/campanhas/1", { requiredFields: { cpf: "REQUIRED" } });
     expect(lastCampaignUpdate().requiredFields).toEqual({ cpf: "REQUIRED" });
     const json = JSON.stringify(auditRows());

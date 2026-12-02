@@ -232,8 +232,10 @@ function toPersistedData(input: CampaignUpdate): Prisma.CaptacaoCampanhaUnchecke
   const data: Record<string, unknown> = { ...rest };
   if (startsOn !== undefined) data.startsOn = dateKeyToDb(startsOn);
   if (endsOn !== undefined) data.endsOn = dateKeyToDb(endsOn);
-  if (goalByBloodType !== undefined) data.goalByBloodType = goalByBloodType === null ? Prisma.JsonNull : goalByBloodType;
-  if (requiredFields !== undefined) data.requiredFields = requiredFields === null ? Prisma.JsonNull : requiredFields;
+  // null limpa a coluna (SQL NULL = Prisma.DbNull). NÃO usar Prisma.JsonNull: grava o JSON `null`, que as CHECKs
+  // (`... IS NULL OR jsonb_typeof(...) = 'object'`) recusam => 500 (P2039).
+  if (goalByBloodType !== undefined) data.goalByBloodType = goalByBloodType === null ? Prisma.DbNull : goalByBloodType;
+  if (requiredFields !== undefined) data.requiredFields = requiredFields === null ? Prisma.DbNull : requiredFields;
   return data as Prisma.CaptacaoCampanhaUncheckedUpdateInput;
 }
 
