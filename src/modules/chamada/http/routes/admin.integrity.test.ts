@@ -1,0 +1,97 @@
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { Hono } from "hono";
+
+// Fase 2 da refatoração do banco: exclusão barrada por FK RESTRICT vira 409 e vínculos sala/serviço sem duplicata.
+const tx: any = { serviceRoom: { findMany: vi.fn(), deleteMany: vi.fn(), createMany: vi.fn() } };
+const prismaMock: any = {
+  unit: { delete: vi.fn() },
+  service: { delete: vi.fn() },
+  serviceRoom: { deleteMany: vi.fn(), createMany: vi.fn() },
+  $transaction: vi.fn(async (arg: any) => (typeof arg === "function" ? arg(tx) : Promise.all(arg))),
+};
+vi.mock("../../../../platform/db/prisma.ts", () => ({ db: () => prismaMock }));
+vi.mock("../../infra/realtime/websocket.ts", () => ({ broadcastUpdate: vi.fn(), isOperatorConnected: vi.fn() }));
+vi.mock("../../../../platform/auth/authMiddleware.ts", () => ({ default: async (_c: any, next: any) => next() }));
+vi.mock("../../../../platform/auth/requireAdmin.ts", () => ({ requireAdminUnlessPublicRead: () => async (_c: any, next: any) => next() }));
+
+const admin = (await import("./admin.ts")).default;
+const app = new Hono();
+app.route("/api/admin", admin);
+const call = (method: string, path: string, body?: unknown) =>
+  app.request(`/api/admin${path}`, {
+    method,
+    headers: { "content-type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+const fkError = () => Object.assign(new Error("Foreign key constraint violated"), { code: "P2003" });
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  tx.serviceRoom.findMany.mockResolvedValue([]);
+});
+
+describe("exclusão de unidade/serviço com histórico (FK RESTRICT)", () => {
+  it.each([
+    ["/units/3", "unit", /unidade.*Desative-a/],
+    ["/services/4", "service", /serviço.*Desative-o/],
+  ])("DELETE %s com vínculos => 409 IN_USE e mensagem para desativar", async (path, model, msg) => {
+    prismaMock[model].delete.mockRejectedValue(fkError());
+    const res = await call("DELETE", path);
+    expect(res.status).toBe(409);
+    const body = await res.json();
+    expect(body.code).toBe("IN_USE");
+    expect(body.error).toMatch(msg);
+  });
+
+  it("sem vínculos: exclui (200)", async () => {
+    prismaMock.unit.delete.mockResolvedValue({});
+    prismaMock.service.delete.mockResolvedValue({});
+    expect((await call("DELETE", "/units/3")).status).toBe(200);
+    expect((await call("DELETE", "/services/4")).status).toBe(200);
+    expect(prismaMock.unit.delete).toHaveBeenCalledWith({ where: { id: 3 } });
+  });
+
+  it("outro erro não é mascarado como conflito (500)", async () => {
+    prismaMock.unit.delete.mockRejectedValue(new Error("conexão caiu"));
+    expect((await call("DELETE", "/units/3")).status).toBe(500);
+  });
+
+  it("id não numérico => 400 sem tocar no banco", async () => {
+    expect((await call("DELETE", "/units/abc")).status).toBe(400);
+    expect(prismaMock.unit.delete).not.toHaveBeenCalled();
+  });
+});
+
+describe("vínculos sala x serviço sem duplicata", () => {
+  it("POST /rooms/:id/services: deduplica, ignora inválidos e faz o diff numa transação", async () => {
+    tx.serviceRoom.findMany.mockResolvedValue([{ serviceId: 1 }, { serviceId: 9 }]);
+    const res = await call("POST", "/rooms/5/services", { service_ids: [1, 2, 2, "3", "x", -1, 3] });
+    expect(res.status).toBe(200);
+    expect(prismaMock.$transaction).toHaveBeenCalledTimes(1);
+    expect(tx.serviceRoom.deleteMany).toHaveBeenCalledWith({ where: { roomId: 5, serviceId: { in: [9] } } });
+    expect(tx.serviceRoom.createMany).toHaveBeenCalledWith({
+      data: [
+        { serviceId: 2, roomId: 5 },
+        { serviceId: 3, roomId: 5 },
+      ],
+      skipDuplicates: true,
+    });
+  });
+
+  it("POST /rooms/:id/services sem lista => 400", async () => {
+    expect((await call("POST", "/rooms/5/services", { service_ids: "1,2" })).status).toBe(400);
+    expect(prismaMock.$transaction).not.toHaveBeenCalled();
+  });
+
+  it("POST /services/:id/rooms: deduplica as salas", async () => {
+    const res = await call("POST", "/services/4/rooms", { room_ids: [7, 7, 8] });
+    expect(res.status).toBe(200);
+    expect(prismaMock.serviceRoom.createMany).toHaveBeenCalledWith({
+      data: [
+        { serviceId: 4, roomId: 7 },
+        { serviceId: 4, roomId: 8 },
+      ],
+    });
+    expect((await call("POST", "/services/4/rooms", { room_ids: null })).status).toBe(400);
+  });
+});

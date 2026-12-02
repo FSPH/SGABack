@@ -16,6 +16,24 @@ import * as fs from "fs";
 import * as path from "path";
 import { SCHEDULED_PRIORITY_CODE } from "../../domain/types.ts";
 import { bodyLimit } from "hono/body-limit";
+import { prismaCode } from "../../../../platform/db/prismaErrors.ts";
+import { uniqueIds } from "../../domain/ids.ts";
+
+/**
+ * Exclusão barrada pelas FKs RESTRICT (histórico de senhas, serviços, etapas de workflow, agendas de captação):
+ * 409 com o caminho alternativo (desativar). O histórico nunca é apagado em cascata.
+ */
+async function deleteOrConflict(remove: () => Promise<unknown>, message: string): Promise<Response | null> {
+  try {
+    await remove();
+    return null;
+  } catch (err) {
+    if (prismaCode(err) === "P2003") {
+      return Response.json({ success: false, code: "IN_USE", error: message }, { status: 409 });
+    }
+    throw err;
+  }
+}
 
 const admin = new Hono<{ Bindings: { DATABASE_URL: string } }>();
 
@@ -75,9 +93,13 @@ admin.put("/units/:id", async (c) => {
   return c.json({ success: true });
 });
 
-admin.delete("/units/:id", async (c) => {
+admin.delete("/units/:id", requireNumericId, async (c) => {
   const id = Number(c.req.param("id"));
-  await UnitModel.delete(id);
+  const conflict = await deleteOrConflict(
+    () => UnitModel.delete(id),
+    "A unidade tem senhas, serviços ou agendas vinculados e não pode ser excluída. Desative-a.",
+  );
+  if (conflict) return conflict;
   await broadcastUpdate(null, { type: "units_updated" });
   return c.json({ success: true });
 });
@@ -148,17 +170,22 @@ admin.get("/services/:id/rooms", async (c) => {
   }));
 });
 
-admin.post("/services/:id/rooms", async (c) => {
+admin.post("/services/:id/rooms", requireNumericId, async (c) => {
   const serviceId = Number(c.req.param("id"));
   const { room_ids } = await c.req.json();
-  await ServiceModel.setRooms(serviceId, room_ids);
+  if (!Array.isArray(room_ids)) return c.json({ success: false, error: "room_ids deve ser uma lista" }, 400);
+  await ServiceModel.setRooms(serviceId, uniqueIds(room_ids));
   await broadcastUpdate(null, { type: "services_updated" });
   return c.json({ success: true });
 });
 
-admin.delete("/services/:id", async (c) => {
+admin.delete("/services/:id", requireNumericId, async (c) => {
   const id = Number(c.req.param("id"));
-  await ServiceModel.delete(id);
+  const conflict = await deleteOrConflict(
+    () => ServiceModel.delete(id),
+    "O serviço tem senhas, etapas de workflow ou agendas vinculadas e não pode ser excluído. Desative-o.",
+  );
+  if (conflict) return conflict;
   await broadcastUpdate(null, { type: "services_updated" });
   return c.json({ success: true });
 });
@@ -201,28 +228,23 @@ admin.get("/rooms/:id/services", requireNumericId, async (c) => {
 // Salvar serviços vinculados a uma sala (operação atômica por sala)
 admin.post("/rooms/:id/services", requireNumericId, async (c) => {
   const roomId = Number(c.req.param("id"));
-  const { service_ids } = await c.req.json();
-  const prisma = db();
+  const body = await c.req.json();
+  if (!Array.isArray(body?.service_ids)) return c.json({ success: false, error: "service_ids deve ser uma lista" }, 400);
+  const serviceIds = uniqueIds(body.service_ids);
 
-  // Para cada serviço, recalcular suas salas:
-  // 1. Busca todos os serviços que JÁ tinham essa sala vinculada
-  const currentLinks = await prisma.serviceRoom.findMany({ where: { roomId }, select: { serviceId: true } });
-  const previousServiceIds = currentLinks.map(l => l.serviceId);
-
-  // 2. Remove apenas os vínculos obsoletos (serviços desmarcados)
-  const toRemove = previousServiceIds.filter(sid => !service_ids.includes(sid));
-  if (toRemove.length > 0) {
-    await prisma.serviceRoom.deleteMany({ where: { roomId, serviceId: { in: toRemove } } });
-  }
-
-  // 3. Adiciona apenas os novos vínculos (evita duplicatas com skipDuplicates)
-  const toAdd = service_ids.filter((sid: number) => !previousServiceIds.includes(sid));
-  if (toAdd.length > 0) {
-    await prisma.serviceRoom.createMany({
-      data: toAdd.map((serviceId: number) => ({ serviceId, roomId })),
-      skipDuplicates: true,
-    });
-  }
+  // Diff dos vínculos numa transação (UNIQUE (service_id, room_id) no banco: skipDuplicates cobre corrida)
+  await db().$transaction(async (tx) => {
+    const currentLinks = await tx.serviceRoom.findMany({ where: { roomId }, select: { serviceId: true } });
+    const previousServiceIds = currentLinks.map((l) => l.serviceId);
+    const toRemove = previousServiceIds.filter((sid) => !serviceIds.includes(sid));
+    if (toRemove.length > 0) {
+      await tx.serviceRoom.deleteMany({ where: { roomId, serviceId: { in: toRemove } } });
+    }
+    const toAdd = serviceIds.filter((sid) => !previousServiceIds.includes(sid));
+    if (toAdd.length > 0) {
+      await tx.serviceRoom.createMany({ data: toAdd.map((serviceId) => ({ serviceId, roomId })), skipDuplicates: true });
+    }
+  });
 
   await broadcastUpdate(null, { type: "services_updated" });
   return c.json({ success: true });

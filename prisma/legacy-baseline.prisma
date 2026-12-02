@@ -1,0 +1,926 @@
+// SNAPSHOT do schema no estado de prisma/migrations/0_baseline. NÃO EDITE: só scripts/db-migrate.mjs o usa, para levar
+// um banco LEGADO (criado por db push) ao estado do baseline antes de marcá-lo como aplicado; as migrations seguintes
+// rodam em ordem pelo migrate deploy. Mudança de schema vai em prisma/schema.prisma + nova migration.
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider        = "prisma-client-js"
+  previewFeatures = ["partialIndexes"]
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+model Unit {
+  id          Int     @id @default(autoincrement())
+  name        String
+  cnpj        String?
+  address     String?
+  phone       String?
+  description String?
+  logoUrl     String? @map("logo_url")
+  isActive    Boolean @default(true) @map("is_active")
+
+  rooms     Room[]
+  tickets   Ticket[]
+  totems    Totem[]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("units")
+}
+
+model Totem {
+  id       Int     @id @default(autoincrement())
+  name     String
+  unitId   Int     @map("unit_id")
+  isActive Boolean @default(true) @map("is_active")
+
+  unit          Unit           @relation(fields: [unitId], references: [id], onDelete: Cascade)
+  tickets       Ticket[]
+  totemServices TotemService[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([unitId])
+  @@map("totems")
+}
+
+model Service {
+  id               Int     @id @default(autoincrement())
+  name             String
+  prefix           String
+  color            String?
+  slaMinutes       Int?    @map("sla_minutes")
+  priorityCriteria String? @map("priority_criteria")
+  unitId           Int?    @map("unit_id")
+  allowNormal      Boolean @default(true) @map("allow_normal")
+  isActive         Boolean @default(true) @map("is_active")
+
+  tickets              Ticket[]
+  displaySettings      DisplaySettings[]
+  workflows            Workflow[]
+  workflowSteps        WorkflowStep[]
+  serviceRooms         ServiceRoom[]
+  totemServices        TotemService[]
+  displayPanelServices DisplayPanelService[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("services")
+}
+
+model Room {
+  id                       Int     @id @default(autoincrement())
+  unitId                   Int     @map("unit_id")
+  name                     String
+  roomType                 String  @map("room_type")
+  maxCapacity              Int     @default(1) @map("max_capacity")
+  // null = usa o padrão global (SystemSetting default_max_operators)
+  maxOperators             Int?    @map("max_operators")
+  isActive                 Boolean @default(true) @map("is_active")
+  canFinalize              Boolean @default(false) @map("can_finalize")
+  priorityAlternationCount Int     @default(0) @map("priority_alternation_count")
+
+  unit              Unit               @relation(fields: [unitId], references: [id], onDelete: Cascade)
+  tickets           Ticket[]
+  workflowStepRooms WorkflowStepRoom[]
+  serviceRooms      ServiceRoom[]
+  displayPanelRooms DisplayPanelRoom[]
+  cancelReasons     RoomCancelReason[]
+  occupancies       RoomOccupancy[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([unitId])
+  @@map("rooms")
+}
+
+model RoomOccupancy {
+  id           Int      @id @default(autoincrement())
+  roomId       Int      @map("room_id")
+  operatorId   Int      @map("operator_id")
+  operatorName String?  @map("operator_name")
+  claimedAt    DateTime @default(now()) @map("claimed_at")
+  // Cliente reportou ociosidade: não renova updatedAt, a vaga expira pelo TTL
+  idle         Boolean  @default(false)
+
+  room Room @relation(fields: [roomId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([roomId, operatorId])
+  @@index([roomId])
+  @@index([operatorId])
+  @@map("room_occupancies")
+}
+
+model RoomCancelReason {
+  id        Int     @id @default(autoincrement())
+  roomId    Int     @map("room_id")
+  label     String
+  isActive  Boolean @default(true) @map("is_active")
+  sortOrder Int     @default(0) @map("sort_order")
+
+  room Room @relation(fields: [roomId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([roomId])
+  @@map("room_cancel_reasons")
+}
+
+model Ticket {
+  id           Int     @id @default(autoincrement())
+  ticketNumber String  @map("ticket_number")
+  serviceId    Int     @map("service_id")
+  unitId       Int     @map("unit_id")
+  isPriority   Boolean @default(false) @map("is_priority")
+  priorityType String? @map("priority_type")
+  status       String  @default("waiting")
+
+  calledAt   DateTime? @map("called_at")
+  startedAt  DateTime? @map("started_at")
+  pausedAt   DateTime? @map("paused_at")
+  finishedAt DateTime? @map("finished_at")
+
+  roomId      Int?    @map("room_id")
+  operatorId  Int?    @map("operator_id")
+  notes       String?
+  rating      Int?
+  calledRooms String? @default("") @map("called_rooms")
+
+  workflowId        Int?    @map("workflow_id")
+  currentStep       Int?    @default(1) @map("current_step")
+  workflowCompleted Boolean @default(false) @map("workflow_completed")
+
+  totemId      Int?    @map("totem_id")
+  customerName String? @map("customer_name")
+
+  service  Service       @relation(fields: [serviceId], references: [id], onDelete: Cascade)
+  unit     Unit          @relation(fields: [unitId], references: [id], onDelete: Cascade)
+  room     Room?         @relation(fields: [roomId], references: [id], onDelete: SetNull)
+  workflow Workflow?     @relation(fields: [workflowId], references: [id], onDelete: SetNull)
+  totem    Totem?        @relation(fields: [totemId], references: [id], onDelete: SetNull)
+  events   TicketEvent[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([serviceId])
+  @@index([unitId])
+  @@index([roomId])
+  @@index([workflowId])
+  @@index([status])
+  @@index([unitId, createdAt], map: "tickets_unit_id_createdAt_idx")
+  @@index([createdAt], map: "tickets_createdAt_idx")
+  @@index([finishedAt], map: "tickets_finished_at_idx")
+  @@index([calledAt], map: "tickets_called_at_idx")
+  @@index([operatorId], map: "tickets_operator_id_idx")
+  @@map("tickets")
+}
+
+/// Linha do tempo de um ticket (analytics). Nunca guarda PII (sem nome do cliente/notas).
+model TicketEvent {
+  id         BigInt   @id @default(autoincrement())
+  ticketId   Int      @map("ticket_id")
+  eventType  String   @map("event_type") // created|called|recalled|started|paused|resumed|finished|absent|cancelled|forwarded|lost|admin_skipped|admin_reverted
+  occurredAt DateTime @default(now()) @map("occurred_at") @db.Timestamptz(3)
+  roomId     Int?     @map("room_id")
+  operatorId Int?     @map("operator_id")
+  fromStatus String?  @map("from_status")
+  toStatus   String?  @map("to_status")
+  step       Int?
+  reason     String?
+
+  ticket Ticket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+
+  @@index([ticketId, occurredAt], map: "ticket_events_ticket_id_occurred_at_idx")
+  @@index([eventType, occurredAt], map: "ticket_events_event_type_occurred_at_idx")
+  @@map("ticket_events")
+}
+
+model Workflow {
+  id          Int     @id @default(autoincrement())
+  name        String
+  description String?
+  serviceId   Int?    @map("service_id")
+  isActive    Boolean @default(true) @map("is_active")
+
+  service Service?       @relation(fields: [serviceId], references: [id], onDelete: SetNull)
+  steps   WorkflowStep[]
+  tickets Ticket[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([serviceId])
+  @@map("workflows")
+}
+
+model WorkflowStep {
+  id         Int     @id @default(autoincrement())
+  workflowId Int     @map("workflow_id")
+  serviceId  Int     @map("service_id")
+  stepOrder  Int     @map("step_order")
+  name       String?
+  isOptional Boolean @default(false) @map("is_optional")
+
+  workflow          Workflow           @relation(fields: [workflowId], references: [id], onDelete: Cascade)
+  service           Service            @relation(fields: [serviceId], references: [id], onDelete: Cascade)
+  workflowStepRooms WorkflowStepRoom[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([workflowId])
+  @@index([workflowId, stepOrder])
+  @@map("workflow_steps")
+}
+
+model WorkflowStepRoom {
+  id             Int @id @default(autoincrement())
+  workflowStepId Int @map("workflow_step_id")
+  roomId         Int @map("room_id")
+
+  workflowStep WorkflowStep @relation(fields: [workflowStepId], references: [id], onDelete: Cascade)
+  room         Room         @relation(fields: [roomId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+
+  @@index([workflowStepId])
+  @@index([roomId])
+  @@map("workflow_step_rooms")
+}
+
+model DisplaySettings {
+  id             Int     @id @default(autoincrement())
+  name           String  @default("Painel")
+  serviceId      Int?    @map("service_id")
+  logoUrl        String? @map("logo_url")
+  mediaType      String  @default("youtube") @map("media_type")
+  mediaUrl       String? @map("media_url") // Exclusivo para YouTube embed URL
+  videoPlaylist  String? @map("video_playlist") // JSON Array com URLs de vídeos locais em ordem
+  youtubeLoop    Boolean @default(true) @map("youtube_loop") // Loop no YouTube
+  playMediaAudio Boolean @default(false) @map("play_media_audio")
+
+  priorityText1 String @default("Pessoas idosas (60 anos ou mais)") @map("priority_text_1")
+  priorityText2 String @default("Gestantes e lactantes") @map("priority_text_2")
+  priorityText3 String @default("Pessoas com deficiência") @map("priority_text_3")
+  priorityText4 String @default("Pessoas com crianças de colo") @map("priority_text_4")
+
+  priorityEmoji1 String @default("👴") @map("priority_emoji_1")
+  priorityEmoji2 String @default("🤰") @map("priority_emoji_2")
+  priorityEmoji3 String @default("♿") @map("priority_emoji_3")
+  priorityEmoji4 String @default("👶") @map("priority_emoji_4")
+
+  service       Service?              @relation(fields: [serviceId], references: [id], onDelete: SetNull)
+  panelServices DisplayPanelService[]
+  panelRooms    DisplayPanelRoom[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([serviceId])
+  @@map("display_settings")
+}
+
+model DisplayPanelService {
+  id        Int             @id @default(autoincrement())
+  panelId   Int             @map("panel_id")
+  serviceId Int             @map("service_id")
+  panel     DisplaySettings @relation(fields: [panelId], references: [id], onDelete: Cascade)
+  service   Service         @relation(fields: [serviceId], references: [id], onDelete: Cascade)
+
+  @@index([panelId])
+  @@index([serviceId])
+  @@map("display_panel_services")
+}
+
+model DisplayPanelRoom {
+  id      Int             @id @default(autoincrement())
+  panelId Int             @map("panel_id")
+  roomId  Int             @map("room_id")
+  panel   DisplaySettings @relation(fields: [panelId], references: [id], onDelete: Cascade)
+  room    Room            @relation(fields: [roomId], references: [id], onDelete: Cascade)
+
+  @@index([panelId])
+  @@index([roomId])
+  @@map("display_panel_rooms")
+}
+
+model PriorityType {
+  id           Int     @id @default(autoincrement())
+  name         String
+  description  String
+  emoji        String
+  code         String  @unique
+  isActive     Boolean @default(true) @map("is_active")
+  displayOrder Int     @default(0) @map("display_order")
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("priority_types")
+}
+
+model ServiceRoom {
+  id        Int @id @default(autoincrement())
+  serviceId Int @map("service_id")
+  roomId    Int @map("room_id")
+
+  service Service @relation(fields: [serviceId], references: [id], onDelete: Cascade)
+  room    Room    @relation(fields: [roomId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+
+  @@index([serviceId])
+  @@index([roomId])
+  @@map("service_rooms")
+}
+
+model TotemService {
+  id        Int @id @default(autoincrement())
+  totemId   Int @map("totem_id")
+  serviceId Int @map("service_id")
+
+  totem   Totem   @relation(fields: [totemId], references: [id], onDelete: Cascade)
+  service Service @relation(fields: [serviceId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+
+  @@unique([totemId, serviceId])
+  @@index([totemId])
+  @@index([serviceId])
+  @@map("totem_services")
+}
+
+model SystemSetting {
+  key       String   @id
+  value     Json
+  updatedAt DateTime @updatedAt @map("updated_at")
+  updatedBy Int?     @map("updated_by")
+
+  @@map("system_settings")
+}
+
+/// Nome do operador por id (o cadastro de usuários vive no barramento externo). Só nome: sem outros dados pessoais.
+model OperatorDirectory {
+  operatorId Int      @id @map("operator_id")
+  name       String
+  updatedAt  DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@map("operator_directory")
+}
+
+// ----------------------------- Módulo Captação -----------------------------
+// Slots são calculados a partir das regras (não materializados); só o agendamento é gravado.
+// serviceId/unitId sem FK (como Service.unitId): a aplicação valida que o serviço pertence à unidade.
+// Índices parciais (agendamento único por pessoa/dia; um DRAFT e um PUBLISHED por agenda) e os
+// CHECKs vivem só nas migrations SQL 20261029000001_captacao, 20261029000003_captacao_lgpd_hardening
+// (aviso de privacidade em agenda ACTIVE, ações da auditoria, imutabilidade das versões do aviso) e
+// 20261029000004_captacao_double_optin_idade_saude (status pendente/expirado, faixa etária, textos de
+// consentimento de saúde/responsável obrigatórios em agenda ACTIVE), e 20261030000001..4 (intervalo só na regra,
+// consentimento global + head + imutabilidade, ação de auditoria UPDATE_GLOBAL_CONSENT, remoção dos CHECKs por agenda)
+// e 20261105000001 (política de e-mail do doador por agenda + ação de auditoria UPDATE_DELIVERY_POLICY).
+
+/// Agenda de captação. status: DRAFT | ACTIVE | INACTIVE.
+model CaptacaoAgenda {
+  id                       Int     @id @default(autoincrement())
+  slug                     String  @unique
+  name                     String
+  description              String?
+  unitId                   Int     @map("unit_id")
+  serviceId                Int     @map("service_id")
+  status                   String  @default("DRAFT")
+  /// IANA (ex.: America/Sao_Paulo). Todas as regras são horário de parede neste fuso.
+  timezone                 String  @default("America/Sao_Paulo")
+  /// LEGADO (intervalo agora vive só nas regras): coluna mantida com default 15 só para INSERTs que a omitem; não é lida.
+  slotIntervalMinutes      Int     @default(15) @map("slot_interval_minutes")
+  /// Vagas por bloco.
+  slotCapacity             Int     @map("slot_capacity")
+  /// Vagas por dia (null = só o limite por bloco).
+  dailyCapacity            Int?    @map("daily_capacity")
+  /// Antecedência mínima (minutos) entre agora e o início do bloco.
+  minAdvanceMinutes        Int     @default(0) @map("min_advance_minutes")
+  /// Janela máxima em dias corridos a partir de hoje (no fuso da agenda).
+  maxAdvanceDays           Int     @default(30) @map("max_advance_days")
+  instructions             String?
+  /// Campos do doador pedidos por esta agenda: { campo: "REQUIRED" | "OPTIONAL" } (ver shared/captacao.ts).
+  requiredFields           Json    @default("{}") @map("required_fields")
+  /// LEGADO (consentimento agora é global: captacao_global_consent_*): colunas mantidas, não são lidas nem escritas
+  /// pelo código; ficam só para o relatório do jurídico e para a prova dos agendamentos antigos.
+  privacyNotice            String? @map("privacy_notice")
+  consentVersion           String  @default("legacy") @map("consent_version")
+  publishedQuestionnaireId Int?    @map("published_questionnaire_id")
+  /// Faixa etária aceita (anos completos no dia do horário, fuso da agenda). null = sem limite.
+  minAge                   Int?    @map("min_age")
+  maxAge                   Int?    @map("max_age")
+  /// Aceita menores de 18 (com autorização do responsável). minAge < 18 também implica aceitar.
+  acceptsMinors            Boolean @default(false) @map("accepts_minors")
+  /// LEGADO (ver privacyNotice): consentimento de saúde por agenda.
+  healthConsentText        String? @map("health_consent_text")
+  /// LEGADO (ver privacyNotice): autorização do responsável por agenda.
+  guardianConsentText      String? @map("guardian_consent_text")
+  /// Política de e-mail do doador (shared/captacaoDelivery.ts): REQUIRED | OPTIONAL | OFF. CHECKs na migration 20261105000001.
+  donorEmailMode           String  @default("REQUIRED") @map("donor_email_mode")
+  /// EMAIL_CONFIRM (double opt-in; exige donorEmailMode REQUIRED) | NOTIFY_ONLY (nasce AGENDADO; e-mail só avisa).
+  confirmationMode         String  @default("EMAIL_CONFIRM") @map("confirmation_mode")
+  /// Textos de e-mail personalizados por agenda (shared/captacaoEmailTemplate.ts). null = texto padrão. CHECKs na migration 20261107000001.
+  confirmRequestSubject    String? @map("confirm_request_subject")
+  confirmRequestBody       String? @map("confirm_request_body")
+  confirmedSubject         String? @map("confirmed_subject")
+  confirmedBody            String? @map("confirmed_body")
+  /// Campanha de origem (1:N: uma campanha gera várias agendas). Sem ela a agenda segue as regras de sempre. Só é definida
+  /// pela geração de agenda da campanha; FK RESTRICT (campanha com agenda não é excluída). Migration 20261109000001.
+  campanhaId               Int?    @map("campanha_id")
+
+  campanha               CaptacaoCampanha?        @relation(fields: [campanhaId], references: [id], onDelete: Restrict)
+  publishedQuestionnaire CaptacaoQuestionario?    @relation("CaptacaoAgendaPublishedQuestionnaire", fields: [publishedQuestionnaireId], references: [id], onDelete: SetNull)
+  questionarios          CaptacaoQuestionario[]   @relation("CaptacaoAgendaQuestionarios")
+  regras                 CaptacaoAgendaRegra[]
+  bloqueios              CaptacaoBloqueio[]
+  agendamentos           CaptacaoAgendamento[]
+  consentVersions        CaptacaoConsentVersion[]
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@index([status])
+  @@index([unitId])
+  @@index([campanhaId])
+  @@map("captacao_agendas")
+}
+
+/// Janela de atendimento. kind WEEKLY (weekday 0=domingo..6) ou DATE (data específica; sobrescreve as WEEKLY do dia).
+/// Horários "HH:MM" no fuso da agenda; overrides nulos herdam da agenda.
+model CaptacaoAgendaRegra {
+  id                  Int       @id @default(autoincrement())
+  agendaId            Int       @map("agenda_id")
+  kind                String
+  weekday             Int?
+  date                DateTime? @db.Date
+  startTime           String    @map("start_time")
+  endTime             String    @map("end_time")
+  /// Intervalo do bloco (min), obrigatório; 5..720 (CHECK). Migration 20261030000001.
+  slotIntervalMinutes Int       @map("slot_interval_minutes")
+  slotCapacity        Int?      @map("slot_capacity")
+  dailyCapacity       Int?      @map("daily_capacity")
+
+  agenda CaptacaoAgenda @relation(fields: [agendaId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@index([agendaId])
+  @@map("captacao_agenda_regras")
+}
+
+/// Campanha de captação (ação de coleta/divulgação). INTERNA: o público só vê { name, publicText, startsOn, endsOn } pela
+/// agenda vinculada. O período e o status LIMITAM as agendas vinculadas (shared/captacaoCampanha.ts). unitId/serviceId sem FK
+/// (como na agenda). CHECKs, domínios e índices: migration 20261109000001_captacao_campanhas (db push não os cria).
+model CaptacaoCampanha {
+  id                  Int       @id @default(autoincrement())
+  name                String
+  slug                String    @unique
+  campaignCode        String    @unique @map("campaign_code")
+  /// COLETA_EXTERNA_MOVEL | MUTIRAO | CAMPANHA_ONLINE | FIXA_NO_HEMOCENTRO | ESTOQUE_CRITICO | DATA_COMEMORATIVA | OUTRO
+  actionType          String    @map("action_type")
+  /// DRAFT | ACTIVE | PAUSED | ENDED | CANCELLED (ENDED também é derivado de endsOn passado).
+  status              String    @default("DRAFT")
+  description         String?
+  publicText          String?   @map("public_text")
+  startsOn            DateTime  @map("starts_on") @db.Date
+  endsOn              DateTime  @map("ends_on") @db.Date
+  timezone            String    @default("America/Sao_Paulo")
+  /// Janela de inscrição: fora dela (em instante) a oferta das agendas vinculadas fecha.
+  bookingOpensAt      DateTime? @map("booking_opens_at") @db.Timestamptz(3)
+  bookingClosesAt     DateTime? @map("booking_closes_at") @db.Timestamptz(3)
+  unitId              Int       @map("unit_id")
+  serviceId           Int       @map("service_id")
+  /// UNIDADE_FIXA | UNIDADE_MOVEL | PARCEIRO
+  locationType        String    @map("location_type")
+  addressLine         String?   @map("address_line")
+  addressNumber       String?   @map("address_number")
+  addressComplement   String?   @map("address_complement")
+  district            String?
+  city                String?
+  state               String?
+  zip                 String?
+  locationNotes       String?   @map("location_notes")
+  /// Metas: só indicador, nunca bloqueiam agendamento.
+  goalDonors          Int       @map("goal_donors")
+  goalBags            Int?      @map("goal_bags")
+  goalAppointments    Int?      @map("goal_appointments")
+  goalFirstTimePct    Int?      @map("goal_first_time_pct")
+  /// Mapa tipo sanguíneo -> inteiro (orientação).
+  goalByBloodType     Json?     @map("goal_by_blood_type")
+  /// Valor inicial (prefill) dos "Dados pedidos ao doador" das agendas geradas: { phone?, cpf?, birthDate? } -> REQUIRED|OPTIONAL|OFF. null = padrão da agenda. NÃO restringe a agenda.
+  requiredFields      Json?     @map("required_fields")
+  minAge              Int?      @map("min_age")
+  maxAge              Int?      @map("max_age")
+  acceptsMinors       Boolean   @default(false) @map("accepts_minors")
+  minWeightKg         Int?      @map("min_weight_kg")
+  priorityBloodTypes  String[]  @default([]) @map("priority_blood_types")
+  /// ABERTO | FECHADO_PARCEIRO
+  audienceKind        String    @default("ABERTO") @map("audience_kind")
+  preDonationGuidance String?   @map("pre_donation_guidance")
+  responsibleUserId   Int?      @map("responsible_user_id")
+  /// Parceiro (obrigatório pela regra de negócio com local PARCEIRO ou público FECHADO_PARCEIRO; sem CHECK: campanhas legadas).
+  partnerId           Int?      @map("partner_id")
+  utmSource           String?   @map("utm_source")
+  utmMedium           String?   @map("utm_medium")
+  utmCampaign         String?   @map("utm_campaign")
+  materialUrls        String[]  @default([]) @map("material_urls")
+  internalNotes       String?   @map("internal_notes")
+  budgetPlanned       Decimal?  @map("budget_planned") @db.Decimal(12, 2)
+  budgetActual        Decimal?  @map("budget_actual") @db.Decimal(12, 2)
+  createdBy           Int?      @map("created_by")
+
+  agendas CaptacaoAgenda[]
+  partner CaptacaoParceiro? @relation(fields: [partnerId], references: [id], onDelete: Restrict)
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@index([status])
+  @@index([unitId])
+  @@index([startsOn, endsOn])
+  @@index([partnerId])
+  @@map("captacao_campanhas")
+}
+
+/// Parceiro da captação (empresa/instituição que recebe ou apoia ações). INTERNO: nunca aparece na rota pública. Concentra
+/// logo, CNPJ (só dígitos), coordenador e endereço. nameKey = normalizePartnerName (shared/captacaoParceiro.ts), UNIQUE.
+/// FK das campanhas RESTRICT: parceiro com campanha só é inativado. CHECKs: migration 20261110000001_captacao_parceiros.
+model CaptacaoParceiro {
+  id                Int      @id @default(autoincrement())
+  name              String
+  nameKey           String   @unique @map("name_key")
+  logoUrl           String?  @map("logo_url")
+  cnpj              String?  @unique
+  coordinatorName   String?  @map("coordinator_name")
+  coordinatorEmail  String?  @map("coordinator_email")
+  coordinatorPhone  String?  @map("coordinator_phone")
+  addressLine       String?  @map("address_line")
+  addressNumber     String?  @map("address_number")
+  addressComplement String?  @map("address_complement")
+  district          String?
+  city              String?
+  state             String?
+  zip               String?
+  active            Boolean  @default(true)
+  createdBy         Int?     @map("created_by")
+
+  campanhas CaptacaoCampanha[]
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@index([active])
+  @@map("captacao_parceiros")
+}
+
+
+/// Bloqueio de data (dia inteiro quando startTime/endTime são nulos) ou de faixa de horário.
+model CaptacaoBloqueio {
+  id        Int      @id @default(autoincrement())
+  agendaId  Int      @map("agenda_id")
+  date      DateTime @db.Date
+  startTime String?  @map("start_time")
+  endTime   String?  @map("end_time")
+  reason    String?
+
+  agenda CaptacaoAgenda @relation(fields: [agendaId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@index([agendaId, date])
+  @@map("captacao_bloqueios")
+}
+
+/// Questionário versionado. status: DRAFT | PUBLISHED | ARCHIVED (publicado é imutável).
+model CaptacaoQuestionario {
+  id          Int       @id @default(autoincrement())
+  agendaId    Int       @map("agenda_id")
+  version     Int
+  status      String    @default("DRAFT")
+  title       String?
+  publishedAt DateTime? @map("published_at") @db.Timestamptz(3)
+
+  agenda       CaptacaoAgenda                 @relation("CaptacaoAgendaQuestionarios", fields: [agendaId], references: [id], onDelete: Cascade)
+  publishedFor CaptacaoAgenda[]               @relation("CaptacaoAgendaPublishedQuestionnaire")
+  perguntas    CaptacaoPergunta[]
+  regras       CaptacaoRegraInelegibilidade[]
+  agendamentos CaptacaoAgendamento[]
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@unique([agendaId, version])
+  /// No máximo um rascunho e um publicado por agenda.
+  @@unique([agendaId], map: "captacao_questionarios_one_draft_key", where: raw("status = 'DRAFT'"))
+  @@unique([agendaId], map: "captacao_questionarios_one_published_key", where: raw("status = 'PUBLISHED'"))
+  @@map("captacao_questionarios")
+}
+
+/// type: BOOLEAN | SINGLE_CHOICE | MULTI_CHOICE | NUMBER | TEXT.
+model CaptacaoPergunta {
+  id             Int     @id @default(autoincrement())
+  questionarioId Int     @map("questionario_id")
+  key            String
+  text           String
+  helpText       String? @map("help_text")
+  type           String
+  required       Boolean @default(true)
+  sortOrder      Int     @default(0) @map("sort_order")
+
+  questionario CaptacaoQuestionario           @relation(fields: [questionarioId], references: [id], onDelete: Cascade)
+  opcoes       CaptacaoOpcao[]
+  regras       CaptacaoRegraInelegibilidade[]
+  respostas    CaptacaoResposta[]
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@unique([questionarioId, key])
+  @@map("captacao_perguntas")
+}
+
+model CaptacaoOpcao {
+  id         Int    @id @default(autoincrement())
+  perguntaId Int    @map("pergunta_id")
+  value      String
+  label      String
+  sortOrder  Int    @default(0) @map("sort_order")
+
+  pergunta CaptacaoPergunta @relation(fields: [perguntaId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@unique([perguntaId, value])
+  @@map("captacao_opcoes")
+}
+
+/// Regra de inelegibilidade (nunca exposta na API pública). operator: EQ | NEQ | IN | GT | GTE | LT | LTE.
+model CaptacaoRegraInelegibilidade {
+  id             Int     @id @default(autoincrement())
+  questionarioId Int     @map("questionario_id")
+  perguntaId     Int     @map("pergunta_id")
+  operator       String
+  value          Json
+  description    String?
+
+  questionario CaptacaoQuestionario @relation(fields: [questionarioId], references: [id], onDelete: Cascade)
+  pergunta     CaptacaoPergunta     @relation(fields: [perguntaId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@index([questionarioId])
+  @@map("captacao_regras_inelegibilidade")
+}
+
+/// Agendamento. status: PENDENTE_CONFIRMACAO | AGENDADO | CANCELADO | COMPARECEU | FALTOU | EXPIRADO.
+/// PENDENTE_CONFIRMACAO segura a vaga até confirmExpiresAt (double opt-in por e-mail); vencido => EXPIRADO + anonimizado.
+/// Só guarda os campos que a agenda pede; tokenHash = sha256 do token; personKey = HMAC (CAPTACAO_PEPPER).
+model CaptacaoAgendamento {
+  id                     Int       @id @default(autoincrement())
+  agendaId               Int       @map("agenda_id")
+  questionarioId         Int?      @map("questionario_id")
+  slotStart              DateTime  @map("slot_start") @db.Timestamptz(3)
+  slotDate               DateTime  @map("slot_date") @db.Date
+  status                 String    @default("AGENDADO")
+  tokenHash              String    @unique @map("token_hash")
+  personKey              String    @map("person_key")
+  donorName              String?   @map("donor_name")
+  donorEmail             String?   @map("donor_email")
+  donorPhone             String?   @map("donor_phone")
+  donorCpf               String?   @map("donor_cpf")
+  donorBirthDate         DateTime? @map("donor_birth_date") @db.Date
+  /// Versão do aviso aceito: "G-<n>" (global) quando consentSource = GLOBAL; versão por agenda no legado.
+  consentVersion         String    @map("consent_version")
+  /// AGENDA (legado) | GLOBAL. GLOBAL => consentGlobalVersionId aponta a linha PRIVACY da versão global aceita.
+  consentSource          String    @default("AGENDA") @map("consent_source")
+  consentGlobalVersionId Int?      @map("consent_global_version_id")
+  /// sha256 (hex) do texto do aviso de privacidade aceito (prova; o texto fica em captacao_global_consent_versions
+  /// ou, no legado, em captacao_consent_versions). Em GLOBAL vem da coluna notice_sha256 da versão (não é recalculado).
+  consentNoticeSha256    String?   @map("consent_notice_sha256")
+  consentAt              DateTime  @map("consent_at") @db.Timestamptz(3)
+  ipHash                 String?   @map("ip_hash")
+  confirmExpiresAt       DateTime? @map("confirm_expires_at") @db.Timestamptz(3)
+  confirmedAt            DateTime? @map("confirmed_at") @db.Timestamptz(3)
+  /// Consentimento específico de dados de saúde (questionário) e sha256 do texto aceito.
+  healthConsentAt        DateTime? @map("health_consent_at") @db.Timestamptz(3)
+  healthConsentSha256    String?   @map("health_consent_sha256")
+  /// Autorização do responsável legal (doador menor de 18) e sha256 do texto aceito.
+  guardianConsentAt      DateTime? @map("guardian_consent_at") @db.Timestamptz(3)
+  guardianConsentSha256  String?   @map("guardian_consent_sha256")
+  cancelledAt            DateTime? @map("cancelled_at") @db.Timestamptz(3)
+  anonymizedAt           DateTime? @map("anonymized_at") @db.Timestamptz(3)
+  /// Senha gerada no check-in (COMPARECEU). Sem FK rígida (índice único parcial na migration 20261106000001).
+  ticketId               Int?      @map("ticket_id")
+  /// Intenção de guardar o cadastro de doador (efetiva: caixa marcada + CPF + e-mail + adulto + recurso ligado);
+  /// gravada no cadastro só na confirmação (EMAIL_CONFIRM) ou na criação (NOTIFY_ONLY/OFF, sem sobrescrever).
+  saveProfile            Boolean   @default(false) @map("save_profile")
+  /// sha256 do texto aceito no consentimento do cadastro (prova).
+  profileConsentSha256   String?   @map("profile_consent_sha256")
+
+  agenda               CaptacaoAgenda                @relation(fields: [agendaId], references: [id], onDelete: Restrict)
+  questionario         CaptacaoQuestionario?         @relation(fields: [questionarioId], references: [id], onDelete: Restrict)
+  consentGlobalVersion CaptacaoGlobalConsentVersion? @relation(fields: [consentGlobalVersionId], references: [id], onDelete: Restrict)
+  respostas            CaptacaoResposta[]
+  emails               CaptacaoEmailOutbox[]
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@index([agendaId, slotDate, status])
+  @@index([agendaId, slotStart])
+  @@index([createdAt])
+  @@index([personKey])
+  @@index([agendaId, ipHash, slotDate])
+  @@index([consentGlobalVersionId])
+  /// Um agendamento ativo por pessoa/agenda/dia; check-in idempotente (uma senha por agendamento).
+  @@unique([agendaId, personKey, slotDate], map: "captacao_agendamentos_person_day_active_key", where: raw("status = ANY (ARRAY['AGENDADO'::text, 'PENDENTE_CONFIRMACAO'::text])"))
+  @@unique([ticketId], map: "captacao_agendamentos_ticket_id_key", where: raw("ticket_id IS NOT NULL"))
+  @@index([slotStart], map: "captacao_agendamentos_retention_idx", where: raw("anonymized_at IS NULL"))
+  @@index([confirmExpiresAt], map: "captacao_agendamentos_pending_expiry_idx", where: raw("status = 'PENDENTE_CONFIRMACAO'"))
+  @@map("captacao_agendamentos")
+}
+
+/// Versão imutável de um texto de consentimento de uma agenda (prova de consentimento).
+/// kind: PRIVACY (aviso) | HEALTH (dados de saúde) | GUARDIAN (responsável); todos sob a consentVersion da agenda.
+/// Gravada quando a versão nasce/muda; UPDATE bloqueado por trigger (migration 20261029000003).
+model CaptacaoConsentVersion {
+  id           Int      @id @default(autoincrement())
+  agendaId     Int      @map("agenda_id")
+  kind         String   @default("PRIVACY")
+  version      String
+  noticeText   String   @map("notice_text")
+  noticeSha256 String   @map("notice_sha256")
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  agenda CaptacaoAgenda @relation(fields: [agendaId], references: [id], onDelete: Cascade)
+
+  @@unique([agendaId, kind, version])
+  @@map("captacao_consent_versions")
+}
+
+/// Versão imutável de um texto de consentimento GLOBAL (Admin > Configurações). kind: PRIVACY | HEALTH | GUARDIAN;
+/// os tipos de uma mesma alteração compartilham a version ("G-<n>", gerada pelo servidor). UPDATE e DELETE
+/// bloqueados por trigger (migration 20261030000002). Tipo vazio na versão = sem linha.
+model CaptacaoGlobalConsentVersion {
+  id              Int      @id @default(autoincrement())
+  kind            String
+  version         String
+  noticeText      String   @map("notice_text")
+  noticeSha256    String   @map("notice_sha256")
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  createdByUserId Int?     @map("created_by_user_id")
+
+  agendamentos CaptacaoAgendamento[]
+
+  @@unique([kind, version])
+  @@map("captacao_global_consent_versions")
+}
+
+/// Ponteiro da versão global vigente: linha única (id = 1, CHECK) e alvo de lock (PUT global FOR UPDATE;
+/// POST de agendamento FOR SHARE). currentVersion null = global vazio (nenhuma agenda é oferecida).
+model CaptacaoGlobalConsentHead {
+  id             Int      @id @default(1)
+  currentVersion String?  @map("current_version")
+  updatedAt      DateTime @default(now()) @map("updated_at") @db.Timestamptz(3)
+  updatedBy      Int?     @map("updated_by")
+
+  @@map("captacao_global_consent_head")
+}
+
+/// Auditoria de acesso/ação sobre agendamentos (admin e exclusão pelo titular). SEM dado pessoal: só ids
+/// e a ação. Sem FK (sobrevive à anonimização). Retenção própria: CAPTACAO_AUDIT_RETENTION_DAYS.
+model CaptacaoAuditLog {
+  id            Int      @id @default(autoincrement())
+  userId        Int?     @map("user_id")
+  action        String
+  agendaId      Int?     @map("agenda_id")
+  agendamentoId Int?     @map("agendamento_id")
+  /// Metadados da ação (UPDATE_GLOBAL_CONSENT: tipos, versões, sha256). Nunca texto nem dado pessoal.
+  details       Json?
+  at            DateTime @default(now()) @db.Timestamptz(3)
+
+  @@index([at])
+  @@index([agendamentoId])
+  @@map("captacao_audit_log")
+}
+
+/// Resposta ao questionário (apagada pela retenção).
+model CaptacaoResposta {
+  id            Int  @id @default(autoincrement())
+  agendamentoId Int  @map("agendamento_id")
+  perguntaId    Int  @map("pergunta_id")
+  value         Json
+
+  agendamento CaptacaoAgendamento @relation(fields: [agendamentoId], references: [id], onDelete: Cascade)
+  pergunta    CaptacaoPergunta    @relation(fields: [perguntaId], references: [id], onDelete: Restrict)
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@unique([agendamentoId, perguntaId])
+  @@map("captacao_respostas")
+}
+
+/// Outbox de e-mail. kind: CONFIRMATION_REQUEST (só o link de confirmação) | CONFIRMATION | CANCELLATION | DUPLICATE_ATTEMPT (aviso de nova tentativa, sem token). status: PENDING | SENDING | SENT | FAILED | SKIPPED.
+/// Corpo (com o link do token) só até SENT ou até a retenção; SKIPPED = mailer desabilitado, sem corpo.
+model CaptacaoEmailOutbox {
+  id            Int       @id @default(autoincrement())
+  agendamentoId Int?      @map("agendamento_id")
+  kind          String
+  status        String    @default("PENDING")
+  toEmail       String?   @map("to_email")
+  subject       String?
+  htmlBody      String?   @map("html_body")
+  textBody      String?   @map("text_body")
+  attempts      Int       @default(0)
+  nextAttemptAt DateTime  @default(now()) @map("next_attempt_at") @db.Timestamptz(3)
+  lastError     String?   @map("last_error")
+  sentAt        DateTime? @map("sent_at") @db.Timestamptz(3)
+
+  agendamento CaptacaoAgendamento? @relation(fields: [agendamentoId], references: [id], onDelete: SetNull)
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@index([status, nextAttemptAt])
+  @@index([agendamentoId])
+  @@index([toEmail, createdAt])
+  @@index([sentAt], map: "captacao_email_outbox_sent_at_idx", where: raw("status = 'SENT'"))
+  @@index([createdAt], map: "captacao_email_outbox_pending_created_at_idx", where: raw("status = 'PENDING'"))
+  @@map("captacao_email_outbox")
+}
+
+/// Uso do orçamento de e-mail da Captação: uma linha por e-mail enfileirado (ou pedido público aceito).
+/// Só HMACs (recipientHash do e-mail canônico, ipHash da rede /64), SEM vínculo com o agendamento: sobrevive
+/// à anonimização (o teto por destinatário não zera) e é apagado após 48 h pela retenção.
+model CaptacaoEmailQuota {
+  id            Int      @id @default(autoincrement())
+  recipientHash String   @map("recipient_hash")
+  ipHash        String?  @map("ip_hash")
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([recipientHash, createdAt])
+  @@index([ipHash, createdAt])
+  @@index([createdAt])
+  @@map("captacao_email_quota")
+}
+
+/// Cadastro de doador reutilizável (opt-in). Chave = par CPF + e-mail: lookupKey = HMAC(CAPTACAO_PEPPER,
+/// "donor:"+cpf+":"+emailCanônico). cpf/telefone/nascimento cifrados (AES-256-GCM, CAPTACAO_DONOR_KEY).
+/// Sem prazo de retenção: apagado a pedido do titular ou do admin. Nunca guarda saúde, respostas nem dados de responsável.
+model CaptacaoDoador {
+  id                   Int       @id @default(autoincrement())
+  lookupKey            String    @unique @map("lookup_key")
+  name                 String
+  email                String
+  cpfEnc               String    @map("cpf_enc")
+  phoneEnc             String?   @map("phone_enc")
+  birthDateEnc         String?   @map("birth_date_enc")
+  profileConsentAt     DateTime  @map("profile_consent_at") @db.Timestamptz(3)
+  profileConsentSha256 String    @map("profile_consent_sha256")
+  lastUsedAt           DateTime? @map("last_used_at") @db.Timestamptz(3)
+
+  codigos CaptacaoDoadorCodigo[]
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@map("captacao_doadores")
+}
+
+/// Código de 6 dígitos (HMAC) enviado ao e-mail do cadastro. purpose: PREFILL | ERASE. Validade 10 min, máx. 5 tentativas, uso único.
+model CaptacaoDoadorCodigo {
+  id        Int       @id @default(autoincrement())
+  donorId   Int       @map("donor_id")
+  codeHash  String    @map("code_hash")
+  purpose   String
+  expiresAt DateTime  @map("expires_at") @db.Timestamptz(3)
+  attempts  Int       @default(0)
+  usedAt    DateTime? @map("used_at") @db.Timestamptz(3)
+  ipHash    String?   @map("ip_hash")
+
+  donor CaptacaoDoador @relation(fields: [donorId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([donorId, purpose])
+  @@index([expiresAt])
+  @@map("captacao_doador_codigos")
+}

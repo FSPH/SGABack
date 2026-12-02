@@ -1,6 +1,16 @@
 import { Context } from "hono";
 import { db } from "../../../../platform/db/prisma.ts";
 import { broadcastUpdate } from "../../infra/realtime/websocket";
+import { uniqueIds } from "../../domain/ids.ts";
+
+/** UNIQUE (workflow_id, step_order) no banco: ordem repetida no corpo vira 400 antes de gravar. */
+export function hasDuplicateStepOrder(steps: unknown): boolean {
+  if (!Array.isArray(steps)) return false;
+  const orders = steps.map((s: any) => Number(s?.step_order));
+  return new Set(orders).size !== orders.length;
+}
+
+const DUPLICATE_STEP_ORDER = { success: false, code: "DUPLICATE_STEP_ORDER", error: "Duas etapas com a mesma ordem" };
 
 export class WorkflowController {
   static async listWorkflows(c: Context) {
@@ -45,6 +55,7 @@ export class WorkflowController {
   static async createWorkflow(c: Context) {
     const prisma = db();
     const { name, description, is_active, service_id, steps } = await c.req.json();
+    if (hasDuplicateStepOrder(steps)) return c.json(DUPLICATE_STEP_ORDER, 400);
 
     const workflow = await prisma.workflow.create({
       data: {
@@ -60,7 +71,7 @@ export class WorkflowController {
               stepOrder: step.step_order,
               isOptional: !!step.is_optional,
               workflowStepRooms: {
-                create: step.room_ids?.map((roomId: number) => ({ roomId })) ?? [],
+                create: uniqueIds(step.room_ids).map((roomId) => ({ roomId })),
               },
             })) ?? [],
         },
@@ -75,6 +86,7 @@ export class WorkflowController {
     const prisma = db();
     const id = Number(c.req.param("id"));
     const { name, description, is_active, service_id, steps } = await c.req.json();
+    if (hasDuplicateStepOrder(steps)) return c.json(DUPLICATE_STEP_ORDER, 400);
 
     await prisma.workflow.update({
       where: { id },
@@ -92,7 +104,7 @@ export class WorkflowController {
               stepOrder: step.step_order,
               isOptional: !!step.is_optional,
               workflowStepRooms: {
-                create: step.room_ids?.map((roomId: number) => ({ roomId })) ?? [],
+                create: uniqueIds(step.room_ids).map((roomId) => ({ roomId })),
               },
             })) ?? [],
         },

@@ -86,3 +86,42 @@ describe("prisma/migrations", () => {
     });
   });
 });
+
+describe("20261202000001_integridade_chamada", () => {
+  const sql = read("20261202000001_integridade_chamada");
+
+  it("transacional, com lock_timeout, e remove duplicatas ANTES de criar os UNIQUE das junções", () => {
+    expect(sql).toMatch(/^BEGIN;\nSET LOCAL lock_timeout = '15s';/m);
+    expect(sql.trimEnd().endsWith("COMMIT;")).toBe(true);
+    for (const t of ["service_rooms", "workflow_step_rooms", "display_panel_services", "display_panel_rooms"]) {
+      const del = sql.indexOf(`DELETE FROM "${t}"`);
+      const uniq = sql.indexOf(`ON "${t}"(`);
+      expect(del).toBeGreaterThan(-1);
+      expect(del).toBeLessThan(uniq);
+    }
+  });
+
+  it("histórico de senhas nunca em cascata: FKs RESTRICT entram NOT VALID e são validadas sem derrubar o deploy", () => {
+    const fks = [...sql.matchAll(/ADD CONSTRAINT "([^"]+)" FOREIGN KEY .* ON DELETE (\w+) .* NOT VALID;/g)];
+    expect(fks.map((m) => m[1]).sort()).toEqual(
+      [
+        "captacao_agendas_service_id_fkey",
+        "captacao_agendas_unit_id_fkey",
+        "captacao_campanhas_service_id_fkey",
+        "captacao_campanhas_unit_id_fkey",
+        "services_unit_id_fkey",
+        "tickets_service_id_fkey",
+        "tickets_unit_id_fkey",
+        "workflow_steps_service_id_fkey",
+      ].sort(),
+    );
+    expect(fks.every((m) => m[2] === "RESTRICT")).toBe(true);
+    expect(sql).not.toMatch(/ON DELETE CASCADE/);
+    expect(sql).toMatch(/EXCEPTION WHEN foreign_key_violation THEN\s*RAISE WARNING/);
+  });
+
+  it("UNIQUE de workflow_steps é tolerante (renumerar mudaria current_step das senhas)", () => {
+    expect(sql).toMatch(/"workflow_steps_workflow_id_step_order_key"[\s\S]*EXCEPTION WHEN unique_violation THEN\s*RAISE WARNING/);
+    expect(sql).not.toMatch(/UPDATE "workflow_steps"/);
+  });
+});

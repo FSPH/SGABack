@@ -66,6 +66,12 @@ jobs:
       - run: npx prisma generate
         env:
           DATABASE_URL: postgresql://postgres:postgres@localhost:5432/postgres
+      - name: Snapshot do baseline (prisma/legacy-baseline.prisma) igual ao 0_baseline
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/postgres
+        run: |
+          npx prisma migrate diff --from-empty --to-schema prisma/legacy-baseline.prisma --script > /tmp/snapshot.sql
+          diff <(grep -v '^Loaded' /tmp/snapshot.sql) prisma/migrations/0_baseline/migration.sql
       - name: Cria os bancos de teste
         run: psql -h localhost -U postgres -c "CREATE DATABASE novo" -c "CREATE DATABASE legado"
       - name: Banco novo - deploy, idempotência, sem drift e garantias presentes
@@ -80,8 +86,8 @@ jobs:
         env:
           DATABASE_URL: postgresql://postgres:postgres@localhost:5432/legado
         run: |
-          node -e "const fs=require('fs');const s=fs.readFileSync('prisma/schema.prisma','utf8');fs.writeFileSync('/tmp/legacy.prisma',s.split(/\r?\n/).filter(l=>!/where:\s*raw\(/.test(l)).join('\n'))"
-          npx prisma db push --schema /tmp/legacy.prisma
+          # banco legado = criado por db push no estado do baseline (snapshot versionado)
+          npx prisma db push --schema prisma/legacy-baseline.prisma
           npm run db:migrate
           npm run db:migrate
           npx prisma migrate diff --from-config-datasource --to-schema prisma/schema.prisma --exit-code

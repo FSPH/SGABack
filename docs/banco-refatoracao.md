@@ -158,3 +158,22 @@ com `--accept-data-loss`, perderia a ocupação atual (a migration `202609220000
 - **Integridade (fase 2):** se a prontidão acusar índice único ausente por duplicata, migration de limpeza + criação sem
   tolerância; alerta monitorado (não só log).
 - **Release:** `USER node` no Dockerfile; `permissions: contents: read` e actions fixadas por SHA nos workflows.
+
+## Fase 2 — entregue (branch `db/fase-2-integridade`, back e front)
+
+- Migration `20261202000001_integridade_chamada` (transacional, `lock_timeout`, idempotente):
+  - `tickets -> units/services` e `workflow_steps -> services`: CASCADE -> **RESTRICT** (histórico nunca apagado em cascata);
+  - FKs novas RESTRICT: `services.unit_id`, `captacao_agendas.unit_id/service_id`, `captacao_campanhas.unit_id/service_id`
+    (`NOT VALID` + `VALIDATE` tolerante: órfão antigo fica `NOT VALID` e aparece em `npm run db:diagnostico`);
+  - duplicatas removidas e UNIQUE em `service_rooms`, `workflow_step_rooms`, `display_panel_services`, `display_panel_rooms`;
+  - UNIQUE `workflow_steps(workflow_id, step_order)` tolerante (renumerar mudaria `current_step` de senhas em andamento);
+  - `captacao_agendamentos.consent_source` default `GLOBAL`.
+- API: `DELETE /api/admin/units/:id` e `/services/:id` respondem **409 `IN_USE`** quando há vínculo (orienta desativar);
+  `POST /rooms/:id/services` e `/services/:id/rooms` validam lista, deduplicam e gravam em transação; workflow com
+  `step_order` repetido -> 400 `DUPLICATE_STEP_ORDER`; salas repetidas na etapa gravadas uma vez.
+- Front: unidades/serviços mostram a mensagem do 409 (antes o erro era engolido) e botões de excluir com nome acessível.
+- `prisma/legacy-baseline.prisma`: snapshot do schema do `0_baseline`. A conversão de banco legado faz o push desse
+  snapshot (não do schema atual): UNIQUEs/FKs das fases seguintes vêm das migrations, com limpeza e tolerância. O CI
+  confere que o snapshot gera exatamente o `0_baseline`.
+- Validado em Postgres real: banco novo, clone legado (2095 tickets preservados), clone com duplicatas e órfão (deploy
+  não cai; duplicatas removidas; FK órfã `NOT VALID`), e exclusão real de unidade/serviço com histórico -> `P2003`.
