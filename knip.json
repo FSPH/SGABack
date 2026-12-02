@@ -1,0 +1,6 @@
+{
+  "$schema": "https://unpkg.com/knip@5/schema.json",
+  "entry": ["scripts/*.{ts,mjs}", "prisma/*.ts"],
+  "project": ["src/**/*.ts", "scripts/**/*.{ts,mjs}", "prisma/**/*.ts"],
+  "ignore": ["scripts/db-migrate.d.mts", "prisma/seed-analytics.ts"]
+}

@@ -1,0 +1,17 @@
+name: Código morto
+
+on:
+  pull_request:
+
+jobs:
+  knip:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      # falha com arquivo ou dependência órfã (exports não usados não bloqueiam)
+      - run: npm run knip
