@@ -6,7 +6,28 @@ on:
       - homologacao
 
 jobs:
+  quality:
+    runs-on: ubuntu-latest
+    env:
+      # prisma.config.ts usa env("DATABASE_URL"); os testes mockam o Prisma (nenhuma conexão real).
+      DATABASE_URL: postgresql://dummy:dummy@localhost:5432/dummy
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+      - run: npx prisma generate
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm test
+
   docker:
+    needs: quality
     runs-on: ubuntu-latest
 
     steps:

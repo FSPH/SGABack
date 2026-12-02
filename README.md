@@ -44,6 +44,28 @@ Este é o servidor de API do **SGA (Sistema de Gestão de Atendimento)**, constr
 
 > **Banco:** o PostgreSQL deve rodar com `timezone = 'UTC'` (as consultas de "hoje" e os timestamps assumem UTC).
 
+## 🧩 Estrutura (monólito modular)
+
+```
+src/
+  app.ts, index.ts        # composição: únicos que importam modules/*/index.ts (rotas, jobs, boot checks)
+  platform/               # infra comum: db (prisma), http (cors, csrf, rate limit, erros, log), auth, mail
+  modules/
+    chamada/              # senhas, salas, workflows, painéis, totens, analytics, websocket
+      public/index.ts     # porta pública da Chamada (a única coisa que outros módulos podem importar)
+    captacao/             # agendas, campanhas, parceiros, agendamentos, consentimento LGPD, e-mails
+```
+
+Cada módulo segue `domain/` (regras puras), `application/` (casos de uso), `infra/` (repositórios Prisma, jobs) e
+`http/` (controllers e rotas).
+
+**Regras de dependência** (verificadas por `npm run lint` e por `src/architecture.test.ts`):
+- `platform/` não importa `modules/`.
+- `chamada` não importa `captacao`.
+- `captacao` só usa a Chamada por `modules/chamada/public/index.ts` (unidade/serviço, emissão da senha do check-in
+  na mesma transação, limpeza do nome do cliente na retenção, nome do operador) e nunca acessa as tabelas da Chamada
+  direto.
+
 ## 📡 Endpoints Principais
 - `/api/admin/*`: Rotas administrativas.
 - `/api/operator/*`: Rotas do painel do operador.

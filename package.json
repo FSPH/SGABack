@@ -35,13 +35,16 @@
     "prisma:migrate": "prisma migrate dev",
     "prisma:seed": "npx prisma db seed",
     "prisma:studio": "prisma studio",
+    "db:diagnostico": "tsx scripts/db-diagnostico.ts",
     "captacao:consent-report": "tsx scripts/captacao-consent-report.ts",
     "captacao:consent-seed": "tsx scripts/captacao-consent-seed.ts",
     "captacao:consent-seed:prod": "node dist/captacao-consent-seed.js",
     "seed:captacao": "tsx prisma/seed-captacao.ts",
     "test": "vitest run",
     "test:watch": "vitest",
-    "test:coverage": "vitest run --coverage"
+    "test:coverage": "vitest run --coverage",
+    "lint": "eslint .",
+    "typecheck": "tsc --noEmit -p ."
   },
   "prisma": {
     "seed": "tsx prisma/seed.ts"

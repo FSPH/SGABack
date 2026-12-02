@@ -6,21 +6,13 @@ import { Hono } from "hono";
 import { logger } from "hono/logger";
 import { serveStatic } from "@hono/node-server/serve-static";
 
-import { csrfOriginGuard } from "./utils/originGuard.ts";
-import { apiCors } from "./utils/publicCors.ts";
-import { errorHandler } from "./utils/errorHandler.ts";
-import { redactedPrint } from "./utils/logRedact.ts";
+import { csrfOriginGuard } from "./platform/http/originGuard.ts";
+import { apiCors } from "./platform/http/publicCors.ts";
+import { errorHandler } from "./platform/http/errorHandler.ts";
+import { redactedPrint } from "./platform/http/logRedact.ts";
 
-import tickets from "./routes/tickets.ts";
-import services from "./routes/services.ts";
-import operator from "./routes/operator.ts";
-import display from "./routes/display.ts";
-import workflows from "./routes/workflows.ts";
-import admin from "./routes/admin.ts";
-import dashboard from "./routes/dashboard.ts";
-import analytics from "./routes/analytics.ts";
-import captacaoAdmin from "./routes/captacaoAdmin.ts";
-import captacaoPublic from "./routes/captacaoPublic.ts";
+import * as chamada from "./modules/chamada/index.ts";
+import * as captacao from "./modules/captacao/index.ts";
 
 export function createApp() {
   const app = new Hono();
@@ -37,7 +29,7 @@ export function createApp() {
   });
 
   // CORS: /api/public/* tem CORS próprio sem credentials (CAPTACAO_PUBLIC_ORIGINS); o resto de /api/*
-  // mantém a allowlist CORS_ORIGINS com credentials (ver utils/publicCors.ts e utils/originGuard.ts)
+  // mantém a allowlist CORS_ORIGINS com credentials (ver platform/http/publicCors.ts e platform/http/originGuard.ts)
   app.use("/api/*", apiCors);
   // CSRF por Origin nas rotas autenticadas por cookie (não se aplica a /api/tickets público nem ao totem)
   app.use("/api/admin/*", csrfOriginGuard);
@@ -61,20 +53,20 @@ export function createApp() {
     await next();
   });
 
-  // Registro de Rotas
-  app.route("/api/tickets", tickets);
-  app.route("/api/services", services);
-  app.route("/api/operator", operator);
-  app.route("/api/display", display);
-  app.route("/api/workflows", workflows);
+  // Registro de Rotas (explícito e nesta ORDEM: o Hono casa na ordem de montagem)
+  app.route("/api/tickets", chamada.routers.tickets);
+  app.route("/api/services", chamada.routers.services);
+  app.route("/api/operator", chamada.routers.operator);
+  app.route("/api/display", chamada.routers.display);
+  app.route("/api/workflows", chamada.routers.workflows);
   // Captação ANTES de /api/admin: a cadeia de auth dela (authMiddleware + requireCaptacao: link
   // /captacao ou /admin) responde primeiro e não herda o requireAdminUnlessPublicRead/allowlist do router admin.
-  app.route("/api/admin/captacao", captacaoAdmin);
-  app.route("/api/admin", admin);
-  app.route("/api/dashboard", dashboard);
-  app.route("/api/analytics", analytics);
+  app.route("/api/admin/captacao", captacao.routers.admin);
+  app.route("/api/admin", chamada.routers.admin);
+  app.route("/api/dashboard", chamada.routers.dashboard);
+  app.route("/api/analytics", chamada.routers.analytics);
   // Público, sem authMiddleware
-  app.route("/api/public/captacao", captacaoPublic);
+  app.route("/api/public/captacao", captacao.routers.public);
 
   // Global Error Handler
   app.onError(errorHandler);

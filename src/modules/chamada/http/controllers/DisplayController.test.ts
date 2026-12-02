@@ -1,0 +1,135 @@
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { Hono } from "hono";
+
+const prisma = {
+  displaySettings: { findUnique: vi.fn() },
+  ticket: { findFirst: vi.fn(), findMany: vi.fn() },
+  serviceRoom: { findMany: vi.fn() },
+  workflowStep: { findMany: vi.fn() },
+  priorityType: { findMany: vi.fn() },
+};
+
+vi.mock("../../../../platform/db/prisma.ts", () => ({ db: () => prisma }));
+vi.mock("../../domain/dateUtils", () => ({ getStartOfToday: () => new Date("2026-01-01T00:00:00Z") }));
+
+const { DisplayController } = await import("./DisplayController.ts");
+
+const app = new Hono();
+app.get("/display/:panelId?", DisplayController.getDisplayData);
+
+const panel = (over: Record<string, unknown> = {}) => ({
+  id: 1,
+  serviceId: null,
+  mediaType: "youtube",
+  mediaUrl: "",
+  videoPlaylist: null,
+  playMediaAudio: false,
+  panelServices: [],
+  panelRooms: [],
+  ...over,
+});
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  prisma.ticket.findFirst.mockResolvedValue(null);
+  prisma.ticket.findMany.mockResolvedValue([]);
+  prisma.serviceRoom.findMany.mockResolvedValue([]);
+  prisma.workflowStep.findMany.mockResolvedValue([]);
+  prisma.priorityType.findMany.mockResolvedValue([]);
+});
+
+describe("DisplayController.getDisplayData", () => {
+  it("retorna 404 sem panelId, com id inválido ou painel inexistente (nunca 'todas as chamadas')", async () => {
+    prisma.displaySettings.findUnique.mockResolvedValue(null);
+    expect((await app.request("/display")).status).toBe(404);
+    expect((await app.request("/display/abc")).status).toBe(404);
+    expect((await app.request("/display/99")).status).toBe(404);
+    expect(prisma.ticket.findMany).not.toHaveBeenCalled();
+  });
+
+  it("painel sem serviço nem sala devolve vazio e não consulta tickets", async () => {
+    prisma.displaySettings.findUnique.mockResolvedValue(panel());
+    const res = await app.request("/display/1");
+    const body = await res.json();
+    expect(res.status).toBe(200);
+    expect(body.currentCall).toBeNull();
+    expect(body.lastCalls).toEqual([]);
+    expect(body.nextCalls).toEqual([]);
+    expect(body.media.type).toBe("youtube");
+    expect(prisma.ticket.findFirst).not.toHaveBeenCalled();
+    expect(prisma.ticket.findMany).not.toHaveBeenCalled();
+  });
+
+  it("aplica filtro de serviço e sala em currentCall e lastCalls", async () => {
+    prisma.displaySettings.findUnique.mockResolvedValue(
+      panel({ panelServices: [{ serviceId: 5 }], panelRooms: [{ roomId: 7 }] }),
+    );
+    await app.request("/display/1");
+    expect(prisma.ticket.findFirst.mock.calls[0][0].where).toMatchObject({
+      serviceId: { in: [5] },
+      roomId: { in: [7] },
+    });
+    const lastWhere = prisma.ticket.findMany.mock.calls[0][0].where;
+    expect(lastWhere.serviceId).toEqual({ in: [5] });
+    expect(lastWhere.status).toEqual({ not: "waiting" });
+    expect(lastWhere.OR[0]).toEqual({ roomId: { in: [7] } });
+  });
+
+  it("painel só de salas: fila de espera limitada aos serviços dessas salas", async () => {
+    prisma.displaySettings.findUnique.mockResolvedValue(panel({ panelRooms: [{ roomId: 7 }] }));
+    prisma.serviceRoom.findMany.mockResolvedValue([{ serviceId: 3 }]);
+    await app.request("/display/1");
+    const waitingCall = prisma.ticket.findMany.mock.calls.find((c) => c[0].where.status === "waiting");
+    expect(waitingCall?.[0].where.serviceId).toEqual({ in: [3] });
+  });
+
+  it("painel só de salas sem serviços nas salas não lista fila de espera", async () => {
+    prisma.displaySettings.findUnique.mockResolvedValue(panel({ panelRooms: [{ roomId: 7 }] }));
+    const body = await (await app.request("/display/1")).json();
+    expect(body.nextCalls).toEqual([]);
+    expect(prisma.ticket.findMany.mock.calls.some((c) => c[0].where.status === "waiting")).toBe(false);
+  });
+
+  it("fila de espera em workflow só inclui tickets na etapa das salas do painel", async () => {
+    prisma.displaySettings.findUnique.mockResolvedValue(
+      panel({ panelServices: [{ serviceId: 5 }], panelRooms: [{ roomId: 7 }] }),
+    );
+    prisma.workflowStep.findMany.mockResolvedValue([{ workflowId: 10, stepOrder: 2 }]);
+    const mk = (id: number, currentStep: number) => ({
+      id, ticketNumber: `A${id}`, workflowId: 10, currentStep, service: { name: "S" },
+      createdAt: new Date(), isPriority: false,
+    });
+    prisma.ticket.findMany.mockImplementation(async (args: any) =>
+      args.where.status === "waiting" ? [mk(1, 1), mk(2, 2)] : [],
+    );
+    const body = await (await app.request("/display/1")).json();
+    expect(body.nextCalls.map((t: any) => t.id)).toEqual([2]);
+  });
+
+  it("currentCall/lastCalls/nextCalls trazem tipo, nome e emoji da prioridade e nenhum dado além do já público", async () => {
+    prisma.displaySettings.findUnique.mockResolvedValue(panel({ panelServices: [{ serviceId: 5 }] }));
+    prisma.priorityType.findMany.mockResolvedValue([{ code: "pcd", name: "PCD", emoji: "♿" }]);
+    const mk = (id: number, isPriority: boolean, priorityType: string | null) => ({
+      id, ticketNumber: `A${id}`, workflowId: null, service: { name: "S" }, createdAt: new Date(), isPriority, priorityType,
+    });
+    prisma.ticket.findFirst.mockResolvedValue(mk(1, true, "pcd"));
+    prisma.ticket.findMany.mockImplementation(async (args: any) =>
+      args.where.status === "waiting" ? [mk(3, true, "scheduled")] : [mk(2, false, null)],
+    );
+    const body = await (await app.request("/display/1")).json();
+    expect(body.currentCall).toMatchObject({ is_priority: 1, priority_type: "pcd", priority_name: "PCD", priority_emoji: "♿" });
+    expect(body.lastCalls[0]).toMatchObject({ is_priority: 0, priority_type: null, priority_name: null, priority_emoji: null });
+    expect(body.nextCalls[0]).toMatchObject({ priority_type: "scheduled", priority_name: "Agendado" });
+  });
+
+  it("falha ao ler o catálogo não derruba o painel (fallback ao código)", async () => {
+    prisma.displaySettings.findUnique.mockResolvedValue(panel({ panelServices: [{ serviceId: 5 }] }));
+    prisma.priorityType.findMany.mockRejectedValue(new Error("db"));
+    prisma.ticket.findFirst.mockResolvedValue({
+      id: 1, ticketNumber: "A1", service: {}, createdAt: new Date(), isPriority: true, priorityType: "pcd",
+    });
+    const res = await app.request("/display/1");
+    expect(res.status).toBe(200);
+    expect((await res.json()).currentCall).toMatchObject({ priority_name: "pcd", priority_emoji: null });
+  });
+});

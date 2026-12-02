@@ -4,12 +4,12 @@ import { agendaRow } from "./test/captacaoFixtures.ts";
 
 // Composição real do app: CORS público x CORS com credentials, rotas públicas sem auth, logs redigidos.
 let prismaMock: any = createPrismaMock();
-vi.mock("./lib/prisma.ts", () => ({ db: () => prismaMock }));
-vi.mock("./lib/websocket.ts", () => ({ broadcastUpdate: vi.fn(), isOperatorConnected: vi.fn() }));
+vi.mock("./platform/db/prisma.ts", () => ({ db: () => prismaMock }));
+vi.mock("./modules/chamada/infra/realtime/websocket.ts", () => ({ broadcastUpdate: vi.fn(), isOperatorConnected: vi.fn() }));
 
 const { createApp } = await import("./app.ts");
-const { resetPublicRateLimits } = await import("./routes/captacaoPublic.ts");
-const { generateToken } = await import("./services/captacaoToken.ts");
+const { resetPublicRateLimits } = await import("./modules/captacao/http/routes/captacaoPublic.ts");
+const { generateToken } = await import("./modules/captacao/infra/captacaoToken.ts");
 
 const SITE = "https://hemocentro.example";
 const SGA = "https://sga.example";

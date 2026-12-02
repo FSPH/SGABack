@@ -28,4 +28,39 @@ export default tseslint.config(
       "@typescript-eslint/ban-ts-comment": "off",
     },
   },
+  // ─── Fronteiras entre módulos (espelho estático de src/architecture.test.ts) ───
+  {
+    // Infra comum não depende de módulo de negócio.
+    files: ["src/platform/**/*.ts"],
+    ignores: ["**/*.test.ts"],
+    rules: {
+      "no-restricted-imports": ["error", { patterns: [{ group: ["**/modules/**"], message: "platform não importa modules/**" }] }],
+    },
+  },
+  {
+    // Chamada não conhece a Captação.
+    files: ["src/modules/chamada/**/*.ts"],
+    ignores: ["**/*.test.ts"],
+    rules: {
+      "no-restricted-imports": ["error", { patterns: [{ group: ["**/captacao/**"], message: "chamada não importa modules/captacao/**" }] }],
+    },
+  },
+  {
+    // Captação só fala com a Chamada pela porta pública (modules/chamada/public).
+    files: ["src/modules/captacao/**/*.ts"],
+    ignores: ["**/*.test.ts"],
+    rules: {
+      "no-restricted-imports": [
+        "error",
+        {
+          patterns: [
+            {
+              group: ["**/chamada/**", "!**/chamada/public", "!**/chamada/public/**"],
+              message: "captacao só importa da chamada via modules/chamada/public",
+            },
+          ],
+        },
+      ],
+    },
+  },
 );

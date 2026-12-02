@@ -2,7 +2,7 @@ import { PrismaClient } from "@prisma/client";
 import { PrismaPg } from "@prisma/adapter-pg";
 import pg from "pg";
 import dotenv from "dotenv";
-import { SCHEDULED_PRIORITY_CODE } from "../src/shared/types.ts";
+import { SCHEDULED_PRIORITY_CODE } from "../src/modules/chamada/domain/types.ts";
 
 dotenv.config();
 
