@@ -233,9 +233,17 @@ describe("agendas", () => {
     prismaMock.captacaoAgenda.delete.mockResolvedValueOnce({});
     expect((await call("DELETE", "/agendas/1")).status).toBe(200);
 
-    prismaMock.captacaoAgendamento.count.mockResolvedValueOnce(0);
+    // FK sem agendamento => é a prova de consentimento legada (RESTRICT) que barra
+    prismaMock.captacaoAgendamento.count.mockResolvedValueOnce(0).mockResolvedValueOnce(0);
     prismaMock.captacaoAgenda.delete.mockRejectedValueOnce(Object.assign(new Error("fk"), { code: "P2003" }));
-    expect((await call("DELETE", "/agendas/1")).status).toBe(409);
+    const proof = await call("DELETE", "/agendas/1");
+    expect(proof.status).toBe(409);
+    expect((await proof.json()).code).toBe("HAS_CONSENT_PROOF");
+
+    // agendamento criado entre a contagem e o delete => continua HAS_APPOINTMENTS
+    prismaMock.captacaoAgendamento.count.mockResolvedValueOnce(0).mockResolvedValueOnce(1);
+    prismaMock.captacaoAgenda.delete.mockRejectedValueOnce(Object.assign(new Error("fk"), { code: "P2003" }));
+    expect((await (await call("DELETE", "/agendas/1")).json()).code).toBe("HAS_APPOINTMENTS");
   });
 });
 

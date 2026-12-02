@@ -194,7 +194,6 @@ export class AdminController {
 
         // Observações
         notes: t.notes ?? null,
-        rating: t.rating ?? null,
 
         // Rastreabilidade (operadores, tempos, transferências)
         summary: summaries.get(t.id) ?? null,

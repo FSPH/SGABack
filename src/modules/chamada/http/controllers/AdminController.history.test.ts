@@ -43,7 +43,7 @@ const row = (id: number, ticketId: number, eventType: string, min: number, over:
 const ticketRow = (id: number, over: Record<string, unknown> = {}) => ({
   id, ticketNumber: `A00${id}`, status: "finished", serviceId: 1, unitId: 1, roomId: 3, operatorId: 7, workflowId: null,
   currentStep: 1, workflowCompleted: true, isPriority: false, priorityType: null, customerName: "Fulano", notes: "obs",
-  rating: null, createdAt: at(0), updatedAt: at(20), calledAt: at(5), startedAt: at(6), pausedAt: null, finishedAt: at(16),
+  createdAt: at(0), updatedAt: at(20), calledAt: at(5), startedAt: at(6), pausedAt: null, finishedAt: at(16),
   service: { name: "S", color: "#fff" }, unit: { name: "U" }, room: { name: "Guiche 1", roomType: "guiche" }, ...over,
 });
 

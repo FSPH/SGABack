@@ -519,6 +519,9 @@ function finalPolicy(a: { donorEmailMode?: DonorEmailMode; confirmationMode?: Co
 
 const HAS_APPOINTMENTS = () =>
   new CaptacaoError(409, "HAS_APPOINTMENTS", "A agenda tem agendamentos; inative-a em vez de excluir");
+/** Agenda legada sem agendamento mas com prova de consentimento (captacao_consent_versions, FK RESTRICT). */
+const HAS_CONSENT_PROOF = () =>
+  new CaptacaoError(409, "HAS_CONSENT_PROOF", "A agenda tem prova de consentimento guardada; inative-a em vez de excluir");
 
 export async function deleteAgenda(id: number) {
   await requireAgenda(id);
@@ -526,7 +529,10 @@ export async function deleteAgenda(id: number) {
   try {
     await CaptacaoAgendaModel.delete(id);
   } catch (err) {
-    if (prismaCode(err) === "P2003") throw HAS_APPOINTMENTS();
+    // sem agendamentos (checado acima): o que barra é a prova de consentimento legada (ou agendamento criado agora)
+    if (prismaCode(err) === "P2003") {
+      throw (await CaptacaoAgendaModel.countAppointments(id)) > 0 ? HAS_APPOINTMENTS() : HAS_CONSENT_PROOF();
+    }
     if (prismaCode(err) === "P2025") throw notFound(AGENDA_NOT_FOUND);
     throw err;
   }

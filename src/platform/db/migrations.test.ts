@@ -51,11 +51,16 @@ describe("prisma/migrations", () => {
       expect(sql).toMatch(/VALIDATE CONSTRAINT[\s\S]*EXCEPTION WHEN check_violation THEN\s*RAISE WARNING/);
     });
 
-    it("recria cada trigger (DROP IF EXISTS + CREATE) exatamente como a prontidão espera", () => {
+    it("recria cada trigger (DROP IF EXISTS + CREATE); o conjunto final das migrations é o que a prontidão espera", () => {
+      expect(sql.match(/^CREATE TRIGGER /gm)?.length).toBe(8);
+      const all = readdirSync(DIR, { withFileTypes: true })
+        .filter((d) => d.isDirectory())
+        .map((d) => read(d.name).replace(/\r\n/g, "\n"))
+        .join("\n");
       for (const t of EXPECTED_TRIGGER_DEFS) {
-        expect(sql).toContain(`DROP TRIGGER IF EXISTS ${t.name} ON public.${t.table};\n${t.def};`);
+        expect(all).toContain(`DROP TRIGGER IF EXISTS ${t.name} ON public.${t.table};\n${t.def};`);
       }
-      expect(sql.match(/^CREATE TRIGGER /gm)?.length).toBe(EXPECTED_TRIGGERS.length);
+      expect(EXPECTED_TRIGGERS).not.toContain("captacao_regras_fill_interval");
     });
 
     it("cria os índices parciais com a definição esperada; duplicata não derruba", () => {
@@ -152,5 +157,34 @@ describe("20261203000001_indices_desempenho", () => {
     const dropped = [...sql.matchAll(/DROP INDEX IF EXISTS "([^"]+)"/g)].map((m) => m[1]).sort();
     expect(dropped).toEqual(Object.keys(covering).sort());
     for (const [name, cover] of Object.entries(covering)) expect(sql + baseline, name).toMatch(cover);
+  });
+});
+
+describe("20261204000001_limpeza_legado", () => {
+  const sql = read("20261204000001_limpeza_legado");
+
+  it("copia os textos legados para a prova ANTES de remover as colunas da agenda", () => {
+    const copy = sql.indexOf('INSERT INTO "captacao_consent_versions"');
+    expect(copy).toBeGreaterThan(-1);
+    expect(copy).toBeLessThan(sql.indexOf('DROP COLUMN IF EXISTS "privacy_notice"'));
+    expect(sql).toMatch(/ON CONFLICT \("agenda_id", "kind", "version"\) DO NOTHING/);
+  });
+
+  it("congela a prova (DELETE/TRUNCATE bloqueados, FK RESTRICT) e recria a capacity_check sem a coluna removida", () => {
+    expect(sql).toMatch(/BEFORE DELETE ON public\.captacao_consent_versions/);
+    expect(sql).toMatch(/BEFORE TRUNCATE ON public\.captacao_consent_versions/);
+    expect(sql).toMatch(/"captacao_consent_versions_agenda_id_fkey"[\s\S]*ON DELETE RESTRICT/);
+    const check = /ADD CONSTRAINT "captacao_agendas_capacity_check" CHECK \(([\s\S]*?)\) NOT VALID;/.exec(sql)!;
+    expect(check[1]).not.toMatch(/slot_interval_minutes/);
+    expect(sql.indexOf('ADD CONSTRAINT "captacao_agendas_capacity_check"')).toBeLessThan(
+      sql.indexOf('DROP COLUMN IF EXISTS "slot_interval_minutes"'),
+    );
+    expect(sql).toMatch(/DROP TRIGGER IF EXISTS captacao_regras_fill_interval/);
+  });
+
+  it("transacional e idempotente", () => {
+    expect(sql).toMatch(/^BEGIN;\nSET LOCAL lock_timeout = '15s';/m);
+    expect(sql.trimEnd().endsWith("COMMIT;")).toBe(true);
+    expect(sql.replace(/--.*$/gm, "")).not.toMatch(/DROP COLUMN (?!IF EXISTS)/);
   });
 });

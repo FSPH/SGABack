@@ -229,7 +229,7 @@ async function main() {
             ticketNumber, serviceId: service.id, unitId, isPriority, priorityType,
             status: plan.status, calledAt: plan.calledAt, startedAt: plan.startedAt, finishedAt: plan.finishedAt,
             roomId: plan.calledAt ? room?.id ?? null : null, operatorId,
-            notes: MARKER, calledRooms: plan.calledAt && room ? String(room.id) : "",
+            notes: MARKER,
             currentStep: 1, workflowCompleted: plan.status === "finished",
             createdAt, updatedAt: plan.finishedAt ?? plan.calledAt ?? createdAt,
             ...(events.length ? { events: { create: events } } : {}),

@@ -668,16 +668,9 @@ export class OperatorController {
       return c.json({ error: "Esta senha não pertence a um serviço atendido por esta sala" }, 403);
     }
 
-    const existingCalledRooms = (existing as any).calledRooms || "";
-    const roomsList = existingCalledRooms.split(",").filter(Boolean);
-    if (!roomsList.includes(String(roomId))) {
-      roomsList.push(String(roomId));
-    }
-    const newCalledRooms = roomsList.join(",");
-
     const claimed = await prisma.ticket.updateMany({
       where: { id, status: existing.status },
-      data: { status: "called", calledAt: new Date(), roomId, operatorId, calledRooms: newCalledRooms },
+      data: { status: "called", calledAt: new Date(), roomId, operatorId },
     });
     if (claimed.count !== 1) {
       return c.json({ error: "Senha já foi chamada por outro operador" }, 409);

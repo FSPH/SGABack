@@ -193,3 +193,29 @@ com `--accept-data-loss`, perderia a ocupação atual (a migration `202609220000
 - Ganho de desempenho **não medido**: o banco local tem pouco volume (o planejador ainda escolhe outros índices). Medir
   com `EXPLAIN (ANALYZE, BUFFERS)` da fila/display/busca por pessoa num clone de produção.
 - O `select` explícito em `CaptacaoAgendaModel` (sem os TEXT legados) saiu do escopo: a fase 4 remove essas colunas.
+
+## Fase 4 — entregue (branch `db/fase-4-legado`, back e front)
+
+- Migration `20261204000001_limpeza_legado` (transacional, `lock_timeout`, idempotente):
+  1. copia para `captacao_consent_versions` os textos de consentimento que ainda vivem nas colunas da agenda. Versão já
+     gravada com texto **diferente** não é sobrescrita: o texto atual entra como `<versão>-pre-drop` e a migration emite
+     `WARNING` (conciliar com o jurídico). `created_at` das linhas reconstruídas = data da migration;
+  2. congela a prova: triggers anti DELETE/TRUNCATE e FK da agenda `CASCADE → RESTRICT` (agenda com prova só pode ser
+     inativada);
+  3. remove o trigger-ponte `captacao_regras_fill_interval` e recria `captacao_agendas_capacity_check` sem
+     `slot_interval_minutes` (o `DROP COLUMN` apagaria a CHECK em silêncio);
+  4. `DROP COLUMN`: `captacao_agendas` (`privacy_notice`, `consent_version`, `health_consent_text`,
+     `guardian_consent_text`, `slot_interval_minutes`), `display_settings` (`priority_text_1..4`, `priority_emoji_1..4`),
+     `tickets` (`rating`, `called_rooms`).
+- `called_rooms` foi substituída pela linha do tempo `ticket_events` (`called`/`recalled` + `room_id`) no Display —
+  inclui chamadas de `callNext`, que a coluna nunca registrou.
+- `captacaoConsentReport` agora lê a prova congelada e conta aceites por sha256 (`consent_source = 'AGENDA'`), nunca o
+  total da agenda.
+- **Antes do deploy em homologação/produção (obrigatório):** a imagem antiga lê as colunas removidas; o rollback é
+  restaurar o dump. Conciliar na cópia do banco:
+  - `SELECT count(*) FROM captacao_agendas WHERE coalesce(trim(privacy_notice),'') <> '' AND NOT EXISTS (SELECT 1 FROM captacao_consent_versions v WHERE v.agenda_id = captacao_agendas.id AND v.kind='PRIVACY')`
+    (textos que serão copiados);
+  - todo `consent_notice_sha256` de agendamento `AGENDA` casa com `captacao_consent_versions.notice_sha256`
+    (`npm run captacao:consent-report` lista o que não casa com aceites = 0).
+  Registrar data e evidência do deploy aqui.
+- Validado em Postgres real: banco novo, banco legado, divergência de texto (`-pre-drop`) e `db:verify`.
