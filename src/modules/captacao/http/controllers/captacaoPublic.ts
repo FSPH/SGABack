@@ -18,6 +18,7 @@ import {
   persistAppointment,
 } from "../../application/captacaoBooking.ts";
 import { verifyCaptcha } from "../../infra/captacaoCaptcha.ts";
+import { getPublicInvite, resolveInviteShortCode } from "../../application/captacaoConvite.ts";
 import { assertDonorProfileEnabled, eraseDonorWithCode, requestDonorCode, verifyDonorCode } from "../../application/captacaoDonor.ts";
 import { parseOrThrow, readJson, withCaptacaoErrors } from "../../application/captacaoErrors.ts";
 import { DonorCodeRequestSchema, DonorCodeVerifySchema, type DonorCodeRequestInput, type DonorCodeVerifyInput } from "../../domain/captacao.ts";
@@ -41,6 +42,22 @@ export const donorVerifyKeyLimiter = createRateLimiter({ windowMs: 10 * 60_000, 
 
 const slugParam = (c: Context) => c.req.param("slug") ?? "";
 const tokenParam = (c: Context) => c.req.param("token") ?? "";
+/** Convite da campanha fechada nos GETs: `?c=<token>` (só string; array/ausente => null e o gate responde 404/REPLACED). */
+const inviteQuery = (c: Context) => c.req.query("c") ?? null;
+
+/**
+ * Convite no corpo do POST (`inviteToken`), lido SEM validar o resto e sem lançar: JSON inválido segue para readJson (400) e
+ * qualquer tipo que não seja string vira null. O corpo é cacheado pelo Hono, então readJson lê o mesmo.
+ */
+async function peekInviteToken(c: Context): Promise<string | null> {
+  try {
+    const body: unknown = await c.req.json();
+    const token = body && typeof body === "object" ? (body as Record<string, unknown>).inviteToken : null;
+    return typeof token === "string" ? token : null;
+  } catch {
+    return null;
+  }
+}
 
 function optionalIpHash(c: Context): string | null {
   try {
@@ -57,11 +74,17 @@ export const CaptacaoPublicController = {
 
   filters: withCaptacaoErrors(async (c) => c.json(await listPublicFilters())),
 
-  getAgenda: withCaptacaoErrors(async (c) => c.json(await getPublicAgenda(slugParam(c)))),
+  getAgenda: withCaptacaoErrors(async (c) => c.json(await getPublicAgenda(slugParam(c), inviteQuery(c)))),
 
   availability: withCaptacaoErrors(async (c) =>
-    c.json(await getPublicAvailability(slugParam(c), c.req.query(), new Date())),
+    c.json(await getPublicAvailability(slugParam(c), c.req.query(), new Date(), inviteQuery(c))),
   ),
+
+  /** Página do convite da campanha fechada: OK | REPLACED | CLOSED (sempre 200; ver captacaoConvite). */
+  invite: withCaptacaoErrors(async (c) => c.json(await getPublicInvite(slugParam(c), inviteQuery(c), new Date()))),
+
+  /** Link curto /c/<código> -> { slug, token }; 404 genérico. */
+  inviteShort: withCaptacaoErrors(async (c) => c.json(await resolveInviteShortCode(c.req.param("code") ?? ""))),
 
   /**
    * Ordem: consentimento global (sem cache) + agenda -> links públicos configurados (503, só EMAIL_CONFIRM) -> corpo ->
@@ -74,7 +97,8 @@ export const CaptacaoPublicController = {
   createAppointment: withCaptacaoErrors(async (c) => {
     // Consentimento global SEM cache: a versão aceita tem que ser a vigente no banco (confirmada de novo na transação).
     const consent = await loadFreshConsent();
-    const agenda = await loadActiveAgenda(slugParam(c), consent);
+    const inviteToken = await peekInviteToken(c);
+    const agenda = await loadActiveAgenda(slugParam(c), consent, inviteToken);
     assertPublicLinksConfigured(agendaDeliveryPolicy(agenda));
     const body = await readJson(c);
     const now = new Date();
@@ -89,7 +113,7 @@ export const CaptacaoPublicController = {
     if (parsed.resolution.requiresCaptcha) await verifyCaptcha(parsed.input.captchaToken, clientIp(c));
 
     const prepared = await evaluateAppointment(agenda, parsed);
-    const result = await persistAppointment(agenda, prepared, { ipHash, now });
+    const result = await persistAppointment(agenda, prepared, { ipHash, now, inviteToken });
     return c.json(result, 201);
   }),
 

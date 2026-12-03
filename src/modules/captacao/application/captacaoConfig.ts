@@ -68,6 +68,16 @@ export function publicLinksProblem(env: NodeJS.ProcessEnv = process.env): string
   return null;
 }
 
+/**
+ * Origem pública do site (esquema + host + porta), derivada de CAPTACAO_PUBLIC_BASE_URL (a mesma variável dos links dos
+ * e-mails; o caminho e o marcador {token} são descartados). Ausente/inválida => null (links de convite indisponíveis).
+ */
+export function publicOrigin(env: NodeJS.ProcessEnv = process.env): string | null {
+  const base = env.CAPTACAO_PUBLIC_BASE_URL?.trim();
+  if (!base || !isHttpUrl(base)) return null;
+  return new URL(base.split("{token}").join("x")).origin;
+}
+
 /** Segredo do CAPTCHA (Turnstile) das agendas sem confirmação por e-mail. Devolve o problema ou null se ok. */
 export function captchaProblem(env: NodeJS.ProcessEnv = process.env): string | null {
   return env.CAPTACAO_CAPTCHA_SECRET?.trim() ? null : "CAPTACAO_CAPTCHA_SECRET não definida";

@@ -19,6 +19,10 @@ export const tokenLimiter = createRateLimiter({ windowMs: 10 * 60_000, max: 30 }
 /** Cadastro de doador (pedido de código, verificação, exclusão): por rede; por lookup_key no controller. */
 export const donorLimiter = createRateLimiter({ windowMs: 10 * 60_000, max: 10 });
 
+/** Convite de campanha fechada: página (por token de 256 bits) e link curto (40 bits: limite menor, contra varredura de códigos). */
+export const inviteLimiter = createRateLimiter({ windowMs: 10 * 60_000, max: 60 });
+export const inviteShortLimiter = createRateLimiter({ windowMs: 10 * 60_000, max: 20 });
+
 /** Limpa todos os limitadores e o cache de disponibilidade (uso em testes). */
 export function resetPublicRateLimits() {
   readLimiter.reset();
@@ -26,6 +30,8 @@ export function resetPublicRateLimits() {
   createLimiter.reset();
   tokenLimiter.reset();
   donorLimiter.reset();
+  inviteLimiter.reset();
+  inviteShortLimiter.reset();
   donorCodeKeyLimiter.reset();
   donorVerifyKeyLimiter.reset();
   personLimiter.reset();
@@ -50,6 +56,9 @@ captacaoPublic.use(async (c, next) => {
 
 captacaoPublic.get("/agendas", rateLimitByIp(readLimiter, "read"), ctl.listAgendas);
 captacaoPublic.get("/filtros", rateLimitByIp(readLimiter, "read"), ctl.filters);
+/** Convite da campanha fechada (sem auth; whitelist estrita; REPLACED idêntico para tudo que não for um convite vigente). */
+captacaoPublic.get("/convite/:slug", rateLimitByIp(inviteLimiter, "invite"), ctl.invite);
+captacaoPublic.get("/convite-curto/:code", rateLimitByIp(inviteShortLimiter, "invite-short"), ctl.inviteShort);
 captacaoPublic.get("/agendas/:slug", rateLimitByIp(readLimiter, "read"), ctl.getAgenda);
 captacaoPublic.get("/agendas/:slug/disponibilidade", rateLimitByIp(availabilityLimiter, "availability"), ctl.availability);
 captacaoPublic.post(

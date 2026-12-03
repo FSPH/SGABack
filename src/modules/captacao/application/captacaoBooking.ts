@@ -85,6 +85,7 @@ import { CaptacaoCampanhaMetaModel } from "../infra/CaptacaoCampanhaMeta.ts";
 import { loadPublicCampaignQuestions } from "./captacaoCampanhaMetas.ts";
 import { validateCampaignAnswers, type PublicCampaignQuestions } from "../domain/captacaoMetas.ts";
 import { campaignBlocksOffer, campaignBookingWindow, type CampaignGate, type PublicCampaign } from "../domain/captacaoCampanha.ts";
+import { isClosedAudience, type PublicAgendaListItem } from "../domain/captacaoConvite.ts";
 import { CaptacaoCampanhaModel } from "../infra/CaptacaoCampanha.ts";
 import { audit } from "./captacaoAudit.ts";
 import { getCachedAvailability, invalidateAvailability, setCachedAvailability } from "./captacaoAvailabilityCache.ts";
@@ -108,7 +109,7 @@ import {
   type AvailabilityInput,
   type SlotBooking,
 } from "./captacaoSlots.ts";
-import { generateToken, hashToken, isWellFormedToken, type CaptacaoHasher } from "../infra/captacaoToken.ts";
+import { generateToken, hashToken, inviteTokenMatches, isWellFormedToken, type CaptacaoHasher } from "../infra/captacaoToken.ts";
 import {
   buildManageUrl,
   renderCancellation,
@@ -232,7 +233,7 @@ export type OfferFields = {
   /** Fuso da agenda: a data local do período da campanha é calculada nele (ausente = America/Sao_Paulo). */
   timezone?: string;
   /** Campanha de origem (null/ausente = agenda avulsa, sem restrição). */
-  campanha?: CampaignGate | null;
+  campanha?: (CampaignGate & { audienceKind?: string | null; inviteTokenHash?: string | null }) | null;
 } & AgeFields;
 
 type OfferConsent = Pick<GlobalConsent, "privacyNotice" | "healthConsentText" | "guardianConsentText">;
@@ -271,14 +272,24 @@ function isOffered(agenda: OfferFields, consent: OfferConsent, now: Date = new D
 }
 
 /**
- * Agenda ACTIVE e oferecida (consentimento global completo) pelo slug; qualquer outra coisa (inexistente,
- * rascunho, inativa, global vazio, slug lixo) => 404. `consent` omitido = global em cache curto (GETs
- * públicos); o POST passa o global lido SEM cache (loadFreshConsent).
+ * Agenda de campanha FECHADA (FECHADO_PARCEIRO) só é alcançável com o token de convite vigente da campanha; as demais não
+ * pedem nada. É a ÚNICA porta de acesso por slug (página, disponibilidade e POST), então a vitrine e o booking não divergem.
  */
-export async function loadActiveAgenda(slug: string, consent?: GlobalConsent): Promise<AgendaWithSchedule> {
+export function hasInviteAccess(agenda: Pick<OfferFields, "campanha">, inviteToken: unknown): boolean {
+  return !isClosedAudience(agenda.campanha) || inviteTokenMatches(inviteToken, agenda.campanha?.inviteTokenHash);
+}
+
+/**
+ * Agenda ACTIVE e oferecida (consentimento global completo) pelo slug; qualquer outra coisa (inexistente,
+ * rascunho, inativa, global vazio, slug lixo, campanha fechada sem o convite vigente) => 404 (o mesmo para todos).
+ * `consent` omitido = global em cache curto (GETs públicos); o POST passa o global lido SEM cache (loadFreshConsent).
+ */
+export async function loadActiveAgenda(slug: string, consent?: GlobalConsent, inviteToken?: string | null): Promise<AgendaWithSchedule> {
   if (!SLUG_PARAM_RE.test(slug)) throw notFound(AGENDA_NOT_FOUND);
   const agenda = await CaptacaoAgendaModel.findBySlug(slug);
-  if (!agenda || !isOffered(agenda, consent ?? (await publicGlobalConsent()))) throw notFound(AGENDA_NOT_FOUND);
+  if (!agenda || !hasInviteAccess(agenda, inviteToken) || !isOffered(agenda, consent ?? (await publicGlobalConsent()))) {
+    throw notFound(AGENDA_NOT_FOUND);
+  }
   return agenda;
 }
 
@@ -373,9 +384,9 @@ export function toPublicAgenda(
   };
 }
 
-export async function getPublicAgenda(slug: string) {
+export async function getPublicAgenda(slug: string, inviteToken?: string | null) {
   const consent = await publicGlobalConsent();
-  const agenda = await loadActiveAgenda(slug, consent);
+  const agenda = await loadActiveAgenda(slug, consent, inviteToken);
   const [questionnaire, campaignQuestions] = await Promise.all([publishedQuestionnaire(agenda), loadPublicCampaignQuestions(agenda.campanhaId)]);
   return toPublicAgenda(agenda, questionnaire, consent, campaignQuestions);
 }
@@ -430,11 +441,38 @@ const nameCollator = new Intl.Collator("pt-BR");
 /** Ordem estável da vitrine: nome, depois id. */
 const compareAgendas = (a: AgendaCursor, b: AgendaCursor) => nameCollator.compare(a.name, b.name) || a.id - b.id;
 
-/** Agendas ACTIVE e oferecidas (mesma regra da página da agenda e da criação; sem aviso no log a cada listagem). */
+/**
+ * Agendas ACTIVE e oferecidas (mesma regra da página da agenda e da criação; sem aviso no log a cada listagem). A vitrine
+ * pública NUNCA lista agenda de campanha fechada (só o convite as revela: `offeredAgendasOfCampaign`).
+ */
 async function offeredAgendas(filter: { unitId?: number; serviceId?: number } = {}) {
   const consent = await publicGlobalConsent();
   const candidates = await CaptacaoAgendaModel.listActive(filter);
-  return candidates.filter((a) => offerProblems(a, consent).length === 0).sort(compareAgendas);
+  return candidates.filter((a) => !isClosedAudience(a.campanha) && offerProblems(a, consent).length === 0).sort(compareAgendas);
+}
+
+/** Agendas oferecidas de UMA campanha (a página do convite); a autorização do convite é de quem chama. */
+export async function offeredAgendasOfCampaign(campanhaId: number, now: Date = new Date()) {
+  const consent = await publicGlobalConsent();
+  const candidates = await CaptacaoAgendaModel.listActive({ campanhaId });
+  return candidates.filter((a) => offerProblems(a, consent, now).length === 0).sort(compareAgendas);
+}
+
+/** Item da vitrine (whitelist: slug, nome, descrição e {id,name} de unidade/serviço; ausentes => null). */
+export async function toPublicAgendaListItems(
+  agendas: { slug: string; name: string; description: string | null; unitId: number; serviceId: number }[],
+): Promise<PublicAgendaListItem[]> {
+  const names = await chamada.namesOf(
+    [...new Set(agendas.map((a) => a.unitId))],
+    [...new Set(agendas.map((a) => a.serviceId))],
+  );
+  return agendas.map((a) => ({
+    slug: a.slug,
+    name: a.name,
+    description: a.description,
+    unit: names.units.has(a.unitId) ? { id: a.unitId, name: names.units.get(a.unitId)! } : null,
+    service: names.services.has(a.serviceId) ? { id: a.serviceId, name: names.services.get(a.serviceId)! } : null,
+  }));
 }
 
 /**
@@ -447,19 +485,9 @@ export async function listPublicAgendas(query: unknown = {}) {
   const offered = await offeredAgendas({ unitId, serviceId });
   const rest = after ? offered.filter((a) => compareAgendas(a, after) > 0) : offered;
   const page = rest.slice(0, limit);
-  const names = await chamada.namesOf(
-    [...new Set(page.map((a) => a.unitId))],
-    [...new Set(page.map((a) => a.serviceId))],
-  );
   const last = page[page.length - 1];
   return {
-    agendas: page.map((a) => ({
-      slug: a.slug,
-      name: a.name,
-      description: a.description,
-      unit: names.units.has(a.unitId) ? { id: a.unitId, name: names.units.get(a.unitId)! } : null,
-      service: names.services.has(a.serviceId) ? { id: a.serviceId, name: names.services.get(a.serviceId)! } : null,
-    })),
+    agendas: await toPublicAgendaListItems(page),
     nextCursor: rest.length > page.length && last ? encodeCursor(last) : null,
   };
 }
@@ -484,20 +512,20 @@ type PublicAvailability = {
 };
 
 /** Valor em cache: a resposta + o necessário para reavaliar o gate da campanha sem ir ao banco. */
-type CachedAvailability = { campanha: CampaignGate | null; timezone: string; availability: PublicAvailability };
+type CachedAvailability = { campanha: OfferFields["campanha"]; timezone: string; availability: PublicAvailability };
 
 /**
  * Disponibilidade pública: só horário e vagas restantes (sem contagem de ocupação). Pendentes no prazo ocupam
  * vaga. Intervalo de até LIMITS.publicAvailabilityRangeDays dias; resposta em cache curto por agenda+intervalo
  * (captacaoAvailabilityCache), invalidado nas mudanças de agenda e de agendamento.
  */
-export async function getPublicAvailability(slug: string, query: unknown, now: Date): Promise<PublicAvailability> {
+export async function getPublicAvailability(slug: string, query: unknown, now: Date, inviteToken?: string | null): Promise<PublicAvailability> {
   const { from, to } = parseOrThrow(PublicAvailabilityQuerySchema, query);
   const cached = getCachedAvailability<CachedAvailability>(slug, from, to);
   // O gate da campanha (data de hoje no fuso da agenda x período, e o instante x janela de inscrição) é reavaliado a cada leitura: o cache nunca serve
   // horários de campanha fora do período. Bloqueado => segue o caminho autoritativo (loadActiveAgenda), que decide/404.
-  if (cached && !campaignBlocksOffer(cached.campanha, toLocal(now, cached.timezone).date, now)) return cached.availability;
-  const agenda = await loadActiveAgenda(slug);
+  if (cached && !isClosedAudience(cached.campanha) && !campaignBlocksOffer(cached.campanha, toLocal(now, cached.timezone).date, now)) return cached.availability;
+  const agenda = await loadActiveAgenda(slug, undefined, inviteToken);
   const bookings = await CaptacaoAgendamentoModel.activeInRange(agenda.id, from, to, now);
   const days = computeAvailability(scheduleInput(agenda, bookings, now), from, to);
   const result: PublicAvailability = {
@@ -510,7 +538,8 @@ export async function getPublicAvailability(slug: string, query: unknown, now: D
     })),
   };
   const entry: CachedAvailability = { campanha: agenda.campanha ?? null, timezone: agenda.timezone ?? DEFAULT_TIMEZONE, availability: result };
-  setCachedAvailability(slug, from, to, agenda.id, entry);
+  // Agenda de campanha fechada nunca entra no cache (a chave é só o slug: um acesso com convite serviria quem não tem).
+  if (!isClosedAudience(agenda.campanha)) setCachedAvailability(slug, from, to, agenda.id, entry);
   return result;
 }
 
@@ -704,7 +733,8 @@ export async function evaluateAppointment(agenda: AgendaWithSchedule, parsed: Pa
 
 type Donor = { name: string; email?: string; phone?: string; cpf?: string; birthDate?: string };
 
-type PersistContext = { ipHash: string | null; now: Date };
+/** `inviteToken`: convite apresentado no POST (reconferido SOB O LOCK da campanha fechada: uma troca de link no meio barra o agendamento). */
+type PersistContext = { ipHash: string | null; now: Date; inviteToken?: string | null };
 
 /**
  * Grava o agendamento (PENDENTE_CONFIRMACAO ou, nos modos sem confirmação, AGENDADO) com a agenda travada. Toda
@@ -780,7 +810,7 @@ function createAppointmentTx(agendaId: number, campanhaId: number | null, prepar
     const consent = await resolveGlobalConsent(tx, head);
     const agenda = await CaptacaoAgendaModel.findById(agendaId, tx);
     // Campanha, aviso e textos globais reavaliados sob os locks: fora do período/status da campanha => 404 (fail-closed).
-    if (!agenda || !isOffered(agenda, consent, now)) throw notFound(AGENDA_NOT_FOUND);
+    if (!agenda || !hasInviteAccess(agenda, ctx.inviteToken) || !isOffered(agenda, consent, now)) throw notFound(AGENDA_NOT_FOUND);
     // A agenda pode ter mudado entre a validação e o lock (questionário publicado, faixa etária, política de
     // e-mail: o CAPTCHA e o formato do corpo dependem dela) e o global, entre a validação e o head travado.
     if ((agenda.publishedQuestionnaireId ?? null) !== prepared.questionarioId) throw AGENDA_CHANGED();

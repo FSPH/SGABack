@@ -7,6 +7,11 @@ import {
   captacaoHasherFromEnv,
   CaptacaoPepperError,
   CaptacaoIdentityError,
+  SHORT_CODE_ALPHABET,
+  generateShortCode,
+  inviteTokenMatches,
+  isWellFormedShortCode,
+  sameHash,
 } from "./captacaoToken.ts";
 
 const PEPPER = "p".repeat(32);
@@ -146,5 +151,53 @@ describe("requireCaptacaoHasher (fluxos HTTP)", () => {
     expect(err).toMatchObject({ status: 503, code: "SERVICE_UNAVAILABLE" });
     expect(errorSpy.mock.calls.flat().join(" ")).not.toContain("segredoXYZ");
     errorSpy.mockRestore();
+  });
+});
+
+describe("captacaoToken - convite da campanha fechada", () => {
+  const hasher = createCaptacaoHasher(PEPPER);
+
+  it("inviteToken: determinístico, 256 bits em base64url (passa em isWellFormedToken), muda com campanha, instante e pepper", () => {
+    const t = hasher.inviteToken(1, 0);
+    expect(t).toBe(hasher.inviteToken(1, 0));
+    expect(isWellFormedToken(t)).toBe(true);
+    expect(Buffer.from(t, "base64url")).toHaveLength(32);
+    expect(new Set([t, hasher.inviteToken(2, 0), hasher.inviteToken(1, 1), createCaptacaoHasher("q".repeat(32)).inviteToken(1, 0)]).size).toBe(4);
+  });
+
+  it("inviteToken não colide com os outros HMACs do pepper (prefixo próprio)", () => {
+    expect(hasher.inviteToken(1, 0)).not.toBe(hasher.personKey({ phone: "1" }));
+  });
+
+  it("inviteTokenMatches: só o token cujo sha256 está guardado; nulo/malformado/ausente => false", () => {
+    const t = hasher.inviteToken(1, 5);
+    const stored = hashToken(t);
+    expect(inviteTokenMatches(t, stored)).toBe(true);
+    expect(inviteTokenMatches(hasher.inviteToken(1, 6), stored)).toBe(false);
+    expect(inviteTokenMatches(t, null)).toBe(false);
+    expect(inviteTokenMatches(t, undefined)).toBe(false);
+    expect(inviteTokenMatches(t, "")).toBe(false);
+    expect(inviteTokenMatches(null, stored)).toBe(false);
+    expect(inviteTokenMatches(123, stored)).toBe(false);
+    expect(inviteTokenMatches("", hashToken(""))).toBe(false);
+    expect(inviteTokenMatches(t.slice(1), stored)).toBe(false);
+  });
+
+  it("sameHash: tempo constante, tamanhos diferentes => false", () => {
+    expect(sameHash("abc", "abc")).toBe(true);
+    expect(sameHash("abc", "abd")).toBe(false);
+    expect(sameHash("abc", "abcd")).toBe(false);
+  });
+
+  it("código curto: 8 símbolos do alfabeto sem I/O/0/1; validação estrita", () => {
+    expect(SHORT_CODE_ALPHABET).toHaveLength(32);
+    expect(SHORT_CODE_ALPHABET).not.toMatch(/[IO01]/);
+    const codes = new Set(Array.from({ length: 200 }, () => generateShortCode()));
+    expect(codes.size).toBeGreaterThan(190);
+    for (const c of codes) {
+      expect(c).toMatch(/^[A-HJ-NP-Z2-9]{8}$/);
+      expect(isWellFormedShortCode(c)).toBe(true);
+    }
+    for (const bad of ["abcdefgh", "ABCDEFG", "ABCDEFGHJ", "0O1IABCD", "ABCD-EFG", null, 12345678]) expect(isWellFormedShortCode(bad)).toBe(false);
   });
 });

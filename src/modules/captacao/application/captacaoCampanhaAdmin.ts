@@ -12,7 +12,8 @@
  * - Metas personalizadas (`customGoals`, lista completa, replace-all na mesma transação): ver captacaoCampanhaMetas.ts.
  * - Auditoria (só ids, mesma transação, fail-closed): CREATE/UPDATE/DELETE_CAMPAIGN, UPDATE_CAMPAIGN_GOALS, SET_CAMPAIGN_STATUS,
  *   GENERATE_CAMPAIGN_AGENDA. `UPDATE_CAMPAIGN` registra só os NOMES dos campos enviados, nunca valores.
- * - Depois do commit de mudança de período/status, o cache de disponibilidade das agendas vinculadas é invalidado.
+ * - Convite da campanha fechada: ver captacaoConvite.ts (mudar o público zera o convite aqui).
+ * - Depois do commit de mudança de período/status/público, o cache de disponibilidade das agendas vinculadas é invalidado.
  */
 import { Prisma, type CaptacaoCampanha } from "@prisma/client";
 import { db } from "../../../platform/db/prisma.ts";
@@ -53,6 +54,7 @@ import {
   type CampaignStatus,
   type CampaignUpdate,
 } from "../domain/captacaoCampanha.ts";
+import { nextInviteRotation } from "../domain/captacaoConvite.ts";
 import { audit } from "./captacaoAudit.ts";
 import { CaptacaoCampanhaMetaModel } from "../infra/CaptacaoCampanhaMeta.ts";
 import { applyCustomGoals, loadGoalsView } from "./captacaoCampanhaMetas.ts";
@@ -412,10 +414,18 @@ export async function updateCampaign(id: number, body: unknown, actor: Actor): P
       } else if (final.partnerId != null) {
         await assertPartnerUsable(tx, final.partnerId, locked.partnerId);
       }
+      // Mudar o público (aberto <-> fechado) zera o convite e avança o instante de troca: um link antigo nunca ressuscita
+      // quando a campanha volta a ser fechada (o próximo GET do convite gera hash, código curto e token novos).
+      const audienceChanged = final.audienceKind !== locked.audienceKind;
+      if (audienceChanged) {
+        data.inviteTokenHash = null;
+        data.inviteShortCode = null;
+        data.inviteRotatedAt = nextInviteRotation(actor.now, locked.inviteRotatedAt);
+      }
       const row = await CaptacaoCampanhaModel.update(id, data, tx);
       await audit("UPDATE_CAMPAIGN", actor.userId, actor.now, [{ details: { campaignId: id, fields: Object.keys(patch).sort() } }], tx);
       if (patch.customGoals) await applyCustomGoals(tx, id, patch.customGoals, actor.userId, actor.now);
-      return { saved: row, periodChanged: periodChanged || windowChanged };
+      return { saved: row, periodChanged: periodChanged || windowChanged || audienceChanged };
     });
     if (periodChanged) await invalidateCampaignAgendas(id);
     return buildDetail(saved, actor.now);

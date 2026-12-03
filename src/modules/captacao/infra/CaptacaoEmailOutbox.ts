@@ -6,13 +6,16 @@ import type { Client } from "./CaptacaoAgenda.ts";
  * CONFIRMATION_REQUEST: só o link para confirmar (double opt-in); CONFIRMATION: confirmado, com instruções;
  * DUPLICATE_ATTEMPT: aviso ao titular de que alguém tentou agendar de novo com os dados dele (sem token).
  * DONOR_RECOVERY_CODE: código de 6 dígitos do cadastro de doador (sem agendamento: agendamento_id NULL).
+ * CAMPAIGN_INVITE: link de convite da campanha fechada ao coordenador do parceiro (sem agendamento; o corpo leva o token e
+ * some no envio, como os demais; o resto sai pela retenção por idade).
  */
 export type CaptacaoEmailKind =
   | "CONFIRMATION_REQUEST"
   | "CONFIRMATION"
   | "CANCELLATION"
   | "DUPLICATE_ATTEMPT"
-  | "DONOR_RECOVERY_CODE";
+  | "DONOR_RECOVERY_CODE"
+  | "CAMPAIGN_INVITE";
 /** E-mails que carregam o link com o token em claro. */
 const TOKEN_KINDS = ["CONFIRMATION_REQUEST", "CONFIRMATION"];
 export type CaptacaoEmailStatus = "PENDING" | "SENDING" | "SENT" | "FAILED" | "SKIPPED";

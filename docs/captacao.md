@@ -659,3 +659,16 @@ e `nominatim.openstreetmap.org`; `frame-src` para `www.openstreetmap.org` (ver `
 3. **Reversão** (manual): apagar as linhas de auditoria das 5 ações novas, recolocar a CHECK de ações anterior (migration `20261108000001`),
    `ALTER TABLE captacao_agendas DROP COLUMN campanha_id` (as agendas deixam de ser limitadas), `DROP TABLE captacao_campanhas` e
    `DROP FUNCTION captacao_urls_all_https(text[])`.
+
+### Convite da campanha fechada (`audienceKind = FECHADO_PARCEIRO`)
+
+- **Admin (só gestão)**: `GET /campanhas/:id/convite` (`{enabled,url,shortUrl,shortCode,rotatedAt,partnerName,partnerEmailAvailable}`; aberta => `enabled:false`),
+  `POST /campanhas/:id/convite/novo` (novo link; o anterior para de valer) e `POST /campanhas/:id/convite/enviar-email` (202 `{queued:true}`; 400 `fields.partnerEmail`
+  sem e-mail do coordenador; 409 `CAMPAIGN_NOT_CLOSED`; 429/503 por teto de e-mail/SMTP/origem pública). Auditoria `ROTATE_CAMPAIGN_INVITE` / `SEND_CAMPAIGN_INVITE` só com ids.
+- **Token nunca armazenado**: `HMAC-SHA256(CAPTACAO_PEPPER, "invite:<id>:<invite_rotated_at ms>")` em base64url (256 bits), recomputado a cada GET; o banco guarda só o
+  sha256 (`invite_token_hash`) e o código curto (`invite_short_code`, 8 chars sem I/O/0/1). Trocar o pepper invalida os links (o próximo GET do admin regrava o hash).
+  Mudar o público da campanha (aberto <-> fechado) zera o convite.
+- **Origem dos links**: a de `CAPTACAO_PUBLIC_BASE_URL` (`<origem>/convite/<slug>?c=<token>`, `<origem>/c/<código>`); sem ela `url`/`shortUrl` vêm nulos.
+- **Público**: `GET /api/public/captacao/convite/:slug?c=<token>` -> `{state:"OK",campaign,agendas}` | `{state:"REPLACED"}` | `{state:"CLOSED"}` (sempre 200; token errado, slug
+  inexistente ou campanha aberta => REPLACED idêntico); `GET /convite-curto/:code` -> `{slug,token}` ou 404. Agenda de campanha fechada some da vitrine/filtros e só abre
+  (`GET /agendas/:slug?c=`, `/disponibilidade?...&c=`, `POST /agendas/:slug/agendamentos` com `inviteToken` no corpo) com o token vigente; sem ele, 404 genérico.

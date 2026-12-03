@@ -10,6 +10,12 @@ const withPartner = {
   tipoAcao: { select: { id: true, nome: true, descricao: true } },
 } satisfies Prisma.CaptacaoCampanhaInclude;
 
+/** Convite público: parceiro (nome e logo; sem coordenador) e nome do tipo de ação. */
+const withInvitePublic = {
+  partner: { select: { name: true, logoUrl: true } },
+  tipoAcao: { select: { nome: true } },
+} satisfies Prisma.CaptacaoCampanhaInclude;
+
 export type CampanhaRow = Prisma.CaptacaoCampanhaGetPayload<{ include: typeof withPartner }>;
 
 /** Contagens agregadas por campanha (SEM dado pessoal): agendas e agendamentos por status. */
@@ -22,6 +28,24 @@ export type CampaignConflicts = { slug: boolean; campaignCode: boolean };
 export class CaptacaoCampanhaModel {
   static findById(id: number, client: Client = db()) {
     return client.captacaoCampanha.findUnique({ where: { id }, include: withPartner });
+  }
+
+  /** Convite: pelo slug público (a página do convite) ou pelo código curto (/c/<código>). Só o que o convite precisa. */
+  static findForInviteBySlug(slug: string, client: Client = db()) {
+    return client.captacaoCampanha.findUnique({ where: { slug }, include: withInvitePublic });
+  }
+
+  static findForInviteByShortCode(code: string, client: Client = db()) {
+    return client.captacaoCampanha.findUnique({ where: { inviteShortCode: code }, include: withInvitePublic });
+  }
+
+  /** Grava o convite (hash do token, código curto e, na troca, o novo instante). Chamar com a campanha travada. */
+  static setInvite(
+    id: number,
+    data: { inviteTokenHash: string; inviteShortCode?: string; inviteRotatedAt?: Date },
+    client: Client = db(),
+  ) {
+    return client.captacaoCampanha.update({ where: { id }, data, include: withPartner });
   }
 
   /** Slug ou código já usados por outra campanha (mensagem por campo antes do INSERT; o UNIQUE do banco segue como rede). */

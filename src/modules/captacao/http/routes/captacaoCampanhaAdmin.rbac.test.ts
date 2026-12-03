@@ -50,6 +50,9 @@ const ROUTES: Array<[string, string]> = [
   ["POST", "/campanhas/1/agenda"],
   ["PUT", "/campanhas/1/agendas/5"],
   ["DELETE", "/campanhas/1/agendas/5"],
+  ["GET", "/campanhas/1/convite"],
+  ["POST", "/campanhas/1/convite/novo"],
+  ["POST", "/campanhas/1/convite/enviar-email"],
 ];
 
 const noCampaignWrites = () => {

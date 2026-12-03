@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { readFileSync, readdirSync } from "fs";
 import { join } from "path";
-import { ACTION_TYPE_AUDIT_ACTIONS, AUDIT_ACTIONS as ALL_AUDIT_ACTIONS, CUSTOM_GOALS_AUDIT_ACTIONS } from "../application/captacaoAudit.ts";
+import { ACTION_TYPE_AUDIT_ACTIONS, AUDIT_ACTIONS as ALL_AUDIT_ACTIONS, CUSTOM_GOALS_AUDIT_ACTIONS, CAMPAIGN_INVITE_AUDIT_ACTIONS } from "../application/captacaoAudit.ts";
 import { EMAIL_BODY_MAX, EMAIL_REQUEST_BODY_MAX, EMAIL_SUBJECT_MAX, LIMITS } from "../domain/captacao.ts";
 import {
   BLOOD_TYPES,
@@ -17,7 +17,7 @@ import {
  * auditoria alinhado a AUDIT_ACTIONS, migration B só com DROP ... IF EXISTS).
  */
 /** Ações vigentes nestas migrations (arquivo): as de tipo de ação só entram em 20261206000001 (ver platform/db/migrations.test.ts). */
-const AUDIT_ACTIONS = ALL_AUDIT_ACTIONS.filter((a) => !([...ACTION_TYPE_AUDIT_ACTIONS, ...CUSTOM_GOALS_AUDIT_ACTIONS] as readonly string[]).includes(a));
+const AUDIT_ACTIONS = ALL_AUDIT_ACTIONS.filter((a) => !([...ACTION_TYPE_AUDIT_ACTIONS, ...CUSTOM_GOALS_AUDIT_ACTIONS, ...CAMPAIGN_INVITE_AUDIT_ACTIONS] as readonly string[]).includes(a));
 const DIR = join(process.cwd(), "prisma", "migrations_archive");
 const sql = (name: string) => readFileSync(join(DIR, name, "migration.sql"), "utf8");
 const noComments = (text: string) => text.replace(/--.*$/gm, "");

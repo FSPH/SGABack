@@ -9,10 +9,13 @@ import { CaptacaoAuditLogModel } from "../infra/CaptacaoAuditLog.ts";
 /** Tipos de ação das campanhas (migration 20261206000001_captacao_tipos_acao). */
 export const ACTION_TYPE_AUDIT_ACTIONS = ["CREATE_ACTION_TYPE", "UPDATE_ACTION_TYPE", "SET_ACTION_TYPE_ACTIVE", "DELETE_ACTION_TYPE"] as const;
 
-/** Metas personalizadas da campanha (migration 20261207000001_captacao_metas_personalizadas). */
+/** Metas personalizadas da campanha (migration 20261207000001_captacao_metas_personalizadas + 20261208000001_captacao_convite_campanha). */
 export const CUSTOM_GOALS_AUDIT_ACTIONS = ["UPDATE_CAMPAIGN_GOALS"] as const;
 
-/** Mesmo conjunto do lookup captacao_audit_actions (prisma/migrations: 20261205000001_normalizacao_dominios + 20261206000001_captacao_tipos_acao + 20261207000001_captacao_metas_personalizadas). */
+/** Convite da campanha fechada (migration 20261208000001_captacao_convite_campanha): só ids, nunca token, hash nem e-mail. */
+export const CAMPAIGN_INVITE_AUDIT_ACTIONS = ["ROTATE_CAMPAIGN_INVITE", "SEND_CAMPAIGN_INVITE"] as const;
+
+/** Mesmo conjunto do lookup captacao_audit_actions (prisma/migrations: 20261205000001_normalizacao_dominios + 20261206000001_captacao_tipos_acao + 20261207000001_captacao_metas_personalizadas + 20261208000001_captacao_convite_campanha). */
 export const AUDIT_ACTIONS = [
   "LIST_APPOINTMENTS",
   "VIEW_APPOINTMENT",
@@ -41,6 +44,7 @@ export const AUDIT_ACTIONS = [
   "UNLINK_CAMPAIGN_AGENDA",
   ...ACTION_TYPE_AUDIT_ACTIONS,
   ...CUSTOM_GOALS_AUDIT_ACTIONS,
+  ...CAMPAIGN_INVITE_AUDIT_ACTIONS,
 ] as const;
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
 

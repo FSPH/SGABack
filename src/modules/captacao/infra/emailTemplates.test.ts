@@ -3,6 +3,7 @@ import {
   buildManageUrl,
   escapeHtml,
   formatSlot,
+  renderCampaignInvite,
   renderCancellation,
   renderConfirmation,
   renderConfirmationRequest,
@@ -463,5 +464,24 @@ describe("assunto: {link} nunca é injetado (M1) e invisíveis são removidos (B
     expect(mail.text.match(new RegExp(TOKEN, "g"))).toHaveLength(1);
     const conf = renderConfirmation(confirmation({ donorName: "{link}", custom: { subject: "{nome}", body: null } }));
     expect(conf.subject).toBe("{link}");
+  });
+});
+
+describe("renderCampaignInvite", () => {
+  const data = { campaignName: "Mutirão <b>Novembro</b>\nX", inviteUrl: "https://site.example/convite/nv?c=abc_DEF-123", shortUrl: "https://site.example/c/ABCD2345" };
+  it("traz o link (e o curto) em texto e HTML; nome escapado; assunto sem quebra de linha", () => {
+    const mail = renderCampaignInvite(data);
+    expect(mail.text).toContain(data.inviteUrl);
+    expect(mail.text).toContain(data.shortUrl);
+    expect(mail.html).toContain(`<a href="${data.inviteUrl}">`);
+    expect(mail.html).toContain("&lt;b&gt;Novembro&lt;/b&gt;");
+    expect(mail.html).not.toContain("<b>Novembro</b>");
+    expect(mail.subject).not.toMatch(/[\r\n]/);
+    expect(mail.subject).toContain("Convite - ");
+  });
+  it("sem link curto: só o principal", () => {
+    const mail = renderCampaignInvite({ campaignName: "Campanha", inviteUrl: data.inviteUrl });
+    expect(mail.text).not.toContain("Versão curta");
+    expect(mail.html).not.toContain("Versão curta");
   });
 });

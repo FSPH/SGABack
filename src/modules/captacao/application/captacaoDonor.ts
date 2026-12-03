@@ -19,7 +19,7 @@
  *   agendamento) ou do admin. `last_used_at` fica para uma política de inatividade futura.
  * - Auditoria sem PII (DONOR_PROFILE_*): só ação e metadados não pessoais.
  */
-import { createCipheriv, createDecipheriv, hkdfSync, randomBytes, randomInt, timingSafeEqual } from "crypto";
+import { createCipheriv, createDecipheriv, hkdfSync, randomBytes, randomInt } from "crypto";
 import { db } from "../../../platform/db/prisma.ts";
 import type { Client } from "../infra/CaptacaoAgenda.ts";
 import { CaptacaoAgendamentoModel } from "../infra/CaptacaoAgendamento.ts";
@@ -30,7 +30,7 @@ import { audit } from "./captacaoAudit.ts";
 import { donorKeyProblem } from "./captacaoConfig.ts";
 import { reserveEmailBudget } from "./captacaoEmailQueue.ts";
 import { CaptacaoError } from "./captacaoErrors.ts";
-import { CaptacaoPepperError, captacaoHasherFromEnv, requireCaptacaoHasher, type CaptacaoHasher } from "../infra/captacaoToken.ts";
+import { CaptacaoPepperError, captacaoHasherFromEnv, requireCaptacaoHasher, sameHash, type CaptacaoHasher } from "../infra/captacaoToken.ts";
 import { renderDonorRecoveryCode } from "../infra/emailTemplates.ts";
 import { notifyEmailQueued } from "../infra/emailWorker.ts";
 import { isMailerEnabled } from "../../../platform/mail/mailer.ts";
@@ -190,12 +190,6 @@ export type DonorIdentity = { cpf: string; email: string };
 
 /** 6 dígitos, aleatório criptográfico (com zeros à esquerda). */
 export const generateDonorCode = () => String(randomInt(0, 1_000_000)).padStart(6, "0");
-
-function sameHash(a: string, b: string): boolean {
-  const x = Buffer.from(a, "utf8");
-  const y = Buffer.from(b, "utf8");
-  return x.length === y.length && timingSafeEqual(x, y);
-}
 
 /**
  * Pedido de código: SEMPRE retorna sem erro (o controller responde o mesmo 202). Mesmo trabalho com ou sem

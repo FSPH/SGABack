@@ -6,6 +6,7 @@ import {
   captacaoSetting,
   intFromEnv,
   publicLinksProblem,
+  publicOrigin,
   resetCaptacaoConfigWarnings,
   captchaProblem,
   warnCaptacaoBootConfig,
@@ -90,5 +91,20 @@ describe("links públicos dos e-mails (CAPTACAO_PUBLIC_BASE_URL / CONFIRM_URL)",
     expect(captchaBypassAllowed({ ...on, NODE_ENV: "production" })).toBe(false);
     expect(captchaBypassAllowed(on)).toBe(false);
     expect(captchaBypassAllowed({ NODE_ENV: "development" })).toBe(false);
+  });
+});
+
+describe("publicOrigin (origem dos links de convite)", () => {
+  const env = (v?: string) => ({ CAPTACAO_PUBLIC_BASE_URL: v }) as NodeJS.ProcessEnv;
+  it("deriva só esquema+host+porta da mesma variável dos e-mails (caminho, fragmento e {token} descartados)", () => {
+    expect(publicOrigin(env("https://site.example/unidades/x/agendamento/confirmar#{token}"))).toBe("https://site.example");
+    expect(publicOrigin(env("http://172.23.84.202:3000/agendamento/{token}"))).toBe("http://172.23.84.202:3000");
+    expect(publicOrigin(env("https://site.example/agendamento"))).toBe("https://site.example");
+  });
+  it("ausente, vazia ou não-http(s) => null", () => {
+    expect(publicOrigin(env())).toBeNull();
+    expect(publicOrigin(env("  "))).toBeNull();
+    expect(publicOrigin(env("javascript:alert(1)"))).toBeNull();
+    expect(publicOrigin(env("não é url"))).toBeNull();
   });
 });

@@ -534,6 +534,12 @@ model CaptacaoCampanha {
   responsibleUserId   Int?      @map("responsible_user_id")
   /// Parceiro (obrigatório pela regra de negócio com local PARCEIRO ou público FECHADO_PARCEIRO; sem CHECK: campanhas legadas).
   partnerId           Int?      @map("partner_id")
+  /// Convite da campanha FECHADA: sha256 (hex) do token. O token NUNCA é gravado: é derivado por HMAC (captacaoToken.inviteToken) de id + inviteRotatedAt.
+  inviteTokenHash     String?   @map("invite_token_hash")
+  /// Código curto (8 chars, alfabeto sem ambíguos) do link encurtado /c/<código>. UNIQUE.
+  inviteShortCode     String?   @unique @map("invite_short_code")
+  /// Quando o convite foi trocado pela última vez (null = link original, nunca trocado).
+  inviteRotatedAt     DateTime? @map("invite_rotated_at") @db.Timestamptz(3)
   utmSource           String?   @map("utm_source")
   utmMedium           String?   @map("utm_medium")
   utmCampaign         String?   @map("utm_campaign")

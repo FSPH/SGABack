@@ -9,6 +9,10 @@ export const dateKeyToDb = (key: string) => new Date(`${key}T00:00:00Z`);
 
 /** Campanha de origem: só o que limita a oferta (status/período) e o que o público pode ver (name, publicText). */
 export const campanhaGateSelect = {
+  id: true,
+  /** Só para o gate do convite (audienceKind FECHADO_PARCEIRO + hash do token): nunca sai no JSON público (toPublicCampaign é whitelist). */
+  audienceKind: true,
+  inviteTokenHash: true,
   name: true,
   publicText: true,
   status: true,
@@ -23,6 +27,22 @@ const scheduleInclude = {
   regras: { orderBy: [{ kind: "asc" }, { weekday: "asc" }, { date: "asc" }, { startTime: "asc" }] },
   bloqueios: { orderBy: [{ date: "asc" }, { startTime: "asc" }] },
 } satisfies Prisma.CaptacaoAgendaInclude;
+
+const listActiveSelect = {
+  id: true,
+  slug: true,
+  name: true,
+  description: true,
+  unitId: true,
+  serviceId: true,
+  status: true,
+  timezone: true,
+  publishedQuestionnaireId: true,
+  minAge: true,
+  maxAge: true,
+  acceptsMinors: true,
+  campanha: { select: campanhaGateSelect },
+} satisfies Prisma.CaptacaoAgendaSelect;
 
 export type AgendaWithSchedule = Prisma.CaptacaoAgendaGetPayload<{ include: typeof scheduleInclude }>;
 
@@ -49,31 +69,18 @@ export class CaptacaoAgendaModel {
   }
 
   /**
-   * Candidatas à vitrine pública: ACTIVE, com os campos de vitrine e os que a regra de oferta
+   * Candidatas à vitrine pública (ou, com `campanhaId`, às agendas do convite da campanha): ACTIVE, com os campos de vitrine e os que a regra de oferta
    * (captacaoBooking.offerProblems, que também depende do consentimento global) precisa para o filtro final.
    */
-  static listActive(filter: { unitId?: number; serviceId?: number } = {}) {
+  static listActive(filter: { unitId?: number; serviceId?: number; campanhaId?: number } = {}) {
     return db().captacaoAgenda.findMany({
       where: {
         status: "ACTIVE",
         ...(filter.unitId ? { unitId: filter.unitId } : {}),
         ...(filter.serviceId ? { serviceId: filter.serviceId } : {}),
+        ...(filter.campanhaId ? { campanhaId: filter.campanhaId } : {}),
       },
-      select: {
-        id: true,
-        slug: true,
-        name: true,
-        description: true,
-        unitId: true,
-        serviceId: true,
-        status: true,
-        timezone: true,
-        publishedQuestionnaireId: true,
-        minAge: true,
-        maxAge: true,
-        acceptsMinors: true,
-        campanha: { select: campanhaGateSelect },
-      },
+      select: listActiveSelect,
       orderBy: { name: "asc" },
     });
   }

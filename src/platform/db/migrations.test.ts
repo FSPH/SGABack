@@ -7,7 +7,8 @@ import {
   EXPECTED_TRIGGER_DEFS,
   EXPECTED_TRIGGERS,
 } from "./expectedDbObjects.ts";
-import { ACTION_TYPE_AUDIT_ACTIONS, AUDIT_ACTIONS as ALL_AUDIT_ACTIONS, CUSTOM_GOALS_AUDIT_ACTIONS } from "../../modules/captacao/application/captacaoAudit.ts";
+import { ACTION_TYPE_AUDIT_ACTIONS, AUDIT_ACTIONS as ALL_AUDIT_ACTIONS, CUSTOM_GOALS_AUDIT_ACTIONS, CAMPAIGN_INVITE_AUDIT_ACTIONS } from "../../modules/captacao/application/captacaoAudit.ts";
+import { SHORT_CODE_ALPHABET, SHORT_CODE_LENGTH } from "../../modules/captacao/infra/captacaoToken.ts";
 import { normalizeNameKey } from "../../modules/captacao/domain/captacao.ts";
 import { BLOOD_TYPES, CAMPAIGN_ACTION_TYPES } from "../../modules/captacao/domain/captacaoCampanha.ts";
 import { GOAL_LIMITS } from "../../modules/captacao/domain/captacaoMetas.ts";
@@ -19,8 +20,8 @@ import { MEDIA_TYPES, ROOM_TYPES, TICKET_STATUSES } from "../../modules/chamada/
  */
 const DIR = join(process.cwd(), "prisma", "migrations");
 const read = (name: string) => readFileSync(join(DIR, name, "migration.sql"), "utf8");
-/** Ações presentes até a migration 20261205 (as de tipo de ação entram em 20261206000001 e as de metas em 20261207000001, testadas abaixo). */
-const AUDIT_ACTIONS = ALL_AUDIT_ACTIONS.filter((a) => !([...ACTION_TYPE_AUDIT_ACTIONS, ...CUSTOM_GOALS_AUDIT_ACTIONS] as readonly string[]).includes(a));
+/** Ações presentes até a migration 20261205 (as de tipo de ação entram em 20261206000001, as de metas em 20261207000001 e as do convite em 20261208000001, testadas abaixo). */
+const AUDIT_ACTIONS = ALL_AUDIT_ACTIONS.filter((a) => !([...ACTION_TYPE_AUDIT_ACTIONS, ...CUSTOM_GOALS_AUDIT_ACTIONS, ...CAMPAIGN_INVITE_AUDIT_ACTIONS] as readonly string[]).includes(a));
 /** Código legado -> nome do tipo semeado (o backfill da migration 20261206000001). */
 const LEGACY_TO_NAME: Record<string, string> = {
   COLETA_EXTERNA_MOVEL: "Ação externa / móvel",
@@ -384,5 +385,47 @@ describe("20261207000001_captacao_metas_personalizadas", () => {
     ]) {
       expect(schema).toMatch(m);
     }
+  });
+});
+
+describe("20261208000001_captacao_convite_campanha", () => {
+  const sql = read("20261208000001_captacao_convite_campanha");
+  const code = sql.replace(/--.*$/gm, "");
+
+  it("transacional, com lock_timeout, aditiva (nada dropado nem reescrito) e idempotente", () => {
+    expect(sql).toMatch(/^BEGIN;\nSET LOCAL lock_timeout = '15s';/m);
+    expect(sql.trimEnd().endsWith("COMMIT;")).toBe(true);
+    expect(code).not.toMatch(/DROP\s+(TABLE|COLUMN)|DELETE\s+FROM|TRUNCATE|UPDATE\s+"/i);
+    expect(code).not.toMatch(/ADD COLUMN (?!IF NOT EXISTS)|CREATE (UNIQUE )?INDEX (?!IF NOT EXISTS)/);
+    for (const m of code.matchAll(/ADD CONSTRAINT "([^"]+)"/g)) expect(code).toContain(`DROP CONSTRAINT IF EXISTS "${m[1]}"`);
+    expect(code).toContain('ADD COLUMN IF NOT EXISTS "invite_token_hash" TEXT;');
+    expect(code).toContain('ADD COLUMN IF NOT EXISTS "invite_short_code" TEXT;');
+    expect(code).toContain('ADD COLUMN IF NOT EXISTS "invite_rotated_at" TIMESTAMPTZ(3);');
+  });
+
+  it("sem coluna de token em claro; código curto UNIQUE; CHECKs espelham o alfabeto e o tamanho do código", () => {
+    expect(code).not.toMatch(/"invite_token"/);
+    expect(code).toMatch(/CREATE UNIQUE INDEX IF NOT EXISTS "captacao_campanhas_invite_short_code_key" ON "captacao_campanhas"\("invite_short_code"\)/);
+    expect(code).toContain(`"invite_token_hash" ~ '^[0-9a-f]{64}$'`);
+    const klass = /"invite_short_code" ~ '\^\[([^\]]+)\]\{(\d+)\}\$'/.exec(code)!;
+    const expanded = [...klass[1].matchAll(/(.)-(.)/g)].flatMap((m) =>
+      Array.from({ length: m[2].charCodeAt(0) - m[1].charCodeAt(0) + 1 }, (_, i) => String.fromCharCode(m[1].charCodeAt(0) + i)),
+    );
+    expect(expanded.join("")).toBe(SHORT_CODE_ALPHABET);
+    expect(Number(klass[2])).toBe(SHORT_CODE_LENGTH);
+  });
+
+  it("ações de auditoria novas no lookup == CAMPAIGN_INVITE_AUDIT_ACTIONS (e fazem parte de AUDIT_ACTIONS)", () => {
+    const block = /INSERT INTO "captacao_audit_actions" \("code"\) VALUES([\s\S]*?)ON CONFLICT/.exec(sql)!;
+    const actions = [...block[1].matchAll(/\('([A-Z_]+)'\)/g)].map((m) => m[1]);
+    expect([...actions].sort()).toEqual([...CAMPAIGN_INVITE_AUDIT_ACTIONS].sort());
+    expect([...ALL_AUDIT_ACTIONS]).toEqual(expect.arrayContaining(actions));
+  });
+
+  it("schema.prisma casa: colunas mapeadas e código curto @unique", () => {
+    const schema = readFileSync(join(process.cwd(), "prisma", "schema.prisma"), "utf8");
+    expect(schema).toMatch(/inviteTokenHash\s+String\?\s+@map\("invite_token_hash"\)/);
+    expect(schema).toMatch(/inviteShortCode\s+String\?\s+@unique @map\("invite_short_code"\)/);
+    expect(schema).toMatch(/inviteRotatedAt\s+DateTime\?\s+@map\("invite_rotated_at"\) @db\.Timestamptz\(3\)/);
   });
 });
