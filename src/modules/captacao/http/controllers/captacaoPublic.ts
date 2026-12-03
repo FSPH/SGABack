@@ -112,7 +112,7 @@ export const CaptacaoPublicController = {
     // Sem o double opt-in a barreira contra robôs é o CAPTCHA (IP já resolvido, nunca o do proxy).
     if (parsed.resolution.requiresCaptcha) await verifyCaptcha(parsed.input.captchaToken, clientIp(c));
 
-    const prepared = await evaluateAppointment(agenda, parsed);
+    const prepared = await evaluateAppointment(agenda, parsed, consent);
     const result = await persistAppointment(agenda, prepared, { ipHash, now, inviteToken });
     return c.json(result, 201);
   }),

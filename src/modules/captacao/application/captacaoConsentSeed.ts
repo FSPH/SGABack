@@ -2,11 +2,16 @@
  * Seed único do consentimento global (script `npm run captacao:consent-seed`). Usa o MESMO updateConsentConfig
  * do Admin (ifVersion null => só passa com o global VAZIO; senão 409). Antes de gravar, confere que o sha256 do
  * aviso de privacidade é o aprovado pelo jurídico. A referência da aprovação vai para a auditoria (nunca texto).
+ *
+ * Texto de saúde e perguntas de campanha: se a campanha faz perguntas (metas/situações), o texto de saúde aprovado deve citar as
+ * "perguntas da campanha" (cláusula sugerida: HEALTH_CONSENT_CAMPAIGN_CLAUSE). O seed NÃO altera o texto aprovado; devolve
+ * `healthCoversCampaignQuestions` (null = sem texto de saúde) e o script avisa quando é false.
  */
 import { parseArgs } from "node:util";
 import { readFile } from "node:fs/promises";
 import { noticeSha256 } from "./captacaoConsent.ts";
 import { updateConsentConfig } from "./captacaoConsentGlobal.ts";
+import { healthTextCoversCampaignQuestions } from "../domain/captacao.ts";
 
 export class SeedError extends Error {
   constructor(message: string) {
@@ -88,5 +93,6 @@ export async function seedGlobalConsent(args: SeedArgs, deps: SeedDeps = default
     privacySha256: actualSha,
     healthSha256: health == null ? null : noticeSha256(health),
     guardianSha256: guardian == null ? null : noticeSha256(guardian),
+    healthCoversCampaignQuestions: health == null ? null : healthTextCoversCampaignQuestions(health),
   };
 }

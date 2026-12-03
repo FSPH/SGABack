@@ -15,7 +15,10 @@ export const CUSTOM_GOALS_AUDIT_ACTIONS = ["UPDATE_CAMPAIGN_GOALS"] as const;
 /** Convite da campanha fechada (migration 20261208000001_captacao_convite_campanha): só ids, nunca token, hash nem e-mail. */
 export const CAMPAIGN_INVITE_AUDIT_ACTIONS = ["ROTATE_CAMPAIGN_INVITE", "SEND_CAMPAIGN_INVITE"] as const;
 
-/** Mesmo conjunto do lookup captacao_audit_actions (prisma/migrations: 20261205000001_normalizacao_dominios + 20261206000001_captacao_tipos_acao + 20261207000001_captacao_metas_personalizadas + 20261208000001_captacao_convite_campanha). */
+/** Convite criado no primeiro acesso do gestor (migration 20261209000001_captacao_lgpd_agregados): só ids. */
+export const CAMPAIGN_INVITE_CREATE_AUDIT_ACTIONS = ["CREATE_CAMPAIGN_INVITE"] as const;
+
+/** Mesmo conjunto do lookup captacao_audit_actions (prisma/migrations: 20261205000001_normalizacao_dominios + 20261206000001_captacao_tipos_acao + 20261207000001_captacao_metas_personalizadas + 20261208000001_captacao_convite_campanha + 20261209000001_captacao_lgpd_agregados). */
 export const AUDIT_ACTIONS = [
   "LIST_APPOINTMENTS",
   "VIEW_APPOINTMENT",
@@ -45,6 +48,7 @@ export const AUDIT_ACTIONS = [
   ...ACTION_TYPE_AUDIT_ACTIONS,
   ...CUSTOM_GOALS_AUDIT_ACTIONS,
   ...CAMPAIGN_INVITE_AUDIT_ACTIONS,
+  ...CAMPAIGN_INVITE_CREATE_AUDIT_ACTIONS,
 ] as const;
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
 

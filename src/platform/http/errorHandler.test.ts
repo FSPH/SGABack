@@ -76,6 +76,20 @@ describe("logRedact", () => {
     expect(redactSensitive("GET /api/admin/captacao/agendamentos/12")).toBe("GET /api/admin/captacao/agendamentos/12");
   });
 
+  it("redige o código curto do convite e o token do convite na query ?c= (qualquer rota pública da Captação)", () => {
+    expect(redactSensitive("<-- GET /api/public/captacao/convite-curto/ABCDEFGH")).toBe("<-- GET /api/public/captacao/convite-curto/[redacted]");
+    expect(redactSensitive("--> GET /api/public/captacao/convite-curto/ABCDEFGH?x=1 404 2ms")).toBe(
+      "--> GET /api/public/captacao/convite-curto/[redacted]?x=1 404 2ms",
+    );
+    expect(redactSensitive(`<-- GET /api/public/captacao/convite/camp-1?c=${TOKEN}`)).toBe("<-- GET /api/public/captacao/convite/camp-1?c=[redacted]");
+    expect(redactSensitive(`<-- GET /api/public/captacao/agendas/a1/disponibilidade?from=2026-12-01&c=${TOKEN}&to=2026-12-09`)).toBe(
+      "<-- GET /api/public/captacao/agendas/a1/disponibilidade?from=2026-12-01&c=[redacted]&to=2026-12-09",
+    );
+    // não toca outros parâmetros chamados c* nem rotas fora do módulo
+    expect(redactSensitive("GET /api/public/captacao/agendas?cursor=abc")).toBe("GET /api/public/captacao/agendas?cursor=abc");
+    expect(redactSensitive("GET /api/other?c=keep")).toBe("GET /api/other?c=keep");
+  });
+
   it("redactedPrint aplica a redação antes do console.log", () => {
     const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
     redactedPrint(`<-- GET /api/public/captacao/agendamentos/${TOKEN}`, `x /api/public/captacao/agendamentos/${TOKEN}`);

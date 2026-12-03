@@ -10,6 +10,7 @@ const {
   EMAIL_QUOTA_RETENTION_HOURS,
   PENDING_SWEEP_INTERVAL_MS,
   RETENTION_INTERVAL_MS,
+  CAMPAIGN_INVITE_TTL_HOURS,
   anonymizeAppointmentNow,
   retentionDaysFromEnv,
   runPendingExpiry,
@@ -480,6 +481,79 @@ describe("double opt-in: pendentes vencidos", () => {
     expect(logged).toContain("P1001");
     expect(logged).not.toContain("maria@");
     await handle.stop();
+  });
+});
+
+/** Chamadas $executeRaw que gravam no contador agregado das respostas de meta. */
+const aggregateCalls = () =>
+  prismaMock.$executeRaw.mock.calls.map((c: any) => Array.from(c[0]).join("?")).filter((q: string) => q.includes("captacao_campanha_meta_contagem"));
+
+describe("respostas de meta: agregação só na retenção automática (LGPD)", () => {
+  it("runRetention (keepAggregate true) soma COMPARECEU no contador e apaga as linhas; DELETE ... RETURNING + UPSERT num só comando", async () => {
+    const old = person(1, new Date(NOW.getTime() - 91 * DAY));
+    prismaMock = fakeDb([old], [], []);
+    await runRetention(NOW, 90);
+    const agg = aggregateCalls();
+    expect(agg).toHaveLength(1);
+    expect(agg[0]).toMatch(/DELETE FROM "captacao_agendamento_metas" m/);
+    expect(agg[0]).toMatch(/a\."status" = 'COMPARECEU'/);
+    expect(agg[0]).toMatch(/RETURNING g\."campanha_id"/);
+    expect(agg[0]).toMatch(/DO UPDATE SET "qtd" = c\."qtd" \+ EXCLUDED\."qtd"/);
+    // o que sobra (outros status, ou nada) é apagado sem somar, depois da agregação
+    expect(prismaMock.captacaoAgendamentoMeta.deleteMany).toHaveBeenCalledWith({ where: { agendamentoId: { in: [1] } } });
+    expect(prismaMock.$executeRaw.mock.invocationCallOrder[0]).toBeLessThan(prismaMock.captacaoAgendamentoMeta.deleteMany.mock.invocationCallOrder[0]);
+  });
+
+  it("pendente EXPIRADO (runPendingExpiry) descarta as respostas SEM agregar", async () => {
+    const expired = { ...person(1, new Date(NOW.getTime() + DAY)), status: "PENDENTE_CONFIRMACAO", confirmExpiresAt: new Date(NOW.getTime() - 1) };
+    prismaMock = fakeDb([expired], [], []);
+    await runPendingExpiry(NOW);
+    expect(aggregateCalls()).toEqual([]);
+    expect(prismaMock.captacaoAgendamentoMeta.deleteMany).toHaveBeenCalledWith({ where: { agendamentoId: { in: [1] } } });
+  });
+
+  it("anonimização pelo admin a pedido do titular (anonymizeAppointmentNow) descarta SEM agregar, mesmo COMPARECEU", async () => {
+    const row = { ...person(7, new Date(NOW.getTime() - 5 * DAY)), status: "COMPARECEU" };
+    prismaMock = fakeDb([row], [], []);
+    expect(await anonymizeAppointmentNow(7, NOW)).toEqual({ anonymizedNow: true });
+    expect(aggregateCalls()).toEqual([]);
+    expect(prismaMock.captacaoAgendamentoMeta.deleteMany).toHaveBeenCalledWith({ where: { agendamentoId: { in: [7] } } });
+  });
+
+  it("sem ids não toca em nada", async () => {
+    prismaMock = fakeDb([], [], []);
+    await runRetention(NOW, 90);
+    expect(aggregateCalls()).toEqual([]);
+    expect(prismaMock.captacaoAgendamentoMeta.deleteMany).not.toHaveBeenCalled();
+  });
+});
+
+describe("convite da campanha no outbox: TTL curto", () => {
+  const invite = (id: number, status: string, hoursAgo: number, extra: Partial<Outbox> = {}): Outbox =>
+    mail(id, null, status, { kind: "CAMPAIGN_INVITE", createdAt: new Date(NOW.getTime() - hoursAgo * 60 * 60_000), toEmail: "parceiro@example.com", ...extra });
+
+  it("TTL de 48 h (24-72 h): vencido e não enviado vira FAILED/EXPIRED e perde destinatário, assunto e corpo; recente, SENDING e outros tipos ficam", async () => {
+    expect(CAMPAIGN_INVITE_TTL_HOURS).toBe(48);
+    const outbox = [
+      invite(1, "PENDING", 49),
+      invite(2, "PENDING", 47),
+      invite(3, "SENDING", 60),
+      invite(4, "SKIPPED", 50, { subject: null, textBody: null, htmlBody: null }),
+      invite(5, "SENT", 50, { subject: null, textBody: null, htmlBody: null }),
+      mail(6, null, "PENDING", { kind: "CONFIRMATION", createdAt: new Date(NOW.getTime() - 60 * 60 * 60_000) }),
+    ];
+    prismaMock = fakeDb([], [], outbox);
+    await runPendingExpiry(NOW);
+    expect(outbox[0]).toMatchObject({ status: "FAILED", lastError: "EXPIRED", toEmail: null, subject: null, textBody: null, htmlBody: null });
+    expect(outbox[1]).toMatchObject({ status: "PENDING", toEmail: "parceiro@example.com", htmlBody: "h" });
+    expect(outbox[2]).toMatchObject({ status: "SENDING", toEmail: "parceiro@example.com", htmlBody: "h" });
+    expect(outbox[3]).toMatchObject({ toEmail: null }); // SKIPPED: sai o destinatário que restava
+    expect(outbox[4]).toMatchObject({ status: "SENT", toEmail: null });
+    expect(outbox[5]).toMatchObject({ status: "PENDING", htmlBody: "h" }); // outro tipo: não é desta varredura
+    // idempotente
+    const before = JSON.stringify(outbox);
+    await runPendingExpiry(NOW);
+    expect(JSON.stringify(outbox)).toBe(before);
   });
 });
 

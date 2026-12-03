@@ -5,17 +5,26 @@
  * DECISÃO DE DESENHO (o gestor precisa VER o link sempre, mas o token não pode ser guardado):
  * - O token é DERIVADO, não armazenado: HMAC-SHA256(CAPTACAO_PEPPER, "invite:<campanha>:<invite_rotated_at em ms>"), 256 bits
  *   em base64url (CaptacaoHasher.inviteToken). O GET do admin o recomputa a cada leitura: copiar de novo não grava nada.
- * - O banco guarda SÓ o sha256 do token (invite_token_hash), usado para comparar (tempo constante) o que chega no público, e o
- *   código curto. Dump do banco = sem token (falta o pepper); vazar o hash não devolve o token (sha256 de 256 bits aleatórios).
+ * - A validação PÚBLICA (página, disponibilidade, POST) RECALCULA o token esperado com o pepper atual e compara em tempo constante
+ *   (inviteTokenValid): o hash do banco não é a fonte de verdade. Trocar o pepper INVALIDA os convites emitidos (token antigo não
+ *   bate) e os links curtos (o lookup compara com invite_token_hash, gravado com o pepper antigo => 404) até o gestor abrir o
+ *   convite de novo, o que regrava o hash e mostra o link novo.
+ * - O banco guarda o sha256 do token (invite_token_hash) só para o link curto e como marca de "convite criado", e o código curto.
+ *   Dump do banco = sem token (falta o pepper); vazar o hash não devolve o token (sha256 de 256 bits aleatórios).
  * - "Gerar novo link" avança invite_rotated_at (estritamente crescente) => outro token, outro hash, outro código curto; o link
- *   antigo passa a cair em REPLACED. Trocar o pepper invalida os links vigentes; o próximo GET do admin regrava o hash.
+ *   antigo passa a cair em REPLACED. Os e-mails de convite que ainda não saíram perdem corpo/assunto/destinatário (clearInvites).
  * - Sem enumeração: slug inexistente, token errado/mal formado, campanha aberta ou sem convite => a MESMA resposta (REPLACED),
  *   depois do mesmo cálculo. Só quem tem o token vigente distingue CLOSED (campanha fora do ar/da janela) de OK.
- * - Auditoria só com ids (campanha, parceiro): nunca token, hash, código curto nem e-mail. O corpo do e-mail (com o token)
- *   fica no outbox só até o envio, como os demais, e o resto sai pela retenção por idade.
+ * - Código curto: vale enquanto o convite vale (mesma regra de CLOSED da página: fim do período/janela de inscrição não apagam o
+ *   código, mas a página que ele abre responde CLOSED, sem agendas). Decisão: não expirar o código por data separada, para o
+ *   convite e o link curto nunca divergirem.
+ * - Auditoria só com ids (campanha, parceiro): nunca token, hash, código curto nem e-mail. Criação do convite no primeiro acesso
+ *   (CREATE_CAMPAIGN_INVITE), troca (ROTATE_CAMPAIGN_INVITE) e envio (SEND_CAMPAIGN_INVITE).
+ * - E-mail do convite: o corpo (com o token) e o destinatário ficam no outbox só até o envio. O que não saiu é limpo ao trocar o
+ *   link ou mudar o público e, no mais tardar, após CAMPAIGN_INVITE_TTL_HOURS (varredura da retenção). O e-mail enviado (SENT)
+ *   fica sem corpo; o destinatário SENT sai com a limpeza geral por idade. Cópia na caixa de entrada do parceiro está fora do nosso controle.
  * - O envio de e-mail respeita o orçamento existente (captacao_email_quota, teto por destinatário/24 h).
  */
-import type { CaptacaoCampanha } from "@prisma/client";
 import { db } from "../../../platform/db/prisma.ts";
 import { isMailerEnabled } from "../../../platform/mail/mailer.ts";
 import { CaptacaoCampanhaModel, type CampanhaRow } from "../infra/CaptacaoCampanha.ts";
@@ -23,10 +32,11 @@ import { CaptacaoEmailOutboxModel } from "../infra/CaptacaoEmailOutbox.ts";
 import { CaptacaoParceiroModel } from "../infra/CaptacaoParceiro.ts";
 import { notifyEmailQueued } from "../infra/emailWorker.ts";
 import { renderCampaignInvite } from "../infra/emailTemplates.ts";
-import { generateShortCode, hashToken, isWellFormedShortCode, requireCaptacaoHasher, inviteTokenMatches, type CaptacaoHasher } from "../infra/captacaoToken.ts";
+import { generateShortCode, hashToken, isWellFormedShortCode, requireCaptacaoHasher, inviteTokenMatches, inviteTokenValid, type CaptacaoHasher } from "../infra/captacaoToken.ts";
 import { agendaAgePolicy, effectiveAgeRange, hasAgePolicy } from "../domain/captacao.ts";
 import { campaignBlocksOffer } from "../domain/captacaoCampanha.ts";
 import {
+  inviteRotationMs,
   inviteShortUrl,
   inviteUrl,
   isClosedAudience,
@@ -55,8 +65,10 @@ const LINKS_UNAVAILABLE = () => new CaptacaoError(503, "SERVICE_UNAVAILABLE", "L
 const EMAIL_RECIPIENT_LIMIT = () =>
   new CaptacaoError(429, "EMAIL_RECIPIENT_LIMIT", "Limite de e-mails para este endereço atingido hoje; tente amanhã");
 
-/** Instante que entra na derivação (null = link original, nunca trocado). */
-const rotationMs = (row: Pick<CaptacaoCampanha, "inviteRotatedAt">) => row.inviteRotatedAt?.getTime() ?? 0;
+const rotationMs = inviteRotationMs;
+
+/** Motivo (lastError) do convite no outbox descartado porque o link foi trocado. */
+const INVITE_REPLACED = "INVITE_REPLACED";
 
 const REPLACED = { state: "REPLACED" } as const;
 const CLOSED = { state: "CLOSED" } as const;
@@ -83,9 +95,10 @@ async function withShortCodeRetry<T>(fn: (shortCode: string) => Promise<T>): Pro
 
 /**
  * Garante hash e código curto gravados para o token vigente (derivado). Idempotente: o primeiro acesso do gestor cria o
- * convite; depois só relê (ou regrava o hash se o pepper mudou). Nunca escreve o token.
+ * convite (e audita CREATE_CAMPAIGN_INVITE, só ids); depois só relê (ou regrava o hash se o pepper mudou, sem auditar: o convite
+ * já existia). Nunca escreve o token.
  */
-async function ensureInvite(campaign: CampanhaRow, hasher: CaptacaoHasher): Promise<CampanhaRow> {
+async function ensureInvite(campaign: CampanhaRow, hasher: CaptacaoHasher, actor: Actor): Promise<CampanhaRow> {
   const hash = hashToken(hasher.inviteToken(campaign.id, rotationMs(campaign)));
   if (campaign.inviteTokenHash === hash && campaign.inviteShortCode) return campaign;
   return withShortCodeRetry((fresh) =>
@@ -96,11 +109,13 @@ async function ensureInvite(campaign: CampanhaRow, hasher: CaptacaoHasher): Prom
       if (!isClosedAudience(locked)) throw NOT_CLOSED();
       const lockedHash = hashToken(hasher.inviteToken(locked.id, rotationMs(locked)));
       if (locked.inviteTokenHash === lockedHash && locked.inviteShortCode) return locked;
-      return CaptacaoCampanhaModel.setInvite(
+      const saved = await CaptacaoCampanhaModel.setInvite(
         locked.id,
         { inviteTokenHash: lockedHash, ...(locked.inviteShortCode ? {} : { inviteShortCode: fresh }) },
         tx,
       );
+      if (!locked.inviteTokenHash) await audit("CREATE_CAMPAIGN_INVITE", actor.userId, actor.now, [{ details: { campaignId: locked.id } }], tx);
+      return saved;
     }),
   );
 }
@@ -137,7 +152,7 @@ export async function getCampaignInvite(id: number, actor: Actor): Promise<Campa
   if (!campaign) throw notFound(CAMPAIGN_NOT_FOUND);
   if (!isClosedAudience(campaign)) return DISABLED;
   const hasher = requireCaptacaoHasher();
-  return toInviteDto(await ensureInvite(campaign, hasher), hasher);
+  return toInviteDto(await ensureInvite(campaign, hasher, actor), hasher);
 }
 
 /** POST /campanhas/:id/convite/novo: novo instante de troca => novo token e código curto; o anterior deixa de valer. */
@@ -157,6 +172,8 @@ export async function rotateCampaignInvite(id: number, actor: Actor): Promise<Ca
         { inviteTokenHash: hashToken(hasher.inviteToken(id, rotatedAt.getTime())), inviteShortCode: fresh, inviteRotatedAt: rotatedAt },
         tx,
       );
+      // O corpo dos e-mails ainda não enviados leva o token do link antigo: sai do outbox junto com a troca.
+      await CaptacaoEmailOutboxModel.clearInvites(tx, id, actor.now, INVITE_REPLACED);
       await audit("ROTATE_CAMPAIGN_INVITE", actor.userId, actor.now, [{ details: { campaignId: id } }], tx);
       return row;
     }),
@@ -178,7 +195,7 @@ export async function sendCampaignInviteEmail(id: number, actor: Actor): Promise
   if (!origin) throw LINKS_UNAVAILABLE();
   if (!isMailerEnabled()) throw MAILER_UNAVAILABLE();
   const hasher = requireCaptacaoHasher();
-  const row = await ensureInvite(campaign, hasher);
+  const row = await ensureInvite(campaign, hasher, actor);
   const token = hasher.inviteToken(row.id, rotationMs(row));
 
   const emailId = await db().$transaction(async (tx) => {
@@ -192,6 +209,8 @@ export async function sendCampaignInviteEmail(id: number, actor: Actor): Promise
         inviteUrl: inviteUrl(origin, row.slug, token),
         shortUrl: row.inviteShortCode ? inviteShortUrl(origin, row.inviteShortCode) : null,
       }),
+      undefined,
+      row.id,
     );
     await audit("SEND_CAMPAIGN_INVITE", actor.userId, actor.now, [{ details: { campaignId: id, partnerId: partner.id } }], tx);
     return email.id;
@@ -224,8 +243,8 @@ function toPublicInviteCampaign(c: InviteCampaignRow): PublicInviteCampaign {
 /** GET /convite/:slug?c=<token>. Ver "Sem enumeração" no cabeçalho. */
 export async function getPublicInvite(slug: string, token: unknown, now: Date): Promise<PublicInviteResponse> {
   const campaign = SLUG_PARAM_RE.test(slug) ? await CaptacaoCampanhaModel.findForInviteBySlug(slug) : null;
-  // A comparação roda SEMPRE (inclusive sem campanha/token), para os caminhos "inexistente" e "inválido" custarem o mesmo.
-  const matches = inviteTokenMatches(token, campaign?.inviteTokenHash);
+  // A validação roda SEMPRE (inclusive sem campanha/token), para os caminhos "inexistente" e "inválido" custarem o mesmo.
+  const matches = inviteTokenValid(requireCaptacaoHasher(), token, campaign);
   if (!campaign || !isClosedAudience(campaign) || !matches) return REPLACED;
   if (campaignBlocksOffer(campaign, toLocal(now, campaign.timezone).date, now)) return CLOSED;
   const agendas = await offeredAgendasOfCampaign(campaign.id, now);
@@ -234,7 +253,8 @@ export async function getPublicInvite(slug: string, token: unknown, now: Date): 
 
 /**
  * GET /convite-curto/:code -> { slug, token } (o front redireciona para /convite/<slug>?c=<token>). 404 genérico para
- * código inexistente/mal formado, campanha não fechada ou convite sem hash vigente (nunca entrega token que não funcionaria).
+ * código inexistente/mal formado, campanha não fechada ou convite sem hash vigente (nunca entrega token que não funcionaria):
+ * com o pepper trocado o hash guardado deixa de bater e o código curto responde 404 até o gestor reabrir o convite.
  */
 export async function resolveInviteShortCode(code: string): Promise<{ slug: string; token: string }> {
   const hasher = requireCaptacaoHasher();

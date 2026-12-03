@@ -10,6 +10,7 @@ import {
   SHORT_CODE_ALPHABET,
   generateShortCode,
   inviteTokenMatches,
+  inviteTokenValid,
   isWellFormedShortCode,
   sameHash,
 } from "./captacaoToken.ts";
@@ -181,6 +182,39 @@ describe("captacaoToken - convite da campanha fechada", () => {
     expect(inviteTokenMatches(123, stored)).toBe(false);
     expect(inviteTokenMatches("", hashToken(""))).toBe(false);
     expect(inviteTokenMatches(t.slice(1), stored)).toBe(false);
+  });
+
+  it("inviteTokenValid: RECALCULA o esperado (campanha + instante da troca + pepper atual); o hash guardado só marca 'convite criado'", () => {
+    const campaign = { id: 1, inviteRotatedAt: new Date(5), inviteTokenHash: "a".repeat(64) }; // hash guardado NÃO bate com o token: irrelevante
+    const t = hasher.inviteToken(1, 5);
+    expect(inviteTokenValid(hasher, t, campaign)).toBe(true);
+    // instante de troca diferente => outro token esperado
+    expect(inviteTokenValid(hasher, t, { ...campaign, inviteRotatedAt: new Date(6) })).toBe(false);
+    expect(inviteTokenValid(hasher, t, { ...campaign, id: 2 })).toBe(false);
+    // link original (nunca trocado) = instante 0
+    expect(inviteTokenValid(hasher, hasher.inviteToken(1, 0), { ...campaign, inviteRotatedAt: null })).toBe(true);
+    // convite ainda não criado (sem hash), campanha ausente, token ausente/malformado/de outro tipo
+    expect(inviteTokenValid(hasher, t, { ...campaign, inviteTokenHash: null })).toBe(false);
+    expect(inviteTokenValid(hasher, t, null)).toBe(false);
+    expect(inviteTokenValid(hasher, t, undefined)).toBe(false);
+    for (const bad of [null, undefined, "", 123, {}, t.slice(1), `${t}x`]) expect(inviteTokenValid(hasher, bad, campaign)).toBe(false);
+    // um hash que bate com o token forjado NÃO autoriza: a fonte de verdade é a derivação
+    const forged = "B".repeat(43);
+    expect(inviteTokenValid(hasher, forged, { ...campaign, inviteTokenHash: hashToken(forged) })).toBe(false);
+  });
+
+  it("pepper trocado invalida o token antigo (validação recalcula) e o link curto deixa de bater no hash guardado", () => {
+    const campaign = { id: 1, inviteRotatedAt: new Date(5), inviteTokenHash: hashToken(hasher.inviteToken(1, 5)) };
+    const old = hasher.inviteToken(1, 5);
+    const rotated = createCaptacaoHasher("q".repeat(32));
+    expect(inviteTokenValid(hasher, old, campaign)).toBe(true);
+    expect(inviteTokenValid(rotated, old, campaign)).toBe(false);
+    // link curto: token derivado com o pepper NOVO contra o hash gravado com o antigo => não bate (404 até regravar)
+    expect(inviteTokenMatches(rotated.inviteToken(1, 5), campaign.inviteTokenHash)).toBe(false);
+    // depois de regravar o hash com o pepper novo, tudo volta a bater
+    const regrouped = { ...campaign, inviteTokenHash: hashToken(rotated.inviteToken(1, 5)) };
+    expect(inviteTokenValid(rotated, rotated.inviteToken(1, 5), regrouped)).toBe(true);
+    expect(inviteTokenMatches(rotated.inviteToken(1, 5), regrouped.inviteTokenHash)).toBe(true);
   });
 
   it("sameHash: tempo constante, tamanhos diferentes => false", () => {

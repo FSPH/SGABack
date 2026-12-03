@@ -1,7 +1,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { Hono } from "hono";
-import { createPrismaMock } from "../../../../test/prismaMock.ts";
-import { NOW, PEPPER, SLOT, agendaRow, appointmentBody, questionarioRow } from "../../../../test/captacaoFixtures.ts";
+import { createPrismaMock, setGlobalConsent } from "../../../../test/prismaMock.ts";
+import { HEALTH_CONSENT_TEXT, NOW, PEPPER, PRIVACY_NOTICE, SLOT, agendaRow, appointmentBody, questionarioRow } from "../../../../test/captacaoFixtures.ts";
+import { createHash } from "node:crypto";
 
 // Público: perguntas de meta/situação da campanha no agendamento (whitelist: nunca alvo numérico nem prioritária),
 // gravação das respostas e limpeza no cancelamento/exclusão.
@@ -246,10 +247,103 @@ describe("limpeza das respostas de meta (LGPD)", () => {
     expect(prismaMock.captacaoAgendamentoMeta.deleteMany).toHaveBeenCalledWith({ where: { agendamentoId: { in: [5] } } });
   });
 
-  it("anonimização por retenção MANTÉM as respostas de meta (já sem identificação: viram só agregado do indicador)", async () => {
+  it("anonimização a pedido do titular/pendente EXPIRADO (keepAggregate false): descarta as respostas SEM somar ao agregado", async () => {
     prismaMock.$queryRaw.mockResolvedValue([{ id: 5 }]);
-    await anonymizeInTx(prismaMock, [5], NOW);
+    await anonymizeInTx(prismaMock, [5], NOW, { keepAggregate: false });
     expect(prismaMock.captacaoResposta.deleteMany).toHaveBeenCalledWith({ where: { agendamentoId: { in: [5] } } });
-    expect(prismaMock.captacaoAgendamentoMeta.deleteMany).not.toHaveBeenCalled();
+    expect(prismaMock.captacaoAgendamentoMeta.deleteMany).toHaveBeenCalledWith({ where: { agendamentoId: { in: [5] } } });
+    expect(prismaMock.$executeRaw.mock.calls.filter((c: any) => String(c[0]).includes("captacao_campanha_meta_contagem"))).toEqual([]);
+  });
+
+  it("retenção automática (keepAggregate true): soma COMPARECEU no contador (DELETE ... RETURNING + UPSERT atômico) e só então apaga o resto", async () => {
+    prismaMock.$queryRaw.mockResolvedValue([{ id: 5 }]);
+    await anonymizeInTx(prismaMock, [5], NOW, { keepAggregate: true });
+    const agg = prismaMock.$executeRaw.mock.calls.map((c: any) => String(Array.from(c[0]).join("?"))).find((q: string) => q.includes("captacao_campanha_meta_contagem"))!;
+    expect(agg).toMatch(/DELETE FROM "captacao_agendamento_metas"/);
+    expect(agg).toMatch(/"status" = 'COMPARECEU'/);
+    expect(agg).toMatch(/RETURNING g\."campanha_id"/);
+    expect(agg).toMatch(/ON CONFLICT \("campanha_id", "meta_opcao_id"\) WHERE "meta_opcao_id" IS NOT NULL DO UPDATE SET "qtd" = c\."qtd" \+ EXCLUDED\."qtd"/);
+    expect(agg).toMatch(/ON CONFLICT \("campanha_id", "situacao_id"\) WHERE "situacao_id" IS NOT NULL DO UPDATE SET "qtd" = c\."qtd" \+ EXCLUDED\."qtd"/);
+    // sobra (outros status) é apagada sem somar: nenhum vínculo agendamento <-> resposta remanescente
+    expect(prismaMock.captacaoAgendamentoMeta.deleteMany).toHaveBeenCalledWith({ where: { agendamentoId: { in: [5] } } });
+    expect(prismaMock.$executeRaw.mock.invocationCallOrder[0]).toBeLessThan(prismaMock.captacaoAgendamentoMeta.deleteMany.mock.invocationCallOrder[0]);
+  });
+});
+
+describe("consentimento de saúde quando há pergunta de campanha (LGPD)", () => {
+  const sha = (t: string) => createHash("sha256").update(t, "utf8").digest("hex");
+  const noQuestionnaire = () => prismaMock.captacaoAgenda.findUnique.mockResolvedValue(agendaRow({ campanhaId: 1, campanha, publishedQuestionnaireId: null }));
+  const onlyOptional = () => prismaMock.captacaoCampanhaMeta.findMany.mockResolvedValue(metas.map((m) => ({ ...m, obrigatoria: false })));
+
+  it("GET: pergunta de campanha SEM questionário já exige healthConsent e traz o texto de saúde vigente", async () => {
+    noQuestionnaire();
+    const body = await (await get("/agendas/doacao-sangue")).json();
+    expect(body).toMatchObject({ requiresHealthConsent: true, healthConsentText: HEALTH_CONSENT_TEXT, questionario: null });
+    expect(body.campaignQuestions).not.toBeNull();
+  });
+
+  it("GET: sem questionário e sem pergunta: não exige e o texto sai nulo; com questionário segue exigindo", async () => {
+    noQuestionnaire();
+    prismaMock.captacaoCampanhaMeta.findMany.mockResolvedValue(metas.map((m) => ({ ...m, perguntar: false })));
+    prismaMock.captacaoCampanhaSituacao.findMany.mockResolvedValue([]);
+    expect(await (await get("/agendas/doacao-sangue")).json()).toMatchObject({ requiresHealthConsent: false, healthConsentText: null, campaignQuestions: null });
+    prismaMock.captacaoAgenda.findUnique.mockResolvedValue(linked());
+    expect(await (await get("/agendas/doacao-sangue")).json()).toMatchObject({ requiresHealthConsent: true, healthConsentText: HEALTH_CONSENT_TEXT });
+  });
+
+  it("GET fail-closed: texto de saúde removido do global => a pergunta de campanha NÃO é servida (nem exige consentimento sem texto)", async () => {
+    noQuestionnaire();
+    setGlobalConsent(prismaMock, { PRIVACY: PRIVACY_NOTICE });
+    expect(await (await get("/agendas/doacao-sangue")).json()).toMatchObject({ requiresHealthConsent: false, healthConsentText: null, campaignQuestions: null });
+  });
+
+  it("POST sem questionário, COM pergunta de campanha e sem healthConsent => 400 por campo, nada gravado", async () => {
+    noQuestionnaire();
+    onlyOptional();
+    const { healthConsent: _h, ...noConsent } = appointmentBody({ answers: {}, campaignAnswers: { metas: { "1": 10 } } });
+    const res = await book(noConsent);
+    expect(res.status).toBe(400);
+    expect((await res.json()).fields).toEqual({ healthConsent: expect.stringContaining("dados de saúde") });
+    const refused = await book({ ...noConsent, healthConsent: false });
+    expect(refused.status).toBe(400);
+    expect(prismaMock.captacaoAgendamento.create).not.toHaveBeenCalled();
+  });
+
+  it("POST com healthConsent: grava a PROVA (healthConsentAt + sha256 da versão vigente) mesmo sem questionário", async () => {
+    noQuestionnaire();
+    onlyOptional();
+    const res = await book(appointmentBody({ answers: {}, campaignAnswers: { metas: { "1": 10 } } }));
+    expect(res.status).toBe(201);
+    const data = prismaMock.captacaoAgendamento.create.mock.calls[0][0].data;
+    expect(data).toMatchObject({ questionarioId: null, healthConsentAt: NOW, healthConsentSha256: sha(HEALTH_CONSENT_TEXT) });
+  });
+
+  it("pergunta opcional pode ficar em branco ('Prefiro não informar'), mas o consentimento de saúde continua exigido", async () => {
+    noQuestionnaire();
+    onlyOptional();
+    expect((await book(appointmentBody({ answers: {} }))).status).toBe(201);
+    const { healthConsent: _h, ...noConsent } = appointmentBody({ answers: {} });
+    expect((await book(noConsent)).status).toBe(400);
+  });
+
+  it("sem questionário e sem pergunta servida: healthConsent é opcional e NENHUMA prova é gravada", async () => {
+    noQuestionnaire();
+    prismaMock.captacaoCampanhaMeta.findMany.mockResolvedValue([]);
+    prismaMock.captacaoCampanhaSituacao.findMany.mockResolvedValue([]);
+    const { healthConsent: _h, ...noConsent } = appointmentBody({ answers: {} });
+    expect((await book(noConsent)).status).toBe(201);
+    expect(prismaMock.captacaoAgendamento.create.mock.calls[0][0].data).toMatchObject({ healthConsentAt: null, healthConsentSha256: null });
+  });
+
+  it("pergunta ligada entre a validação e o lock (sem healthConsent no corpo): 409 AGENDA_CHANGED, nada gravado", async () => {
+    noQuestionnaire();
+    onlyOptional();
+    prismaMock.captacaoCampanhaMeta.findMany.mockResolvedValueOnce([]).mockResolvedValue(metas.map((m) => ({ ...m, obrigatoria: false })));
+    prismaMock.captacaoCampanhaSituacao.findMany.mockResolvedValueOnce([]).mockResolvedValue(situacoes);
+    const { healthConsent: _h, ...noConsent } = appointmentBody({ answers: {} });
+    const res = await book(noConsent);
+    expect(res.status).toBe(409);
+    expect((await res.json()).code).toBe("AGENDA_CHANGED");
+    expect(prismaMock.captacaoAgendamento.create).not.toHaveBeenCalled();
   });
 });

@@ -672,3 +672,35 @@ e `nominatim.openstreetmap.org`; `frame-src` para `www.openstreetmap.org` (ver `
 - **Público**: `GET /api/public/captacao/convite/:slug?c=<token>` -> `{state:"OK",campaign,agendas}` | `{state:"REPLACED"}` | `{state:"CLOSED"}` (sempre 200; token errado, slug
   inexistente ou campanha aberta => REPLACED idêntico); `GET /convite-curto/:code` -> `{slug,token}` ou 404. Agenda de campanha fechada some da vitrine/filtros e só abre
   (`GET /agendas/:slug?c=`, `/disponibilidade?...&c=`, `POST /agendas/:slug/agendamentos` com `inviteToken` no corpo) com o token vigente; sem ele, 404 genérico.
+
+### LGPD das metas e do convite (migration `20261209000001_captacao_lgpd_agregados`)
+
+Achados das revisões de LGPD/segurança dos commits `5b44618`, `f9cc29d` e `9698902`.
+
+- **Consentimento de saúde nas perguntas de campanha.** Pergunta de meta/situação coleta dado sensível (tipo sanguíneo, situação de saúde). O GET público da agenda
+  devolve `requiresHealthConsent: true` e `healthConsentText` quando há questionário **ou** `campaignQuestions`; o POST exige `healthConsent: true` (400 `fields.healthConsent`)
+  e grava `healthConsentAt` + `healthConsentSha256` (prova da versão vigente) mesmo sem questionário. Fail-closed: se o texto de saúde global for removido, a pergunta de
+  campanha deixa de ser servida. No admin, `perguntar: true` em meta/situação só é salvo com texto de saúde vigente (400 por campo `customGoals.metas.<i>.perguntar` /
+  `customGoals.situacoes.<j>.perguntar`; ordem de lock head -> campanha). Meta `obrigatoria: true` continua permitida (decisão de produto); o front deve oferecer
+  "Prefiro não informar" nas não obrigatórias (a resposta é opcional por padrão).
+- **Texto global de saúde.** As versões são imutáveis e o texto é aprovado pelo jurídico: o código não o altera. Para ligar perguntas de campanha, publicar versão nova
+  (Admin > Configurações, `ifVersion` da vigente) citando "perguntas da campanha (ex.: situação e tipo sanguíneo), usadas apenas em contagem agregada, sem identificar você"
+  (cláusula sugerida: `HEALTH_CONSENT_CAMPAIGN_CLAUSE`). O `captacao:consent-seed` devolve `healthCoversCampaignQuestions` e avisa quando o texto não cita as perguntas.
+- **Anonimização real das respostas de meta.** `captacao_agendamento_metas` liga a resposta ao agendamento (não é anônima enquanto ele existe). Na retenção automática,
+  agendamento COMPARECEU tem a resposta somada em `captacao_campanha_meta_contagem` (contador por campanha e opção/situação) e a linha é apagada num só comando
+  (`DELETE ... RETURNING` + `UPSERT`, atômico e sem contagem em dobro). Cancelamento, exclusão pelo titular (`/excluir`), anonimização pelo admin a pedido e pendente
+  EXPIRADO descartam **sem** agregar (`keepAggregate: false`). `created_at` da resposta é só o dia. O realizado = linhas vivas COMPARECEU + contadores; opção/meta/situação
+  com resposta viva **ou** contador > 0 não pode ser removida (409 `CUSTOM_GOALS_IN_USE`), nem a campanha excluída (409 `HAS_GOAL_ANSWERS`).
+- **k-anonimato do realizado (`K_ANONYMITY = 5`).** `goalsProgress`: com menos de 5 comparecidos na campanha, ou célula com contagem de 1 a 4, `realizado` e `pct` vêm `null`
+  e `suppressed: true` (front mostra "<5"). Vale para opção, situação, `semMeta` (`suppressed`) e `semResposta` (`null`). Zero não é suprimido; o alvo (`meta`) nunca é.
+  Limite conhecido: sem supressão complementar (a diferença com o total ainda permitiria deduzir uma célula quando todas as outras aparecem).
+- **Convite no outbox.** `captacao_email_outbox.campanha_id` liga o `CAMPAIGN_INVITE` à campanha. Ao trocar o link (`ROTATE`) ou mudar o público, o que não saiu é limpo
+  (PENDING vira FAILED `INVITE_REPLACED`/`AUDIENCE_CHANGED`; FAILED/SKIPPED perdem destinatário, assunto e corpo). Varredura de TTL de 48 h (`CAMPAIGN_INVITE_TTL_HOURS`,
+  junto da varredura de pendentes) apaga o resto (FAILED/EXPIRED). O e-mail ganhou o aviso do canal de correção/eliminação (controlador/encarregado). Excluir o parceiro
+  não apaga e-mail já enviado ao coordenador (cópia na caixa dele fora do nosso controle); o convite pendente cai pelo TTL.
+- **Auditoria.** `CREATE_CAMPAIGN_INVITE` (convite criado no 1º GET, só ids). `UPDATE_CAMPAIGN_GOALS` ganhou `questionChanges`: sha256 (hex) de/para dos textos de pergunta
+  alterados, nunca o texto.
+- **Pepper e link curto.** A validação pública do token recalcula `HMAC(pepper atual, campanha, instante)` e compara em tempo constante (`inviteTokenValid`); o hash do banco não
+  decide mais. Trocar o pepper invalida o token antigo (página, disponibilidade, POST) e o link curto (`/convite-curto/<code>` -> 404, pois o hash gravado é do pepper antigo)
+  até o gestor reabrir o convite (regrava o hash). O código curto não expira por data própria: vale enquanto o convite vale (a página responde CLOSED fora do período/janela).
+  O log HTTP redige `/convite-curto/<code>` e `?c=<token>`.

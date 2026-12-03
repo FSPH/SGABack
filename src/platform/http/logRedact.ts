@@ -1,8 +1,12 @@
-/** Redação de segredos em linhas de log (o token do doador viaja no path das rotas públicas). */
-const TOKEN_PATH_RE = /(\/api\/public\/captacao\/agendamentos\/)[^/?#\s]+/g;
+/**
+ * Redação de segredos em linhas de log: o token do doador viaja no path das rotas públicas; o código curto do convite
+ * (/convite-curto/<code>) leva ao token do convite; o token do convite viaja na query `?c=` das rotas públicas da Captação.
+ */
+const TOKEN_PATH_RE = /(\/api\/public\/captacao\/(?:agendamentos|convite-curto)\/)[^/?#\s]+/g;
+const INVITE_QUERY_RE = /(\/api\/public\/captacao\/[^\s?#]*\?(?:[^\s#]*&)?c=)[^&#\s]*/g;
 
 export function redactSensitive(text: string): string {
-  return text.replace(TOKEN_PATH_RE, "$1[redacted]");
+  return text.replace(TOKEN_PATH_RE, "$1[redacted]").replace(INVITE_QUERY_RE, "$1[redacted]");
 }
 
 /** Função de impressão para o `logger()` do Hono com redação aplicada. */

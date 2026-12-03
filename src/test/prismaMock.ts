@@ -109,6 +109,8 @@ export function createPrismaMock() {
       groupBy: vi.fn(async () => []),
       deleteMany: vi.fn(async () => ({ count: 0 })),
     },
+    // Contadores agregados das respostas anonimizadas: sem linha por padrão.
+    captacaoCampanhaMetaContagem: { ...crud(), findMany: vi.fn(async () => []), findFirst: vi.fn(async () => null) },
     captacaoEmailOutbox: crud(),
     // deleteMany como o Prisma devolve ({ count }): a varredura de pendentes limpa o orçamento a cada rodada
     captacaoEmailQuota: { ...crud(), deleteMany: vi.fn(async () => ({ count: 0 })) },

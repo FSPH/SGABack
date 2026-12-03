@@ -9,6 +9,9 @@ export const CLOSED_AUDIENCE = "FECHADO_PARCEIRO";
 export const isClosedAudience = (campaign: { audienceKind?: string | null } | null | undefined): boolean =>
   campaign?.audienceKind === CLOSED_AUDIENCE;
 
+/** Instante de troca que entra na derivação do token (null = link original, nunca trocado => 0). Fonte única admin/público. */
+export const inviteRotationMs = (campaign: { inviteRotatedAt?: Date | null } | null | undefined): number => campaign?.inviteRotatedAt?.getTime() ?? 0;
+
 /** `<origem>/convite/<slug>?c=<token>` (o token é base64url: não precisa de escape). */
 export const inviteUrl = (origin: string, slug: string, token: string): string => `${origin}/convite/${slug}?c=${token}`;
 

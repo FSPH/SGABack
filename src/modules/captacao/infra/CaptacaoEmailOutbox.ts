@@ -6,8 +6,9 @@ import type { Client } from "./CaptacaoAgenda.ts";
  * CONFIRMATION_REQUEST: só o link para confirmar (double opt-in); CONFIRMATION: confirmado, com instruções;
  * DUPLICATE_ATTEMPT: aviso ao titular de que alguém tentou agendar de novo com os dados dele (sem token).
  * DONOR_RECOVERY_CODE: código de 6 dígitos do cadastro de doador (sem agendamento: agendamento_id NULL).
- * CAMPAIGN_INVITE: link de convite da campanha fechada ao coordenador do parceiro (sem agendamento; o corpo leva o token e
- * some no envio, como os demais; o resto sai pela retenção por idade).
+ * CAMPAIGN_INVITE: link de convite da campanha fechada ao coordenador do parceiro (sem agendamento, com `campanha_id`; o corpo leva o
+ * token e some no envio, como os demais). O que não saiu perde corpo/assunto/destinatário ao trocar o link ou mudar o público
+ * (clearInvites) e, em qualquer caso, após CAMPAIGN_INVITE_TTL_HOURS (clearStaleInvites).
  */
 export type CaptacaoEmailKind =
   | "CONFIRMATION_REQUEST"
@@ -80,8 +81,15 @@ export class CaptacaoEmailOutboxModel {
   }
 
   /** E-mail sem agendamento (código do cadastro de doador): mesma regra de SKIPPED/PENDING do `enqueue`. */
-  static enqueueToRecipient(tx: Client, toEmail: string, kind: CaptacaoEmailKind, content: OutboxContent | null, skipReason?: string) {
-    return this.insert(tx, null, toEmail, kind, content, skipReason);
+  static enqueueToRecipient(
+    tx: Client,
+    toEmail: string,
+    kind: CaptacaoEmailKind,
+    content: OutboxContent | null,
+    skipReason?: string,
+    campanhaId: number | null = null,
+  ) {
+    return this.insert(tx, null, toEmail, kind, content, skipReason, campanhaId);
   }
 
   private static insert(
@@ -91,6 +99,7 @@ export class CaptacaoEmailOutboxModel {
     kind: CaptacaoEmailKind,
     content: OutboxContent | null,
     skipReason?: string,
+    campanhaId: number | null = null,
   ) {
     const data = content
       ? {
@@ -102,7 +111,7 @@ export class CaptacaoEmailOutboxModel {
         }
       : { status: "SKIPPED", ...(skipReason ? { lastError: skipReason } : {}) };
     return tx.captacaoEmailOutbox.create({
-      data: { agendamentoId, kind, ...data },
+      data: { agendamentoId, ...(campanhaId != null ? { campanhaId } : {}), kind, ...data },
       select: { id: true, status: true, lastError: true },
     });
   }
@@ -262,6 +271,41 @@ export class CaptacaoEmailOutboxModel {
    */
   static async clearStaleRecoveryCodes(cutoff: Date, now: Date) {
     const stale = { kind: "DONOR_RECOVERY_CODE", createdAt: { lt: cutoff } };
+    await db().captacaoEmailOutbox.updateMany({
+      where: { ...stale, status: "PENDING" },
+      data: { status: "FAILED", lastError: "EXPIRED", updatedAt: now },
+    });
+    const { count } = await db().captacaoEmailOutbox.updateMany({
+      where: { ...stale, status: { not: "SENDING" }, OR: HAS_CONTENT },
+      data: { toEmail: null, ...CLEARED_CONTENT, updatedAt: now },
+    });
+    return count;
+  }
+
+  /**
+   * Convite trocado ou público alterado: os e-mails CAMPAIGN_INVITE da campanha que ainda não saíram perdem destinatário, assunto e
+   * corpo (o corpo carrega o token do link antigo); PENDING vira FAILED(`reason`) para não chegar depois. FAILED/SKIPPED só perdem o
+   * conteúdo. SENT (corpo já limpo no envio) e SENDING (em curso, cai na varredura de TTL) não são tocados.
+   */
+  static async clearInvites(tx: Client, campanhaId: number, now: Date, reason: string) {
+    const where = { campanhaId, kind: "CAMPAIGN_INVITE" };
+    await tx.captacaoEmailOutbox.updateMany({
+      where: { ...where, status: "PENDING" },
+      data: { status: "FAILED", lastError: reason, updatedAt: now },
+    });
+    const { count } = await tx.captacaoEmailOutbox.updateMany({
+      where: { ...where, status: { in: ["FAILED", "SKIPPED"] }, OR: HAS_CONTENT },
+      data: { toEmail: null, ...CLEARED_CONTENT, updatedAt: now },
+    });
+    return count;
+  }
+
+  /**
+   * Convites (CAMPAIGN_INVITE) criados antes de `cutoff`: o que não saiu vira FAILED(EXPIRED) e destinatário/assunto/corpo (o link
+   * com o token) são apagados, de qualquer campanha. SENDING em curso fica para a próxima rodada.
+   */
+  static async clearStaleInvites(cutoff: Date, now: Date) {
+    const stale = { kind: "CAMPAIGN_INVITE", createdAt: { lt: cutoff } };
     await db().captacaoEmailOutbox.updateMany({
       where: { ...stale, status: "PENDING" },
       data: { status: "FAILED", lastError: "EXPIRED", updatedAt: now },

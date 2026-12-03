@@ -194,6 +194,24 @@ describe("GET /campanhas/:id/convite", () => {
   });
 });
 
+describe("auditoria da criação lazy do convite", () => {
+  it("o 1º GET cria o convite e audita CREATE_CAMPAIGN_INVITE (só o id da campanha); os GETs seguintes não auditam de novo", async () => {
+    expect((await admin("GET", "/campanhas/1/convite")).status).toBe(200);
+    expect((await admin("GET", "/campanhas/1/convite")).status).toBe(200);
+    const created = auditRows().filter((a: any) => a.action === "CREATE_CAMPAIGN_INVITE");
+    expect(created).toEqual([expect.objectContaining({ userId: 42, agendaId: null, agendamentoId: null, details: { campaignId: 1 } })]);
+    const leak = JSON.stringify(auditRows());
+    expect(leak).not.toContain(row.inviteTokenHash);
+    expect(leak).not.toContain(row.inviteShortCode);
+  });
+
+  it("é fail-closed: sem trilha, o convite não é criado (rollback)", async () => {
+    prismaMock.captacaoAuditLog.createMany.mockRejectedValue(new Error("audit down"));
+    expect((await admin("GET", "/campanhas/1/convite")).status).toBe(500);
+    expect(rollbacks).toBe(1);
+  });
+});
+
 describe("POST /campanhas/:id/convite/novo", () => {
   it("novo token, novo código curto e rotatedAt; o link antigo vira REPLACED e o novo abre; auditoria só com o id", async () => {
     const before = await (await admin("GET", "/campanhas/1/convite")).json();
@@ -215,6 +233,23 @@ describe("POST /campanhas/:id/convite/novo", () => {
     expect(audits).toEqual([expect.objectContaining({ userId: 42, agendaId: null, details: { campaignId: 1 } })]);
     const leak = JSON.stringify(auditRows());
     for (const secret of [tokenOf(before.url), tokenOf(after.url), row.inviteTokenHash, after.shortCode]) expect(leak).not.toContain(secret);
+  });
+
+  it("trocar o link limpa o outbox: CAMPAIGN_INVITE da campanha PENDING vira FAILED(INVITE_REPLACED); FAILED/SKIPPED perdem destinatário, assunto e corpo", async () => {
+    await admin("GET", "/campanhas/1/convite");
+    prismaMock.captacaoEmailOutbox.updateMany.mockClear();
+    expect((await admin("POST", "/campanhas/1/convite/novo")).status).toBe(200);
+    const calls = prismaMock.captacaoEmailOutbox.updateMany.mock.calls.map((c: any) => c[0]);
+    expect(calls[0]).toEqual({ where: { campanhaId: 1, kind: "CAMPAIGN_INVITE", status: "PENDING" }, data: { status: "FAILED", lastError: "INVITE_REPLACED", updatedAt: NOW } });
+    expect(calls[1].where).toMatchObject({ campanhaId: 1, kind: "CAMPAIGN_INVITE", status: { in: ["FAILED", "SKIPPED"] } });
+    expect(calls[1].data).toEqual({ toEmail: null, subject: null, textBody: null, htmlBody: null, updatedAt: NOW });
+    expect(calls).toHaveLength(2);
+  });
+
+  it("falha ao limpar o outbox desfaz a troca (mesma transação)", async () => {
+    prismaMock.captacaoEmailOutbox.updateMany.mockRejectedValue(new Error("db"));
+    expect((await admin("POST", "/campanhas/1/convite/novo")).status).toBe(500);
+    expect(rollbacks).toBe(1);
   });
 
   it("duas trocas no mesmo instante geram tokens diferentes (rotatedAt estritamente crescente)", async () => {
@@ -245,14 +280,22 @@ describe("POST /campanhas/:id/convite/enviar-email", () => {
     expect(res.status).toBe(202);
     expect(await res.json()).toEqual({ queued: true });
     const data = prismaMock.captacaoEmailOutbox.create.mock.calls[0][0].data;
-    expect(data).toMatchObject({ agendamentoId: null, kind: "CAMPAIGN_INVITE", status: "PENDING", toEmail: "ana@example.com" });
+    // liga o e-mail à campanha (limpeza ao trocar o link/mudar o público e varredura de TTL)
+    expect(data).toMatchObject({ agendamentoId: null, campanhaId: 1, kind: "CAMPAIGN_INVITE", status: "PENDING", toEmail: "ana@example.com" });
     const link = (await (await admin("GET", "/campanhas/1/convite")).json()).url;
     expect(data.textBody).toContain(link);
     expect(data.htmlBody).toContain(link);
     expect(data.subject).toBe("Convite - Novembro Vermelho");
     expect(prismaMock.captacaoEmailQuota.create).toHaveBeenCalledTimes(1);
     expect(notifyEmailQueued).toHaveBeenCalledWith(9);
-    expect(auditRows()).toEqual([expect.objectContaining({ action: "SEND_CAMPAIGN_INVITE", userId: 42, details: { campaignId: 1, partnerId: 5 } })]);
+    // rodapé LGPD: canal para corrigir/eliminar o dado de contato do coordenador
+    expect(data.textBody).toMatch(/pedir a eliminação desse dado.*encarregado/);
+    expect(data.htmlBody).toMatch(/pedir a eliminação desse dado/);
+    // o convite é criado no 1º acesso (aqui, o próprio envio): CREATE_CAMPAIGN_INVITE (só ids) e depois SEND_CAMPAIGN_INVITE
+    expect(auditRows().map((a: any) => [a.action, a.details])).toEqual([
+      ["CREATE_CAMPAIGN_INVITE", { campaignId: 1 }],
+      ["SEND_CAMPAIGN_INVITE", { campaignId: 1, partnerId: 5 }],
+    ]);
     const logged = JSON.stringify([auditRows(), (console.warn as any).mock.calls, (console.error as any).mock.calls]);
     expect(logged).not.toContain("ana@example.com");
     expect(logged).not.toContain(tokenOf(link));
@@ -290,7 +333,8 @@ describe("POST /campanhas/:id/convite/enviar-email", () => {
     expect(res.status).toBe(429);
     expect((await res.json()).code).toBe("EMAIL_RECIPIENT_LIMIT");
     expect(prismaMock.captacaoEmailOutbox.create).not.toHaveBeenCalled();
-    expect(auditRows()).toEqual([]);
+    // o envio não é auditado (a criação do convite, que já tinha acontecido, sim)
+    expect(auditRows().map((a: any) => a.action)).toEqual(["CREATE_CAMPAIGN_INVITE"]);
   });
 });
 
@@ -447,6 +491,7 @@ describe("campanha FECHADA: vitrine e agendamento exigem o convite", () => {
     id: 1,
     audienceKind: "FECHADO_PARCEIRO",
     inviteTokenHash: row.inviteTokenHash,
+    inviteRotatedAt: row.inviteRotatedAt,
     name: row.name,
     publicText: row.publicText,
     status: "ACTIVE",
@@ -516,11 +561,50 @@ describe("campanha FECHADA: vitrine e agendamento exigem o convite", () => {
 
   it("troca do link ENTRE a validação e o commit: o gate sob o lock barra (404) e nada é gravado", async () => {
     const stale = agendaRow({ campanhaId: 1, campanha: campaignGate() });
-    const rotated = agendaRow({ campanhaId: 1, campanha: { ...campaignGate(), inviteTokenHash: "e".repeat(64) } });
-    // 1ª leitura (validação) vê o hash antigo; a releitura sob o lock (findUnique por id) já vê o novo
+    const rotated = agendaRow({ campanhaId: 1, campanha: { ...campaignGate(), inviteRotatedAt: new Date(NOW.getTime() + 1) } });
+    // 1ª leitura (validação) vê o instante de troca antigo; a releitura sob o lock (findUnique por id) já vê o novo (token esperado muda)
     prismaMock.captacaoAgenda.findUnique.mockResolvedValueOnce(stale).mockResolvedValue(rotated);
     expect((await book(appointmentBody({ inviteToken: token }))).status).toBe(404);
     expect(prismaMock.captacaoAgendamento.create).not.toHaveBeenCalled();
+  });
+
+  it("PEPPER trocado invalida o convite: token antigo => 404 na página, na disponibilidade e no POST; REPLACED no convite; link curto 404", async () => {
+    const code = row.inviteShortCode;
+    // antes da troca tudo abre
+    expect((await pub(`/agendas/doacao-sangue?c=${token}`)).status).toBe(200);
+    expect((await pub(`/convite-curto/${code}`)).status).toBe(200);
+    process.env.CAPTACAO_PEPPER = `${PEPPER}-trocado-por-outro-segredo`;
+    expect((await pub(`/agendas/doacao-sangue?c=${token}`)).status).toBe(404);
+    expect((await pub(`/agendas/doacao-sangue/disponibilidade?from=2026-11-03&to=2026-11-03&c=${token}`)).status).toBe(404);
+    expect(await (await pub(`/convite/novembro-vermelho?c=${token}`)).json()).toEqual({ state: "REPLACED" });
+    expect((await book(appointmentBody({ inviteToken: token }))).status).toBe(404);
+    expect(prismaMock.captacaoAgendamento.create).not.toHaveBeenCalled();
+    // link curto: o hash guardado (pepper antigo) não bate com o token derivado do pepper novo => 404 genérico
+    expect((await pub(`/convite-curto/${code}`)).status).toBe(404);
+    // o gestor reabre o convite: hash regravado (sem nova auditoria de criação) e o link NOVO funciona; o antigo segue morto
+    const fresh = await (await admin("GET", "/campanhas/1/convite")).json();
+    expect(tokenOf(fresh.url)).not.toBe(token);
+    expect(auditRows().filter((a: any) => a.action === "CREATE_CAMPAIGN_INVITE")).toHaveLength(1);
+    prismaMock.captacaoAgenda.findUnique.mockResolvedValue(agendaRow({ campanhaId: 1, campanha: campaignGate() }));
+    expect((await pub(`/agendas/doacao-sangue?c=${tokenOf(fresh.url)}`)).status).toBe(200);
+    expect((await pub(`/agendas/doacao-sangue?c=${token}`)).status).toBe(404);
+    expect((await pub(`/convite-curto/${code}`)).status).toBe(200);
+  });
+
+  it("o hash do banco NÃO é fonte de verdade: token forjado com hash igual ao guardado não abre (a validação recalcula o esperado)", async () => {
+    const forged = "B".repeat(43);
+    row = { ...row, inviteTokenHash: hashToken(forged) };
+    prismaMock.captacaoAgenda.findUnique.mockResolvedValue(agendaRow({ campanhaId: 1, campanha: campaignGate() }));
+    expect((await pub(`/agendas/doacao-sangue?c=${forged}`)).status).toBe(404);
+    expect(await (await pub(`/convite/novembro-vermelho?c=${forged}`)).json()).toEqual({ state: "REPLACED" });
+    expect((await book(appointmentBody({ inviteToken: forged }))).status).toBe(404);
+  });
+
+  it("convite ainda não criado (sem hash gravado): nem o token derivado abre (sem enumeração)", async () => {
+    row = { ...row, inviteTokenHash: null };
+    prismaMock.captacaoAgenda.findUnique.mockResolvedValue(agendaRow({ campanhaId: 1, campanha: campaignGate() }));
+    expect((await pub(`/agendas/doacao-sangue?c=${token}`)).status).toBe(404);
+    expect(await (await pub(`/convite/novembro-vermelho?c=${token}`)).json()).toEqual({ state: "REPLACED" });
   });
 
   it("campanha fechada fora do ar (PAUSED) continua 404 mesmo com o token", async () => {
@@ -547,6 +631,10 @@ describe("mudar o público da campanha zera o convite", () => {
     const data = prismaMock.captacaoCampanha.update.mock.calls[0][0].data;
     expect(data).toMatchObject({ audienceKind: "ABERTO", inviteTokenHash: null, inviteShortCode: null });
     expect(data.inviteRotatedAt.getTime()).toBe(NOW.getTime());
+    // e-mails de convite que ainda não saíram levam o token morto: PENDING => FAILED(AUDIENCE_CHANGED) + conteúdo apagado
+    const outboxCalls = prismaMock.captacaoEmailOutbox.updateMany.mock.calls.map((c: any) => c[0]);
+    expect(outboxCalls[0]).toMatchObject({ where: { campanhaId: 1, kind: "CAMPAIGN_INVITE", status: "PENDING" }, data: { status: "FAILED", lastError: "AUDIENCE_CHANGED" } });
+    expect(outboxCalls[1].data).toMatchObject({ toEmail: null, subject: null, textBody: null, htmlBody: null });
     // volta a fechado: o convite é regenerado e o token é OUTRO
     row = { ...row, audienceKind: "FECHADO_PARCEIRO" };
     const back = await (await admin("GET", "/campanhas/1/convite")).json();

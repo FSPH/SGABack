@@ -2,10 +2,12 @@ import { describe, it, expect } from "vitest";
 import {
   CustomGoalsSchema,
   GOAL_LIMITS,
+  K_ANONYMITY,
   goalsProgress,
   planCustomGoals,
   progressPct,
   publicCampaignQuestions,
+  questionFieldPaths,
   toGoalsDto,
   validateCampaignAnswers,
   type CustomGoalsInput,
@@ -238,36 +240,77 @@ describe("toGoalsDto e progresso (só agregados)", () => {
     expect(dto.situacoes[0]).toEqual({ id: 5, nome: "Gestante", meta: 2, perguntar: false, perguntaTexto: null, ordem: 0 });
   });
 
-  it("realizado, pct (sem teto), prioritaria, semMeta e semResposta", () => {
+  it("realizado, pct (sem teto), prioritaria, semMeta e semResposta; células de 1 a 4 saem suprimidas (k-anonimato)", () => {
     const p = goalsProgress(toGoalsDto(rows), 20, {
       byOpcao: new Map([[10, 15], [11, 3], [12, 1], [20, 6]]),
       bySituacao: new Map([[5, 1]]),
     });
     expect(p.metas[0].opcoes).toEqual([
-      { id: 10, nome: "O-", realizado: 15, meta: 10, pct: 150, prioritaria: true },
-      { id: 11, nome: "A+", realizado: 3, meta: null, pct: null, prioritaria: false },
-      { id: 12, nome: "B+", realizado: 1, meta: 4, pct: 25, prioritaria: false },
+      { id: 10, nome: "O-", realizado: 15, meta: 10, pct: 150, prioritaria: true, suppressed: false },
+      { id: 11, nome: "A+", realizado: null, meta: null, pct: null, prioritaria: false, suppressed: true },
+      { id: 12, nome: "B+", realizado: null, meta: 4, pct: null, prioritaria: false, suppressed: true },
     ]);
-    expect(p.metas[0].semMeta).toEqual({ opcoes: 1, realizado: 3 });
-    expect(p.metas[0].semResposta).toBe(1); // 20 comparecidos - 19 que responderam
-    expect(p.metas[1].opcoes[0]).toMatchObject({ realizado: 6, pct: 200 });
+    // semMeta = só A+ (3): suprimido; semResposta = 20 - 19 = 1: suprimido
+    expect(p.metas[0].semMeta).toEqual({ opcoes: 1, realizado: null, suppressed: true });
+    expect(p.metas[0].semResposta).toBeNull();
+    expect(p.metas[1].opcoes[0]).toMatchObject({ realizado: 6, pct: 200, suppressed: false });
+    expect(p.metas[1].opcoes[1]).toMatchObject({ realizado: 0, pct: null, suppressed: false }); // zero não identifica ninguém
     expect(p.metas[1].semResposta).toBe(14);
     expect(p.situacoes).toEqual([
-      { id: 5, nome: "Gestante", realizado: 1, meta: 2, pct: 50 },
-      { id: 6, nome: "Estudante", realizado: 0, meta: null, pct: null },
+      { id: 5, nome: "Gestante", realizado: null, meta: 2, pct: null, suppressed: true },
+      { id: 6, nome: "Estudante", realizado: 0, meta: null, pct: null, suppressed: false },
     ]);
   });
 
-  it("sem comparecimento: zeros e semResposta nunca negativa", () => {
-    const p = goalsProgress(toGoalsDto(rows), 0, { byOpcao: new Map([[10, 2]]), bySituacao: new Map() });
+  it("fronteira do k-anonimato: 4 suprime, 5 aparece, 0 aparece; o alvo (meta) nunca é suprimido", () => {
+    expect(K_ANONYMITY).toBe(5);
+    const at = (n: number) => goalsProgress(toGoalsDto(rows), 50, { byOpcao: new Map([[10, n]]), bySituacao: new Map([[5, n]]) });
+    expect(at(4).metas[0].opcoes[0]).toMatchObject({ realizado: null, pct: null, suppressed: true, meta: 10 });
+    expect(at(5).metas[0].opcoes[0]).toMatchObject({ realizado: 5, pct: 50, suppressed: false });
+    expect(at(0).metas[0].opcoes[0]).toMatchObject({ realizado: 0, suppressed: false });
+    expect(at(4).situacoes[0]).toMatchObject({ realizado: null, suppressed: true, meta: 2 });
+    expect(at(5).situacoes[0]).toMatchObject({ realizado: 5, pct: 250, suppressed: false });
+  });
+
+  it("campanha com menos de 5 comparecidos: TUDO suprimido (inclusive zeros, semMeta e semResposta); com 5 já aparece", () => {
+    const counts = { byOpcao: new Map([[10, 2], [20, 1]]), bySituacao: new Map([[5, 1]]) };
+    const small = goalsProgress(toGoalsDto(rows), 4, counts);
+    for (const m of small.metas) {
+      expect(m.opcoes.every((o) => o.realizado === null && o.pct === null && o.suppressed)).toBe(true);
+      expect(m.semMeta).toMatchObject({ realizado: null, suppressed: true });
+      expect(m.semResposta).toBeNull();
+    }
+    expect(small.situacoes.every((s) => s.realizado === null && s.suppressed)).toBe(true);
+    const empty = goalsProgress(toGoalsDto(rows), 0, { byOpcao: new Map(), bySituacao: new Map() });
+    expect(empty.metas[0].opcoes.every((o) => o.suppressed && o.realizado === null)).toBe(true);
+    const enough = goalsProgress(toGoalsDto(rows), 5, { byOpcao: new Map([[10, 5]]), bySituacao: new Map() });
+    expect(enough.metas[0].opcoes[0]).toMatchObject({ realizado: 5, suppressed: false });
+    expect(enough.metas[0].opcoes[1]).toMatchObject({ realizado: 0, suppressed: false });
+  });
+
+  it("semResposta nunca é negativa (mais respostas que comparecidos, p.ex. dado antigo)", () => {
+    const p = goalsProgress(toGoalsDto(rows), 5, { byOpcao: new Map([[10, 7]]), bySituacao: new Map() });
     expect(p.metas[0].semResposta).toBe(0);
-    expect(p.metas[1].opcoes.every((o) => o.realizado === 0)).toBe(true);
   });
 
   it("progressPct: null sem meta positiva", () => {
     expect(progressPct(5, null)).toBeNull();
     expect(progressPct(5, 0)).toBeNull();
     expect(progressPct(1, 3)).toBe(33);
+  });
+});
+
+describe("questionFieldPaths", () => {
+  it("lista os caminhos das metas e situações com perguntar=true (para o 400 por campo do consentimento de saúde)", () => {
+    const g = ok({
+      metas: [
+        { nome: "A", tipoResposta: "LISTA", perguntar: true, perguntaTexto: "Q?", opcoes: [{ nome: "x" }, { nome: "y" }] },
+        { nome: "B", tipoResposta: "SIM_NAO", perguntar: false },
+      ],
+      situacoes: [{ nome: "S1" }, { nome: "S2", perguntar: true, perguntaTexto: "Q2?" }],
+    });
+    expect(questionFieldPaths(g)).toEqual(["customGoals.metas.0.perguntar", "customGoals.situacoes.1.perguntar"]);
+    expect(questionFieldPaths({ metas: [], situacoes: [] })).toEqual([]);
   });
 });
 

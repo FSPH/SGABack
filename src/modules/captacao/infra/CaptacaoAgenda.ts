@@ -10,9 +10,10 @@ export const dateKeyToDb = (key: string) => new Date(`${key}T00:00:00Z`);
 /** Campanha de origem: só o que limita a oferta (status/período) e o que o público pode ver (name, publicText). */
 export const campanhaGateSelect = {
   id: true,
-  /** Só para o gate do convite (audienceKind FECHADO_PARCEIRO + hash do token): nunca sai no JSON público (toPublicCampaign é whitelist). */
+  /** Só para o gate do convite (audienceKind FECHADO_PARCEIRO + o que entra na derivação do token): nunca sai no JSON público (toPublicCampaign é whitelist). */
   audienceKind: true,
   inviteTokenHash: true,
+  inviteRotatedAt: true,
   name: true,
   publicText: true,
   status: true,

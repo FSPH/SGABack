@@ -416,6 +416,18 @@ export function consentTextErrors(a: {
   return errors;
 }
 
+/**
+ * Cláusula SUGERIDA para o texto de consentimento de saúde GLOBAL quando a campanha faz perguntas (metas/situações): o texto
+ * aprovado pelo jurídico deve citar as perguntas da campanha. O texto vigente é imutável (versão nova via Admin > Configurações
+ * ou `captacao:consent-seed`); o código só confere a presença da citação e avisa, nunca altera o texto aprovado.
+ */
+export const HEALTH_CONSENT_CAMPAIGN_CLAUSE =
+  "Também podemos fazer perguntas da campanha (ex.: situação e tipo sanguíneo), usadas apenas em contagem agregada, sem identificar você. Responder é opcional: você pode escolher \"Prefiro não informar\".";
+
+/** O texto de saúde cita as "perguntas da campanha"? (sem acento/caixa; conferência de presença, não de conteúdo jurídico). */
+export const healthTextCoversCampaignQuestions = (text: string | null | undefined): boolean =>
+  text != null && normalizeNameKey(text).includes("perguntas da campanha");
+
 // ─── Consentimento global (Admin > Configurações) ───────────────────────────
 
 /** Teto de cada texto global (espelha captacao_global_consent_versions_sha_check). */

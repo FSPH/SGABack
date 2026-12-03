@@ -253,7 +253,7 @@ async function book(agenda: ReturnType<typeof agendaRow>, email: string, slotSta
   // Como o controller: global lido sem cache, validação, e só então a transação (que reconfere sob o head travado).
   const consent = await loadFreshConsent();
   const parsed = parseAppointmentRequest(agenda as any, appointmentBody({ slotStart, donor: { name: "Doador", email } }), hasher, consent);
-  const prepared = await evaluateAppointment(agenda as any, parsed);
+  const prepared = await evaluateAppointment(agenda as any, parsed, consent);
   try {
     await persistAppointment(agenda as any, prepared, { ipHash, now: NOW });
     return "ok";
@@ -427,7 +427,7 @@ describe("consentimento global — PUT x POST (ordem de lock head -> agenda)", (
     // O cliente carregou a página com G-1; o admin publica G-2 antes de o POST chegar à transação.
     const consent = await loadFreshConsent();
     const parsed = parseAppointmentRequest(agenda as any, appointmentBody({ donor: { name: "Doador", email: "velho@example.com" } }), hasher, consent);
-    const prepared = await evaluateAppointment(agenda as any, parsed);
+    const prepared = await evaluateAppointment(agenda as any, parsed, consent);
     await putGlobal();
     const err = await persistAppointment(agenda as any, prepared, { ipHash: null, now: NOW }).catch((e) => e);
     expect(err).toBeInstanceOf(CaptacaoError);
@@ -441,7 +441,7 @@ describe("consentimento global — PUT x POST (ordem de lock head -> agenda)", (
       hasher,
       fresh,
     );
-    await persistAppointment(agenda as any, await evaluateAppointment(agenda as any, parsed2), { ipHash: null, now: NOW });
+    await persistAppointment(agenda as any, await evaluateAppointment(agenda as any, parsed2, fresh), { ipHash: null, now: NOW });
     const row = fake.rows[0] as any;
     const g2 = fake.global.rows.find((r) => r.version === "G-2" && r.kind === "PRIVACY")!;
     expect(row).toMatchObject({ consentVersion: "G-2", consentGlobalVersionId: g2.id, consentNoticeSha256: g2.noticeSha256 });

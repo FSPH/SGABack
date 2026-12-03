@@ -2,6 +2,7 @@ import { describe, it, expect, vi } from "vitest";
 import { createHash } from "node:crypto";
 import { SeedError, parseSeedArgs, seedGlobalConsent, type SeedDeps } from "./captacaoConsentSeed.ts";
 import { CaptacaoError } from "./captacaoErrors.ts";
+import { HEALTH_CONSENT_CAMPAIGN_CLAUSE } from "../domain/captacao.ts";
 
 const sha = (t: string) => createHash("sha256").update(t, "utf8").digest("hex");
 const PRIVACY = "Aviso de privacidade aprovado pelo juridico. ".repeat(10);
@@ -66,15 +67,26 @@ describe("seedGlobalConsent", () => {
       privacySha256: sha(PRIVACY),
       healthSha256: sha(HEALTH),
       guardianSha256: sha(FILES["g.txt"]),
+      healthCoversCampaignQuestions: false, // o texto de teste não cita as perguntas da campanha
     });
     expect(JSON.stringify(out)).not.toContain("Aviso de privacidade");
+  });
+
+  it("texto de saúde que cita as perguntas da campanha é reconhecido (sem acento/caixa); a cláusula sugerida passa; o seed não altera o texto", async () => {
+    for (const health of [`${HEALTH} ${HEALTH_CONSENT_CAMPAIGN_CLAUSE}`, "Usamos PERGUNTAS DA CAMPANHA só em contagem."]) {
+      const { d, update } = deps({ readText: async (p) => (p === "h.txt" ? health : FILES[p]) });
+      const out = await seedGlobalConsent(args(), d);
+      expect(out.healthCoversCampaignQuestions).toBe(true);
+      expect(update.mock.calls[0][0]).toMatchObject({ healthConsentText: health });
+    }
+    expect(HEALTH_CONSENT_CAMPAIGN_CLAUSE).toMatch(/perguntas da campanha \(ex\.: situação e tipo sanguíneo\).*contagem agregada, sem identificar você/);
   });
 
   it("health/guardian/ref opcionais: vão como null e sem approvalRef", async () => {
     const { d, update } = deps();
     const out = await seedGlobalConsent(args({ healthFile: undefined, guardianFile: undefined, ref: undefined }), d);
     expect(update.mock.calls[0][0]).toEqual({ privacyNotice: PRIVACY, healthConsentText: null, guardianConsentText: null, ifVersion: null });
-    expect(out).toMatchObject({ healthSha256: null, guardianSha256: null });
+    expect(out).toMatchObject({ healthSha256: null, guardianSha256: null, healthCoversCampaignQuestions: null });
   });
 
   it("sha256 do arquivo de privacidade diverge do aprovado: recusa e NÃO grava (nem lê os demais)", async () => {

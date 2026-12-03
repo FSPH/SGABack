@@ -1,3 +1,4 @@
+import { Prisma } from "@prisma/client";
 import { db } from "../../../platform/db/prisma.ts";
 import type { ExistingMeta, ExistingSituacao, GoalsCounts, GoalsPlan } from "../domain/captacaoMetas.ts";
 import type { Client } from "./CaptacaoAgenda.ts";
@@ -31,29 +32,41 @@ export class CaptacaoCampanhaMetaModel {
   }
 
   /**
-   * Ids (entre os informados) que já têm resposta registrada: não podem ser removidos, nem ter o tipo da meta trocado.
-   * Só ids: nada do conteúdo das respostas é lido.
+   * Ids (entre os informados) que já têm resposta registrada (linha viva OU contador agregado > 0): não podem ser removidos,
+   * nem ter o tipo da meta trocado. Só ids: nada do conteúdo das respostas é lido.
    */
   static async answered(usage: GoalsPlan["usage"], client: Client = db()) {
-    const [opcoes, situacoes, metas] = await Promise.all([
+    const counted = { qtd: { gt: 0 } };
+    const [opcoes, situacoes, metas, opcoesCount, situacoesCount, metasCount] = await Promise.all([
       usage.opcaoIds.length ? client.captacaoAgendamentoMeta.findMany({ where: { metaOpcaoId: { in: usage.opcaoIds } }, select: { metaOpcaoId: true }, distinct: ["metaOpcaoId"] }) : [],
       usage.situacaoIds.length ? client.captacaoAgendamentoMeta.findMany({ where: { situacaoId: { in: usage.situacaoIds } }, select: { situacaoId: true }, distinct: ["situacaoId"] }) : [],
       usage.metaIdsTypeChanged.length ? client.captacaoAgendamentoMeta.findMany({ where: { metaId: { in: usage.metaIdsTypeChanged } }, select: { metaId: true }, distinct: ["metaId"] }) : [],
+      usage.opcaoIds.length ? client.captacaoCampanhaMetaContagem.findMany({ where: { metaOpcaoId: { in: usage.opcaoIds }, ...counted }, select: { metaOpcaoId: true } }) : [],
+      usage.situacaoIds.length ? client.captacaoCampanhaMetaContagem.findMany({ where: { situacaoId: { in: usage.situacaoIds }, ...counted }, select: { situacaoId: true } }) : [],
+      // Trocar o tipo de uma meta cujas opções já têm contador também reescreveria o histórico agregado.
+      usage.metaIdsTypeChanged.length
+        ? client.captacaoCampanhaMetaContagem.findMany({ where: { opcao: { metaId: { in: usage.metaIdsTypeChanged } }, ...counted }, select: { opcao: { select: { metaId: true } } } })
+        : [],
     ]);
+    const unique = (ids: (number | null | undefined)[]) => [...new Set(ids.filter((id): id is number => id != null))];
     return {
-      opcaoIds: (opcoes ?? []).map((r) => r.metaOpcaoId!),
-      situacaoIds: (situacoes ?? []).map((r) => r.situacaoId!),
-      metaIds: (metas ?? []).map((r) => r.metaId!),
+      opcaoIds: unique([...(opcoes ?? []).map((r) => r.metaOpcaoId), ...(opcoesCount ?? []).map((r) => r.metaOpcaoId)]),
+      situacaoIds: unique([...(situacoes ?? []).map((r) => r.situacaoId), ...(situacoesCount ?? []).map((r) => r.situacaoId)]),
+      metaIds: unique([...(metas ?? []).map((r) => r.metaId), ...(metasCount ?? []).map((r) => r.opcao?.metaId)]),
     };
   }
 
-  /** Há resposta de algum agendamento (de qualquer agenda) a meta/situação desta campanha? Barra a exclusão da campanha. */
+  /**
+   * Há resposta (linha viva ou contador agregado > 0) a meta/situação desta campanha, de qualquer agenda? Barra a exclusão da campanha.
+   */
   static async hasAnswers(campanhaId: number, client: Client = db()): Promise<boolean> {
     const found = await client.captacaoAgendamentoMeta.findFirst({
       where: { OR: [{ opcao: { parent: { campanhaId } } }, { situacao: { campanhaId } }] },
       select: { id: true },
     });
-    return Boolean(found);
+    if (found) return true;
+    const counted = await client.captacaoCampanhaMetaContagem.findFirst({ where: { campanhaId, qtd: { gt: 0 } }, select: { id: true } });
+    return Boolean(counted);
   }
 
   /** Grava o plano: remove, atualiza e cria (chamar numa transação com a campanha travada FOR UPDATE). */
@@ -106,26 +119,61 @@ export class CaptacaoCampanhaMetaModel {
   }
 
   /**
-   * Realizado: agendamentos COMPARECEU das agendas da campanha, por opção e por situação. Só contagens (nenhum dado
-   * pessoal é lido). Comparecimento = status COMPARECEU (o mesmo de `indicators.attended`).
+   * Realizado = respostas vivas de agendamentos COMPARECEU ainda não anonimizados (das agendas da campanha) + contadores
+   * agregados dos já anonimizados. Só contagens (nenhum dado pessoal é lido). Comparecimento = status COMPARECEU (o mesmo de
+   * `indicators.attended`). O mesmo agendamento nunca está nos dois lados: a anonimização soma e APAGA a linha numa só transação.
    */
   static async counts(campanhaId: number, client: Client = db()): Promise<GoalsCounts> {
-    const rows = await client.captacaoAgendamentoMeta.groupBy({
-      by: ["metaOpcaoId", "situacaoId"],
-      where: { agendamento: { status: "COMPARECEU", agenda: { campanhaId } } },
-      _count: { _all: true },
-    });
+    const [rows, aggregated] = await Promise.all([
+      client.captacaoAgendamentoMeta.groupBy({
+        by: ["metaOpcaoId", "situacaoId"],
+        where: { agendamento: { status: "COMPARECEU", anonymizedAt: null, agenda: { campanhaId } } },
+        _count: { _all: true },
+      }),
+      client.captacaoCampanhaMetaContagem.findMany({ where: { campanhaId }, select: { metaOpcaoId: true, situacaoId: true, qtd: true } }),
+    ]);
     const byOpcao = new Map<number, number>();
     const bySituacao = new Map<number, number>();
-    for (const r of rows ?? []) {
-      if (r.metaOpcaoId != null) byOpcao.set(r.metaOpcaoId, (byOpcao.get(r.metaOpcaoId) ?? 0) + r._count._all);
-      if (r.situacaoId != null) bySituacao.set(r.situacaoId, (bySituacao.get(r.situacaoId) ?? 0) + r._count._all);
-    }
+    const add = (opcaoId: number | null, situacaoId: number | null, qtd: number) => {
+      if (opcaoId != null) byOpcao.set(opcaoId, (byOpcao.get(opcaoId) ?? 0) + qtd);
+      if (situacaoId != null) bySituacao.set(situacaoId, (bySituacao.get(situacaoId) ?? 0) + qtd);
+    };
+    for (const r of rows ?? []) add(r.metaOpcaoId, r.situacaoId, r._count._all);
+    for (const r of aggregated ?? []) add(r.metaOpcaoId, r.situacaoId, r.qtd);
     return { byOpcao, bySituacao };
   }
 
-  /** Apaga as respostas dos agendamentos `ids` (cancelamento e exclusão pelo titular). */
-  static async deleteAnswers(tx: Client, ids: number[]): Promise<void> {
-    if (ids.length) await tx.captacaoAgendamentoMeta.deleteMany({ where: { agendamentoId: { in: ids } } });
+  /**
+   * Fim das respostas de meta/situação dos agendamentos `ids` (caminho ÚNICO: cancelamento, exclusão pelo titular, anonimização
+   * a pedido, pendente EXPIRADO e retenção automática). Nada de vínculo agendamento <-> resposta sobra.
+   * - `keepAggregate` (só a retenção automática): as respostas de agendamentos COMPARECEU são somadas ao contador agregado da
+   *   campanha ANTES de serem apagadas, num único comando (DELETE ... RETURNING alimenta o UPSERT): atômico e sem contagem em
+   *   dobro mesmo com duas execuções concorrentes (a segunda espera o lock da linha e não acha mais nada para apagar).
+   * - sem `keepAggregate` (pedido do titular, expirado, cancelado): apaga sem agregar (o titular pediu para sumir, e não houve doação).
+   * Qualquer outro status que chegue com `keepAggregate` também é apagado sem somar.
+   */
+  static async discardAnswers(tx: Client, ids: number[], opts: { keepAggregate: boolean }): Promise<void> {
+    if (ids.length === 0) return;
+    if (opts.keepAggregate) {
+      await tx.$executeRaw`
+        WITH del AS (
+          DELETE FROM "captacao_agendamento_metas" m
+          USING "captacao_agendamentos" a, "captacao_agendas" g
+          WHERE m."agendamento_id" = a."id" AND a."agenda_id" = g."id" AND g."campanha_id" IS NOT NULL
+            AND a."status" = 'COMPARECEU' AND a."id" IN (${Prisma.join(ids)})
+          RETURNING g."campanha_id" AS "campanha_id", m."meta_opcao_id" AS "meta_opcao_id", m."situacao_id" AS "situacao_id"
+        ), agg AS (
+          SELECT "campanha_id", "meta_opcao_id", "situacao_id", count(*)::int AS "qtd" FROM del GROUP BY 1, 2, 3
+        ), por_situacao AS (
+          INSERT INTO "captacao_campanha_meta_contagem" AS c ("campanha_id", "situacao_id", "qtd")
+          SELECT "campanha_id", "situacao_id", "qtd" FROM agg WHERE "situacao_id" IS NOT NULL
+          ON CONFLICT ("campanha_id", "situacao_id") WHERE "situacao_id" IS NOT NULL DO UPDATE SET "qtd" = c."qtd" + EXCLUDED."qtd"
+          RETURNING 1
+        )
+        INSERT INTO "captacao_campanha_meta_contagem" AS c ("campanha_id", "meta_opcao_id", "qtd")
+        SELECT "campanha_id", "meta_opcao_id", "qtd" FROM agg WHERE "meta_opcao_id" IS NOT NULL
+        ON CONFLICT ("campanha_id", "meta_opcao_id") WHERE "meta_opcao_id" IS NOT NULL DO UPDATE SET "qtd" = c."qtd" + EXCLUDED."qtd"`;
+    }
+    await tx.captacaoAgendamentoMeta.deleteMany({ where: { agendamentoId: { in: ids } } });
   }
 }

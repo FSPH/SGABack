@@ -19,6 +19,7 @@ import { Prisma, type CaptacaoCampanha } from "@prisma/client";
 import { db } from "../../../platform/db/prisma.ts";
 import { CaptacaoAgendaModel, dateKeyToDb } from "../infra/CaptacaoAgenda.ts";
 import { CaptacaoCampanhaModel, type CampaignCounts, type CampanhaRow } from "../infra/CaptacaoCampanha.ts";
+import { CaptacaoEmailOutboxModel } from "../infra/CaptacaoEmailOutbox.ts";
 import { CaptacaoParceiroModel } from "../infra/CaptacaoParceiro.ts";
 import { CaptacaoTipoAcaoModel } from "../infra/CaptacaoTipoAcao.ts";
 import { legacyActionTypeCode } from "../domain/captacaoTipoAcao.ts";
@@ -57,7 +58,7 @@ import {
 import { nextInviteRotation } from "../domain/captacaoConvite.ts";
 import { audit } from "./captacaoAudit.ts";
 import { CaptacaoCampanhaMetaModel } from "../infra/CaptacaoCampanhaMeta.ts";
-import { applyCustomGoals, loadGoalsView } from "./captacaoCampanhaMetas.ts";
+import { applyCustomGoals, goalsAskQuestions, loadGoalsView } from "./captacaoCampanhaMetas.ts";
 import { invalidateAvailability } from "./captacaoAvailabilityCache.ts";
 import {
   SLUG_TAKEN,
@@ -317,6 +318,8 @@ export async function createCampaign(body: unknown, actor: Actor): Promise<Campa
   await assertServiceBelongsToUnit(input.unitId, input.serviceId);
   try {
     const created = await db().$transaction(async (tx) => {
+      // Pergunta de campanha coleta dado de saúde: precisa do consentimento global vigente. Ordem de lock: head -> campanha.
+      const consent = goalsAskQuestions(input.customGoals) ? await lockGlobalConsent(tx) : null;
       await assertUnique(tx, input.slug, input.campaignCode, null);
       const partnerId = campaignKeepsPartner(input) ? (input.partnerId ?? null) : null;
       if (partnerId != null) await assertPartnerUsable(tx, partnerId, null);
@@ -331,7 +334,7 @@ export async function createCampaign(body: unknown, actor: Actor): Promise<Campa
         tx,
       );
       await audit("CREATE_CAMPAIGN", actor.userId, actor.now, [{ details: { campaignId: row.id } }], tx);
-      if (input.customGoals) await applyCustomGoals(tx, row.id, input.customGoals, actor.userId, actor.now);
+      if (input.customGoals) await applyCustomGoals(tx, row.id, input.customGoals, actor.userId, actor.now, consent);
       return row;
     });
     return buildDetail(created, actor.now);
@@ -381,6 +384,7 @@ export async function updateCampaign(id: number, body: unknown, actor: Actor): P
   if (Object.keys(patch).length === 0) return buildDetail(current, actor.now);
   try {
     const { saved, periodChanged } = await db().$transaction(async (tx) => {
+      const consent = goalsAskQuestions(patch.customGoals) ? await lockGlobalConsent(tx) : null;
       const locked = await lockCampaign(tx, id);
       const final = finalState(locked, patch);
       const errors = campaignInvariantErrors(final);
@@ -421,10 +425,12 @@ export async function updateCampaign(id: number, body: unknown, actor: Actor): P
         data.inviteTokenHash = null;
         data.inviteShortCode = null;
         data.inviteRotatedAt = nextInviteRotation(actor.now, locked.inviteRotatedAt);
+        // E-mails de convite ainda não enviados levam o token do link que acabou de morrer: saem do outbox.
+        await CaptacaoEmailOutboxModel.clearInvites(tx, id, actor.now, "AUDIENCE_CHANGED");
       }
       const row = await CaptacaoCampanhaModel.update(id, data, tx);
       await audit("UPDATE_CAMPAIGN", actor.userId, actor.now, [{ details: { campaignId: id, fields: Object.keys(patch).sort() } }], tx);
-      if (patch.customGoals) await applyCustomGoals(tx, id, patch.customGoals, actor.userId, actor.now);
+      if (patch.customGoals) await applyCustomGoals(tx, id, patch.customGoals, actor.userId, actor.now, consent);
       return { saved: row, periodChanged: periodChanged || windowChanged || audienceChanged };
     });
     if (periodChanged) await invalidateCampaignAgendas(id);

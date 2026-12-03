@@ -552,11 +552,13 @@ model CaptacaoCampanha {
   agendas   CaptacaoAgenda[]
   metas     CaptacaoCampanhaMeta[]
   situacoes CaptacaoCampanhaSituacao[]
-  partner   CaptacaoParceiro?          @relation(fields: [partnerId], references: [id], onDelete: Restrict)
-  tipoAcao  CaptacaoTipoAcao           @relation(fields: [actionTypeId], references: [id], onDelete: Restrict)
+  contagens CaptacaoCampanhaMetaContagem[]
+  emails    CaptacaoEmailOutbox[]
+  partner   CaptacaoParceiro?              @relation(fields: [partnerId], references: [id], onDelete: Restrict)
+  tipoAcao  CaptacaoTipoAcao               @relation(fields: [actionTypeId], references: [id], onDelete: Restrict)
   /// RESTRICT: unidade/serviço com campanha não é excluído.
-  unit      Unit                       @relation(fields: [unitId], references: [id], onDelete: Restrict)
-  service   Service                    @relation(fields: [serviceId], references: [id], onDelete: Restrict)
+  unit      Unit                           @relation(fields: [unitId], references: [id], onDelete: Restrict)
+  service   Service                        @relation(fields: [serviceId], references: [id], onDelete: Restrict)
 
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
@@ -668,8 +670,9 @@ model CaptacaoCampanhaMetaOpcao {
   prioritaria Boolean @default(false)
   ordem       Int     @default(0)
 
-  parent    CaptacaoCampanhaMeta      @relation(fields: [metaId], references: [id], onDelete: Cascade)
+  parent    CaptacaoCampanhaMeta           @relation(fields: [metaId], references: [id], onDelete: Cascade)
   respostas CaptacaoAgendamentoMeta[]
+  contagens CaptacaoCampanhaMetaContagem[]
 
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
@@ -689,8 +692,9 @@ model CaptacaoCampanhaSituacao {
   perguntaTexto String? @map("pergunta_texto")
   ordem         Int     @default(0)
 
-  campanha  CaptacaoCampanha          @relation(fields: [campanhaId], references: [id], onDelete: Cascade)
+  campanha  CaptacaoCampanha               @relation(fields: [campanhaId], references: [id], onDelete: Cascade)
   respostas CaptacaoAgendamentoMeta[]
+  contagens CaptacaoCampanhaMetaContagem[]
 
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
@@ -701,7 +705,9 @@ model CaptacaoCampanhaSituacao {
 
 /// Resposta do doador às perguntas de meta/situação da campanha. Uma linha = opção escolhida (metaId + metaOpcaoId) OU
 /// situação marcada "Sim" (situacaoId); "Não" = ausência de linha. FK RESTRICT: opção/situação com resposta não é apagada.
-/// Sem dado pessoal além do vínculo com o agendamento (apagada no cancelamento/exclusão; mantida após a anonimização, só como agregado).
+/// NÃO é anônima enquanto o agendamento existe (liga a resposta ao agendamento, que tem dado pessoal). Ao anonimizar um agendamento
+/// COMPARECEU na retenção automática a resposta é somada em CaptacaoCampanhaMetaContagem e a linha é APAGADA; no cancelamento, na
+/// exclusão pelo titular, na anonimização a pedido e no pendente EXPIRADO a linha é apagada sem somar. created_at é só o DIA (UTC).
 model CaptacaoAgendamentoMeta {
   id            Int  @id @default(autoincrement())
   agendamentoId Int  @map("agendamento_id")
@@ -713,13 +719,35 @@ model CaptacaoAgendamentoMeta {
   opcao       CaptacaoCampanhaMetaOpcao? @relation(fields: [metaOpcaoId, metaId], references: [id, metaId], onDelete: Restrict)
   situacao    CaptacaoCampanhaSituacao?  @relation(fields: [situacaoId], references: [id], onDelete: Restrict)
 
-  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  /// Só o dia (o instante exato da resposta seria quase-identificador): o default do banco trunca ao dia; o Prisma não grava.
+  createdAt DateTime @default(dbgenerated("(date_trunc('day'::text, (now() AT TIME ZONE 'UTC'::text)) AT TIME ZONE 'UTC'::text)")) @map("created_at") @db.Timestamptz(3)
 
   @@unique([agendamentoId, metaId], map: "captacao_agendamento_metas_meta_key", where: raw("meta_id IS NOT NULL"))
   @@unique([agendamentoId, situacaoId], map: "captacao_agendamento_metas_situacao_key", where: raw("situacao_id IS NOT NULL"))
   @@index([metaOpcaoId])
   @@index([situacaoId])
   @@map("captacao_agendamento_metas")
+}
+
+/// Contador AGREGADO das respostas às metas/situações (anonimização real): uma linha por campanha e alvo (opção de meta OU situação),
+/// com a quantidade de agendamentos COMPARECEU já anonimizados. Sem vínculo com agendamento/pessoa e sem instante. FK NO ACTION:
+/// opção/situação com contador > 0 não é apagada diretamente (sai junto com a campanha/meta, em cascata). CHECK no banco: um alvo só.
+model CaptacaoCampanhaMetaContagem {
+  id          Int  @id @default(autoincrement())
+  campanhaId  Int  @map("campanha_id")
+  metaOpcaoId Int? @map("meta_opcao_id")
+  situacaoId  Int? @map("situacao_id")
+  qtd         Int  @default(0)
+
+  campanha CaptacaoCampanha           @relation(fields: [campanhaId], references: [id], onDelete: Cascade)
+  opcao    CaptacaoCampanhaMetaOpcao? @relation(fields: [metaOpcaoId], references: [id], onDelete: NoAction)
+  situacao CaptacaoCampanhaSituacao?  @relation(fields: [situacaoId], references: [id], onDelete: NoAction)
+
+  @@unique([campanhaId, metaOpcaoId], map: "captacao_campanha_meta_contagem_opcao_key", where: raw("meta_opcao_id IS NOT NULL"))
+  @@unique([campanhaId, situacaoId], map: "captacao_campanha_meta_contagem_situacao_key", where: raw("situacao_id IS NOT NULL"))
+  @@index([metaOpcaoId])
+  @@index([situacaoId])
+  @@map("captacao_campanha_meta_contagem")
 }
 
 /// Questionário versionado. status: DRAFT | PUBLISHED | ARCHIVED (publicado é imutável).
@@ -975,6 +1003,8 @@ model CaptacaoResposta {
 model CaptacaoEmailOutbox {
   id            Int       @id @default(autoincrement())
   agendamentoId Int?      @map("agendamento_id")
+  /// Só CAMPAIGN_INVITE: campanha do convite (limpar o corpo com o token ao trocar o link/mudar o público). SET NULL ao excluir.
+  campanhaId    Int?      @map("campanha_id")
   kind          String
   status        String    @default("PENDING")
   toEmail       String?   @map("to_email")
@@ -987,12 +1017,14 @@ model CaptacaoEmailOutbox {
   sentAt        DateTime? @map("sent_at") @db.Timestamptz(3)
 
   agendamento CaptacaoAgendamento? @relation(fields: [agendamentoId], references: [id], onDelete: SetNull)
+  campanha    CaptacaoCampanha?    @relation(fields: [campanhaId], references: [id], onDelete: SetNull)
 
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   @@index([status, nextAttemptAt])
   @@index([agendamentoId])
+  @@index([campanhaId])
   @@index([toEmail, createdAt])
   @@index([sentAt], map: "captacao_email_outbox_sent_at_idx", where: raw("status = 'SENT'"))
   @@index([createdAt], map: "captacao_email_outbox_pending_created_at_idx", where: raw("status = 'PENDING'"))

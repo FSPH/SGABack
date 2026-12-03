@@ -142,6 +142,14 @@ const CustomGoalsObjectSchema = z
 /** Tipado pelo contrato explícito (o zod infere tudo opcional com strict: false). */
 export const CustomGoalsSchema = CustomGoalsObjectSchema as unknown as z.ZodType<CustomGoalsInput, z.ZodTypeDef, unknown>;
 
+/** Caminhos (`customGoals.metas.<i>.perguntar` / `customGoals.situacoes.<j>.perguntar`) dos itens que viram pergunta no agendamento público. */
+export function questionFieldPaths(goals: CustomGoalsInput): string[] {
+  return [
+    ...goals.metas.flatMap((m, i) => (m.perguntar ? [`customGoals.metas.${i}.perguntar`] : [])),
+    ...goals.situacoes.flatMap((s, j) => (s.perguntar ? [`customGoals.situacoes.${j}.perguntar`] : [])),
+  ];
+}
+
 // ─── Plano de gravação (replace-all por id) ─────────────────────────────────
 
 export type ExistingOpcao = { id: number; nome: string; meta: number | null; prioritaria: boolean; ordem: number };
@@ -268,43 +276,61 @@ export function toGoalsDto(rows: { metas: ExistingMeta[]; situacoes: ExistingSit
 
 // ─── Saída: progresso (agregado, sem dado pessoal) ──────────────────────────
 
-export type OpcaoProgress = { id: number; nome: string; realizado: number; meta: number | null; pct: number | null; prioritaria: boolean };
+/**
+ * k-anonimato do realizado (LGPD): com poucos comparecidos, uma contagem por opção/situação identifica pessoas (ex.: "1 doador O-
+ * com situação X"). Abaixo de K_ANONYMITY o número NÃO sai do back: `realizado` = null e `suppressed: true` (o front mostra "<5").
+ * Suprime-se (1) TODA a campanha quando o total de COMPARECEU é < K_ANONYMITY e (2) cada célula (opção, situação, "sem meta" e
+ * "sem resposta") cuja contagem esteja entre 1 e K_ANONYMITY - 1. Zero não é suprimido (não identifica ninguém).
+ * Limite conhecido: não há supressão complementar (diferença entre o total e as demais células ainda permite deduzir uma célula
+ * suprimida quando todas as outras aparecem); o alvo é impedir a exibição direta de contagens pequenas.
+ */
+export const K_ANONYMITY = 5;
+
+/** A contagem deve ser escondida? (campanha pequena OU célula entre 1 e K-1). */
+const isSuppressed = (count: number, attended: number): boolean => attended < K_ANONYMITY || (count > 0 && count < K_ANONYMITY);
+
+/** `realizado`/`pct` null quando `suppressed` (k-anonimato); `meta` (alvo) nunca é suprimido: não é dado de doador. */
+export type OpcaoProgress = { id: number; nome: string; realizado: number | null; meta: number | null; pct: number | null; prioritaria: boolean; suppressed: boolean };
 export type MetaProgress = {
   id: number;
   nome: string;
   opcoes: OpcaoProgress[];
-  /** Soma do realizado das opções SEM alvo (`meta` null). */
-  semMeta: { opcoes: number; realizado: number };
-  /** Comparecidos que não responderam esta meta (pergunta oculta, opcional ou resposta anterior à meta). */
-  semResposta: number;
+  /** Soma do realizado das opções SEM alvo (`meta` null); `realizado` null quando `suppressed`. */
+  semMeta: { opcoes: number; realizado: number | null; suppressed: boolean };
+  /** Comparecidos que não responderam esta meta (pergunta oculta, opcional ou resposta anterior à meta); null = suprimido (k-anonimato). */
+  semResposta: number | null;
 };
-export type SituacaoProgress = { id: number; nome: string; realizado: number; meta: number | null; pct: number | null };
+export type SituacaoProgress = { id: number; nome: string; realizado: number | null; meta: number | null; pct: number | null; suppressed: boolean };
 export type GoalsProgress = { metas: MetaProgress[]; situacoes: SituacaoProgress[] };
 
-/** Contagens de COMPARECEU por opção e por situação (ids -> quantidade). */
+/** Contagens de COMPARECEU por opção e por situação (ids -> quantidade; vivas + agregadas dos já anonimizados). */
 export type GoalsCounts = { byOpcao: ReadonlyMap<number, number>; bySituacao: ReadonlyMap<number, number> };
 
 export function goalsProgress(goals: CampaignGoalsDto, attended: number, counts: GoalsCounts): GoalsProgress {
+  const cell = (raw: number, meta: number | null) => {
+    const suppressed = isSuppressed(raw, attended);
+    return { realizado: suppressed ? null : raw, pct: suppressed ? null : progressPct(raw, meta), suppressed };
+  };
   return {
     metas: goals.metas.map((m) => {
-      const opcoes = m.opcoes.map((o): OpcaoProgress => {
-        const realizado = counts.byOpcao.get(o.id) ?? 0;
-        return { id: o.id, nome: o.nome, realizado, meta: o.meta, pct: progressPct(realizado, o.meta), prioritaria: o.prioritaria };
-      });
-      const answered = opcoes.reduce((sum, o) => sum + o.realizado, 0);
-      const noGoal = opcoes.filter((o) => o.meta == null);
+      const raw = m.opcoes.map((o) => counts.byOpcao.get(o.id) ?? 0);
+      const opcoes = m.opcoes.map((o, i): OpcaoProgress => ({ id: o.id, nome: o.nome, ...cell(raw[i], o.meta), meta: o.meta, prioritaria: o.prioritaria }));
+      const answered = raw.reduce((sum, n) => sum + n, 0);
+      const noGoal = raw.reduce((sum, n, i) => (m.opcoes[i].meta == null ? sum + n : sum), 0);
+      const semResposta = Math.max(0, attended - answered);
       return {
         id: m.id,
         nome: m.nome,
         opcoes,
-        semMeta: { opcoes: noGoal.length, realizado: noGoal.reduce((sum, o) => sum + o.realizado, 0) },
-        semResposta: Math.max(0, attended - answered),
+        semMeta: {
+          opcoes: m.opcoes.filter((o) => o.meta == null).length,
+          realizado: isSuppressed(noGoal, attended) ? null : noGoal,
+          suppressed: isSuppressed(noGoal, attended),
+        },
+        semResposta: isSuppressed(semResposta, attended) ? null : semResposta,
       };
     }),
-    situacoes: goals.situacoes.map((s) => {
-      const realizado = counts.bySituacao.get(s.id) ?? 0;
-      return { id: s.id, nome: s.nome, realizado, meta: s.meta, pct: progressPct(realizado, s.meta) };
-    }),
+    situacoes: goals.situacoes.map((s) => ({ id: s.id, nome: s.nome, ...cell(counts.bySituacao.get(s.id) ?? 0, s.meta), meta: s.meta })),
   };
 }
 

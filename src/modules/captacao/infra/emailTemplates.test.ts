@@ -479,6 +479,12 @@ describe("renderCampaignInvite", () => {
     expect(mail.subject).not.toMatch(/[\r\n]/);
     expect(mail.subject).toContain("Convite - ");
   });
+  it("rodapé LGPD: canal para corrigir/eliminar o e-mail de contato (controlador/encarregado), em texto e HTML, antes do rodapé automático", () => {
+    const mail = renderCampaignInvite(data);
+    expect(mail.text).toMatch(/pedir a eliminação desse dado, fale com o controlador de dados .* encarregado \(DPO\)/);
+    expect(mail.html).toMatch(/pedir a eliminação desse dado/);
+    expect(mail.text.indexOf("controlador")).toBeLessThan(mail.text.indexOf("mensagem automática"));
+  });
   it("sem link curto: só o principal", () => {
     const mail = renderCampaignInvite({ campaignName: "Campanha", inviteUrl: data.inviteUrl });
     expect(mail.text).not.toContain("Versão curta");
