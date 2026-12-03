@@ -86,6 +86,22 @@ describe("buildLiveDashboard", () => {
     expect(r.alerts).toEqual([{ kind: "aviso", title: "R3 em pausa há 12 min", text: "Confira se a fila está crescendo", target: "salas" }]);
   });
 
+  it("salas: atendimentos concluídos hoje e tempo médio (chamada até a conclusão)", () => {
+    const rooms = [
+      { id: 1, name: "R1", serviceIds: [1], operatorName: "Pedro", hasOperator: true },
+      { id: 2, name: "R2", serviceIds: [1], operatorName: "Roque", hasOperator: true },
+    ];
+    const r = buildLiveDashboard(base({
+      rooms,
+      tickets: [
+        t({ id: 1, status: "finished", roomId: 1, createdAt: ago(100), calledAt: ago(90), updatedAt: ago(80) }),
+        t({ id: 2, status: "finished", roomId: 1, createdAt: ago(70), calledAt: ago(50), updatedAt: ago(20) }),
+        t({ id: 3, status: "absent", roomId: 1, createdAt: ago(60), calledAt: ago(55), updatedAt: ago(50) }),
+      ],
+    }));
+    expect(r.rooms.map((x) => [x.name, x.attended, x.avgServiceMin])).toEqual([["R1", 2, 20], ["R2", 0, null]]);
+  });
+
   it("ritmo: % na meta usa a espera até a chamada contra a meta; série é acumulada", () => {
     const r = buildLiveDashboard(base({
       tickets: [

@@ -134,7 +134,18 @@ export function buildLiveDashboard(input: LiveInput) {
       state = "livre";
       line = `${r.operatorName ?? "Operador"} · livre`;
     }
-    return { id: r.id, name: r.name, state, line, pausedMin: state === "pausa" ? round(minutes(paused!.pausedAt ?? paused!.updatedAt, now)) : null };
+    // Atendimentos concluídos hoje na sala; tempo = chamada -> conclusão (updatedAt da senha finalizada).
+    const done = finished.filter((t) => t.roomId === r.id);
+    const durations = done.filter((t) => t.calledAt !== null).map((t) => minutes(t.calledAt!, t.updatedAt));
+    return {
+      id: r.id,
+      name: r.name,
+      state,
+      line,
+      pausedMin: state === "pausa" ? round(minutes(paused!.pausedAt ?? paused!.updatedAt, now)) : null,
+      attended: done.length,
+      avgServiceMin: durations.length ? round(avg(durations)) : null,
+    };
   });
 
   // ---- alertas
