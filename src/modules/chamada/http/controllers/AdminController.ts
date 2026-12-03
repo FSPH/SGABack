@@ -113,11 +113,16 @@ export class AdminController {
     const search = (c.req.query("search") || "").slice(0, MAX_SEARCH_LENGTH);
     const unitIdRaw = c.req.query("unitId");
     const unitId = unitIdRaw !== undefined ? parseId(unitIdRaw) : undefined;
+    const serviceIdRaw = c.req.query("serviceId");
+    const serviceId = serviceIdRaw !== undefined ? parseId(serviceIdRaw) : undefined;
     const from = c.req.query("from");
     const to = c.req.query("to");
 
     if (unitId === null) {
       return c.json({ error: "unitId inválido" }, 400);
+    }
+    if (serviceId === null) {
+      return c.json({ error: "serviceId inválido" }, 400);
     }
     const fromDate = from ? new Date(from) : undefined;
     const toDate = to ? new Date(to) : undefined;
@@ -131,10 +136,13 @@ export class AdminController {
       OR: [
         { ticketNumber: { contains: search, mode: "insensitive" } },
         { service: { name: { contains: search, mode: "insensitive" } } },
+        // Busca pelo nome do usuário: só administradores chegam aqui (a rota exige requireAdmin).
+        { customerName: { contains: search, mode: "insensitive" } },
       ],
     };
 
     if (unitId) where.unitId = unitId;
+    if (serviceId) where.serviceId = serviceId;
     if (from || to) {
       where.createdAt = {};
       if (fromDate) where.createdAt.gte = fromDate;

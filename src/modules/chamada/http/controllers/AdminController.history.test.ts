@@ -140,6 +140,23 @@ describe("GET /api/admin/tickets - summary", () => {
     expect(prismaMock.ticket.findMany.mock.calls[0][0].where.unitId).toBe(3);
   });
 
+  it("serviceId invalido => 400 sem consultar; valido filtra por servico", async () => {
+    for (const v of ["0", "", "abc", "1.5", "-2"]) {
+      expect((await get(`/tickets?serviceId=${v}`)).status, v).toBe(400);
+    }
+    expect(prismaMock.ticket.findMany).not.toHaveBeenCalled();
+    prismaMock.ticketEvent.findMany.mockResolvedValue([]);
+    expect((await get("/tickets?serviceId=4")).status).toBe(200);
+    expect(prismaMock.ticket.findMany.mock.calls[0][0].where.serviceId).toBe(4);
+  });
+
+  it("a busca tambem procura pelo nome do usuario (sem diferenciar caixa)", async () => {
+    prismaMock.ticketEvent.findMany.mockResolvedValue([]);
+    await get("/tickets?search=maria");
+    const where = prismaMock.ticket.findMany.mock.calls[0][0].where;
+    expect(where.OR).toContainEqual({ customerName: { contains: "maria", mode: "insensitive" } });
+  });
+
   it("page*limit limitado a 10000: page acima do teto e reduzida a ultima pagina alcancavel", async () => {
     prismaMock.ticketEvent.findMany.mockResolvedValue([]);
     expect((await get("/tickets?page=99999&limit=20")).status).toBe(200);
