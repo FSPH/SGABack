@@ -38,4 +38,13 @@ export class LiveDashboardModel {
       hasOperator: r.occupancies.length > 0,
     }));
   }
+
+  /** Eventos de sala no período (sem PII: só ids). Limitado às salas da unidade quando informada. */
+  static async roomEvents(from: Date, to: Date, roomIds: number[]) {
+    if (roomIds.length === 0) return [];
+    return db().ticketEvent.findMany({
+      where: { occurredAt: { gte: from, lt: to }, roomId: { in: roomIds }, eventType: { in: ["called", "started", "finished", "absent", "cancelled"] } },
+      select: { ticketId: true, eventType: true, occurredAt: true, roomId: true, operatorId: true },
+    });
+  }
 }

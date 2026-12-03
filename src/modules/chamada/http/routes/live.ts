@@ -10,5 +10,6 @@ live.use(authMiddleware);
 live.use(requireAppAccess);
 
 live.get("/", LiveDashboardController.get);
+live.get("/rooms", LiveDashboardController.rooms);
 
 export default live;

@@ -2,6 +2,8 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { Hono } from "hono";
 
 const get = vi.fn();
+const report = vi.fn();
+vi.mock("../../application/RoomReportService.ts", () => ({ RoomReportService: { get: (...a: unknown[]) => report(...a) } }));
 vi.mock("../../application/LiveDashboardService.ts", () => ({ LiveDashboardService: { get: (...a: unknown[]) => get(...a) } }));
 
 const live = (await import("./live.ts")).default;
@@ -58,5 +60,35 @@ describe("GET /api/live", () => {
     stub([{ id_application: 9, path: "/operator" }]);
     expect((await call(`?unitId=${v}`)).status).toBe(400);
     expect(get).not.toHaveBeenCalled();
+  });
+});
+
+describe("GET /api/live/rooms", () => {
+  beforeEach(() => { report.mockReset(); report.mockResolvedValue({ ok: true, body: { rows: [] } }); });
+
+  it("sem token => 401 e sem acesso => 403, sem consultar", async () => {
+    stub([]);
+    expect((await call("/rooms", null)).status).toBe(401);
+    stub([{ id_application: 99, path: "/operator" }]);
+    expect((await call("/rooms")).status).toBe(403);
+    expect(report).not.toHaveBeenCalled();
+  });
+
+  it("repassa período, intervalo e unitId; no-store", async () => {
+    stub([{ id_application: 9, path: "/operator" }]);
+    const res = await call("/rooms?period=custom&from=2026-11-01&to=2026-11-03&unitId=2");
+    expect(res.status).toBe(200);
+    expect(res.headers.get("cache-control")).toBe("no-store");
+    expect(report).toHaveBeenCalledWith("custom", 2, "2026-11-01", "2026-11-03");
+  });
+
+  it("padrão é hoje; period e unitId inválidos => 400; erro de intervalo do serviço => 400", async () => {
+    stub([{ id_application: 9, path: "/operator" }]);
+    await call("/rooms");
+    expect(report).toHaveBeenCalledWith("today", undefined, undefined, undefined);
+    expect((await call("/rooms?period=ano")).status).toBe(400);
+    expect((await call("/rooms?unitId=abc")).status).toBe(400);
+    report.mockResolvedValue({ ok: false, field: "to", message: "Período inválido" });
+    expect((await call("/rooms?period=custom&from=2026-11-05&to=2026-11-01")).status).toBe(400);
   });
 });
