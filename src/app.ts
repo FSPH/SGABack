@@ -65,6 +65,7 @@ export function createApp() {
   app.route("/api/admin", chamada.routers.admin);
   app.route("/api/dashboard", chamada.routers.dashboard);
   app.route("/api/analytics", chamada.routers.analytics);
+  app.route("/api/live", chamada.routers.live);
   // Público, sem authMiddleware
   app.route("/api/public/captacao", captacao.routers.public);
 

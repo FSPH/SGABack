@@ -3,7 +3,7 @@ import { describe, it, expect, vi } from "vitest";
 const calls: unknown[][] = [];
 vi.mock("./infra/realtime/websocket.ts", () => ({ createWebSocketServer: (s: unknown) => calls.push(["ws", s]) }));
 vi.mock("./infra/jobs/RoomOccupancySweeper.ts", () => ({ RoomOccupancySweeper: { start: () => calls.push(["sweeper"]) } }));
-for (const name of ["admin", "analytics", "dashboard", "display", "operator", "services", "tickets", "workflows"]) {
+for (const name of ["admin", "analytics", "dashboard", "display", "live", "operator", "services", "tickets", "workflows"]) {
   vi.doMock(`./http/routes/${name}.ts`, () => ({ default: `${name}-router` }));
 }
 
@@ -20,6 +20,7 @@ describe("módulo Chamada (composição)", () => {
       admin: "admin-router",
       dashboard: "dashboard-router",
       analytics: "analytics-router",
+      live: "live-router",
     });
   });
 

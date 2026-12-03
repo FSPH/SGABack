@@ -6,6 +6,7 @@ import type { Server } from "http";
 import admin from "./http/routes/admin.ts";
 import analytics from "./http/routes/analytics.ts";
 import dashboard from "./http/routes/dashboard.ts";
+import live from "./http/routes/live.ts";
 import display from "./http/routes/display.ts";
 import operator from "./http/routes/operator.ts";
 import services from "./http/routes/services.ts";
@@ -15,7 +16,7 @@ import { RoomOccupancySweeper } from "./infra/jobs/RoomOccupancySweeper.ts";
 import { createWebSocketServer } from "./infra/realtime/websocket.ts";
 
 /** Routers Hono; o prefixo e a ORDEM de montagem ficam em app.ts. */
-export const routers = { tickets, services, operator, display, workflows, admin, dashboard, analytics };
+export const routers = { tickets, services, operator, display, workflows, admin, dashboard, analytics, live };
 
 /** Verificações de boot: a Chamada não tem nenhuma (mantido para o contrato uniforme dos módulos). */
 export function bootChecks(): void {}
