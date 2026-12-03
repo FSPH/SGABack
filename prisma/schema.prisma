@@ -487,8 +487,11 @@ model CaptacaoCampanha {
   name                String
   slug                String    @unique
   campaignCode        String    @unique @map("campaign_code")
-  /// COLETA_EXTERNA_MOVEL | MUTIRAO | CAMPANHA_ONLINE | FIXA_NO_HEMOCENTRO | ESTOQUE_CRITICO | DATA_COMEMORATIVA | OUTRO
+  /// LEGADO (compat): COLETA_EXTERNA_MOVEL | MUTIRAO | CAMPANHA_ONLINE | FIXA_NO_HEMOCENTRO | ESTOQUE_CRITICO | DATA_COMEMORATIVA | OUTRO.
+  /// Continua gravado a partir do tipo (código legado nos 7 semeados; OUTRO nos criados). A fonte de verdade é actionTypeId.
   actionType          String    @map("action_type")
+  /// Tipo de ação (captacao_tipos_acao, editável pela gestão). FK RESTRICT: tipo com campanha não é excluído.
+  actionTypeId        Int       @map("action_type_id")
   /// DRAFT | ACTIVE | PAUSED | ENDED | CANCELLED (ENDED também é derivado de endsOn passado).
   status              String    @default("DRAFT")
   description         String?
@@ -540,11 +543,12 @@ model CaptacaoCampanha {
   budgetActual        Decimal?  @map("budget_actual") @db.Decimal(12, 2)
   createdBy           Int?      @map("created_by")
 
-  agendas CaptacaoAgenda[]
-  partner CaptacaoParceiro? @relation(fields: [partnerId], references: [id], onDelete: Restrict)
+  agendas  CaptacaoAgenda[]
+  partner  CaptacaoParceiro? @relation(fields: [partnerId], references: [id], onDelete: Restrict)
+  tipoAcao CaptacaoTipoAcao  @relation(fields: [actionTypeId], references: [id], onDelete: Restrict)
   /// RESTRICT: unidade/serviço com campanha não é excluído.
-  unit    Unit              @relation(fields: [unitId], references: [id], onDelete: Restrict)
-  service Service           @relation(fields: [serviceId], references: [id], onDelete: Restrict)
+  unit     Unit              @relation(fields: [unitId], references: [id], onDelete: Restrict)
+  service  Service           @relation(fields: [serviceId], references: [id], onDelete: Restrict)
 
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
@@ -554,7 +558,26 @@ model CaptacaoCampanha {
   @@index([serviceId])
   @@index([startsOn, endsOn])
   @@index([partnerId])
+  @@index([actionTypeId])
   @@map("captacao_campanhas")
+}
+
+/// Tipo de ação das campanhas (cadastro editável pela gestão; os 7 legados são semeados pela migration 20261206000001).
+/// nameKey = chave normalizada do nome (normalizeNameKey): UNIQUE. Inativo não pode ser escolhido em campanha nova.
+model CaptacaoTipoAcao {
+  id        Int     @id @default(autoincrement())
+  nome      String
+  nomeKey   String  @unique @map("nome_key")
+  descricao String?
+  ativo     Boolean @default(true)
+
+  campanhas CaptacaoCampanha[]
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@index([ativo])
+  @@map("captacao_tipos_acao")
 }
 
 /// Parceiro da captação (empresa/instituição que recebe ou apoia ações). INTERNO: nunca aparece na rota pública. Concentra

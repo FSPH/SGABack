@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { Hono } from "hono";
 import { createPrismaMock } from "../../../../test/prismaMock.ts";
-import { NOW, agendaRow, campanhaRow } from "../../../../test/captacaoFixtures.ts";
+import { NOW, agendaRow, campanhaRow, tipoAcaoRow } from "../../../../test/captacaoFixtures.ts";
 
 // Admin das campanhas (rotas + service + domínio). Auth simulada aqui; RBAC real em captacaoCampanhaAdmin.rbac.test.ts.
 let prismaMock: any = createPrismaMock();
@@ -46,7 +46,7 @@ const validCampaign = {
   name: "Novembro Vermelho",
   slug: "novembro-vermelho",
   campaignCode: "nv-2026",
-  actionType: "MUTIRAO",
+  actionTypeId: 2,
   startsOn: "2026-11-01",
   endsOn: "2026-11-30",
   unitId: 1,
@@ -77,6 +77,7 @@ beforeEach(() => {
   prismaMock.unit.findUnique.mockResolvedValue({ id: 1, isActive: true });
   prismaMock.service.findUnique.mockResolvedValue({ id: 2, unitId: 1, isActive: true });
   prismaMock.$queryRaw.mockResolvedValue([{ id: 1 }]);
+  prismaMock.captacaoTipoAcao.findUnique.mockResolvedValue(tipoAcaoRow());
   prismaMock.captacaoCampanha.findUnique.mockResolvedValue(campanhaRow());
   prismaMock.captacaoCampanha.findMany.mockResolvedValue([]);
   prismaMock.captacaoCampanha.count.mockResolvedValue(0);
@@ -340,6 +341,92 @@ describe("PUT /agendas/:id de agenda vinculada: unidade/serviço/fuso travados n
     prismaMock.captacaoAgenda.findUnique.mockResolvedValue(agendaRow());
     prismaMock.captacaoAgenda.update.mockResolvedValue(agendaRow());
     expect((await call("PUT", "/agendas/1", { timezone: "America/Manaus" })).status).toBe(200);
+  });
+});
+
+describe("tipo de ação da campanha (actionTypeId)", () => {
+  const seed = (nome: string, nomeKey: string, id = 5, ativo = true) => tipoAcaoRow({ id, nome, nomeKey, ativo });
+
+  it("POST: grava actionTypeId e o código LEGADO do tipo semeado; DTO devolve id, nome, descrição e o actionType antigo", async () => {
+    const res = await call("POST", "/campanhas", validCampaign);
+    expect(res.status).toBe(201);
+    expect(prismaMock.captacaoTipoAcao.findUnique).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 2 } }));
+    expect(prismaMock.captacaoCampanha.create.mock.calls[0][0].data).toMatchObject({ actionTypeId: 2, actionType: "MUTIRAO" });
+    expect(await res.json()).toMatchObject({
+      actionType: "MUTIRAO",
+      actionTypeId: 2,
+      actionTypeName: "Mutirão",
+      actionTypeDescription: "Esforço concentrado em poucos dias, com mais vagas e equipe reforçada.",
+    });
+  });
+
+  it("POST: tipo criado pela gestão (fora dos 7) grava OUTRO no código legado", async () => {
+    prismaMock.captacaoTipoAcao.findUnique.mockResolvedValue(seed("Feira de saúde", "feira de saude", 9));
+    await call("POST", "/campanhas", { ...validCampaign, actionTypeId: 9 });
+    expect(prismaMock.captacaoCampanha.create.mock.calls[0][0].data).toMatchObject({ actionTypeId: 9, actionType: "OUTRO" });
+  });
+
+  it("POST: tipo inexistente => 400 VALIDATION_ERROR em actionTypeId, sem gravar nem auditar", async () => {
+    prismaMock.captacaoTipoAcao.findUnique.mockResolvedValue(null);
+    const res = await call("POST", "/campanhas", { ...validCampaign, actionTypeId: 999 });
+    expect(res.status).toBe(400);
+    expect(await res.json()).toMatchObject({ code: "VALIDATION_ERROR", fields: { actionTypeId: "Tipo de ação não encontrado" } });
+    expect(prismaMock.captacaoCampanha.create).not.toHaveBeenCalled();
+    expect(auditRows()).toEqual([]);
+  });
+
+  it("POST: tipo INATIVO não pode ser escolhido em campanha nova", async () => {
+    prismaMock.captacaoTipoAcao.findUnique.mockResolvedValue(seed("Antigo", "antigo", 9, false));
+    const res = await call("POST", "/campanhas", { ...validCampaign, actionTypeId: 9 });
+    expect(res.status).toBe(400);
+    expect((await res.json()).fields).toEqual({ actionTypeId: "Tipo de ação inativo" });
+    expect(prismaMock.captacaoCampanha.create).not.toHaveBeenCalled();
+  });
+
+  it("POST: o enum antigo (actionType) não é mais aceito na entrada (.strict) e sem actionTypeId => 400", async () => {
+    const { actionTypeId: _omit, ...legacy } = validCampaign;
+    expect((await call("POST", "/campanhas", { ...legacy, actionType: "MUTIRAO" })).status).toBe(400);
+    expect((await call("POST", "/campanhas", { ...validCampaign, actionType: "MUTIRAO" })).status).toBe(400);
+  });
+
+  it("POST: FK violada por corrida (tipo apagado entre a conferência e o INSERT) => 400 em actionTypeId, não vaza o erro do driver", async () => {
+    prismaMock.captacaoCampanha.create.mockRejectedValue(Object.assign(new Error("Foreign key constraint violated on action_type_id"), { code: "P2003" }));
+    const res = await call("POST", "/campanhas", validCampaign);
+    expect(res.status).toBe(400);
+    expect((await res.json()).fields).toEqual({ actionTypeId: "Tipo de ação não encontrado" });
+  });
+
+  it("PUT: trocar para outro tipo ativo regrava o código legado; trocar para inativo ou inexistente => 400", async () => {
+    prismaMock.captacaoTipoAcao.findUnique.mockResolvedValue(seed("Campanha online", "campanha online", 3));
+    expect((await call("PUT", "/campanhas/1", { actionTypeId: 3 })).status).toBe(200);
+    expect(lastCampaignUpdate()).toMatchObject({ actionTypeId: 3, actionType: "CAMPANHA_ONLINE" });
+    prismaMock.captacaoCampanha.update.mockClear();
+
+    prismaMock.captacaoTipoAcao.findUnique.mockResolvedValue(seed("Antigo", "antigo", 9, false));
+    const inactive = await call("PUT", "/campanhas/1", { actionTypeId: 9 });
+    expect(inactive.status).toBe(400);
+    expect((await inactive.json()).fields).toEqual({ actionTypeId: "Tipo de ação inativo" });
+
+    prismaMock.captacaoTipoAcao.findUnique.mockResolvedValue(null);
+    expect((await call("PUT", "/campanhas/1", { actionTypeId: 404 })).status).toBe(400);
+    expect(prismaMock.captacaoCampanha.update).not.toHaveBeenCalled();
+  });
+
+  it("PUT: campanha que JÁ usa um tipo inativo continua editável (reenviar o mesmo actionTypeId não consulta nem recusa)", async () => {
+    prismaMock.captacaoCampanha.findUnique.mockResolvedValue(campanhaRow({ actionTypeId: 9, actionType: "OUTRO", tipoAcao: { id: 9, nome: "Antigo", descricao: null } }));
+    prismaMock.captacaoTipoAcao.findUnique.mockResolvedValue(seed("Antigo", "antigo", 9, false));
+    const res = await call("PUT", "/campanhas/1", { actionTypeId: 9, name: "Renomeada" });
+    expect(res.status).toBe(200);
+    expect(prismaMock.captacaoTipoAcao.findUnique).not.toHaveBeenCalled();
+    expect(lastCampaignUpdate()).toMatchObject({ name: "Renomeada", actionTypeId: 9 });
+    expect(lastCampaignUpdate()).not.toHaveProperty("actionType");
+    expect((await call("PUT", "/campanhas/1", { description: "outra" })).status).toBe(200);
+  });
+
+  it("GET: filtro por actionTypeId (e o legado actionType continua valendo)", async () => {
+    await call("GET", "/campanhas?actionTypeId=3");
+    expect(prismaMock.captacaoCampanha.findMany.mock.calls[0][0].where).toMatchObject({ actionTypeId: 3 });
+    expect((await call("GET", "/campanhas?actionTypeId=abc")).status).toBe(400);
   });
 });
 

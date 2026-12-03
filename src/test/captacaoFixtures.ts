@@ -143,6 +143,21 @@ export function appointmentBody(overrides: Record<string, unknown> = {}) {
   };
 }
 
+/** Linha de captacao_tipos_acao como o Prisma devolve (com _count): o seed "Mutirão" (id 2), ativo. */
+export function tipoAcaoRow(overrides: Record<string, unknown> = {}) {
+  return {
+    id: 2,
+    nome: "Mutirão",
+    nomeKey: "mutirao",
+    descricao: "Esforço concentrado em poucos dias, com mais vagas e equipe reforçada." as string | null,
+    ativo: true,
+    createdAt: NOW,
+    updatedAt: NOW,
+    _count: { campanhas: 0 },
+    ...overrides,
+  };
+}
+
 /** Linha de captacao_campanhas como o Prisma devolve (datas @db.Date em meia-noite UTC; Decimal como número). Período: 01/11..30/11/2026. */
 export function campanhaRow(overrides: Record<string, unknown> = {}) {
   return {
@@ -151,6 +166,8 @@ export function campanhaRow(overrides: Record<string, unknown> = {}) {
     slug: "novembro-vermelho",
     campaignCode: "NV-2026",
     actionType: "MUTIRAO",
+    actionTypeId: 2,
+    tipoAcao: { id: 2, nome: "Mutirão", descricao: "Esforço concentrado em poucos dias, com mais vagas e equipe reforçada." },
     status: "DRAFT",
     description: "Mutirão de doação",
     publicText: "Doe sangue, salve vidas",

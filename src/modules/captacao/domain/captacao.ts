@@ -89,6 +89,11 @@ export const LIMITS = {
     /** Página máxima da listagem de campanhas. */
     pageMax: 100,
   },
+  /** Tipos de ação (espelham o CHECK da migration 20261206000001_captacao_tipos_acao). */
+  actionType: {
+    nome: { min: 2, max: 60 },
+    descricao: 300,
+  },
   /** Parceiros (espelham os CHECKs da migration 20261110000001_captacao_parceiros). O endereço usa os mesmos limites da campanha. */
   partner: {
     name: { min: 2, max: 120 },
@@ -106,6 +111,19 @@ export const LIMITS = {
 } as const;
 
 // ─── Primitivos ─────────────────────────────────────────────────────────────
+
+/**
+ * Chave de unicidade de um nome editável (name_key de parceiros e tipos de ação): sem acento, minúsculas, espaços colapsados
+ * e aparados. "  Hospital  SÃO Lucas " e "hospital sao lucas" são o MESMO nome. Fonte única: o back grava e compara só por aqui.
+ */
+export function normalizeNameKey(name: string): string {
+  return name
+    .normalize("NFD")
+    .replace(/\p{M}/gu, "")
+    .toLowerCase()
+    .replace(/\s+/g, " ")
+    .trim();
+}
 
 const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;

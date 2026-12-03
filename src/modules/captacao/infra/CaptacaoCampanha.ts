@@ -4,8 +4,11 @@ import type { CampaignListQuery } from "../domain/captacaoCampanha.ts";
 import type { Client } from "./CaptacaoAgenda.ts";
 import { holdingWhere } from "./CaptacaoAgendamento.ts";
 
-/** Parceiro vinculado (referência mínima), carregado junto da campanha: sem N+1 na listagem. */
-const withPartner = { partner: { select: { id: true, name: true, active: true } } } satisfies Prisma.CaptacaoCampanhaInclude;
+/** Parceiro vinculado e tipo de ação (referências mínimas), carregados junto da campanha: sem N+1 na listagem. */
+const withPartner = {
+  partner: { select: { id: true, name: true, active: true } },
+  tipoAcao: { select: { id: true, nome: true, descricao: true } },
+} satisfies Prisma.CaptacaoCampanhaInclude;
 
 export type CampanhaRow = Prisma.CaptacaoCampanhaGetPayload<{ include: typeof withPartner }>;
 
@@ -48,6 +51,7 @@ export class CaptacaoCampanhaModel {
     const where: Prisma.CaptacaoCampanhaWhereInput = {
       ...(query.status ? { status: query.status } : {}),
       ...(query.actionType ? { actionType: query.actionType } : {}),
+      ...(query.actionTypeId ? { actionTypeId: query.actionTypeId } : {}),
       ...(query.unitId ? { unitId: query.unitId } : {}),
       ...(query.serviceId ? { serviceId: query.serviceId } : {}),
       ...(q

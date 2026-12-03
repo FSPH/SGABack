@@ -18,6 +18,8 @@ import { db } from "../../../platform/db/prisma.ts";
 import { CaptacaoAgendaModel, dateKeyToDb } from "../infra/CaptacaoAgenda.ts";
 import { CaptacaoCampanhaModel, type CampaignCounts, type CampanhaRow } from "../infra/CaptacaoCampanha.ts";
 import { CaptacaoParceiroModel } from "../infra/CaptacaoParceiro.ts";
+import { CaptacaoTipoAcaoModel } from "../infra/CaptacaoTipoAcao.ts";
+import { legacyActionTypeCode } from "../domain/captacaoTipoAcao.ts";
 import {
   AgendaInputSchema,
   AgendaRegrasPutSchema,
@@ -73,8 +75,8 @@ const CAMPAIGN_NOT_FOUND = "Campanha não encontrada";
 const money = (v: unknown): number | null => (v == null ? null : Number(v));
 const iso = (d: Date | null): string | null => (d ? d.toISOString() : null);
 
-/** Linha da campanha; `partner` vem do include do model (ausente = sem parceiro carregado). */
-type CampaignSource = CaptacaoCampanha & { partner?: CampaignPartnerRef | null };
+/** Linha da campanha; `partner` e `tipoAcao` vêm do include do model (partner ausente = sem parceiro carregado). */
+type CampaignSource = CaptacaoCampanha & { partner?: CampaignPartnerRef | null; tipoAcao: { nome: string; descricao: string | null } };
 
 /** JSON gravado -> RequiredFields; nulo ou lixo (fora do schema) vira null (= padrão da agenda), nunca quebra a leitura. */
 function parseRequiredFields(raw: unknown): RequiredFields | null {
@@ -96,6 +98,9 @@ export function toCampaignDto(c: CampaignSource, now: Date): CampaignDto {
     slug: c.slug,
     campaignCode: c.campaignCode,
     actionType: c.actionType as CampaignActionType,
+    actionTypeId: c.actionTypeId,
+    actionTypeName: c.tipoAcao.nome,
+    actionTypeDescription: c.tipoAcao.descricao,
     status: c.status as CampaignStatus,
     effectiveStatus: effectiveCampaignStatus(c.status, c.endsOn, toLocal(now, c.timezone).date),
     description: c.description,
@@ -202,6 +207,17 @@ async function assertPartnerUsable(tx: Prisma.TransactionClient, partnerId: numb
   if (!partner.active) throw validationError({ partnerId: "Parceiro inativo" });
 }
 
+/**
+ * O tipo de ação a escolher existe e está ATIVO (422/400 por campo senão). Devolve o código LEGADO a gravar em action_type (compat).
+ * Só é chamado quando o tipo MUDA: o já usado pela campanha fica como está (mesmo inativo).
+ */
+async function usableActionTypeCode(tx: Prisma.TransactionClient, actionTypeId: number) {
+  const type = await CaptacaoTipoAcaoModel.findById(actionTypeId, tx);
+  if (!type) throw validationError({ actionTypeId: "Tipo de ação não encontrado" });
+  if (!type.ativo) throw validationError({ actionTypeId: "Tipo de ação inativo" });
+  return legacyActionTypeCode(type.nomeKey);
+}
+
 const CAMPAIGN_CONFLICT = (fields: Record<string, string>) =>
   new CaptacaoError(409, "CAMPAIGN_CONFLICT", "Já existe uma campanha com este endereço ou código", fields);
 
@@ -216,7 +232,12 @@ async function assertUnique(tx: Prisma.TransactionClient, slug: string | undefin
 
 /** Corrida pega pelo UNIQUE (alvo slug ou código, quando o driver informa) ou pela FK do parceiro (apagado no meio). */
 function mapWriteError(err: unknown): never {
-  if (prismaCode(err) === "P2003") throw PARTNER_NOT_FOUND();
+  if (prismaCode(err) === "P2003") {
+    // FK violada por corrida (parceiro ou tipo de ação apagado entre a conferência e o INSERT/UPDATE).
+    const text = `${(err as Error)?.message ?? ""} ${JSON.stringify((err as { meta?: unknown })?.meta ?? {})}`;
+    if (/action_type_id|actionTypeId/.test(text)) throw validationError({ actionTypeId: "Tipo de ação não encontrado" });
+    throw PARTNER_NOT_FOUND();
+  }
   if (prismaCode(err) === "P2002") {
     const text = `${(err as Error)?.message ?? ""} ${JSON.stringify((err as { meta?: unknown })?.meta ?? {})}`;
     const code = /campaign_code|campaignCode/.test(text);
@@ -293,7 +314,8 @@ export async function createCampaign(body: unknown, actor: Actor): Promise<Campa
       await assertUnique(tx, input.slug, input.campaignCode, null);
       const partnerId = campaignKeepsPartner(input) ? (input.partnerId ?? null) : null;
       if (partnerId != null) await assertPartnerUsable(tx, partnerId, null);
-      const data = toPersistedData(input) as Prisma.CaptacaoCampanhaUncheckedCreateInput;
+      const actionType = await usableActionTypeCode(tx, input.actionTypeId);
+      const data = { ...toPersistedData(input), actionType } as Prisma.CaptacaoCampanhaUncheckedCreateInput;
       // Dados pedidos ao doador gravados já com a regra de idade (política de idade => birthDate REQUIRED).
       if (input.requiredFields) {
         data.requiredFields = effectiveRequiredFields(input.requiredFields, agePolicy({ minAge: input.minAge ?? null, maxAge: input.maxAge ?? null, acceptsMinors: input.acceptsMinors }));
@@ -369,6 +391,9 @@ export async function updateCampaign(id: number, body: unknown, actor: Actor): P
         if (outside > 0) throw APPOINTMENTS_OUTSIDE_PERIOD(outside);
       }
       const data = toPersistedData(patch);
+      if (patch.actionTypeId !== undefined && patch.actionTypeId !== locked.actionTypeId) {
+        data.actionType = await usableActionTypeCode(tx, patch.actionTypeId);
+      }
       // Estado final dos dados pedidos ao doador: reaplica a regra de idade quando ele ou a política de idade mudam.
       // Não invalida disponibilidade: é só prefill e não afeta agendas existentes.
       const finalRequired = patch.requiredFields !== undefined ? patch.requiredFields : parseRequiredFields(locked.requiredFields);

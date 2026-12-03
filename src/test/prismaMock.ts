@@ -89,6 +89,7 @@ export function createPrismaMock() {
     captacaoAgenda: crud(),
     captacaoCampanha: crud(),
     captacaoParceiro: crud(),
+    captacaoTipoAcao: crud(),
     captacaoAgendaRegra: crud(),
     captacaoBloqueio: crud(),
     captacaoQuestionario: crud(),

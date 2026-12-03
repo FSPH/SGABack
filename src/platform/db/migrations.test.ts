@@ -7,7 +7,10 @@ import {
   EXPECTED_TRIGGER_DEFS,
   EXPECTED_TRIGGERS,
 } from "./expectedDbObjects.ts";
-import { AUDIT_ACTIONS } from "../../modules/captacao/application/captacaoAudit.ts";
+import { ACTION_TYPE_AUDIT_ACTIONS, AUDIT_ACTIONS as ALL_AUDIT_ACTIONS } from "../../modules/captacao/application/captacaoAudit.ts";
+import { normalizeNameKey } from "../../modules/captacao/domain/captacao.ts";
+import { CAMPAIGN_ACTION_TYPES } from "../../modules/captacao/domain/captacaoCampanha.ts";
+import { legacyActionTypeCode } from "../../modules/captacao/domain/captacaoTipoAcao.ts";
 import { MEDIA_TYPES, ROOM_TYPES, TICKET_STATUSES } from "../../modules/chamada/domain/domains.ts";
 
 /**
@@ -15,6 +18,18 @@ import { MEDIA_TYPES, ROOM_TYPES, TICKET_STATUSES } from "../../modules/chamada/
  */
 const DIR = join(process.cwd(), "prisma", "migrations");
 const read = (name: string) => readFileSync(join(DIR, name, "migration.sql"), "utf8");
+/** Ações presentes até a migration 20261205 (as de tipo de ação entram em 20261206000001, testada abaixo). */
+const AUDIT_ACTIONS = ALL_AUDIT_ACTIONS.filter((a) => !(ACTION_TYPE_AUDIT_ACTIONS as readonly string[]).includes(a));
+/** Código legado -> nome do tipo semeado (o backfill da migration 20261206000001). */
+const LEGACY_TO_NAME: Record<string, string> = {
+  COLETA_EXTERNA_MOVEL: "Ação externa / móvel",
+  MUTIRAO: "Mutirão",
+  CAMPANHA_ONLINE: "Campanha online",
+  FIXA_NO_HEMOCENTRO: "Fixa na unidade",
+  ESTOQUE_CRITICO: "Estoque crítico",
+  DATA_COMEMORATIVA: "Data comemorativa",
+  OUTRO: "Outro",
+};
 const INTEGRIDADE = "20261201000001_restaura_integridade";
 
 describe("prisma/migrations", () => {
@@ -224,5 +239,58 @@ describe("20261205000001_normalizacao_dominios", () => {
     expect(sql).toMatch(/^BEGIN;\nSET LOCAL lock_timeout = '15s';/m);
     expect(sql.trimEnd().endsWith("COMMIT;")).toBe(true);
     expect(sql).toMatch(/CREATE TABLE IF NOT EXISTS "captacao_audit_actions"/);
+  });
+});
+
+describe("20261206000001_captacao_tipos_acao", () => {
+  const sql = read("20261206000001_captacao_tipos_acao");
+  const code = sql.replace(/--.*$/gm, "");
+
+  it("transacional, com lock_timeout, aditiva (nada é dropado) e idempotente", () => {
+    expect(sql).toMatch(/^BEGIN;\nSET LOCAL lock_timeout = '15s';/m);
+    expect(sql.trimEnd().endsWith("COMMIT;")).toBe(true);
+    expect(code).not.toMatch(/DROP\s+(TABLE|COLUMN)|DELETE\s+FROM|TRUNCATE/i);
+    expect(code).toContain('CREATE TABLE IF NOT EXISTS "captacao_tipos_acao"');
+    expect(code).toContain('ADD COLUMN IF NOT EXISTS "action_type_id" INTEGER');
+    expect(code).toMatch(/CREATE UNIQUE INDEX IF NOT EXISTS "captacao_tipos_acao_nome_key_key" ON "captacao_tipos_acao"\("nome_key"\)/);
+    expect(code).toMatch(/CREATE INDEX IF NOT EXISTS "captacao_campanhas_action_type_id_idx"/);
+    for (const m of code.matchAll(/ADD CONSTRAINT "([^"]+)"/g)) expect(code).toContain(`DROP CONSTRAINT IF EXISTS "${m[1]}"`);
+  });
+
+  it("seed dos 7 tipos legados (nome_key já normalizada, ON CONFLICT DO NOTHING)", () => {
+    const seed = /INSERT INTO "captacao_tipos_acao"[\s\S]*?ON CONFLICT \("nome_key"\) DO NOTHING;/.exec(code)![0];
+    const rows = [...seed.matchAll(/\('([^']+)', '([^']+)', '([^']+)'\)/g)];
+    expect(rows.map((r) => r[1])).toEqual(["Ação externa / móvel", "Mutirão", "Campanha online", "Fixa na unidade", "Estoque crítico", "Data comemorativa", "Outro"]);
+    for (const r of rows) expect(r[2]).toBe(normalizeNameKey(r[1]));
+  });
+
+  it("backfill action_type -> action_type_id cobre os 7 códigos (desconhecido = outro) ANTES do SET NOT NULL; a coluna antiga fica", () => {
+    const backfill = code.slice(code.indexOf('UPDATE "captacao_campanhas"'), code.indexOf("SET NOT NULL"));
+    expect(backfill).toContain('c."action_type_id" IS NULL');
+    for (const [codigo, nome] of Object.entries(LEGACY_TO_NAME).filter(([c]) => c !== "OUTRO")) expect(backfill).toContain(`WHEN '${codigo}' THEN '${normalizeNameKey(nome)}'`);
+    expect(backfill).toContain("ELSE 'outro'");
+    expect(code).toContain('ALTER COLUMN "action_type_id" SET NOT NULL');
+    expect(code).not.toMatch(/DROP COLUMN "action_type"/);
+    expect(code).toMatch(/FOREIGN KEY \("action_type_id"\) REFERENCES "captacao_tipos_acao"\("id"\) ON DELETE RESTRICT/);
+  });
+
+  it("o mapa código -> nome do backfill é o mesmo que o back usa ao gravar o código legado", () => {
+    for (const [codigo, nome] of Object.entries(LEGACY_TO_NAME)) expect(legacyActionTypeCode(normalizeNameKey(nome))).toBe(codigo);
+    expect(CAMPAIGN_ACTION_TYPES.every((c) => c in LEGACY_TO_NAME)).toBe(true);
+  });
+
+  it("ações de auditoria novas no lookup == ACTION_TYPE_AUDIT_ACTIONS", () => {
+    const block = /INSERT INTO "captacao_audit_actions" \("code"\) VALUES([\s\S]*?)ON CONFLICT/.exec(sql)!;
+    const actions = [...block[1].matchAll(/\('([A-Z_]+)'\)/g)].map((m) => m[1]);
+    expect([...actions].sort()).toEqual([...ACTION_TYPE_AUDIT_ACTIONS].sort());
+    expect([...ALL_AUDIT_ACTIONS]).toEqual(expect.arrayContaining(actions));
+  });
+
+  it("schema.prisma casa: model, FK RESTRICT, único e índice", () => {
+    const schema = readFileSync(join(process.cwd(), "prisma", "schema.prisma"), "utf8");
+    expect(schema).toMatch(/model CaptacaoTipoAcao \{[\s\S]*nomeKey\s+String\s+@unique @map\("nome_key"\)[\s\S]*@@map\("captacao_tipos_acao"\)/);
+    expect(schema).toMatch(/actionTypeId\s+Int\s+@map\("action_type_id"\)/);
+    expect(schema).toMatch(/tipoAcao\s+CaptacaoTipoAcao\s+@relation\(fields: \[actionTypeId\], references: \[id\], onDelete: Restrict\)/);
+    expect(schema).toContain("@@index([actionTypeId])");
   });
 });
