@@ -27,6 +27,7 @@ const prismaMock: any = {
   priorityType: { findMany: vi.fn(async () => []) },
   roomCancelReason: { findFirst: vi.fn() },
   roomOccupancy: { create: vi.fn() },
+  ticketEvent: { findMany: vi.fn(async () => []) },
 };
 
 vi.mock("../../infra/Ticket.ts", () => ({ TicketModel: ticketModelMock }));
@@ -481,6 +482,36 @@ const get = (path: string, user: unknown = { id: 5 }) =>
   buildApp().request(`/api/operator${path}`, {
     headers: user ? { "x-user": JSON.stringify(user) } : {},
   });
+
+describe("POST /tickets/:id/call — chamada fora da ordem", () => {
+  beforeEach(() => {
+    roomModelMock.findById.mockResolvedValue({ id: 1, maxCapacity: 1, isActive: true });
+    roomModelMock.isOccupant.mockResolvedValue(true);
+    prismaMock.ticket.findMany.mockResolvedValue([]);
+    prismaMock.serviceRoom.findMany.mockResolvedValue([{ serviceId: 5 }]);
+    ticketModelMock.findById.mockResolvedValue({ id: 42, serviceId: 5, status: "waiting" });
+    prismaMock.ticket.updateMany.mockResolvedValue({ count: 1 });
+    prismaMock.ticket.findUnique.mockResolvedValue({ id: 42, ticketNumber: "DS-015", serviceId: 5, currentStep: 1, createdAt: new Date(), service: { name: "S", color: "#000" }, room: { name: "R1" } });
+  });
+
+  it("motivo catalogado vai para o evento 'called' com o prefixo, sem texto livre", async () => {
+    const res = await post("/tickets/42/call", { room_id: 1, out_of_order_reason: "necessidade_urgente" });
+    expect(res.status).toBe(200);
+    expect(recorder.record).toHaveBeenCalledWith(expect.objectContaining({ eventType: "called", reason: "Fora da ordem: Necessidade urgente" }));
+  });
+
+  it("chamada normal não grava motivo", async () => {
+    await post("/tickets/42/call", { room_id: 1 });
+    expect(recorder.record.mock.calls[0][0].reason).toBeNull();
+  });
+
+  it.each(["Fulano CPF 123", "", 5, {}])("motivo fora do catálogo (%j) => 400 e nada é chamado", async (bad) => {
+    const res = await post("/tickets/42/call", { room_id: 1, out_of_order_reason: bad });
+    expect(res.status).toBe(400);
+    expect(prismaMock.ticket.updateMany).not.toHaveBeenCalled();
+    expect(recorder.record).not.toHaveBeenCalled();
+  });
+});
 
 describe("identidade do operador vem só do contexto autenticado (user_id forjado é ignorado)", () => {
   const FORGED = 999;

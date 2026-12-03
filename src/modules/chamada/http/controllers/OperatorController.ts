@@ -16,6 +16,7 @@ import { getStartOfToday } from "../../domain/dateUtils.ts";
 import { TicketEventRecorder } from "../../application/TicketEventRecorder.ts";
 import { authenticatedOperatorName, firstName } from "../../domain/operatorName.ts";
 import { loadPriorityCatalog, resolvePriorityInfo } from "../../domain/priorityInfo.ts";
+import { outOfOrderLabel } from "../../domain/outOfOrder.ts";
 
 /** Busca o nome do operador pelo ID para registrar nas observações. */
 async function getOperatorName(operatorId: number): Promise<string> {
@@ -396,6 +397,18 @@ export class OperatorController {
 
     const priorityCatalog = await loadPriorityCatalog();
 
+    // Motivo catalogado do encerramento (cancelada/inapta) para o histórico; nunca texto livre.
+    const closedIds = history.filter((t: any) => ["cancelled", "unfit"].includes(t.status)).map((t: any) => t.id);
+    const closeEvents = closedIds.length
+      ? await prisma.ticketEvent.findMany({
+          where: { ticketId: { in: closedIds }, eventType: { in: ["cancelled", "finished"] }, reason: { not: null } },
+          orderBy: { occurredAt: "desc" },
+          select: { ticketId: true, reason: true },
+        })
+      : [];
+    const closeReason = new Map<number, string>();
+    for (const e of closeEvents) if (!closeReason.has(e.ticketId) && e.reason) closeReason.set(e.ticketId, e.reason);
+
     return c.json({
       server_time: new Date().toISOString(),
       currentTickets: activeTickets.map((t: any) => ({
@@ -431,6 +444,7 @@ export class OperatorController {
         customer_name: t.customerName,
         // Garante que o status exibido no front é coerente: waiting após este operador = step_done
         _display_status: t.status === "waiting" ? "step_done" : t.status,
+        finish_reason: closeReason.get(t.id) ?? null,
       })),
       stats: {
         total: participationsCount || 0,
@@ -640,7 +654,7 @@ export class OperatorController {
   static async callTicket(c: Context) {
     const prisma = db();
     const id = Number(c.req.param("id"));
-    const { room_id } = await c.req.json().catch(() => ({}));
+    const { room_id, out_of_order_reason } = await c.req.json().catch(() => ({}));
     const roomId = parseRoomId(room_id);
     const operatorId = getOperatorId(c);
 
@@ -648,6 +662,13 @@ export class OperatorController {
       return c.json({ error: NOT_IDENTIFIED }, 401);
     }
     if (roomId === null) return invalidRoomIdResponse(c);
+
+    // Chamada fora da ordem: o motivo é obrigatório quando informado e precisa ser catalogado.
+    let outOfOrderReason: string | null = null;
+    if (out_of_order_reason !== undefined && out_of_order_reason !== null) {
+      outOfOrderReason = outOfOrderLabel(out_of_order_reason);
+      if (!outOfOrderReason) return c.json({ error: "Motivo de chamada fora da ordem inválido" }, 400);
+    }
 
     const room = await RoomModel.findById(roomId);
     if (!room) return c.json({ error: "Sala não encontrada" }, 404);
@@ -695,6 +716,7 @@ export class OperatorController {
     await TicketEventRecorder.record({
       ticketId: id, eventType: "called", roomId, operatorId,
       fromStatus: existing.status, toStatus: "called", step: updated.currentStep,
+      reason: outOfOrderReason,
     });
     await broadcastUpdate(null, { type: "ticket_called", ticket: toBroadcastTicket(formatted), operatorId });
     return c.json({ success: true, ticket: formatted });

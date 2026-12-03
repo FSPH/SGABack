@@ -28,6 +28,7 @@ const prismaMock: any = {
   $queryRawUnsafe: vi.fn(),
   priorityType: { findMany: vi.fn(async () => []) },
   roomCancelReason: { findFirst: vi.fn() },
+  ticketEvent: { findMany: vi.fn(async () => []) },
 };
 const settingsMock = { getAll: vi.fn() };
 
@@ -586,6 +587,27 @@ describe("13. getState: visibilidade de senhas ausentes", () => {
     expect(body.history[0]).toMatchObject({ is_priority: 1, priority_type: "scheduled", priority_name: "Agendado", priority_emoji: null });
     expect(body.queue[0]).toMatchObject({ priority_name: "outro" });
     expect(body.queue[1]).toMatchObject({ is_priority: 0, priority_type: null, priority_name: null });
+  });
+
+  it("histórico traz o motivo catalogado do encerramento (cancelada/inapta) e usa o mais recente", async () => {
+    workflowMock.getRoomSteps.mockResolvedValue([]);
+    const mk = (id: number, status: string) => ({
+      id, ticketNumber: `D${id}`, isPriority: false, priorityType: null, status, service: { name: "S", color: "#111" }, createdAt: new Date(),
+    });
+    prismaMock.ticket.findMany
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([mk(1, "cancelled"), mk(2, "finished")])
+      .mockResolvedValueOnce([]);
+    prismaMock.$queryRawUnsafe.mockResolvedValue([{ avg_seconds: 0 }]);
+    prismaMock.ticket.count.mockResolvedValue(0);
+    prismaMock.ticketEvent.findMany.mockResolvedValue([
+      { ticketId: 1, reason: "Usuário desistiu" },
+      { ticketId: 1, reason: "Motivo antigo" },
+    ]);
+    const body = await (await get("/state?room_id=1")).json();
+    expect(prismaMock.ticketEvent.findMany.mock.calls[0][0].where.ticketId).toEqual({ in: [1] });
+    expect(body.history[0].finish_reason).toBe("Usuário desistiu");
+    expect(body.history[1].finish_reason).toBeNull();
   });
 
   it("sala inativa/inexistente -> 404; sem room_id -> 400; sem operador -> 401", async () => {
