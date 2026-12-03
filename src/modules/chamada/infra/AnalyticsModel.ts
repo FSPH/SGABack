@@ -154,10 +154,10 @@ export class AnalyticsModel {
       Prisma.sql`EXISTS (SELECT 1 FROM ticket_events ce WHERE ce.ticket_id = t.id AND ce.event_type = 'created')`,
     ];
     const raw = await this.run((tx) => tx.$queryRaw<any[]>(Prisma.sql`
-      SELECT e.id, e.ticket_id AS "ticketId", tk.workflow_id AS "workflowId", tk."createdAt" AS "ticketCreatedAt",
-             e.event_type AS "eventType", e.occurred_at AS "occurredAt", e.operator_id AS "operatorId", e.step
+      SELECT e.id, e.ticket_id AS "ticketId", tk.workflow_id AS "workflowId", tk.service_id AS "serviceId", tk."createdAt" AS "ticketCreatedAt",
+             e.event_type AS "eventType", e.occurred_at AS "occurredAt", e.operator_id AS "operatorId", e.step, e.room_id AS "roomId"
       FROM (
-        SELECT t.id, t.workflow_id, t."createdAt"
+        SELECT t.id, t.workflow_id, t.service_id, t."createdAt"
         FROM tickets t
         ${whereOf(conds)}
         ORDER BY t."createdAt" ASC, t.id ASC
@@ -191,6 +191,8 @@ export class AnalyticsModel {
         occurredAt: r.occurredAt,
         operatorId: r.operatorId === null || r.operatorId === undefined ? null : Number(r.operatorId),
         step: r.step === null || r.step === undefined ? null : Number(r.step),
+        roomId: r.roomId === null || r.roomId === undefined ? null : Number(r.roomId),
+        serviceId: r.serviceId === null || r.serviceId === undefined ? null : Number(r.serviceId),
       });
     }
     return { events, truncated };
@@ -228,6 +230,18 @@ export class AnalyticsModel {
       if (!isMissingTable(e, "operator_directory")) throw e;
     }
     return out;
+  }
+
+  /** Nomes de serviços e salas (para a atividade por operador); ids sem registro ficam de fora (fallback no service). */
+  static async fetchServiceAndRoomNames(serviceIds: number[], roomIds: number[]): Promise<{ services: Map<number, string>; rooms: Map<number, string> }> {
+    const [services, rooms] = await Promise.all([
+      serviceIds.length ? db().service.findMany({ where: { id: { in: serviceIds } }, select: { id: true, name: true } }) : [],
+      roomIds.length ? db().room.findMany({ where: { id: { in: roomIds } }, select: { id: true, name: true } }) : [],
+    ]);
+    return {
+      services: new Map<number, string>(services.map((x): [number, string] => [x.id, x.name])),
+      rooms: new Map<number, string>(rooms.map((x): [number, string] => [x.id, x.name])),
+    };
   }
 
   /** Primeira data com eventos registrados (null se a tabela estiver vazia). */

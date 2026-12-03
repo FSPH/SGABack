@@ -23,6 +23,10 @@ export interface TimelineEvent {
   occurredAt: Date;
   operatorId: number | null;
   step: number | null;
+  /** Sala do evento (para a atividade por operador); ausente nos eventos antigos. */
+  roomId?: number | null;
+  /** Serviço do ticket (para a atividade por operador). */
+  serviceId?: number | null;
 }
 
 export interface TicketTimeline {
