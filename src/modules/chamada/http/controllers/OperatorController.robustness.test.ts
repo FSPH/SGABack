@@ -610,6 +610,28 @@ describe("13. getState: visibilidade de senhas ausentes", () => {
     expect(body.history[1].finish_reason).toBeNull();
   });
 
+  it("next_ticket_id segue a regra do 'Chamar próximo': prioridade primeiro e alternância força a normal", async () => {
+    workflowMock.getRoomSteps.mockResolvedValue([]);
+    prismaMock.$queryRawUnsafe.mockResolvedValue([{ avg_seconds: 0 }]);
+    prismaMock.ticket.count.mockResolvedValue(0);
+    const mk = (id: number, isPriority: boolean) => ({
+      id, ticketNumber: `Q${id}`, isPriority, priorityType: null, status: "waiting", service: { name: "S", color: "#111" }, createdAt: new Date(),
+    });
+    const queue = [mk(1, true), mk(2, false)];
+
+    prismaMock.ticket.findMany.mockResolvedValueOnce([]).mockResolvedValueOnce([]).mockResolvedValueOnce(queue);
+    expect((await (await get("/state?room_id=1")).json()).next_ticket_id).toBe(1);
+
+    roomModelMock.findById.mockResolvedValue({ ...ROOM, priorityAlternationCount: 1 });
+    prismaMock.ticket.findMany
+      .mockResolvedValueOnce([]).mockResolvedValueOnce([]).mockResolvedValueOnce(queue)
+      .mockResolvedValueOnce([{ isPriority: true }]);
+    expect((await (await get("/state?room_id=1")).json()).next_ticket_id).toBe(2);
+
+    prismaMock.ticket.findMany.mockResolvedValue([]);
+    expect((await (await get("/state?room_id=1")).json()).next_ticket_id).toBeNull();
+  });
+
   it("sala inativa/inexistente -> 404; sem room_id -> 400; sem operador -> 401", async () => {
     prepState();
     roomModelMock.findById.mockResolvedValue({ ...ROOM, isActive: false });

@@ -172,6 +172,17 @@ async function requireOccupancy(c: Context, roomId: number, operatorId: number) 
   return c.json({ error: deny, code: "NOT_OCCUPANT" }, 409);
 }
 
+/** Configuração de alternância de prioridade da sala (últimas chamadas do dia), ou undefined se desligada. */
+async function alternationFor(roomId: number, room: { priorityAlternationCount: number }, startOfDay: Date) {
+  if (!(room.priorityAlternationCount > 0)) return undefined;
+  const recentCalls = await db().ticket.findMany({
+    where: { roomId, createdAt: { gte: startOfDay }, calledAt: { not: null } },
+    orderBy: { calledAt: "desc" },
+    take: room.priorityAlternationCount,
+  });
+  return { maxPriorityInRow: room.priorityAlternationCount, recentCalls };
+}
+
 export class OperatorController {
   static async claimRoom(c: Context) {
     const id = Number(c.req.param("id"));
@@ -397,6 +408,9 @@ export class OperatorController {
 
     const priorityCatalog = await loadPriorityCatalog();
 
+    // Próxima senha pela MESMA regra do "Chamar próximo" (prioridade + alternância): a tela marca as demais como "fora da ordem".
+    const nextTicket = getNextTicket(queueTickets, await alternationFor(roomId, room, startOfDay));
+
     // Motivo catalogado do encerramento (cancelada/inapta) para o histórico; nunca texto livre.
     const closedIds = history.filter((t: any) => ["cancelled", "unfit"].includes(t.status)).map((t: any) => t.id);
     const closeEvents = closedIds.length
@@ -411,6 +425,7 @@ export class OperatorController {
 
     return c.json({
       server_time: new Date().toISOString(),
+      next_ticket_id: nextTicket?.id ?? null,
       currentTickets: activeTickets.map((t: any) => ({
         ...t,
         ticket_number: t.ticketNumber,
@@ -499,18 +514,7 @@ export class OperatorController {
       return c.json({ error: "Sala sem serviços vinculados" }, 404);
     }
 
-    let alternationConfig = undefined;
-    if (room.priorityAlternationCount > 0) {
-      const recentCalls = await prisma.ticket.findMany({
-        where: { roomId, createdAt: { gte: startOfDay }, calledAt: { not: null } },
-        orderBy: { calledAt: 'desc' },
-        take: room.priorityAlternationCount
-      });
-      alternationConfig = {
-        maxPriorityInRow: room.priorityAlternationCount,
-        recentCalls
-      };
-    }
+    const alternationConfig = await alternationFor(roomId, room, startOfDay);
 
     // Reivindicação atômica: outro operador pode pegar a mesma senha entre a leitura e a escrita.
     // O updateMany condicional (status = waiting) garante um único vencedor; o perdedor tenta a próxima.
