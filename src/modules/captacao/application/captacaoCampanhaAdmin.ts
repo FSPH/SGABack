@@ -9,7 +9,8 @@
  *   Agendamentos já feitos nunca são apagados nem reescritos (pausar/cancelar/encerrar só fecha a oferta de novas vagas).
  * - Parceiro: local PARCEIRO ou público FECHADO_PARCEIRO exigem `partnerId` (invariante do estado final); com público ABERTO e local
  *   diferente de PARCEIRO o vínculo é zerado aqui. Vincular exige parceiro existente e ATIVO (o já vinculado é aceito inativo).
- * - Auditoria (só ids, mesma transação, fail-closed): CREATE/UPDATE/DELETE_CAMPAIGN, SET_CAMPAIGN_STATUS,
+ * - Metas personalizadas (`customGoals`, lista completa, replace-all na mesma transação): ver captacaoCampanhaMetas.ts.
+ * - Auditoria (só ids, mesma transação, fail-closed): CREATE/UPDATE/DELETE_CAMPAIGN, UPDATE_CAMPAIGN_GOALS, SET_CAMPAIGN_STATUS,
  *   GENERATE_CAMPAIGN_AGENDA. `UPDATE_CAMPAIGN` registra só os NOMES dos campos enviados, nunca valores.
  * - Depois do commit de mudança de período/status, o cache de disponibilidade das agendas vinculadas é invalidado.
  */
@@ -53,6 +54,8 @@ import {
   type CampaignUpdate,
 } from "../domain/captacaoCampanha.ts";
 import { audit } from "./captacaoAudit.ts";
+import { CaptacaoCampanhaMetaModel } from "../infra/CaptacaoCampanhaMeta.ts";
+import { applyCustomGoals, loadGoalsView } from "./captacaoCampanhaMetas.ts";
 import { invalidateAvailability } from "./captacaoAvailabilityCache.ts";
 import {
   SLUG_TAKEN,
@@ -249,7 +252,7 @@ function mapWriteError(err: unknown): never {
 
 /** Corpo validado -> colunas. Só as chaves presentes viram dado (update parcial); null limpa os opcionais. */
 function toPersistedData(input: CampaignUpdate): Prisma.CaptacaoCampanhaUncheckedUpdateInput {
-  const { startsOn, endsOn, goalByBloodType, requiredFields, ...rest } = input;
+  const { startsOn, endsOn, goalByBloodType, requiredFields, customGoals: _customGoals, ...rest } = input;
   const data: Record<string, unknown> = { ...rest };
   if (startsOn !== undefined) data.startsOn = dateKeyToDb(startsOn);
   if (endsOn !== undefined) data.endsOn = dateKeyToDb(endsOn);
@@ -287,7 +290,8 @@ async function invalidateCampaignAgendas(campanhaId: number) {
 
 async function buildDetail(c: CampaignSource, now: Date): Promise<CampaignDetail> {
   const [counts, agendas] = await Promise.all([CaptacaoCampanhaModel.counts([c.id]), CaptacaoCampanhaModel.agendas(c.id)]);
-  return { ...toListItem(c, counts.get(c.id), now), agendas, agendaPrefill: toAgendaPrefill(c) };
+  const goals = await loadGoalsView(c.id, counts.get(c.id)?.byStatus.COMPARECEU ?? 0);
+  return { ...toListItem(c, counts.get(c.id), now), agendas, agendaPrefill: toAgendaPrefill(c), ...goals };
 }
 
 // ─── Casos de uso ───────────────────────────────────────────────────────────
@@ -325,6 +329,7 @@ export async function createCampaign(body: unknown, actor: Actor): Promise<Campa
         tx,
       );
       await audit("CREATE_CAMPAIGN", actor.userId, actor.now, [{ details: { campaignId: row.id } }], tx);
+      if (input.customGoals) await applyCustomGoals(tx, row.id, input.customGoals, actor.userId, actor.now);
       return row;
     });
     return buildDetail(created, actor.now);
@@ -409,6 +414,7 @@ export async function updateCampaign(id: number, body: unknown, actor: Actor): P
       }
       const row = await CaptacaoCampanhaModel.update(id, data, tx);
       await audit("UPDATE_CAMPAIGN", actor.userId, actor.now, [{ details: { campaignId: id, fields: Object.keys(patch).sort() } }], tx);
+      if (patch.customGoals) await applyCustomGoals(tx, id, patch.customGoals, actor.userId, actor.now);
       return { saved: row, periodChanged: periodChanged || windowChanged };
     });
     if (periodChanged) await invalidateCampaignAgendas(id);
@@ -449,6 +455,9 @@ export async function changeCampaignStatus(id: number, body: unknown, actor: Act
 const HAS_AGENDAS = (count?: number) =>
   new CaptacaoError(409, "HAS_AGENDAS", "A campanha tem agendas vinculadas; não pode ser excluída", undefined, count == null ? undefined : { agendas: count });
 
+const HAS_GOAL_ANSWERS = () =>
+  new CaptacaoError(409, "HAS_GOAL_ANSWERS", "Há respostas de agendamentos às metas da campanha; ela não pode ser excluída");
+
 export async function deleteCampaign(id: number, actor: Actor): Promise<void> {
   assertManagement(actor);
   await requireCampaign(id);
@@ -457,6 +466,8 @@ export async function deleteCampaign(id: number, actor: Actor): Promise<void> {
       await lockCampaign(tx, id);
       const agendas = await CaptacaoCampanhaModel.countAgendas(id, tx);
       if (agendas > 0) throw HAS_AGENDAS(agendas);
+      // Agenda desvinculada pode ter deixado respostas às metas: o histórico (FK RESTRICT) barra a exclusão.
+      if (await CaptacaoCampanhaMetaModel.hasAnswers(id, tx)) throw HAS_GOAL_ANSWERS();
       await CaptacaoCampanhaModel.delete(id, tx);
       await audit("DELETE_CAMPAIGN", actor.userId, actor.now, [{ details: { campaignId: id } }], tx);
     });

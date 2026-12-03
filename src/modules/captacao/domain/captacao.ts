@@ -89,6 +89,8 @@ export const LIMITS = {
     /** Página máxima da listagem de campanhas. */
     pageMax: 100,
   },
+  /** Metas personalizadas/situações por campanha (teto de perguntas; o resto dos limites vive em captacaoMetas.GOAL_LIMITS). */
+  campaignGoals: { metasMax: 10, situacoesMax: 10 },
   /** Tipos de ação (espelham o CHECK da migration 20261206000001_captacao_tipos_acao). */
   actionType: {
     nome: { min: 2, max: 60 },
@@ -689,6 +691,17 @@ export const AnswerValueSchema = z.union([
 ]);
 export type AnswerValue = z.infer<typeof AnswerValueSchema>;
 
+/** `campaignAnswers` do POST público: meta -> id da opção escolhida; situação -> marcada (true) ou não. Valor é validado contra as perguntas em captacaoMetas. */
+export const CampaignAnswersSchema = z
+  .object({
+    metas: z.record(z.string().regex(/^\d{1,9}$/), z.number().int().min(1).max(2_147_483_647)).default({}),
+    situacoes: z.record(z.string().regex(/^\d{1,9}$/), z.boolean()).default({}),
+  })
+  .refine(
+    (a) => Object.keys(a.metas).length <= LIMITS.campaignGoals.metasMax && Object.keys(a.situacoes).length <= LIMITS.campaignGoals.situacoesMax,
+    "Respostas demais",
+  );
+
 export type PublicAppointmentOptions = {
   /** Agenda com questionário publicado: exige `healthConsent: true` (consentimento específico de saúde). */
   requiresHealthConsent?: boolean;
@@ -708,6 +721,8 @@ export function buildPublicAppointmentSchema(requiredFields: RequiredFields, opt
       .record(z.string().max(50), AnswerValueSchema)
       .refine((a) => Object.keys(a).length <= LIMITS.questionsMax, "Respostas demais")
       .default({}),
+    /** Respostas às perguntas de meta/situação da campanha (só existem em agenda de campanha; ver captacaoMetas). */
+    campaignAnswers: CampaignAnswersSchema.optional(),
     consent: z.literal(true, { errorMap: () => ({ message: "É necessário aceitar o aviso de privacidade" }) }),
     consentVersion: z.string().trim().min(1).max(40),
     healthConsent: opts.requiresHealthConsent

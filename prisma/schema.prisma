@@ -543,12 +543,14 @@ model CaptacaoCampanha {
   budgetActual        Decimal?  @map("budget_actual") @db.Decimal(12, 2)
   createdBy           Int?      @map("created_by")
 
-  agendas  CaptacaoAgenda[]
-  partner  CaptacaoParceiro? @relation(fields: [partnerId], references: [id], onDelete: Restrict)
-  tipoAcao CaptacaoTipoAcao  @relation(fields: [actionTypeId], references: [id], onDelete: Restrict)
+  agendas   CaptacaoAgenda[]
+  metas     CaptacaoCampanhaMeta[]
+  situacoes CaptacaoCampanhaSituacao[]
+  partner   CaptacaoParceiro?          @relation(fields: [partnerId], references: [id], onDelete: Restrict)
+  tipoAcao  CaptacaoTipoAcao           @relation(fields: [actionTypeId], references: [id], onDelete: Restrict)
   /// RESTRICT: unidade/serviço com campanha não é excluído.
-  unit     Unit              @relation(fields: [unitId], references: [id], onDelete: Restrict)
-  service  Service           @relation(fields: [serviceId], references: [id], onDelete: Restrict)
+  unit      Unit                       @relation(fields: [unitId], references: [id], onDelete: Restrict)
+  service   Service                    @relation(fields: [serviceId], references: [id], onDelete: Restrict)
 
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
@@ -627,6 +629,91 @@ model CaptacaoBloqueio {
 
   @@index([agendaId, date])
   @@map("captacao_bloqueios")
+}
+
+/// Meta personalizada da campanha (generaliza goalByBloodType/priorityBloodTypes). tipoResposta: LISTA | SIM_NAO
+/// (SIM_NAO força exatamente as opções Sim/Não). perguntar = a pergunta aparece no agendamento público das agendas da campanha.
+model CaptacaoCampanhaMeta {
+  id            Int     @id @default(autoincrement())
+  campanhaId    Int     @map("campanha_id")
+  nome          String
+  tipoResposta  String  @map("tipo_resposta")
+  perguntar     Boolean @default(false)
+  perguntaTexto String? @map("pergunta_texto")
+  obrigatoria   Boolean @default(false)
+  ordem         Int     @default(0)
+
+  campanha CaptacaoCampanha            @relation(fields: [campanhaId], references: [id], onDelete: Cascade)
+  opcoes   CaptacaoCampanhaMetaOpcao[]
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@index([campanhaId, ordem])
+  @@map("captacao_campanha_metas")
+}
+
+/// Opção de uma meta personalizada. `meta` = alvo numérico (null = sem meta); `prioritaria` = situação prioritária. NUNCA vai ao JSON público.
+model CaptacaoCampanhaMetaOpcao {
+  id          Int     @id @default(autoincrement())
+  metaId      Int     @map("meta_id")
+  nome        String
+  meta        Int?
+  prioritaria Boolean @default(false)
+  ordem       Int     @default(0)
+
+  parent    CaptacaoCampanhaMeta      @relation(fields: [metaId], references: [id], onDelete: Cascade)
+  respostas CaptacaoAgendamentoMeta[]
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@unique([metaId, nome])
+  @@unique([id, metaId])
+  @@map("captacao_campanha_meta_opcoes")
+}
+
+/// Situação prioritária da campanha (resposta sempre Sim/Não). Resposta Sim = linha em captacao_agendamento_metas.
+model CaptacaoCampanhaSituacao {
+  id            Int     @id @default(autoincrement())
+  campanhaId    Int     @map("campanha_id")
+  nome          String
+  meta          Int?
+  perguntar     Boolean @default(false)
+  perguntaTexto String? @map("pergunta_texto")
+  ordem         Int     @default(0)
+
+  campanha  CaptacaoCampanha          @relation(fields: [campanhaId], references: [id], onDelete: Cascade)
+  respostas CaptacaoAgendamentoMeta[]
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@index([campanhaId, ordem])
+  @@map("captacao_campanha_situacoes")
+}
+
+/// Resposta do doador às perguntas de meta/situação da campanha. Uma linha = opção escolhida (metaId + metaOpcaoId) OU
+/// situação marcada "Sim" (situacaoId); "Não" = ausência de linha. FK RESTRICT: opção/situação com resposta não é apagada.
+/// Sem dado pessoal além do vínculo com o agendamento (apagada no cancelamento/exclusão; mantida após a anonimização, só como agregado).
+model CaptacaoAgendamentoMeta {
+  id            Int  @id @default(autoincrement())
+  agendamentoId Int  @map("agendamento_id")
+  metaId        Int? @map("meta_id")
+  metaOpcaoId   Int? @map("meta_opcao_id")
+  situacaoId    Int? @map("situacao_id")
+
+  agendamento CaptacaoAgendamento        @relation(fields: [agendamentoId], references: [id], onDelete: Cascade)
+  opcao       CaptacaoCampanhaMetaOpcao? @relation(fields: [metaOpcaoId, metaId], references: [id, metaId], onDelete: Restrict)
+  situacao    CaptacaoCampanhaSituacao?  @relation(fields: [situacaoId], references: [id], onDelete: Restrict)
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@unique([agendamentoId, metaId], map: "captacao_agendamento_metas_meta_key", where: raw("meta_id IS NOT NULL"))
+  @@unique([agendamentoId, situacaoId], map: "captacao_agendamento_metas_situacao_key", where: raw("situacao_id IS NOT NULL"))
+  @@index([metaOpcaoId])
+  @@index([situacaoId])
+  @@map("captacao_agendamento_metas")
 }
 
 /// Questionário versionado. status: DRAFT | PUBLISHED | ARCHIVED (publicado é imutável).
@@ -761,6 +848,7 @@ model CaptacaoAgendamento {
   questionario         CaptacaoQuestionario?         @relation(fields: [questionarioId], references: [id], onDelete: Restrict)
   consentGlobalVersion CaptacaoGlobalConsentVersion? @relation(fields: [consentGlobalVersionId], references: [id], onDelete: Restrict)
   respostas            CaptacaoResposta[]
+  metaRespostas        CaptacaoAgendamentoMeta[]
   emails               CaptacaoEmailOutbox[]
 
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)

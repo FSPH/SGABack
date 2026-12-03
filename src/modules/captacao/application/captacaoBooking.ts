@@ -81,6 +81,9 @@ import {
   type BookingResolution,
   type DeliveryPolicy,
 } from "../domain/captacaoDelivery.ts";
+import { CaptacaoCampanhaMetaModel } from "../infra/CaptacaoCampanhaMeta.ts";
+import { loadPublicCampaignQuestions } from "./captacaoCampanhaMetas.ts";
+import { validateCampaignAnswers, type PublicCampaignQuestions } from "../domain/captacaoMetas.ts";
 import { campaignBlocksOffer, campaignBookingWindow, type CampaignGate, type PublicCampaign } from "../domain/captacaoCampanha.ts";
 import { CaptacaoCampanhaModel } from "../infra/CaptacaoCampanha.ts";
 import { audit } from "./captacaoAudit.ts";
@@ -302,7 +305,12 @@ export function toPublicCampaign(campaign: { name: string; publicText: string | 
   return { name: campaign.name, publicText: campaign.publicText ?? null, startsOn: toDateKey(campaign.startsOn), endsOn: toDateKey(campaign.endsOn) };
 }
 
-export function toPublicAgenda(agenda: AgendaWithSchedule, questionnaire: QuestionarioFull | null, consent: GlobalConsent) {
+export function toPublicAgenda(
+  agenda: AgendaWithSchedule,
+  questionnaire: QuestionarioFull | null,
+  consent: GlobalConsent,
+  campaignQuestions: PublicCampaignQuestions | null = null,
+) {
   const policy = agendaAgePolicy(agenda);
   const range = hasAgePolicy(policy) ? effectiveAgeRange(policy) : null;
   const minors = hasAgePolicy(policy) && allowsMinors(policy);
@@ -343,6 +351,11 @@ export function toPublicAgenda(agenda: AgendaWithSchedule, questionnaire: Questi
     /** Há questionário: o POST exige `healthConsent: true` (texto em healthConsentText). */
     requiresHealthConsent: questionnaire != null,
     healthConsentText: questionnaire ? consent.healthConsentText : null,
+    /**
+     * Perguntas de meta/situação da campanha (whitelist: texto, tipo, obrigatoriedade e opções; NUNCA alvo numérico nem
+     * prioritária). O POST responde em `campaignAnswers: { metas: { [id]: opcaoId }, situacoes: { [id]: boolean } }`.
+     */
+    campaignQuestions,
     questionario: questionnaire
       ? {
           version: questionnaire.version,
@@ -363,7 +376,8 @@ export function toPublicAgenda(agenda: AgendaWithSchedule, questionnaire: Questi
 export async function getPublicAgenda(slug: string) {
   const consent = await publicGlobalConsent();
   const agenda = await loadActiveAgenda(slug, consent);
-  return toPublicAgenda(agenda, await publishedQuestionnaire(agenda), consent);
+  const [questionnaire, campaignQuestions] = await Promise.all([publishedQuestionnaire(agenda), loadPublicCampaignQuestions(agenda.campanhaId)]);
+  return toPublicAgenda(agenda, questionnaire, consent, campaignQuestions);
 }
 
 const positiveIntParam = z
@@ -681,6 +695,9 @@ export async function evaluateAppointment(agenda: AgendaWithSchedule, parsed: Pa
   if (result.status === "invalid") throw new CaptacaoError(400, "VALIDATION_ERROR", "Dados inválidos", result.fields);
   if (result.status === "ineligible") throw INELIGIBLE();
   const guardianConsent = assertAge(agenda, parsed);
+  // Perguntas de meta/situação da campanha: erro por campo (400) antes de qualquer lock; reconferidas sob o lock no POST.
+  const campaign = validateCampaignAnswers(await loadPublicCampaignQuestions(agenda.campanhaId), parsed.input.campaignAnswers);
+  if (campaign.ok === false) throw new CaptacaoError(400, "VALIDATION_ERROR", "Dados inválidos", campaign.fields);
 
   return { ...parsed, answers: result.answers, questionarioId: questionnaire?.id ?? null, guardianConsent };
 }
@@ -773,6 +790,9 @@ function createAppointmentTx(agendaId: number, campanhaId: number | null, prepar
     }
     if (consent.version !== prepared.input.consentVersion) throw CONSENT_OUTDATED(consent.version);
     const guardianConsent = assertAge(agenda, prepared);
+    // Metas/situações da campanha lidas sob o lock FOR SHARE (o replace-all do admin espera): se mudaram desde a validação, recomeça.
+    const campaignAnswers = validateCampaignAnswers(await loadPublicCampaignQuestions(campanhaId, tx), prepared.input.campaignAnswers);
+    if (campaignAnswers.ok === false) throw AGENDA_CHANGED();
 
     // Pendentes vencidos liberam a vaga (e a chave pessoa/dia do índice parcial) antes da contagem.
     await CaptacaoAgendamentoModel.expirePending(tx, now, agenda.id);
@@ -855,6 +875,12 @@ function createAppointmentTx(agendaId: number, campanhaId: number | null, prepar
       profileConsentSha256: saveProfile ? consent.proofs.PRIVACY!.sha256 : null,
       ipHash: ctx.ipHash,
       respostas: { create: prepared.answers.map((a) => ({ perguntaId: a.perguntaId, value: a.value })) },
+      metaRespostas: {
+        create: [
+          ...campaignAnswers.metas.map((m) => ({ metaId: m.metaId, metaOpcaoId: m.opcaoId })),
+          ...campaignAnswers.situacaoIds.map((situacaoId) => ({ situacaoId })),
+        ],
+      },
     });
 
     if (pending) {
@@ -1008,6 +1034,7 @@ async function cancelInTx(tx: Client, id: number, now: Date, opts: CancelOptions
     return { outcome, emailId: null, agendaId: row.agendaId };
   }
   await CaptacaoAgendamentoModel.deleteRespostas(tx, [id]);
+  await CaptacaoCampanhaMetaModel.deleteAnswers(tx, [id]);
   await CaptacaoEmailOutboxModel.clearConfirmations(tx, [id], now, "CANCELLED");
   if (opts.notify === false || from !== "AGENDADO") return { outcome: "cancelled" as const, emailId: null, agendaId: row.agendaId };
   const email = await enqueueCaptacaoEmail(
@@ -1070,6 +1097,8 @@ export async function eraseByToken(token: string, now: Date) {
     // Antes de anonimizar (depois o CPF/e-mail somem): apaga também o cadastro de doador do par.
     await eraseProfileOfAppointment(tx, row, { by: "SELF", userId: null }, now);
     await anonymizeInTx(tx, [row.id], now);
+    // Pedido do titular: some também a resposta às metas da campanha (a anonimização comum a mantém, só como agregado).
+    await CaptacaoCampanhaMetaModel.deleteAnswers(tx, [row.id]);
     await audit("SELF_ERASE", null, now, [{ agendaId: row.agendaId, agendamentoId: row.id }], tx);
   });
   invalidateAvailability(row.agendaId);

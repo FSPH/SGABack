@@ -8,6 +8,7 @@
 // também limita: fora dela a oferta fecha. Metas são só indicador: nunca bloqueiam.
 import { z } from "zod";
 import { HIDDEN_CHARS_RE } from "./captacaoEmailTemplate.ts";
+import { CustomGoalsSchema, progressPct, type CampaignGoalsDto, type GoalsProgress } from "./captacaoMetas.ts";
 import { DateKeySchema, LIMITS, RequiredFieldsSchema, SLUG_RE, TimeZoneSchema, onlyDigits, queryId, queryInt, type RequiredFields } from "./captacao.ts";
 
 // ─── Domínios fechados ──────────────────────────────────────────────────────
@@ -280,6 +281,8 @@ const campaignShape = {
   internalNotes: optText(C.internalNotes),
   budgetPlanned: opt(BudgetSchema),
   budgetActual: opt(BudgetSchema),
+  /** Metas personalizadas e situações prioritárias: lista COMPLETA (replace-all por id; ver captacaoMetas). Ausente = não muda. */
+  customGoals: CustomGoalsSchema.optional(),
 };
 
 const invariantIssues = (c: CampaignInvariantState, ctx: z.RefinementCtx) => {
@@ -353,9 +356,7 @@ export type CampaignIndicators = {
   };
 };
 
-/** Porcentagem inteira arredondada (sem teto); null sem meta positiva. */
-export const progressPct = (value: number, goal: number | null | undefined): number | null =>
-  goal != null && goal > 0 ? Math.round((value / goal) * 100) : null;
+export { progressPct };
 
 /** Monta os indicadores a partir das contagens agregadas (pura). Metas são só indicador: nunca bloqueiam. */
 export function campaignIndicators(
@@ -468,7 +469,14 @@ export type CampaignAgendaPrefill = {
 };
 
 /** GET /campanhas/:id. */
-export type CampaignDetail = CampaignListItem & { agendas: CampaignAgendaRef[]; agendaPrefill: CampaignAgendaPrefill };
+export type CampaignDetail = CampaignListItem & {
+  agendas: CampaignAgendaRef[];
+  agendaPrefill: CampaignAgendaPrefill;
+  /** Metas personalizadas e situações prioritárias (alvo e prioritária só aqui, na gestão). */
+  goals: CampaignGoalsDto;
+  /** Realizado (COMPARECEU) por opção e situação: só agregados, sem dado pessoal. */
+  goalsProgress: GoalsProgress;
+};
 
 export type CampaignListResponse = { items: CampaignListItem[]; total: number; page: number; limit: number };
 

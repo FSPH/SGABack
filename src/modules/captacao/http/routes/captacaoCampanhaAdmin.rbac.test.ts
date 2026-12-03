@@ -92,6 +92,17 @@ describe("/api/admin/captacao/campanhas: RBAC", () => {
     noCampaignWrites();
   });
 
+  it("customGoals (metas/situações) só pela gestão: atendimento recebe 403 e nenhuma meta é lida ou gravada", async () => {
+    stubBarramento(atendimentoLinks);
+    const body = { customGoals: { metas: [], situacoes: [{ nome: "Gestante" }] } };
+    expect((await call("PUT", "/campanhas/1", { body })).status).toBe(403);
+    expect((await call("POST", "/campanhas", { body: { ...body, name: "X" } })).status).toBe(403);
+    for (const model of ["captacaoCampanhaMeta", "captacaoCampanhaMetaOpcao", "captacaoCampanhaSituacao", "captacaoAgendamentoMeta"]) {
+      for (const fn of Object.values(prismaMock[model]) as any[]) expect(fn).not.toHaveBeenCalled();
+    }
+    noCampaignWrites();
+  });
+
   it("usuário sem link da Captação: 403", async () => {
     stubBarramento([{ id_application: 9, path: "/operador" }]);
     for (const [m, p] of ROUTES) expect((await call(m, p)).status, `${m} ${p}`).toBe(403);

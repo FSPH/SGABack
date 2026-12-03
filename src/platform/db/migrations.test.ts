@@ -7,9 +7,10 @@ import {
   EXPECTED_TRIGGER_DEFS,
   EXPECTED_TRIGGERS,
 } from "./expectedDbObjects.ts";
-import { ACTION_TYPE_AUDIT_ACTIONS, AUDIT_ACTIONS as ALL_AUDIT_ACTIONS } from "../../modules/captacao/application/captacaoAudit.ts";
+import { ACTION_TYPE_AUDIT_ACTIONS, AUDIT_ACTIONS as ALL_AUDIT_ACTIONS, CUSTOM_GOALS_AUDIT_ACTIONS } from "../../modules/captacao/application/captacaoAudit.ts";
 import { normalizeNameKey } from "../../modules/captacao/domain/captacao.ts";
-import { CAMPAIGN_ACTION_TYPES } from "../../modules/captacao/domain/captacaoCampanha.ts";
+import { BLOOD_TYPES, CAMPAIGN_ACTION_TYPES } from "../../modules/captacao/domain/captacaoCampanha.ts";
+import { GOAL_LIMITS } from "../../modules/captacao/domain/captacaoMetas.ts";
 import { legacyActionTypeCode } from "../../modules/captacao/domain/captacaoTipoAcao.ts";
 import { MEDIA_TYPES, ROOM_TYPES, TICKET_STATUSES } from "../../modules/chamada/domain/domains.ts";
 
@@ -18,8 +19,8 @@ import { MEDIA_TYPES, ROOM_TYPES, TICKET_STATUSES } from "../../modules/chamada/
  */
 const DIR = join(process.cwd(), "prisma", "migrations");
 const read = (name: string) => readFileSync(join(DIR, name, "migration.sql"), "utf8");
-/** Ações presentes até a migration 20261205 (as de tipo de ação entram em 20261206000001, testada abaixo). */
-const AUDIT_ACTIONS = ALL_AUDIT_ACTIONS.filter((a) => !(ACTION_TYPE_AUDIT_ACTIONS as readonly string[]).includes(a));
+/** Ações presentes até a migration 20261205 (as de tipo de ação entram em 20261206000001 e as de metas em 20261207000001, testadas abaixo). */
+const AUDIT_ACTIONS = ALL_AUDIT_ACTIONS.filter((a) => !([...ACTION_TYPE_AUDIT_ACTIONS, ...CUSTOM_GOALS_AUDIT_ACTIONS] as readonly string[]).includes(a));
 /** Código legado -> nome do tipo semeado (o backfill da migration 20261206000001). */
 const LEGACY_TO_NAME: Record<string, string> = {
   COLETA_EXTERNA_MOVEL: "Ação externa / móvel",
@@ -292,5 +293,96 @@ describe("20261206000001_captacao_tipos_acao", () => {
     expect(schema).toMatch(/actionTypeId\s+Int\s+@map\("action_type_id"\)/);
     expect(schema).toMatch(/tipoAcao\s+CaptacaoTipoAcao\s+@relation\(fields: \[actionTypeId\], references: \[id\], onDelete: Restrict\)/);
     expect(schema).toContain("@@index([actionTypeId])");
+  });
+});
+
+describe("20261207000001_captacao_metas_personalizadas", () => {
+  const sql = read("20261207000001_captacao_metas_personalizadas");
+  const code = sql.replace(/--.*$/gm, "");
+  const check = (name: string) => new RegExp(String.raw`ADD CONSTRAINT "${name}"\s+CHECK \(([\s\S]*?)\);`).exec(code)![1];
+
+  it("transacional, com lock_timeout, aditiva (nada é dropado) e idempotente; colunas legadas ficam", () => {
+    expect(sql).toMatch(/^BEGIN;\nSET LOCAL lock_timeout = '15s';/m);
+    expect(sql.trimEnd().endsWith("COMMIT;")).toBe(true);
+    expect(code).not.toMatch(/DROP\s+(TABLE|COLUMN)|DELETE\s+FROM|TRUNCATE|ALTER TABLE "captacao_campanhas"/i);
+    expect(code).not.toMatch(/CREATE TABLE (?!IF NOT EXISTS)|CREATE (UNIQUE )?INDEX (?!IF NOT EXISTS)/);
+    for (const t of ["captacao_campanha_metas", "captacao_campanha_meta_opcoes", "captacao_campanha_situacoes", "captacao_agendamento_metas"]) {
+      expect(code).toContain(`CREATE TABLE IF NOT EXISTS "${t}"`);
+    }
+    for (const m of code.matchAll(/ADD CONSTRAINT "([^"]+)"/g)) expect(code).toContain(`DROP CONSTRAINT IF EXISTS "${m[1]}"`);
+  });
+
+  it("CHECKs espelham os limites do domínio (GOAL_LIMITS) e o tipo de resposta", () => {
+    const metas = check("captacao_campanha_metas_check");
+    expect(metas).toContain(`BETWEEN 1 AND ${GOAL_LIMITS.metaNome}`);
+    expect(metas).toContain(`BETWEEN 1 AND ${GOAL_LIMITS.perguntaTexto}`);
+    expect(metas).toContain(`IN ('LISTA', 'SIM_NAO')`);
+    expect(metas).toContain(`"perguntar" = false OR "pergunta_texto" IS NOT NULL`);
+    expect(metas).toContain(`"obrigatoria" = false OR "perguntar" = true`);
+    const opcoes = check("captacao_campanha_meta_opcoes_check");
+    expect(opcoes).toContain(`BETWEEN 1 AND ${GOAL_LIMITS.opcaoNome}`);
+    expect(opcoes).toContain(`"meta" BETWEEN 1 AND ${GOAL_LIMITS.alvoMax}`);
+    const situacoes = check("captacao_campanha_situacoes_check");
+    expect(situacoes).toContain(`BETWEEN 1 AND ${GOAL_LIMITS.situacaoNome}`);
+    expect(situacoes).toContain(`"meta" BETWEEN 1 AND ${GOAL_LIMITS.alvoMax}`);
+    expect(situacoes).toContain(`BETWEEN 1 AND ${GOAL_LIMITS.perguntaTexto}`);
+  });
+
+  it("opção única por meta e nome; FKs: CASCADE nas definições, RESTRICT nas respostas (histórico preservado)", () => {
+    expect(code).toMatch(/CREATE UNIQUE INDEX IF NOT EXISTS "captacao_campanha_meta_opcoes_meta_id_nome_key" ON "captacao_campanha_meta_opcoes"\("meta_id", "nome"\)/);
+    expect(code).toMatch(/"captacao_campanha_metas_campanha_id_fkey"\s+FOREIGN KEY \("campanha_id"\) REFERENCES "captacao_campanhas"\("id"\) ON DELETE CASCADE/);
+    expect(code).toMatch(/"captacao_campanha_meta_opcoes_meta_id_fkey"\s+FOREIGN KEY \("meta_id"\) REFERENCES "captacao_campanha_metas"\("id"\) ON DELETE CASCADE/);
+    expect(code).toMatch(/"captacao_campanha_situacoes_campanha_id_fkey"\s+FOREIGN KEY \("campanha_id"\) REFERENCES "captacao_campanhas"\("id"\) ON DELETE CASCADE/);
+    expect(code).toMatch(/"captacao_agendamento_metas_agendamento_id_fkey"\s+FOREIGN KEY \("agendamento_id"\) REFERENCES "captacao_agendamentos"\("id"\) ON DELETE CASCADE/);
+    expect(code).toMatch(/FOREIGN KEY \("meta_opcao_id", "meta_id"\) REFERENCES "captacao_campanha_meta_opcoes"\("id", "meta_id"\) ON DELETE RESTRICT/);
+    expect(code).toMatch(/FOREIGN KEY \("situacao_id"\) REFERENCES "captacao_campanha_situacoes"\("id"\) ON DELETE RESTRICT/);
+  });
+
+  it("resposta é OU opção de meta OU situação; uma opção por meta e uma marcação por situação, por agendamento", () => {
+    const c = check("captacao_agendamento_metas_check");
+    expect(c).toContain(`"meta_id" IS NOT NULL AND "meta_opcao_id" IS NOT NULL AND "situacao_id" IS NULL`);
+    expect(c).toContain(`"meta_id" IS NULL AND "meta_opcao_id" IS NULL AND "situacao_id" IS NOT NULL`);
+    expect(code).toMatch(/UNIQUE INDEX IF NOT EXISTS "captacao_agendamento_metas_meta_key" ON "captacao_agendamento_metas"\("agendamento_id", "meta_id"\) WHERE meta_id IS NOT NULL/);
+    expect(code).toMatch(/UNIQUE INDEX IF NOT EXISTS "captacao_agendamento_metas_situacao_key" ON "captacao_agendamento_metas"\("agendamento_id", "situacao_id"\) WHERE situacao_id IS NOT NULL/);
+  });
+
+  it("backfill: meta 'Tipo sanguíneo' só p/ campanha com JSON ou prioridade não vazios, 8 tipos na ordem, idempotente (NOT EXISTS + ON CONFLICT)", () => {
+    const metaInsert = /INSERT INTO "captacao_campanha_metas"[\s\S]*?;\n/.exec(code)![0];
+    expect(metaInsert).toContain("'Tipo sanguíneo', 'LISTA', false, false");
+    expect(metaInsert).toContain(`"goal_by_blood_type" IS NOT NULL AND c."goal_by_blood_type" <> '{}'::jsonb`);
+    expect(metaInsert).toContain(`cardinality(c."priority_blood_types") > 0`);
+    expect(metaInsert).toMatch(/NOT EXISTS \(SELECT 1 FROM "captacao_campanha_metas" m WHERE m\."campanha_id" = c\."id" AND m\."nome" = 'Tipo sanguíneo'\)/);
+    const opcaoInsert = /INSERT INTO "captacao_campanha_meta_opcoes"[\s\S]*?;\n/.exec(code)![0];
+    const values = [...opcaoInsert.matchAll(/\('([A-Z+-]+)', (\d)\)/g)].map((m) => [m[1], Number(m[2])]);
+    expect(values).toEqual(BLOOD_TYPES.map((t, i) => [t, i]));
+    expect(opcaoInsert).toContain(`t."nome" = ANY (c."priority_blood_types")`);
+    expect(opcaoInsert).toContain(`LEAST((c."goal_by_blood_type" ->> t."nome")::bigint, ${GOAL_LIMITS.alvoMax})`);
+    expect(opcaoInsert).toMatch(/NOT EXISTS \(SELECT 1 FROM "captacao_campanha_meta_opcoes" o WHERE o\."meta_id" = m\."id"\)/);
+    expect(opcaoInsert).toContain('ON CONFLICT ("meta_id", "nome") DO NOTHING');
+    // tabelas e CHECKs existem ANTES do backfill
+    expect(code.indexOf("captacao_campanha_meta_opcoes_check")).toBeLessThan(code.indexOf("INSERT INTO \"captacao_campanha_metas\""));
+  });
+
+  it("ação de auditoria nova no lookup == CUSTOM_GOALS_AUDIT_ACTIONS", () => {
+    const block = /INSERT INTO "captacao_audit_actions" \("code"\) VALUES([\s\S]*?)ON CONFLICT/.exec(sql)!;
+    const actions = [...block[1].matchAll(/\('([A-Z_]+)'\)/g)].map((m) => m[1]);
+    expect([...actions].sort()).toEqual([...CUSTOM_GOALS_AUDIT_ACTIONS].sort());
+    expect([...ALL_AUDIT_ACTIONS]).toEqual(expect.arrayContaining(actions));
+  });
+
+  it("schema.prisma casa: models, FK composta da resposta e únicos parciais", () => {
+    const schema = readFileSync(join(process.cwd(), "prisma", "schema.prisma"), "utf8");
+    for (const m of [
+      /@@map\("captacao_campanha_metas"\)/,
+      /@@map\("captacao_campanha_meta_opcoes"\)/,
+      /@@map\("captacao_campanha_situacoes"\)/,
+      /@@map\("captacao_agendamento_metas"\)/,
+      /@@unique\(\[metaId, nome\]\)/,
+      /fields: \[metaOpcaoId, metaId\], references: \[id, metaId\], onDelete: Restrict/,
+      /@@unique\(\[agendamentoId, metaId\], map: "captacao_agendamento_metas_meta_key", where: raw\("meta_id IS NOT NULL"\)\)/,
+      /@@unique\(\[agendamentoId, situacaoId\], map: "captacao_agendamento_metas_situacao_key", where: raw\("situacao_id IS NOT NULL"\)\)/,
+    ]) {
+      expect(schema).toMatch(m);
+    }
   });
 });

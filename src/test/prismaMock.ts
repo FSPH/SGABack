@@ -98,6 +98,17 @@ export function createPrismaMock() {
     captacaoRegraInelegibilidade: crud(),
     captacaoAgendamento: { ...crud(), findMany: vi.fn(async () => []) },
     captacaoResposta: crud(),
+    // Metas personalizadas: sem metas/respostas por padrão (listas vazias; deleteMany como o Prisma devolve).
+    captacaoCampanhaMeta: { ...crud(), findMany: vi.fn(async () => []), deleteMany: vi.fn(async () => ({ count: 0 })) },
+    captacaoCampanhaMetaOpcao: { ...crud(), deleteMany: vi.fn(async () => ({ count: 0 })) },
+    captacaoCampanhaSituacao: { ...crud(), findMany: vi.fn(async () => []), deleteMany: vi.fn(async () => ({ count: 0 })) },
+    captacaoAgendamentoMeta: {
+      ...crud(),
+      findMany: vi.fn(async () => []),
+      findFirst: vi.fn(async () => null),
+      groupBy: vi.fn(async () => []),
+      deleteMany: vi.fn(async () => ({ count: 0 })),
+    },
     captacaoEmailOutbox: crud(),
     // deleteMany como o Prisma devolve ({ count }): a varredura de pendentes limpa o orçamento a cada rodada
     captacaoEmailQuota: { ...crud(), deleteMany: vi.fn(async () => ({ count: 0 })) },
