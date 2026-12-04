@@ -5,6 +5,7 @@ import authMiddleware from "../../../../platform/auth/authMiddleware.ts";
 import campanhas from "./captacaoCampanhaAdmin.ts";
 import parceiros from "./captacaoParceiroAdmin.ts";
 import tiposAcao from "./captacaoTipoAcaoAdmin.ts";
+import pagina from "./captacaoPaginaAdmin.ts";
 import { requireNumericId } from "../../../../platform/http/params.ts";
 import requireAdmin from "../../../../platform/auth/requireAdmin.ts";
 import { requireCaptacaoByLevel, type AttendanceRoute } from "../captacaoAuth.ts";
@@ -63,6 +64,7 @@ captacaoAdmin.route("/parceiros", parceiros);
 
 // ── Tipos de ação das campanhas (idem: só gestão) ──
 captacaoAdmin.route("/tipos-acao", tiposAcao);
+captacaoAdmin.route("/pagina", pagina);
 
 // ── Agendas ───────────────────────────────────────────────────────────────────
 captacaoAdmin.get("/agendas", ctl.listAgendas);

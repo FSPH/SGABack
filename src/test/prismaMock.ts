@@ -90,6 +90,8 @@ export function createPrismaMock() {
     captacaoCampanha: crud(),
     captacaoParceiro: crud(),
     captacaoTipoAcao: crud(),
+    // Página de agendamento: padrões do banco (publicada, todos os serviços, regras ligadas).
+    captacaoPaginaAgendamento: { ...crud(), upsert: vi.fn(async () => ({ id: 1, published: true, title: "Agende seu atendimento", subtitle: "", headerName: "", logoUrl: null, servicesMode: "all", serviceIds: [], allowSaveData: true, allowRecover: true, allowCancel: true, emptyMessage: "", receiptMessage: "", embedDomains: [], embedEvents: true, updatedAt: new Date(0) })) },
     captacaoAgendaRegra: crud(),
     captacaoBloqueio: crud(),
     captacaoQuestionario: crud(),

@@ -55,6 +55,8 @@ captacaoPublic.use(async (c, next) => {
 });
 
 captacaoPublic.get("/agendas", rateLimitByIp(readLimiter, "read"), ctl.listAgendas);
+/** Configuração da página de agendamento (aparência, regras, textos, sites autorizados): só o que a vitrine precisa. */
+captacaoPublic.get("/pagina", rateLimitByIp(readLimiter, "read"), ctl.page);
 captacaoPublic.get("/filtros", rateLimitByIp(readLimiter, "read"), ctl.filters);
 /** Convite da campanha fechada (sem auth; whitelist estrita; REPLACED idêntico para tudo que não for um convite vigente). */
 captacaoPublic.get("/convite/:slug", rateLimitByIp(inviteLimiter, "invite"), ctl.invite);

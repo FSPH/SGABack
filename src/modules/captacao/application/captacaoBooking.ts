@@ -90,6 +90,7 @@ import { CaptacaoCampanhaModel } from "../infra/CaptacaoCampanha.ts";
 import { audit } from "./captacaoAudit.ts";
 import { getCachedAvailability, invalidateAvailability, setCachedAvailability } from "./captacaoAvailabilityCache.ts";
 import { captacaoSetting, donorProfileEnabled, publicLinksProblem } from "./captacaoConfig.ts";
+import { CaptacaoPaginaModel } from "../infra/CaptacaoPaginaAgendamento.ts";
 import { eraseProfileOfAppointment, profileEligible, saveProfileFromAppointment } from "./captacaoDonor.ts";
 import { CaptacaoGlobalConsentModel } from "../infra/CaptacaoGlobalConsent.ts";
 import {
@@ -460,8 +461,14 @@ const compareAgendas = (a: AgendaCursor, b: AgendaCursor) => nameCollator.compar
  */
 async function offeredAgendas(filter: { unitId?: number; serviceId?: number } = {}) {
   const consent = await publicGlobalConsent();
+  // Página fora do ar: a vitrine fica vazia. "Serviços exibidos": só os escolhidos aparecem na vitrine.
+  const page = await CaptacaoPaginaModel.get();
+  if (!page.published) return [];
   const candidates = await CaptacaoAgendaModel.listActive(filter);
-  return candidates.filter((a) => !isClosedAudience(a.campanha) && offerProblems(a, consent).length === 0).sort(compareAgendas);
+  return candidates
+    .filter((a) => !isClosedAudience(a.campanha) && offerProblems(a, consent).length === 0)
+    .filter((a) => page.servicesMode === "all" || page.serviceIds.includes(a.serviceId))
+    .sort(compareAgendas);
 }
 
 /** Agendas oferecidas de UMA campanha (a página do convite); a autorização do convite é de quem chama. */

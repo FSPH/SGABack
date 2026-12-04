@@ -1121,3 +1121,27 @@ model CaptacaoDoadorCodigo {
   @@index([expiresAt])
   @@map("captacao_doador_codigos")
 }
+
+/// Página de agendamento (configuração única, id = 1): aparência, serviços exibidos, regras da vitrine pública, textos e
+/// sites autorizados a incorporar. published = false tira a página do ar.
+model CaptacaoPaginaAgendamento {
+  id             Int      @id @default(1)
+  published      Boolean  @default(true)
+  title          String   @default("Agende seu atendimento")
+  subtitle       String   @default("Escolha o serviço, depois a agenda, o dia e o horário que ficam melhor para você.")
+  headerName     String   @default("") @map("header_name")
+  logoUrl        String?  @map("logo_url")
+  servicesMode   String   @default("all") @map("services_mode")
+  serviceIds     Int[]    @default([]) @map("service_ids")
+  allowSaveData  Boolean  @default(true) @map("allow_save_data")
+  allowRecover   Boolean  @default(true) @map("allow_recover")
+  allowCancel    Boolean  @default(true) @map("allow_cancel")
+  emptyMessage   String   @default("Novos horários são publicados com frequência. Volte em breve.") @map("empty_message")
+  receiptMessage String   @default("") @map("receipt_message")
+  embedDomains   String[] @default([]) @map("embed_domains")
+  embedEvents    Boolean  @default(true) @map("embed_events")
+  updatedAt      DateTime @default(now()) @map("updated_at") @db.Timestamptz(3)
+  updatedBy      Int?     @map("updated_by")
+
+  @@map("captacao_pagina_agendamento")
+}

@@ -17,10 +17,12 @@ import {
   parseAppointmentRequest,
   persistAppointment,
 } from "../../application/captacaoBooking.ts";
+import { CaptacaoPaginaModel } from "../../infra/CaptacaoPaginaAgendamento.ts";
+import { getPublicBookingPage } from "../../application/captacaoPaginaAdmin.ts";
 import { verifyCaptcha } from "../../infra/captacaoCaptcha.ts";
 import { getPublicInvite, resolveInviteShortCode } from "../../application/captacaoConvite.ts";
 import { assertDonorProfileEnabled, eraseDonorWithCode, requestDonorCode, verifyDonorCode } from "../../application/captacaoDonor.ts";
-import { parseOrThrow, readJson, withCaptacaoErrors } from "../../application/captacaoErrors.ts";
+import { CaptacaoError, parseOrThrow, readJson, withCaptacaoErrors } from "../../application/captacaoErrors.ts";
 import { DonorCodeRequestSchema, DonorCodeVerifySchema, type DonorCodeRequestInput, type DonorCodeVerifyInput } from "../../domain/captacao.ts";
 import { agendaDeliveryPolicy } from "../../domain/captacaoDelivery.ts";
 import { CaptacaoPepperError, captacaoHasherFromEnv, requireCaptacaoHasher } from "../../infra/captacaoToken.ts";
@@ -68,9 +70,19 @@ function optionalIpHash(c: Context): string | null {
   }
 }
 
+/** Regras da página de agendamento (configuração única). Falha de leitura não derruba: cai no padrão restritivo só para publicação. */
+async function pageRules() {
+  return CaptacaoPaginaModel.get();
+}
+
+const pageClosed = () => new CaptacaoError(503, "PAGE_UNPUBLISHED", "O agendamento online está temporariamente indisponível");
+
 /** Controller fino das rotas públicas da Captação (sem auth, sem cookie). */
 export const CaptacaoPublicController = {
   listAgendas: withCaptacaoErrors(async (c) => c.json(await listPublicAgendas(c.req.query()))),
+
+  /** Configuração pública da página (aparência, serviços, regras, textos e sites autorizados a incorporar). */
+  page: withCaptacaoErrors(async (c) => c.json(await getPublicBookingPage())),
 
   filters: withCaptacaoErrors(async (c) => c.json(await listPublicFilters())),
 
@@ -96,11 +108,15 @@ export const CaptacaoPublicController = {
    */
   createAppointment: withCaptacaoErrors(async (c) => {
     // Consentimento global SEM cache: a versão aceita tem que ser a vigente no banco (confirmada de novo na transação).
+    const page = await pageRules();
+    if (!page.published) throw pageClosed();
     const consent = await loadFreshConsent();
     const inviteToken = await peekInviteToken(c);
     const agenda = await loadActiveAgenda(slugParam(c), consent, inviteToken);
     assertPublicLinksConfigured(agendaDeliveryPolicy(agenda));
     const body = await readJson(c);
+    // "Guardar meus dados" desligado na página: a intenção de guardar é ignorada (nada é gravado no cadastro de doador).
+    if (!page.allowSaveData && body && typeof body === "object") (body as Record<string, unknown>).saveProfile = false;
     const now = new Date();
     if (isHoneypotTriggered(body)) return c.json(fakeAppointmentResponse(agenda, body, now), 201);
 
@@ -124,6 +140,7 @@ export const CaptacaoPublicController = {
    */
   requestDonorCode: withCaptacaoErrors(async (c) => {
     assertDonorProfileEnabled();
+    if (!(await pageRules()).allowRecover) throw new CaptacaoError(403, "RECOVER_DISABLED", "A recuperação de dados está desligada");
     const input = parseOrThrow(DonorCodeRequestSchema, await readJson(c)) as DonorCodeRequestInput;
     const hasher = requireCaptacaoHasher();
     await verifyCaptcha(input.captchaToken, clientIp(c));
@@ -136,6 +153,7 @@ export const CaptacaoPublicController = {
   /** Código PREFILL válido => dados para pré-preencher; qualquer falha => 400 INVALID_CODE. */
   verifyDonorCode: withCaptacaoErrors(async (c) => {
     assertDonorProfileEnabled();
+    if (!(await pageRules()).allowRecover) throw new CaptacaoError(403, "RECOVER_DISABLED", "A recuperação de dados está desligada");
     const input = parseOrThrow(DonorCodeVerifySchema, await readJson(c)) as DonorCodeVerifyInput;
     const decision = donorVerifyKeyLimiter.hit(requireCaptacaoHasher().donorLookupKey(input.cpf, input.email));
     if (decision.allowed === false) return tooManyRequests(c, decision.retryAfterSeconds);
@@ -158,7 +176,10 @@ export const CaptacaoPublicController = {
   confirmAppointment: withCaptacaoErrors(async (c) => c.json(await confirmByToken(tokenParam(c), new Date()))),
 
   /** O e-mail de cancelamento conta no teto por rede do portador do token (sem pepper: sem teto por rede, o cancelamento segue). */
-  cancelAppointment: withCaptacaoErrors(async (c) => c.json(await cancelByToken(tokenParam(c), new Date(), optionalIpHash(c)))),
+  cancelAppointment: withCaptacaoErrors(async (c) => {
+    if (!(await pageRules()).allowCancel) throw new CaptacaoError(403, "CANCEL_DISABLED", "O cancelamento pelo código está desligado");
+    return c.json(await cancelByToken(tokenParam(c), new Date(), optionalIpHash(c)));
+  }),
 
   /** Exclusão pelo titular (cancela se futuro + anonimiza; apaga também o cadastro de doador do par CPF + e-mail). */
   eraseAppointment: withCaptacaoErrors(async (c) => c.json(await eraseByToken(tokenParam(c), new Date()))),
