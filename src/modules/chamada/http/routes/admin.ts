@@ -571,6 +571,7 @@ admin.get("/display-panels", async (c) => {
       video_playlist: (panel as any).videoPlaylist ? JSON.parse((panel as any).videoPlaylist) : [],
       youtube_loop: (panel as any).youtubeLoop !== undefined ? (panel as any).youtubeLoop : true,
       play_media_audio: panel.playMediaAudio,
+      is_active: panel.isActive ? 1 : 0,
       service_ids: panel.panelServices.map(ps => ps.serviceId),
       room_ids: panel.panelRooms.map(pr => pr.roomId),
       services: panel.panelServices.map(ps => ({ id: ps.serviceId, name: ps.service.name })),
@@ -682,6 +683,15 @@ admin.put("/display-panels/:id", async (c) => {
 
   await broadcastUpdate(null, { type: "display_panels_updated" });
   return c.json({ success: true });
+});
+
+admin.post("/display-panels/:id/toggle", requireNumericId, async (c) => {
+  const id = Number(c.req.param("id"));
+  const panel = await db().displaySettings.findUnique({ where: { id }, select: { isActive: true } });
+  if (!panel) return c.json({ error: "Painel não encontrado" }, 404);
+  await db().displaySettings.update({ where: { id }, data: { isActive: !panel.isActive } });
+  await broadcastUpdate(null, { type: "display_panels_updated" });
+  return c.json({ success: true, is_active: panel.isActive ? 0 : 1 });
 });
 
 admin.delete("/display-panels/:id", async (c) => {

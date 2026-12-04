@@ -302,6 +302,8 @@ model DisplaySettings {
   videoPlaylist  String? @map("video_playlist") // JSON Array com URLs de vídeos locais em ordem
   youtubeLoop    Boolean @default(true) @map("youtube_loop") // Loop no YouTube
   playMediaAudio Boolean @default(false) @map("play_media_audio")
+  /// false = painel desativado: o link público dele fica fora do ar (a configuração é mantida).
+  isActive       Boolean @default(true) @map("is_active")
 
   service       Service?              @relation(fields: [serviceId], references: [id], onDelete: SetNull)
   panelServices DisplayPanelService[]

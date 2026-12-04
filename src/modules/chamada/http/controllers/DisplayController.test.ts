@@ -47,6 +47,12 @@ describe("DisplayController.getDisplayData", () => {
     expect(prisma.ticket.findMany).not.toHaveBeenCalled();
   });
 
+  it("painel desativado responde 404 como se não existisse e não consulta tickets", async () => {
+    prisma.displaySettings.findUnique.mockResolvedValue(panel({ isActive: false, panelRooms: [{ roomId: 7 }] }));
+    expect((await app.request("/display/5")).status).toBe(404);
+    expect(prisma.ticket.findMany).not.toHaveBeenCalled();
+  });
+
   it("painel sem serviço nem sala devolve vazio e não consulta tickets", async () => {
     prisma.displaySettings.findUnique.mockResolvedValue(panel());
     const res = await app.request("/display/1");

@@ -32,6 +32,10 @@ export class DisplayController {
       if (!settings) {
         return c.json({ error: "Painel não encontrado" }, 404);
       }
+      // Painel desativado: o link fica fora do ar (mesma resposta de "não encontrado", sem vazar chamadas).
+      if (settings.isActive === false) {
+        return c.json({ error: "Painel não encontrado" }, 404);
+      }
 
       const serviceIds: number[] = settings.panelServices.map((ps: any) => ps.serviceId);
       const roomIds: number[] = settings.panelRooms.map((pr: any) => pr.roomId);

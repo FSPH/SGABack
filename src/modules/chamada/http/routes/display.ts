@@ -12,6 +12,7 @@ const display = new Hono();
 display.get("/panels", async (c) => {
   try {
     const panels = await db().displaySettings.findMany({
+      where: { isActive: true },
       select: { id: true, name: true, mediaType: true },
       orderBy: { createdAt: "desc" },
     });

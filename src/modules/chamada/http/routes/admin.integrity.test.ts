@@ -11,6 +11,7 @@ const prismaMock: any = {
   service: { delete: vi.fn(), findUnique: vi.fn() },
   serviceCancelReason: { findMany: vi.fn() },
   workflow: { findUnique: vi.fn() },
+  displaySettings: { findUnique: vi.fn(), update: vi.fn() },
   ticket: { findMany: vi.fn(), groupBy: vi.fn() },
   ticketEvent: { findMany: vi.fn() },
   serviceRoom: { deleteMany: vi.fn(), createMany: vi.fn() },
@@ -187,5 +188,17 @@ describe("POST /totems/:id/toggle", () => {
     expect((await (await call("POST", "/totems/3/toggle")).json()).is_active).toBe(1);
     totemModel.findById.mockResolvedValue(null);
     expect((await call("POST", "/totems/3/toggle")).status).toBe(404);
+  });
+});
+
+describe("POST /display-panels/:id/toggle", () => {
+  it("alterna a situação do painel; inexistente => 404", async () => {
+    prismaMock.displaySettings.findUnique.mockResolvedValue({ isActive: true });
+    expect(await (await call("POST", "/display-panels/8/toggle")).json()).toEqual({ success: true, is_active: 0 });
+    expect(prismaMock.displaySettings.update).toHaveBeenCalledWith({ where: { id: 8 }, data: { isActive: false } });
+    prismaMock.displaySettings.findUnique.mockResolvedValue({ isActive: false });
+    expect((await (await call("POST", "/display-panels/8/toggle")).json()).is_active).toBe(1);
+    prismaMock.displaySettings.findUnique.mockResolvedValue(null);
+    expect((await call("POST", "/display-panels/8/toggle")).status).toBe(404);
   });
 });
