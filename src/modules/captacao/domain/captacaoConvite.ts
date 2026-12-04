@@ -63,6 +63,8 @@ export type PublicAgendaListItem = {
   description: string | null;
   unit: { id: number; name: string } | null;
   service: { id: number; name: string } | null;
+  /** Agrupamento da vitrine: tipo de ação da campanha (`campaign: true`) ou o atendimento regular (agenda sem campanha). */
+  category: { name: string; description: string | null; campaign: boolean };
 };
 
 /** Estados da página do convite. REPLACED cobre também token inválido, slug inexistente e campanha não fechada (sem enumeração). */

@@ -21,6 +21,8 @@ export const campanhaGateSelect = {
   endsOn: true,
   bookingOpensAt: true,
   bookingClosesAt: true,
+  /** Categoria pública da vitrine (nome e descrição do tipo de ação; nada mais do tipo). */
+  tipoAcao: { select: { nome: true, descricao: true } },
 } satisfies Prisma.CaptacaoCampanhaSelect;
 
 const scheduleInclude = {

@@ -478,9 +478,15 @@ export async function offeredAgendasOfCampaign(campanhaId: number, now: Date = n
   return candidates.filter((a) => offerProblems(a, consent, now).length === 0).sort(compareAgendas);
 }
 
+/** Categoria pública: o tipo de ação da campanha, ou "Atendimento regular" para a agenda permanente. */
+export function publicCategory(campanha: { tipoAcao?: { nome: string; descricao: string | null } | null } | null | undefined): PublicAgendaListItem["category"] {
+  if (campanha) return { name: campanha.tipoAcao?.nome ?? "Campanha", description: campanha.tipoAcao?.descricao ?? null, campaign: true };
+  return { name: "Atendimento regular", description: "Agendas permanentes das unidades, o ano todo.", campaign: false };
+}
+
 /** Item da vitrine (whitelist: slug, nome, descrição e {id,name} de unidade/serviço; ausentes => null). */
 export async function toPublicAgendaListItems(
-  agendas: { slug: string; name: string; description: string | null; unitId: number; serviceId: number }[],
+  agendas: { slug: string; name: string; description: string | null; unitId: number; serviceId: number; campanha?: { tipoAcao?: { nome: string; descricao: string | null } | null } | null }[],
 ): Promise<PublicAgendaListItem[]> {
   const names = await chamada.namesOf(
     [...new Set(agendas.map((a) => a.unitId))],
@@ -490,6 +496,7 @@ export async function toPublicAgendaListItems(
     slug: a.slug,
     name: a.name,
     description: a.description,
+    category: publicCategory(a.campanha),
     unit: names.units.has(a.unitId) ? { id: a.unitId, name: names.units.get(a.unitId)! } : null,
     service: names.services.has(a.serviceId) ? { id: a.serviceId, name: names.services.get(a.serviceId)! } : null,
   }));

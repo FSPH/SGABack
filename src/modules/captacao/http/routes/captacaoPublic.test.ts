@@ -108,6 +108,7 @@ describe("GET /agendas e /agendas/:slug", () => {
           slug: "doacao-sangue",
           name: "Doação de sangue",
           description: null,
+          category: { name: "Atendimento regular", description: "Agendas permanentes das unidades, o ano todo.", campaign: false },
           unit: { id: 1, name: "Hemocentro" },
           service: { id: 2, name: "Doação" },
         },
@@ -131,7 +132,8 @@ describe("GET /agendas e /agendas/:slug", () => {
   it("não vaza campos além da whitelist (nem ids de agenda, capacidade, regras, políticas)", async () => {
     const body = await (await get("/agendas")).json();
     expect(Object.keys(body).sort()).toEqual(["agendas", "nextCursor"]);
-    expect(Object.keys(body.agendas[0]).sort()).toEqual(["description", "name", "service", "slug", "unit"]);
+    expect(Object.keys(body.agendas[0]).sort()).toEqual(["category", "description", "name", "service", "slug", "unit"]);
+    expect(Object.keys(body.agendas[0].category).sort()).toEqual(["campaign", "description", "name"]);
     expect(Object.keys(body.agendas[0].unit).sort()).toEqual(["id", "name"]);
     expect(Object.keys(body.agendas[0].service).sort()).toEqual(["id", "name"]);
     const json = JSON.stringify(body);
