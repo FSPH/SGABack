@@ -743,6 +743,12 @@ describe("instrumentação de eventos de ticket (analytics)", () => {
     expect(await res.json()).toEqual([{ id: 31, label: "Desistiu", sortOrder: 0 }]);
     expect(prismaMock.serviceCancelReason.findMany.mock.calls.at(-1)?.[0].where).toEqual({ serviceId: 5, isActive: true });
 
+    prismaMock.ticket.findFirst = vi.fn(async () => ({ serviceId: 5 }));
+    prismaMock.serviceCancelReason.findMany.mockResolvedValueOnce([{ id: 32, label: "Pela senha", sortOrder: 0 }]);
+    res = await buildApp().request("/api/operator/rooms/1/cancel-reasons?ticketId=42", { headers: { "x-user": JSON.stringify({ id: 5 }) } });
+    expect(await res.json()).toEqual([{ id: 32, label: "Pela senha", sortOrder: 0 }]);
+    expect(prismaMock.ticket.findFirst).toHaveBeenCalledWith({ where: { id: 42, roomId: 1 }, select: { serviceId: true } });
+
     prismaMock.serviceCancelReason.findMany.mockResolvedValueOnce([]);
     prismaMock.roomCancelReason.findMany = vi.fn(async () => [{ id: 2, label: "Erro de cadastro", sortOrder: 0 }]);
     res = await buildApp().request("/api/operator/rooms/1/cancel-reasons?serviceId=5", { headers: { "x-user": JSON.stringify({ id: 5 }) } });

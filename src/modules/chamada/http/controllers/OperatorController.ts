@@ -1062,12 +1062,17 @@ ${noteEntry}` : noteEntry;
   }
 
   /**
-   * Motivos de finalização para o operador. Com `?serviceId=` vêm os do serviço da senha atendida; se o serviço não tem
-   * nenhum cadastrado (ou não foi informado), vêm os motivos antigos da sala.
+   * Motivos de finalização para o operador. Com `?ticketId=` (senha desta sala) ou `?serviceId=` vêm os do serviço da senha
+   * atendida; se o serviço não tem nenhum cadastrado (ou nada foi informado), vêm os motivos antigos da sala.
    */
   static async getRoomCancelReasons(c: Context) {
     const roomId = Number(c.req.param("id"));
-    const serviceId = Number(c.req.query("serviceId"));
+    let serviceId = Number(c.req.query("serviceId"));
+    const ticketId = Number(c.req.query("ticketId"));
+    if (Number.isInteger(ticketId) && ticketId > 0) {
+      const ticket = await db().ticket.findFirst({ where: { id: ticketId, roomId }, select: { serviceId: true } });
+      serviceId = Number(ticket?.serviceId);
+    }
     if (Number.isInteger(serviceId) && serviceId > 0) {
       const byService = await db().serviceCancelReason.findMany({
         where: { serviceId, isActive: true },
