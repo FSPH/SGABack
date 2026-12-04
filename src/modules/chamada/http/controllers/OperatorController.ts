@@ -185,6 +185,12 @@ async function alternationCountFor(roomId: number, room: { priorityAlternationCo
   return link?.workflowStep.priorityAlternationCount ?? room.priorityAlternationCount;
 }
 
+/** Nível de fila de cada senha prioritária (catálogo; senha sem tipo catalogado = nível 1). Maior nível é chamado primeiro. */
+async function levelOfFn(): Promise<(t: { priorityType?: string | null }) => number> {
+  const catalog = await loadPriorityCatalog();
+  return (t) => catalog.get(t.priorityType ?? "")?.level ?? 1;
+}
+
 /** Configuração de alternância de prioridade da sala (últimas chamadas do dia), ou undefined se desligada. */
 async function alternationFor(roomId: number, room: { priorityAlternationCount: number }, startOfDay: Date) {
   const count = await alternationCountFor(roomId, room);
@@ -423,7 +429,7 @@ export class OperatorController {
     const priorityCatalog = await loadPriorityCatalog();
 
     // Próxima senha pela MESMA regra do "Chamar próximo" (prioridade + alternância): a tela marca as demais como "fora da ordem".
-    const nextTicket = getNextTicket(queueTickets, await alternationFor(roomId, room, startOfDay));
+    const nextTicket = getNextTicket(queueTickets, await alternationFor(roomId, room, startOfDay), await levelOfFn());
 
     // Motivo catalogado do encerramento (cancelada/inapta) para o histórico; nunca texto livre.
     const closedIds = history.filter((t: any) => ["cancelled", "unfit"].includes(t.status)).map((t: any) => t.id);
@@ -529,6 +535,7 @@ export class OperatorController {
     }
 
     const alternationConfig = await alternationFor(roomId, room, startOfDay);
+    const levelOf = await levelOfFn();
 
     // Reivindicação atômica: outro operador pode pegar a mesma senha entre a leitura e a escrita.
     // O updateMany condicional (status = waiting) garante um único vencedor; o perdedor tenta a próxima.
@@ -546,7 +553,7 @@ export class OperatorController {
         take: 100,
       });
 
-      const nextTicket = getNextTicket(waitingTickets, alternationConfig);
+      const nextTicket = getNextTicket(waitingTickets, alternationConfig, levelOf);
       if (!nextTicket) return c.json({ error: "Nenhuma senha na fila" }, 404);
 
       const claimed = await prisma.ticket.updateMany({

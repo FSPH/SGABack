@@ -435,9 +435,28 @@ admin.get("/priority-types", async (c) => {
   return c.json(types.map(t => ({
     ...t,
     is_active: t.isActive ? 1 : 0,
-    display_order: t.displayOrder
+    display_order: t.displayOrder,
+    priority_level: t.priorityLevel,
+    icon: t.icon ?? null,
   })));
 });
+
+/** Nível na fila (1 a 99; o 0 é o atendimento normal) e ícone Lucide (letras minúsculas, números e hífen). Ausente = não muda. */
+export const LUCIDE_ICON_RE = /^[a-z0-9]+(-[a-z0-9]+)*$/;
+export function parsePriorityExtras(data: Record<string, unknown>): { ok: true; level?: number; icon?: string | null } | { ok: false; error: string } {
+  const out: { level?: number; icon?: string | null } = {};
+  if (data.priority_level !== undefined) {
+    const n = Number(data.priority_level);
+    if (!Number.isInteger(n) || n < 1 || n > 99) return { ok: false, error: "O nível deve ser um número inteiro de 1 a 99 (0 é o atendimento normal)" };
+    out.level = n;
+  }
+  if (data.icon !== undefined) {
+    if (data.icon === null || data.icon === "") out.icon = null;
+    else if (typeof data.icon === "string" && data.icon.length <= 60 && LUCIDE_ICON_RE.test(data.icon)) out.icon = data.icon;
+    else return { ok: false, error: "Ícone inválido" };
+  }
+  return { ok: true, ...out };
+}
 
 const SCHEDULED_CODE_TAKEN = { error: `O código "${SCHEDULED_PRIORITY_CODE}" é reservado ao tipo Agendado do sistema`, code: "PRIORITY_CODE_RESERVED" };
 const nonEmptyString = (v: unknown) => typeof v === "string" && v.trim().length > 0;
@@ -450,13 +469,17 @@ admin.post("/priority-types", async (c) => {
   if (data.code === SCHEDULED_PRIORITY_CODE && (await db().priorityType.findUnique({ where: { code: data.code }, select: { id: true } }))) {
     return c.json(SCHEDULED_CODE_TAKEN, 409);
   }
+  const extras = parsePriorityExtras(data);
+  if (extras.ok === false) return c.json({ error: extras.error, code: "VALIDATION_ERROR" }, 400);
   const type = await db().priorityType.create({
     data: {
       name: data.name,
-      description: data.description,
-      emoji: data.emoji,
+      description: data.description ?? "",
+      emoji: data.emoji ?? "",
       code: data.code,
       displayOrder: data.display_order || 0,
+      ...(extras.level !== undefined ? { priorityLevel: extras.level } : {}),
+      ...(extras.icon !== undefined ? { icon: extras.icon } : {}),
       isActive: data.is_active !== undefined ? Boolean(data.is_active) : true,
     },
   });
@@ -475,6 +498,8 @@ admin.put("/priority-types/:id", async (c) => {
   const isScheduled = await isScheduledType(id);
   if (data.code !== SCHEDULED_PRIORITY_CODE && isScheduled) return c.json(SCHEDULED_PROTECTED, 409);
   if (data.code === SCHEDULED_PRIORITY_CODE && !isScheduled) return c.json(SCHEDULED_CODE_TAKEN, 409);
+  const extras = parsePriorityExtras(data);
+  if (extras.ok === false) return c.json({ error: extras.error, code: "VALIDATION_ERROR" }, 400);
   await db().priorityType.update({
     where: { id },
     data: {
@@ -483,6 +508,8 @@ admin.put("/priority-types/:id", async (c) => {
       emoji: data.emoji,
       code: data.code,
       displayOrder: data.display_order || 0,
+      ...(extras.level !== undefined ? { priorityLevel: extras.level } : {}),
+      ...(extras.icon !== undefined ? { icon: extras.icon } : {}),
     },
   });
   await broadcastUpdate(null, { type: "priorities_updated" });
@@ -546,7 +573,7 @@ admin.get("/display-panels", async (c) => {
         output.inherited_priorities = await db().priorityType.findMany({
           where: { code: { in: codes }, isActive: true },
           orderBy: { displayOrder: "asc" },
-          select: { code: true, name: true, description: true, emoji: true },
+          select: { code: true, name: true, description: true, emoji: true, icon: true },
         });
       }
     }

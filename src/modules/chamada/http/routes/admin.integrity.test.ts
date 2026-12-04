@@ -21,7 +21,7 @@ vi.mock("../../infra/realtime/websocket.ts", () => ({ broadcastUpdate: vi.fn(), 
 vi.mock("../../../../platform/auth/authMiddleware.ts", () => ({ default: async (_c: any, next: any) => next() }));
 vi.mock("../../../../platform/auth/requireAdmin.ts", () => ({ requireAdminUnlessPublicRead: () => async (_c: any, next: any) => next() }));
 
-const admin = (await import("./admin.ts")).default;
+const { default: admin, parsePriorityExtras } = await import("./admin.ts");
 const app = new Hono();
 app.route("/api/admin", admin);
 const call = (method: string, path: string, body?: unknown) =>
@@ -160,5 +160,17 @@ describe("GET /workflows/:id/diagram", () => {
     expect(body.steps[0]).toMatchObject({ order: 1, name: "Recepção", rooms: ["R1", "R2"], queue: 2, serving: 1 });
     expect(body.steps[1].name).toBe("Etapa 2");
     expect(JSON.stringify(body)).not.toMatch(/customer|cpf/i);
+  });
+});
+
+describe("parsePriorityExtras (nível e ícone do tipo de prioridade)", () => {
+  it("ausente = não muda; nível de 1 a 99; ícone Lucide ou vazio", () => {
+    expect(parsePriorityExtras({})).toEqual({ ok: true });
+    expect(parsePriorityExtras({ priority_level: "3", icon: "hand-heart" })).toEqual({ ok: true, level: 3, icon: "hand-heart" });
+    expect(parsePriorityExtras({ icon: "" })).toEqual({ ok: true, icon: null });
+    expect(parsePriorityExtras({ icon: null })).toEqual({ ok: true, icon: null });
+  });
+  it.each([[{ priority_level: 0 }], [{ priority_level: 100 }], [{ priority_level: 1.5 }], [{ priority_level: "x" }], [{ icon: "Heart" }], [{ icon: "<img onerror=x>" }], [{ icon: "a--b" }], [{ icon: "a".repeat(61) }], [{ icon: 5 }]])("recusa %j", (body) => {
+    expect(parsePriorityExtras(body as Record<string, unknown>).ok).toBe(false);
   });
 });
