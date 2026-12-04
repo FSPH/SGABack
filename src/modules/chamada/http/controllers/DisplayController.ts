@@ -50,15 +50,18 @@ export class DisplayController {
         playMediaAudio: settings.playMediaAudio,
       };
 
-      // Painel sem nenhuma alocação (serviço/sala) não exibe chamadas.
-      if (serviceIds.length === 0 && roomIds.length === 0) {
+      // Sem serviços e sem salas escolhidos, mas com unidade: o painel chama todos os serviços ativos da unidade.
+      const unitScope: number | null = serviceIds.length === 0 && roomIds.length === 0 && settings.unitId ? Number(settings.unitId) : null;
+
+      // Painel sem nenhuma alocação (serviço/sala/unidade) não exibe chamadas.
+      if (serviceIds.length === 0 && roomIds.length === 0 && unitScope === null) {
         return c.json({ currentCall: null, lastCalls: [], nextCalls: [], media });
       }
 
       const startOfDay = getStartOfToday();
 
       // Filtro único de alocação, aplicado em todas as consultas do painel.
-      const serviceCond = serviceIds.length > 0 ? { serviceId: { in: serviceIds } } : {};
+      const serviceCond = serviceIds.length > 0 ? { serviceId: { in: serviceIds } } : unitScope !== null ? { unitId: unitScope } : {};
       // Senha está numa sala do painel OU foi chamada por uma delas (linha do tempo ticket_events: toda chamada,
       // inclusive o "chamar próxima", grava o evento com a sala; substitui a antiga coluna CSV called_rooms).
       const calledInPanelRooms = roomIds.length > 0
@@ -101,10 +104,12 @@ export class DisplayController {
       // Serviços atendidos pelas salas do painel (painel só de salas não tem serviço explícito)
       const waitingServiceIds = serviceIds.length > 0
         ? serviceIds
-        : (await prisma.serviceRoom.findMany({
-            where: { roomId: { in: roomIds } },
-            select: { serviceId: true },
-          })).map((sr: any) => sr.serviceId);
+        : unitScope !== null
+          ? (await prisma.service.findMany({ where: { unitId: unitScope, isActive: true }, select: { id: true } })).map((s: any) => s.id)
+          : (await prisma.serviceRoom.findMany({
+              where: { roomId: { in: roomIds } },
+              select: { serviceId: true },
+            })).map((sr: any) => sr.serviceId);
 
       // Passos do workflow associados às salas deste painel
       const panelWorkflowSteps = roomIds.length > 0

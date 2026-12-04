@@ -5,6 +5,7 @@ const prisma = {
   displaySettings: { findUnique: vi.fn() },
   ticket: { findFirst: vi.fn(), findMany: vi.fn() },
   serviceRoom: { findMany: vi.fn() },
+  service: { findMany: vi.fn() },
   workflowStep: { findMany: vi.fn() },
   priorityType: { findMany: vi.fn() },
 };
@@ -45,6 +46,25 @@ describe("DisplayController.getDisplayData", () => {
     expect((await app.request("/display/abc")).status).toBe(404);
     expect((await app.request("/display/99")).status).toBe(404);
     expect(prisma.ticket.findMany).not.toHaveBeenCalled();
+  });
+
+  it("painel só com unidade (sem serviços nem salas) chama todos os serviços ativos da unidade", async () => {
+    prisma.displaySettings.findUnique.mockResolvedValue(panel({ unitId: 4 }));
+    prisma.service.findMany.mockResolvedValue([{ id: 21 }, { id: 22 }]);
+    prisma.ticket.findFirst.mockResolvedValue(null);
+    prisma.ticket.findMany.mockResolvedValue([]);
+    const res = await app.request("/display/1");
+    expect(res.status).toBe(200);
+    expect(prisma.ticket.findFirst.mock.calls[0][0].where).toMatchObject({ unitId: 4 });
+    expect(prisma.service.findMany).toHaveBeenCalledWith({ where: { unitId: 4, isActive: true }, select: { id: true } });
+    const waiting = prisma.ticket.findMany.mock.calls.map((c: any[]) => c[0]).find((q: any) => q.where.status === "waiting");
+    expect(waiting.where.serviceId).toEqual({ in: [21, 22] });
+  });
+
+  it("painel sem serviço, sala nem unidade segue vazio", async () => {
+    prisma.displaySettings.findUnique.mockResolvedValue(panel({ unitId: null }));
+    expect((await (await app.request("/display/1")).json()).currentCall).toBeNull();
+    expect(prisma.ticket.findFirst).not.toHaveBeenCalled();
   });
 
   it("painel desativado responde 404 como se não existisse e não consulta tickets", async () => {

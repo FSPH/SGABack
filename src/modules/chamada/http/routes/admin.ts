@@ -572,6 +572,7 @@ admin.get("/display-panels", async (c) => {
       youtube_loop: (panel as any).youtubeLoop !== undefined ? (panel as any).youtubeLoop : true,
       play_media_audio: panel.playMediaAudio,
       is_active: panel.isActive ? 1 : 0,
+      unit_id: panel.unitId,
       service_ids: panel.panelServices.map(ps => ps.serviceId),
       room_ids: panel.panelRooms.map(pr => pr.roomId),
       services: panel.panelServices.map(ps => ({ id: ps.serviceId, name: ps.service.name })),
@@ -595,15 +596,17 @@ admin.get("/display-panels", async (c) => {
 });
 
 
-/** Painel precisa de ao menos um serviço ou sala; ids devem ser inteiros positivos. */
-function parsePanelLinks(data: any): { serviceIds: number[]; roomIds: number[] } | null {
+/** Painel precisa de ao menos um serviço ou sala, ou de uma unidade (= todos os serviços dela); ids devem ser inteiros positivos. */
+function parsePanelLinks(data: any): { serviceIds: number[]; roomIds: number[]; unitId: number | null } | null {
   const clean = (v: unknown) =>
     Array.isArray(v) ? [...new Set(v.map(Number))].filter((n) => Number.isInteger(n) && n > 0) : [];
   const serviceIds = clean(data.service_ids);
   const roomIds = clean(data.room_ids);
   const legacy = Number(data.service_id);
-  if (serviceIds.length === 0 && roomIds.length === 0 && !(Number.isInteger(legacy) && legacy > 0)) return null;
-  return { serviceIds, roomIds };
+  const unit = Number(data.unit_id);
+  const unitId = Number.isInteger(unit) && unit > 0 ? unit : null;
+  if (serviceIds.length === 0 && roomIds.length === 0 && !(Number.isInteger(legacy) && legacy > 0) && unitId === null) return null;
+  return { serviceIds, roomIds, unitId };
 }
 
 admin.post("/display-panels", async (c) => {
@@ -620,6 +623,7 @@ admin.post("/display-panels", async (c) => {
     data: {
       name: data.name,
       serviceId: data.service_id || null,
+      unitId: links.unitId,
       mediaType: data.media_type || "youtube",
       mediaUrl: data.media_url || "",
       ...({
@@ -660,6 +664,7 @@ admin.put("/display-panels/:id", async (c) => {
     data: {
       name: data.name,
       serviceId: data.service_id || null,
+      unitId: links.unitId,
       mediaType: data.media_type || "youtube",
       mediaUrl: data.media_url || "",
       ...({

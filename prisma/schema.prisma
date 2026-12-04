@@ -23,6 +23,7 @@ model Unit {
   rooms             Room[]
   tickets           Ticket[]
   totems            Totem[]
+  displayPanels     DisplaySettings[]
   services          Service[]
   captacaoAgendas   CaptacaoAgenda[]
   captacaoCampanhas CaptacaoCampanha[]
@@ -304,7 +305,11 @@ model DisplaySettings {
   playMediaAudio Boolean @default(false) @map("play_media_audio")
   /// false = painel desativado: o link público dele fica fora do ar (a configuração é mantida).
   isActive       Boolean @default(true) @map("is_active")
+  /// Unidade do painel. Sem serviços e sem salas escolhidos, o painel chama TODOS os serviços ativos desta unidade
+  /// (serviço novo entra sozinho). SetNull: a unidade excluída não apaga o painel.
+  unitId         Int?    @map("unit_id")
 
+  unit          Unit?                 @relation(fields: [unitId], references: [id], onDelete: SetNull)
   service       Service?              @relation(fields: [serviceId], references: [id], onDelete: SetNull)
   panelServices DisplayPanelService[]
   panelRooms    DisplayPanelRoom[]
@@ -313,6 +318,7 @@ model DisplaySettings {
   updatedAt DateTime @updatedAt
 
   @@index([serviceId])
+  @@index([unitId])
   @@map("display_settings")
 }
 

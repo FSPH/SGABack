@@ -5,6 +5,9 @@ import { Hono } from "hono";
 const tx: any = {
   serviceRoom: { findMany: vi.fn(), deleteMany: vi.fn(), createMany: vi.fn() },
   serviceCancelReason: { findMany: vi.fn(), deleteMany: vi.fn(), update: vi.fn(), create: vi.fn() },
+  displaySettings: { create: vi.fn(async () => ({ id: 42 })) },
+  displayPanelService: { createMany: vi.fn() },
+  displayPanelRoom: { createMany: vi.fn() },
 };
 const prismaMock: any = {
   unit: { delete: vi.fn() },
@@ -200,5 +203,20 @@ describe("POST /display-panels/:id/toggle", () => {
     expect((await (await call("POST", "/display-panels/8/toggle")).json()).is_active).toBe(1);
     prismaMock.displaySettings.findUnique.mockResolvedValue(null);
     expect((await call("POST", "/display-panels/8/toggle")).status).toBe(404);
+  });
+});
+
+describe("POST /display-panels com unidade", () => {
+  const base = { name: "Recepção", media_type: "youtube" };
+  it("sem serviço, sala nem unidade => 400; só a unidade basta (todos os serviços dela)", async () => {
+    expect((await call("POST", "/display-panels", base)).status).toBe(400);
+    const res = await call("POST", "/display-panels", { ...base, unit_id: 3 });
+    expect(res.status).toBe(200);
+    expect(tx.displaySettings.create.mock.calls.at(-1)[0].data).toMatchObject({ unitId: 3 });
+    expect(tx.displayPanelService.createMany).toHaveBeenCalledWith({ data: [] });
+  });
+  it("com salas escolhidas grava a unidade junto", async () => {
+    await call("POST", "/display-panels", { ...base, unit_id: 3, room_ids: [5, 6] });
+    expect(tx.displayPanelRoom.createMany).toHaveBeenLastCalledWith({ data: [{ panelId: 42, roomId: 5 }, { panelId: 42, roomId: 6 }] });
   });
 });
