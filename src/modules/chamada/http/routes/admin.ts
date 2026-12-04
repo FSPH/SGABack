@@ -377,6 +377,7 @@ admin.get("/totems/:id", async (c) => {
   return c.json({
     ...totem,
     unit_id: totem.unitId,
+    is_active: totem.isActive ? 1 : 0,
     services: totem.totemServices ? totem.totemServices.map((ts: any) => ts.serviceId) : []
   });
 });
@@ -408,6 +409,15 @@ admin.put("/totems/:id", async (c) => {
   });
   await broadcastUpdate(null, { type: "totems_updated" });
   return c.json({ success: true });
+});
+
+admin.post("/totems/:id/toggle", requireNumericId, async (c) => {
+  const id = Number(c.req.param("id"));
+  const totem = await TotemModel.findById(id);
+  if (!totem) return c.json({ error: "Totem not found" }, 404);
+  await TotemModel.update(id, { isActive: !totem.isActive });
+  await broadcastUpdate(null, { type: "totems_updated" });
+  return c.json({ success: true, is_active: totem.isActive ? 0 : 1 });
 });
 
 admin.delete("/totems/:id", async (c) => {

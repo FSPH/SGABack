@@ -17,6 +17,8 @@ const prismaMock: any = {
   $transaction: vi.fn(async (arg: any) => (typeof arg === "function" ? arg(tx) : Promise.all(arg))),
 };
 vi.mock("../../../../platform/db/prisma.ts", () => ({ db: () => prismaMock }));
+const totemModel = { findById: vi.fn(), update: vi.fn() };
+vi.mock("../../infra/Totem.ts", () => ({ TotemModel: totemModel }));
 vi.mock("../../infra/realtime/websocket.ts", () => ({ broadcastUpdate: vi.fn(), isOperatorConnected: vi.fn() }));
 vi.mock("../../../../platform/auth/authMiddleware.ts", () => ({ default: async (_c: any, next: any) => next() }));
 vi.mock("../../../../platform/auth/requireAdmin.ts", () => ({ requireAdminUnlessPublicRead: () => async (_c: any, next: any) => next() }));
@@ -172,5 +174,18 @@ describe("parsePriorityExtras (nível e ícone do tipo de prioridade)", () => {
   });
   it.each([[{ priority_level: 0 }], [{ priority_level: 100 }], [{ priority_level: 1.5 }], [{ priority_level: "x" }], [{ icon: "Heart" }], [{ icon: "<img onerror=x>" }], [{ icon: "a--b" }], [{ icon: "a".repeat(61) }], [{ icon: 5 }]])("recusa %j", (body) => {
     expect(parsePriorityExtras(body as Record<string, unknown>).ok).toBe(false);
+  });
+});
+
+describe("POST /totems/:id/toggle", () => {
+  it("alterna a situação e devolve o novo valor; totem inexistente => 404", async () => {
+    totemModel.findById.mockResolvedValue({ id: 3, isActive: true });
+    const res = await call("POST", "/totems/3/toggle");
+    expect(await res.json()).toEqual({ success: true, is_active: 0 });
+    expect(totemModel.update).toHaveBeenCalledWith(3, { isActive: false });
+    totemModel.findById.mockResolvedValue({ id: 3, isActive: false });
+    expect((await (await call("POST", "/totems/3/toggle")).json()).is_active).toBe(1);
+    totemModel.findById.mockResolvedValue(null);
+    expect((await call("POST", "/totems/3/toggle")).status).toBe(404);
   });
 });

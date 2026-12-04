@@ -118,6 +118,8 @@ describe("/api/admin RBAC (allowlist fail-closed)", () => {
     stubBarramento(operatorLinks);
     expect((await call("POST", "/rooms")).status).toBe(403);
     expect((await call("DELETE", "/totems/1")).status).toBe(403);
+    expect((await call("POST", "/totems/1/toggle")).status).toBe(403);
+    expect((await call("GET", "/workflows/1/diagram")).status).toBe(403);
   });
 
   it("usuário sem nenhum link da aplicação: 403 até na allowlist", async () => {
