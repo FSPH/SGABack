@@ -27,7 +27,7 @@ vi.mock("../../infra/realtime/websocket.ts", () => ({ broadcastUpdate: vi.fn(), 
 vi.mock("../../../../platform/auth/authMiddleware.ts", () => ({ default: async (_c: any, next: any) => next() }));
 vi.mock("../../../../platform/auth/requireAdmin.ts", () => ({ requireAdminUnlessPublicRead: () => async (_c: any, next: any) => next() }));
 
-const { default: admin, parsePriorityExtras } = await import("./admin.ts");
+const { default: admin, parsePriorityExtras, logoUrlError } = await import("./admin.ts");
 const app = new Hono();
 app.route("/api/admin", admin);
 const call = (method: string, path: string, body?: unknown) =>
@@ -218,5 +218,14 @@ describe("POST /display-panels com unidade", () => {
   it("com salas escolhidas grava a unidade junto", async () => {
     await call("POST", "/display-panels", { ...base, unit_id: 3, room_ids: [5, 6] });
     expect(tx.displayPanelRoom.createMany).toHaveBeenLastCalledWith({ data: [{ panelId: 42, roomId: 5 }, { panelId: 42, roomId: 6 }] });
+  });
+});
+
+describe("logoUrlError (logo da unidade)", () => {
+  it("aceita vazio, http(s) e imagem embutida PNG/JPEG", () => {
+    for (const v of [undefined, null, "", "https://exemplo.com/logo.png", "http://exemplo.com/l.jpg", "data:image/png;base64,iVBORw0KGgo=", "data:image/jpeg;base64,/9j/4AAQ"]) expect(logoUrlError(v)).toBeNull();
+  });
+  it.each([["javascript:alert(1)"], ["data:image/svg+xml;base64,PHN2Zz4="], ["data:text/html;base64,PGI+"], ["ftp://x/y.png"], ["logo.png"], [42], ["https://x.com/" + "a".repeat(2100)], ["data:image/png;base64," + "A".repeat(200_001)]])("recusa %s", (v) => {
+    expect(logoUrlError(v as never)).not.toBeNull();
   });
 });

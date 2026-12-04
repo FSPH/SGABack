@@ -66,8 +66,22 @@ admin.put("/settings", SettingsController.update);
 // ── Units ─────────────────────────────────────────────────────────────────────
 admin.get("/units", AdminController.listUnits);
 
+/** Logo da unidade: vazia, endereço http(s) ou imagem embutida (PNG/JPEG em base64, até ~150 KB). Nunca `javascript:` nem SVG. */
+export function logoUrlError(value: unknown): string | null {
+  if (value === undefined || value === null || value === "") return null;
+  if (typeof value !== "string") return "logo_url inválida";
+  if (/^data:image\/(png|jpeg);base64,[A-Za-z0-9+/=]+$/.test(value)) return value.length <= 200_000 ? null : "A imagem da logo é grande demais";
+  if (value.length > 2048) return "logo_url muito longa";
+  try {
+    const u = new URL(value);
+    return u.protocol === "http:" || u.protocol === "https:" ? null : "logo_url deve começar com http:// ou https://";
+  } catch { return "logo_url inválida"; }
+}
+
 admin.post("/units", async (c) => {
   const data = await c.req.json();
+  const logoError = logoUrlError(data.logo_url);
+  if (logoError) return c.json({ error: logoError, code: "VALIDATION_ERROR" }, 400);
   const unit = await UnitModel.create({
     name: data.name,
     cnpj: data.cnpj,
@@ -83,6 +97,8 @@ admin.post("/units", async (c) => {
 admin.put("/units/:id", async (c) => {
   const id = Number(c.req.param("id"));
   const data = await c.req.json();
+  const logoError = logoUrlError(data.logo_url);
+  if (logoError) return c.json({ error: logoError, code: "VALIDATION_ERROR" }, 400);
   await UnitModel.update(id, {
     name: data.name,
     cnpj: data.cnpj,
