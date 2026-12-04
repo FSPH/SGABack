@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { Hono } from "hono";
 
 const ticketModelMock = { findById: vi.fn(), markOldAsLost: vi.fn() };
-const prismaMock: any = { ticket: { findMany: vi.fn(), count: vi.fn() } };
+const prismaMock: any = { ticket: { findMany: vi.fn(), count: vi.fn(), findFirst: vi.fn() }, priorityType: { findMany: vi.fn(async () => [{ code: 'idoso', name: 'Idoso 60+', emoji: '', icon: null, priorityLevel: 2 }]) } };
 const ok = (c: any) => c.json({ ok: true });
 const workflowController = {
   listWorkflows: ok,
@@ -143,10 +143,13 @@ describe("GET /api/tickets/:id (público) — sem campos internos", () => {
       unit: { name: "Unidade" },
     });
 
+    prismaMock.ticket.count.mockResolvedValue(4);
+    prismaMock.ticket.findFirst.mockResolvedValue({ ticketNumber: "A006", room: { name: "Guichê 1" } });
     const res = await app().request("/api/tickets/7");
     const body = await res.json();
 
     expect(res.status).toBe(200);
+    expect(body).toMatchObject({ unit_name: "Unidade", priority_name: "Idoso 60+", queue: { waiting_total: 4, current: { ticket_number: "A006", room_name: "Guichê 1" }, ahead: 0, line: [] } });
     expect(body).toMatchObject({
       id: 7,
       ticketNumber: "A007",
@@ -160,6 +163,20 @@ describe("GET /api/tickets/:id (público) — sem campos internos", () => {
     for (const internal of ["notes", "operatorId", "customerName", "unitId", "roomId", "service", "room", "unit"]) {
       expect(body).not.toHaveProperty(internal);
     }
+  });
+
+  it("senha aguardando: posição pela regra da chamada (prioridade antes) e só números de senha na fila", async () => {
+    const at = (m: number) => new Date(Date.UTC(2026, 11, 2, 12, m));
+    ticketModelMock.findById.mockResolvedValue({ id: 7, ticketNumber: "A007", status: "waiting", serviceId: 2, unitId: 1, workflowId: null, currentStep: 1, isPriority: false, priorityType: null, createdAt: at(5), service: { name: "S", color: "#fff" }, room: null, unit: { name: "U" } });
+    const row = (id: number, num: string, m: number, prio: string | null = null) => ({ id, ticketNumber: num, isPriority: !!prio, priorityType: prio, createdAt: at(m), serviceId: 2, workflowId: null, currentStep: 1 });
+    prismaMock.ticket.findMany.mockResolvedValue([row(5, "A005", 1), row(7, "A007", 5), row(9, "A009", 6, "idoso"), { ...row(8, "B001", 2), serviceId: 3 }]);
+    prismaMock.ticket.count.mockResolvedValue(4);
+    prismaMock.ticket.findFirst.mockResolvedValue(null);
+    const body = await (await app().request("/api/tickets/7")).json();
+    expect(body.queue.ahead).toBe(2); // A009 (prioridade) e A005 passam na frente; B001 é de outro serviço
+    expect(body.queue.line.map((l: any) => [l.ticketNumber, l.mine])).toEqual([["A009", false], ["A005", false], ["A007", true]]);
+    expect(body.queue.current).toBeNull();
+    expect(JSON.stringify(body.queue)).not.toMatch(/customer|name":"[A-Z]{3}/);
   });
 
   it("404 quando não existe e 400 para id inválido", async () => {
