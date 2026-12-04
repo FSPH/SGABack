@@ -172,15 +172,29 @@ async function requireOccupancy(c: Context, roomId: number, operatorId: number) 
   return c.json({ error: deny, code: "NOT_OCCUPANT" }, 409);
 }
 
+/**
+ * Quantas prioridades seguidas a sala chama antes de 1 normal. A regra é da ETAPA do fluxo em que a sala atende (a primeira
+ * etapa com valor definido, de fluxo ativo); sem etapa com regra própria vale o valor antigo gravado na sala.
+ */
+async function alternationCountFor(roomId: number, room: { priorityAlternationCount: number }): Promise<number> {
+  const link = await db().workflowStepRoom.findFirst({
+    where: { roomId, workflowStep: { priorityAlternationCount: { not: null }, workflow: { isActive: true } } },
+    orderBy: { workflowStepId: "asc" },
+    select: { workflowStep: { select: { priorityAlternationCount: true } } },
+  });
+  return link?.workflowStep.priorityAlternationCount ?? room.priorityAlternationCount;
+}
+
 /** Configuração de alternância de prioridade da sala (últimas chamadas do dia), ou undefined se desligada. */
 async function alternationFor(roomId: number, room: { priorityAlternationCount: number }, startOfDay: Date) {
-  if (!(room.priorityAlternationCount > 0)) return undefined;
+  const count = await alternationCountFor(roomId, room);
+  if (!(count > 0)) return undefined;
   const recentCalls = await db().ticket.findMany({
     where: { roomId, createdAt: { gte: startOfDay }, calledAt: { not: null } },
     orderBy: { calledAt: "desc" },
-    take: room.priorityAlternationCount,
+    take: count,
   });
-  return { maxPriorityInRow: room.priorityAlternationCount, recentCalls };
+  return { maxPriorityInRow: count, recentCalls };
 }
 
 export class OperatorController {
@@ -969,9 +983,10 @@ export class OperatorController {
       if (!Number.isInteger(reasonId) || reasonId <= 0) {
         return c.json({ error: "Motivo de cancelamento inválido" }, 400);
       }
-      // O motivo precisa ser desta sala e estar ativo
-      const reason = await db().roomCancelReason.findFirst({ where: { id: reasonId, roomId: ticket.roomId as number, isActive: true } });
-      if (!reason) return c.json({ error: "Motivo de cancelamento inválido para esta sala" }, 400);
+      // O motivo precisa ser do serviço da senha (catálogo atual) ou, por compatibilidade, da sala; e estar ativo
+      const reason = (ticket.serviceId ? await db().serviceCancelReason.findFirst({ where: { id: reasonId, serviceId: ticket.serviceId as number, isActive: true } }) : null)
+        ?? await db().roomCancelReason.findFirst({ where: { id: reasonId, roomId: ticket.roomId as number, isActive: true } });
+      if (!reason) return c.json({ error: "Motivo de cancelamento inválido para este atendimento" }, 400);
       cancelLabel = reason.label;
       catalogReasonLabel = reason.label;
     }
@@ -1046,8 +1061,21 @@ ${noteEntry}` : noteEntry;
     return c.json({ success: true });
   }
 
+  /**
+   * Motivos de finalização para o operador. Com `?serviceId=` vêm os do serviço da senha atendida; se o serviço não tem
+   * nenhum cadastrado (ou não foi informado), vêm os motivos antigos da sala.
+   */
   static async getRoomCancelReasons(c: Context) {
     const roomId = Number(c.req.param("id"));
+    const serviceId = Number(c.req.query("serviceId"));
+    if (Number.isInteger(serviceId) && serviceId > 0) {
+      const byService = await db().serviceCancelReason.findMany({
+        where: { serviceId, isActive: true },
+        orderBy: [{ sortOrder: "asc" }, { id: "asc" }],
+        select: { id: true, label: true, sortOrder: true },
+      });
+      if (byService.length > 0) return c.json(byService);
+    }
     const reasons = await db().roomCancelReason.findMany({
       where: { roomId, isActive: true },
       orderBy: { sortOrder: "asc" },

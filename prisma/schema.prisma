@@ -69,6 +69,7 @@ model Service {
   displayPanelServices DisplayPanelService[]
   captacaoAgendas      CaptacaoAgenda[]
   captacaoCampanhas    CaptacaoCampanha[]
+  cancelReasons        ServiceCancelReason[]
   /// null = serviço global (todas as unidades). RESTRICT: unidade com serviço não é excluída.
   unit                 Unit?                 @relation(fields: [unitId], references: [id], onDelete: Restrict)
 
@@ -123,6 +124,23 @@ model RoomOccupancy {
   @@unique([roomId, operatorId])
   @@index([operatorId])
   @@map("room_occupancies")
+}
+
+/// Motivos de finalização do operador, definidos por serviço (o operador vê os do serviço da senha que atende).
+model ServiceCancelReason {
+  id        Int     @id @default(autoincrement())
+  serviceId Int     @map("service_id")
+  label     String
+  isActive  Boolean @default(true) @map("is_active")
+  sortOrder Int     @default(0) @map("sort_order")
+
+  service Service @relation(fields: [serviceId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([serviceId])
+  @@map("service_cancel_reasons")
 }
 
 model RoomCancelReason {
@@ -242,6 +260,9 @@ model WorkflowStep {
   stepOrder  Int     @map("step_order")
   name       String?
   isOptional Boolean @default(false) @map("is_optional")
+  /// Quantas senhas prioritárias são chamadas seguidas antes de 1 normal nesta etapa (0 = desligada).
+  /// null = etapa antiga, sem regra própria: vale a alternância gravada na sala (rooms.priority_alternation_count).
+  priorityAlternationCount Int? @map("priority_alternation_count")
 
   workflow          Workflow           @relation(fields: [workflowId], references: [id], onDelete: Cascade)
   /// RESTRICT: serviço usado em etapa de workflow não é excluído (antes apagava a etapa e quebrava o fluxo).

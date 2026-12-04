@@ -2,10 +2,14 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { Hono } from "hono";
 
 // Fase 2 da refatoração do banco: exclusão barrada por FK RESTRICT vira 409 e vínculos sala/serviço sem duplicata.
-const tx: any = { serviceRoom: { findMany: vi.fn(), deleteMany: vi.fn(), createMany: vi.fn() } };
+const tx: any = {
+  serviceRoom: { findMany: vi.fn(), deleteMany: vi.fn(), createMany: vi.fn() },
+  serviceCancelReason: { findMany: vi.fn(), deleteMany: vi.fn(), update: vi.fn(), create: vi.fn() },
+};
 const prismaMock: any = {
   unit: { delete: vi.fn() },
-  service: { delete: vi.fn() },
+  service: { delete: vi.fn(), findUnique: vi.fn() },
+  serviceCancelReason: { findMany: vi.fn() },
   serviceRoom: { deleteMany: vi.fn(), createMany: vi.fn() },
   $transaction: vi.fn(async (arg: any) => (typeof arg === "function" ? arg(tx) : Promise.all(arg))),
 };
@@ -93,5 +97,37 @@ describe("vínculos sala x serviço sem duplicata", () => {
       ],
     });
     expect((await call("POST", "/services/4/rooms", { room_ids: null })).status).toBe(400);
+  });
+});
+
+describe("PUT /services/:id/cancel-reasons (motivos de finalização por serviço)", () => {
+  const put = (reasons: unknown) => call("PUT", "/services/4/cancel-reasons", { reasons });
+  beforeEach(() => {
+    prismaMock.service.findUnique.mockResolvedValue({ id: 4 });
+    tx.serviceCancelReason.findMany.mockReset();
+    tx.serviceCancelReason.findMany.mockResolvedValueOnce([{ id: 1 }, { id: 2 }]).mockResolvedValue([{ id: 1, label: "Desistiu", sortOrder: 0 }]);
+  });
+
+  it("recusa texto vazio, comprido, repetido (sem caixa) e lista grande", async () => {
+    for (const reasons of [[{ label: " " }], [{ label: "x".repeat(101) }], [{ label: "Desistiu" }, { label: "desistiu" }], Array.from({ length: 31 }, (_, i) => ({ label: `m${i}` }))]) {
+      const res = await put(reasons);
+      expect(res.status).toBe(400);
+      expect((await res.json()).code).toBe("VALIDATION_ERROR");
+    }
+    expect(tx.serviceCancelReason.deleteMany).not.toHaveBeenCalled();
+  });
+
+  it("mantém o id dos existentes, cria os novos, apaga os que saíram e grava a ordem", async () => {
+    const res = await put([{ id: 1, label: " Desistiu " }, { id: 99, label: "De outro serviço" }, { label: "Novo" }]);
+    expect(res.status).toBe(200);
+    expect(tx.serviceCancelReason.deleteMany).toHaveBeenCalledWith({ where: { serviceId: 4, id: { notIn: [1] } } });
+    expect(tx.serviceCancelReason.update).toHaveBeenCalledWith({ where: { id: 1 }, data: { label: "Desistiu", sortOrder: 0, isActive: true } });
+    expect(tx.serviceCancelReason.create).toHaveBeenCalledTimes(2); // id 99 não é do serviço: vira novo, nunca altera o de outro serviço
+    expect(tx.serviceCancelReason.create).toHaveBeenCalledWith({ data: { serviceId: 4, label: "Novo", sortOrder: 2 } });
+  });
+
+  it("serviço inexistente => 404", async () => {
+    prismaMock.service.findUnique.mockResolvedValue(null);
+    expect((await put([])).status).toBe(404);
   });
 });

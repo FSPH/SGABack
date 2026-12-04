@@ -26,6 +26,8 @@ const prismaMock: any = {
   $queryRawUnsafe: vi.fn(),
   priorityType: { findMany: vi.fn(async () => []) },
   roomCancelReason: { findFirst: vi.fn() },
+  serviceCancelReason: { findFirst: vi.fn(), findMany: vi.fn() },
+  workflowStepRoom: { findFirst: vi.fn() },
   roomOccupancy: { create: vi.fn() },
   ticketEvent: { findMany: vi.fn(async () => []) },
 };
@@ -722,6 +724,40 @@ describe("instrumentação de eventos de ticket (analytics)", () => {
     expect(res.status).toBe(400); // motivo inexistente/de outra sala/inativo é recusado
     expect(recorder.record).not.toHaveBeenCalled();
     expect(ticketModelMock.updateStatusIf).not.toHaveBeenCalled();
+  });
+
+  it("cancel: motivo do SERVIÇO da senha é aceito e não consulta o catálogo antigo da sala", async () => {
+    ticketModelMock.findById.mockResolvedValue({ ...ticket, serviceId: 5 });
+    prismaMock.serviceCancelReason.findFirst.mockResolvedValue({ id: 31, label: "Inapto na triagem" });
+    prismaMock.roomCancelReason.findFirst.mockClear();
+    const res = await post("/tickets/42/cancel", { cancel_reason_id: 31 });
+    expect(res.status).toBe(200);
+    expect(prismaMock.serviceCancelReason.findFirst).toHaveBeenCalledWith({ where: { id: 31, serviceId: 5, isActive: true } });
+    expect(prismaMock.roomCancelReason.findFirst).not.toHaveBeenCalled();
+    expect(recorder.record.mock.calls[0][0].reason).toBe("Inapto na triagem");
+  });
+
+  it("GET cancel-reasons com serviceId devolve os do serviço; sem motivos no serviço, cai nos da sala", async () => {
+    prismaMock.serviceCancelReason.findMany.mockResolvedValueOnce([{ id: 31, label: "Desistiu", sortOrder: 0 }]);
+    let res = await buildApp().request("/api/operator/rooms/1/cancel-reasons?serviceId=5", { headers: { "x-user": JSON.stringify({ id: 5 }) } });
+    expect(await res.json()).toEqual([{ id: 31, label: "Desistiu", sortOrder: 0 }]);
+    expect(prismaMock.serviceCancelReason.findMany.mock.calls.at(-1)?.[0].where).toEqual({ serviceId: 5, isActive: true });
+
+    prismaMock.serviceCancelReason.findMany.mockResolvedValueOnce([]);
+    prismaMock.roomCancelReason.findMany = vi.fn(async () => [{ id: 2, label: "Erro de cadastro", sortOrder: 0 }]);
+    res = await buildApp().request("/api/operator/rooms/1/cancel-reasons?serviceId=5", { headers: { "x-user": JSON.stringify({ id: 5 }) } });
+    expect(await res.json()).toEqual([{ id: 2, label: "Erro de cadastro", sortOrder: 0 }]);
+  });
+
+  it("alternância: a regra da etapa do fluxo vale sobre o valor antigo da sala", async () => {
+    roomModelMock.findById.mockResolvedValue({ id: 1, maxCapacity: 1, priorityAlternationCount: 0 });
+    roomModelMock.isOccupant.mockResolvedValue(true);
+    prismaMock.ticket.count.mockResolvedValue(0);
+    prismaMock.ticket.findMany.mockResolvedValue([]);
+    prismaMock.workflowStepRoom.findFirst.mockResolvedValueOnce({ workflowStep: { priorityAlternationCount: 3 } });
+    await post("/call-next", { room_id: 1 });
+    const calls = prismaMock.ticket.findMany.mock.calls.map((c: any[]) => c[0]);
+    expect(calls.some((q: any) => q.take === 3 && q.orderBy?.calledAt === "desc")).toBe(true);
   });
 
   it("recall grava 'recalled'", async () => {

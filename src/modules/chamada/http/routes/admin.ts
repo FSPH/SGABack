@@ -180,6 +180,49 @@ admin.post("/services/:id/rooms", requireNumericId, async (c) => {
   return c.json({ success: true });
 });
 
+// ── Motivos de finalização por serviço ───────────────────────────────────────
+const MAX_SERVICE_REASONS = 30;
+const MAX_REASON_LENGTH = 100;
+
+admin.get("/services/:id/cancel-reasons", requireNumericId, async (c) => {
+  const serviceId = Number(c.req.param("id"));
+  const reasons = await db().serviceCancelReason.findMany({ where: { serviceId }, orderBy: [{ sortOrder: "asc" }, { id: "asc" }] });
+  return c.json(reasons.map((r) => ({ id: r.id, label: r.label, is_active: r.isActive ? 1 : 0, sort_order: r.sortOrder })));
+});
+
+/** Substitui a lista de motivos do serviço (a ordem enviada vira a ordem de exibição). Motivo existente mantém o id; os que saíram são apagados. */
+admin.put("/services/:id/cancel-reasons", requireNumericId, async (c) => {
+  const serviceId = Number(c.req.param("id"));
+  const body = await c.req.json().catch(() => null);
+  const input = body && Array.isArray(body.reasons) ? body.reasons : null;
+  if (!input) return c.json({ success: false, code: "VALIDATION_ERROR", error: "reasons deve ser uma lista" }, 400);
+  if (input.length > MAX_SERVICE_REASONS) return c.json({ success: false, code: "VALIDATION_ERROR", error: `No máximo ${MAX_SERVICE_REASONS} motivos por serviço` }, 400);
+  const parsed: { id: number | null; label: string }[] = [];
+  const seen = new Set<string>();
+  for (const r of input) {
+    const label = typeof r?.label === "string" ? r.label.trim().replace(/\s+/g, " ") : "";
+    if (!label || label.length > MAX_REASON_LENGTH) return c.json({ success: false, code: "VALIDATION_ERROR", error: `Cada motivo precisa ter de 1 a ${MAX_REASON_LENGTH} caracteres` }, 400);
+    const key = label.toLowerCase();
+    if (seen.has(key)) return c.json({ success: false, code: "VALIDATION_ERROR", error: `O motivo "${label}" está repetido` }, 400);
+    seen.add(key);
+    parsed.push({ id: Number.isInteger(r?.id) && r.id > 0 ? r.id : null, label });
+  }
+  const prisma = db();
+  if (!(await prisma.service.findUnique({ where: { id: serviceId }, select: { id: true } }))) return c.json({ error: "Serviço não encontrado" }, 404);
+  const saved = await prisma.$transaction(async (tx) => {
+    const current = await tx.serviceCancelReason.findMany({ where: { serviceId }, select: { id: true } });
+    const own = new Set(current.map((r) => r.id));
+    const keep = parsed.filter((r) => r.id !== null && own.has(r.id)).map((r) => r.id as number);
+    await tx.serviceCancelReason.deleteMany({ where: { serviceId, id: { notIn: keep } } });
+    for (const [index, r] of parsed.entries()) {
+      if (r.id !== null && own.has(r.id)) await tx.serviceCancelReason.update({ where: { id: r.id }, data: { label: r.label, sortOrder: index, isActive: true } });
+      else await tx.serviceCancelReason.create({ data: { serviceId, label: r.label, sortOrder: index } });
+    }
+    return tx.serviceCancelReason.findMany({ where: { serviceId }, orderBy: [{ sortOrder: "asc" }, { id: "asc" }] });
+  });
+  return c.json(saved.map((r) => ({ id: r.id, label: r.label, is_active: 1, sort_order: r.sortOrder })));
+});
+
 admin.delete("/services/:id", requireNumericId, async (c) => {
   const id = Number(c.req.param("id"));
   const conflict = await deleteOrConflict(

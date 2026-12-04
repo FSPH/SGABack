@@ -28,6 +28,8 @@ const prismaMock: any = {
   $queryRawUnsafe: vi.fn(),
   priorityType: { findMany: vi.fn(async () => []) },
   roomCancelReason: { findFirst: vi.fn() },
+  serviceCancelReason: { findFirst: vi.fn(), findMany: vi.fn() },
+  workflowStepRoom: { findFirst: vi.fn() },
   ticketEvent: { findMany: vi.fn(async () => []) },
 };
 const settingsMock = { getAll: vi.fn() };
