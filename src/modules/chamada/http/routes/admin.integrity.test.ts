@@ -10,6 +10,9 @@ const prismaMock: any = {
   unit: { delete: vi.fn() },
   service: { delete: vi.fn(), findUnique: vi.fn() },
   serviceCancelReason: { findMany: vi.fn() },
+  workflow: { findUnique: vi.fn() },
+  ticket: { findMany: vi.fn(), groupBy: vi.fn() },
+  ticketEvent: { findMany: vi.fn() },
   serviceRoom: { deleteMany: vi.fn(), createMany: vi.fn() },
   $transaction: vi.fn(async (arg: any) => (typeof arg === "function" ? arg(tx) : Promise.all(arg))),
 };
@@ -129,5 +132,33 @@ describe("PUT /services/:id/cancel-reasons (motivos de finalização por serviç
   it("serviço inexistente => 404", async () => {
     prismaMock.service.findUnique.mockResolvedValue(null);
     expect((await put([])).status).toBe(404);
+  });
+});
+
+describe("GET /workflows/:id/diagram", () => {
+  const wf = { id: 3, name: "Doação completa", service: { name: "Doação de sangue" }, steps: [
+    { stepOrder: 1, name: "Recepção", workflowStepRooms: [{ room: { name: "R2" } }, { room: { name: "R1" } }] },
+    { stepOrder: 2, name: null, workflowStepRooms: [] },
+  ] };
+
+  it("período inválido => 400; fluxo inexistente => 404", async () => {
+    expect((await call("GET", "/workflows/3/diagram?period=ano")).status).toBe(400);
+    prismaMock.workflow.findUnique.mockResolvedValue(null);
+    expect((await call("GET", "/workflows/3/diagram")).status).toBe(404);
+  });
+
+  it("devolve o diagrama com as etapas, salas em ordem e a fila ao vivo; sem cache", async () => {
+    prismaMock.workflow.findUnique.mockResolvedValue(wf);
+    prismaMock.ticket.findMany.mockResolvedValue([{ id: 1 }]);
+    prismaMock.ticketEvent.findMany.mockResolvedValue([{ id: 1n, ticketId: 1, eventType: "created", occurredAt: new Date(), operatorId: null, step: 1, roomId: null, reason: null }]);
+    prismaMock.ticket.groupBy.mockResolvedValue([{ currentStep: 1, status: "waiting", _count: { _all: 2 } }, { currentStep: 1, status: "in_service", _count: { _all: 1 } }]);
+    const res = await call("GET", "/workflows/3/diagram?period=semana");
+    expect(res.status).toBe(200);
+    expect(res.headers.get("cache-control")).toBe("no-store");
+    const body = await res.json();
+    expect(body).toMatchObject({ workflowId: 3, name: "Doação completa", serviceName: "Doação de sangue", period: "week", entries: 1, inProgress: 1, truncated: false });
+    expect(body.steps[0]).toMatchObject({ order: 1, name: "Recepção", rooms: ["R1", "R2"], queue: 2, serving: 1 });
+    expect(body.steps[1].name).toBe("Etapa 2");
+    expect(JSON.stringify(body)).not.toMatch(/customer|cpf/i);
   });
 });

@@ -1,3 +1,4 @@
+import { WorkflowDiagramService, type DiagramPeriod } from "../../application/WorkflowDiagramService.ts";
 import { Hono } from "hono";
 import { AdminController } from "../controllers/AdminController.ts";
 import { AdminTicketFlowController } from "../controllers/AdminTicketFlowController.ts";
@@ -178,6 +179,18 @@ admin.post("/services/:id/rooms", requireNumericId, async (c) => {
   await ServiceModel.setRooms(serviceId, uniqueIds(room_ids));
   await broadcastUpdate(null, { type: "services_updated" });
   return c.json({ success: true });
+});
+
+// ── Diagrama de um fluxo (Fluxos > Visualizar) ───────────────────────────────
+const DIAGRAM_ALIASES: Record<string, DiagramPeriod> = { hoje: "today", today: "today", semana: "week", week: "week", mes: "month", month: "month" };
+
+admin.get("/workflows/:id/diagram", requireNumericId, async (c) => {
+  const period = DIAGRAM_ALIASES[c.req.query("period") ?? "today"];
+  if (!period) return c.json({ success: false, code: "VALIDATION_ERROR", error: "period deve ser today, week ou month" }, 400);
+  const result = await WorkflowDiagramService.get(Number(c.req.param("id")), period);
+  if (result.ok === false) return c.json({ success: false, error: result.message }, result.status);
+  c.header("Cache-Control", "no-store");
+  return c.json(result.body);
 });
 
 // ── Motivos de finalização por serviço ───────────────────────────────────────
