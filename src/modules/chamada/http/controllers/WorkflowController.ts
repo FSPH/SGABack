@@ -1,5 +1,6 @@
 import { Context } from "hono";
 import { db } from "../../../../platform/db/prisma.ts";
+import { currentEmpresaId } from "../../../../platform/tenant/tenantContext.ts";
 import { broadcastUpdate } from "../../infra/realtime/websocket";
 import { uniqueIds } from "../../domain/ids.ts";
 import { assertTenantRefs } from "../../infra/tenantRefs.ts";
@@ -81,6 +82,7 @@ export class WorkflowController {
 
     const workflow = await prisma.workflow.create({
       data: {
+        empresaOperadoraId: currentEmpresaId(),
         name,
         description: description ?? null,
         isActive: !!is_active,

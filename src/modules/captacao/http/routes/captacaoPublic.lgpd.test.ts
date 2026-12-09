@@ -222,6 +222,7 @@ describe("teto de e-mails por destinatário/dia (CAPTACAO_EMAIL_MAX_PER_RECIPIEN
     prismaMock.captacaoEmailQuota.count.mockResolvedValue(4);
     expect((await (await book()).json()).emailStatus).toBe("PENDING");
     expect(prismaMock.captacaoEmailQuota.create.mock.calls[0][0].data).toEqual({
+      empresaOperadoraId: 1,
       recipientHash: hasher.recipientHash("maria@example.com"),
       ipHash: hasher.ipHash(ip),
       createdAt: NOW,
@@ -272,7 +273,7 @@ describe("POST /agendamentos/:token/excluir (titular apaga os próprios dados)",
     const sql = prismaMock.$queryRaw.mock.calls.map((c: any) => c[0].join("?")).join("\n");
     expect(sql).toMatch(/"token_hash" = 'anon:' \|\| "id"/);
     expect(prismaMock.captacaoResposta.deleteMany).toHaveBeenCalledWith({ where: { agendamentoId: { in: [5] } } });
-    expect(auditRows()).toEqual([{ userId: null, action: "SELF_ERASE", agendaId: 1, agendamentoId: 5, at: NOW }]);
+    expect(auditRows()).toEqual([{ empresaOperadoraId: 1, userId: null, action: "SELF_ERASE", agendaId: 1, agendamentoId: 5, at: NOW }]);
   });
 
   it("horário já passou ou presença registrada: só anonimiza (não cancela)", async () => {

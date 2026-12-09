@@ -82,7 +82,7 @@ export class CaptacaoGlobalConsentModel {
   ): Promise<void> {
     if (texts.length === 0) return;
     await tx.captacaoGlobalConsentVersion.createMany({
-      data: texts.map((t) => ({ version, kind: t.kind, noticeText: t.noticeText, noticeSha256: t.noticeSha256, createdByUserId })),
+      data: texts.map((t) => ({ empresaOperadoraId: currentEmpresaId(), version, kind: t.kind, noticeText: t.noticeText, noticeSha256: t.noticeSha256, createdByUserId })),
     });
   }
 

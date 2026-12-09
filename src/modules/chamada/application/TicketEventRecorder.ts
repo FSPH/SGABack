@@ -1,4 +1,5 @@
 import { db } from "../../../platform/db/prisma.ts";
+import { currentEmpresaId } from "../../../platform/tenant/tenantContext.ts";
 
 export type TicketEventType =
   | "created"
@@ -52,6 +53,7 @@ export function resetTicketEventDedupe() {
 
 function toRow(input: TicketEventInput, occurredAt: Date) {
   return {
+    empresaOperadoraId: currentEmpresaId(),
     ticketId: input.ticketId,
     eventType: input.eventType,
     occurredAt,

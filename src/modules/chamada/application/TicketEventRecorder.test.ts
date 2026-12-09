@@ -35,7 +35,7 @@ describe("TicketEventRecorder", () => {
     await TicketEventRecorder.record({ ticketId: 7, eventType: "called", roomId: 3, operatorId: 5, fromStatus: "waiting", toStatus: "called", step: 1 });
     expect(dbMock.ticketEvent.create).toHaveBeenCalledWith({
       data: {
-        ticketId: 7, eventType: "called", occurredAt: new Date("2026-10-19T12:00:00Z"), roomId: 3, operatorId: 5,
+        empresaOperadoraId: 1, ticketId: 7, eventType: "called", occurredAt: new Date("2026-10-19T12:00:00Z"), roomId: 3, operatorId: 5,
         fromStatus: "waiting", toStatus: "called", step: 1, reason: null,
       },
     });

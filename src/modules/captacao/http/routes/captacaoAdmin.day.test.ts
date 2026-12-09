@@ -144,8 +144,8 @@ describe("GET /agendamentos (agendados do dia)", () => {
     prismaMock.captacaoAgendamento.findMany.mockResolvedValue([row(), row({ id: 6 }), row({ id: 7, agendaId: 4 })]);
     await call("/agendamentos?date=2026-11-03");
     expect(auditRows()).toEqual([
-      { userId: 42, action: "LIST_APPOINTMENTS", agendaId: 1, agendamentoId: null, at: NOW },
-      { userId: 42, action: "LIST_APPOINTMENTS", agendaId: 4, agendamentoId: null, at: NOW },
+      { empresaOperadoraId: 1, userId: 42, action: "LIST_APPOINTMENTS", agendaId: 1, agendamentoId: null, at: NOW },
+      { empresaOperadoraId: 1, userId: 42, action: "LIST_APPOINTMENTS", agendaId: 4, agendamentoId: null, at: NOW },
     ]);
   });
 
@@ -154,7 +154,7 @@ describe("GET /agendamentos (agendados do dia)", () => {
     prismaMock.captacaoAgendamento.count.mockResolvedValue(0);
     const res = await call("/agendamentos?date=2026-11-03");
     expect(await res.json()).toEqual({ items: [], total: 0, page: 1, limit: 20 });
-    expect(auditRows()).toEqual([{ userId: 42, action: "LIST_APPOINTMENTS", agendaId: null, agendamentoId: null, at: NOW }]);
+    expect(auditRows()).toEqual([{ empresaOperadoraId: 1, userId: 42, action: "LIST_APPOINTMENTS", agendaId: null, agendamentoId: null, at: NOW }]);
   });
 
   it("pendente vencido aparece como EXPIRADO e anonimizado como tal (mesmo contrato da lista por agenda)", async () => {
@@ -212,7 +212,7 @@ describe("POST /agendamentos/dia/busca (termo no corpo)", () => {
     expect(args).toMatchObject({ skip: 10, take: 10 });
     expect(args.orderBy).toEqual([{ slotStart: "asc" }, { id: "asc" }]);
     // Busca por nome também é busca por titular: PERSON_SEARCH, sem o termo
-    expect(auditRows()).toEqual([{ userId: 42, action: "PERSON_SEARCH", agendaId: 1, agendamentoId: null, at: NOW }]);
+    expect(auditRows()).toEqual([{ empresaOperadoraId: 1, userId: 42, action: "PERSON_SEARCH", agendaId: 1, agendamentoId: null, at: NOW }]);
     expect(JSON.stringify(auditRows()).toLowerCase()).not.toContain("mar ");
   });
 
@@ -241,8 +241,8 @@ describe("POST /agendamentos/dia/busca (termo no corpo)", () => {
     await search({ date: day, q: "12345678909" });
     expect(findManyArgs(1).where.OR).toEqual(expected);
     expect(auditRows()).toEqual([
-      { userId: 42, action: "PERSON_SEARCH", agendaId: 1, agendamentoId: null, at: NOW },
-      { userId: 42, action: "PERSON_SEARCH", agendaId: 1, agendamentoId: null, at: NOW },
+      { empresaOperadoraId: 1, userId: 42, action: "PERSON_SEARCH", agendaId: 1, agendamentoId: null, at: NOW },
+      { empresaOperadoraId: 1, userId: 42, action: "PERSON_SEARCH", agendaId: 1, agendamentoId: null, at: NOW },
     ]);
     expect(JSON.stringify(auditRows())).not.toContain("12345678909");
   });
@@ -255,7 +255,7 @@ describe("POST /agendamentos/dia/busca (termo no corpo)", () => {
       { personKey: hasher.personKey({ email: "maria@example.com" }) },
       { donorEmail: "maria@example.com" },
     ]);
-    expect(auditRows()).toEqual([{ userId: 42, action: "PERSON_SEARCH", agendaId: null, agendamentoId: null, at: NOW }]);
+    expect(auditRows()).toEqual([{ empresaOperadoraId: 1, userId: 42, action: "PERSON_SEARCH", agendaId: null, agendamentoId: null, at: NOW }]);
   });
 
   it("CPF/e-mail sem CAPTACAO_PEPPER => 503; nome continua funcionando", async () => {
@@ -417,7 +417,7 @@ describe("PATCH /agendamentos/:id/status: check-in por nível", () => {
     });
     expect(prismaMock.$transaction).toHaveBeenCalledTimes(1);
     expect(auditRows()).toEqual([
-      { userId: 42, action: "SET_ATTENDANCE", agendaId: 1, agendamentoId: 5, details: { ticketId: 77 }, at: NOW },
+      { empresaOperadoraId: 1, userId: 42, action: "SET_ATTENDANCE", agendaId: 1, agendamentoId: 5, details: { ticketId: 77 }, at: NOW },
     ]);
   });
 

@@ -100,7 +100,7 @@ describe("check-in: COMPARECEU emite a senha", () => {
 
   it("auditoria SET_ATTENDANCE leva só o id da senha em details (sem nome ou outro dado pessoal)", async () => {
     await patch("COMPARECEU");
-    expect(auditRows()).toEqual([{ userId: 42, action: "SET_ATTENDANCE", agendaId: 1, agendamentoId: 5, details: { ticketId: 77 }, at: NOW }]);
+    expect(auditRows()).toEqual([{ empresaOperadoraId: 1, userId: 42, action: "SET_ATTENDANCE", agendaId: 1, agendamentoId: 5, details: { ticketId: 77 }, at: NOW }]);
     expect(JSON.stringify(auditRows())).not.toContain("Maria");
     expect(JSON.stringify(recorder.record.mock.calls)).not.toContain("Maria");
   });
@@ -163,7 +163,7 @@ describe("check-in: FALTOU não gera senha", () => {
     expect(await res.json()).toEqual({ id: 5, status: "FALTOU" });
     expect(prismaMock.service.findUnique).not.toHaveBeenCalled();
     expect(prismaMock.ticket.create).not.toHaveBeenCalled();
-    expect(auditRows()).toEqual([{ userId: 42, action: "SET_ATTENDANCE", agendaId: 1, agendamentoId: 5, at: NOW }]);
+    expect(auditRows()).toEqual([{ empresaOperadoraId: 1, userId: 42, action: "SET_ATTENDANCE", agendaId: 1, agendamentoId: 5, at: NOW }]);
   });
 
   it("gestão COMPARECEU -> FALTOU não apaga nem cancela a senha", async () => {

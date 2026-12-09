@@ -1,9 +1,11 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { barramentoProvider, mapLinksToPermissions, REDACTED_BODY } from "./barramentoProvider.ts";
+const resolveSlug = vi.fn<(slug: string) => Promise<number | null>>();
+vi.mock("../../tenant/empresaResolver.ts", () => ({ resolveActiveEmpresaBySlug: (s: string) => resolveSlug(s) }));
+
+import { barramentoProvider, clearPadraoEmpresaCache, mapLinksToPermissions, REDACTED_BODY, resolvePadraoEmpresaId } from "./barramentoProvider.ts";
 import { clearAdminCache } from "./barramentoPermissions.ts";
 import { AuthUnavailableError, type AuthRequest } from "../authPort.ts";
 import { clearPermissionRegistry, listPermissions, registerPermissions } from "../permissionRegistry.ts";
-import { DEFAULT_EMPRESA_ID } from "../../tenant/defaultEmpresa.ts";
 import { CHAMADA_PERMISSION_DEFS } from "../../../modules/chamada/domain/permissions.ts";
 import { CAPTACAO_PERMISSION_DEFS } from "../../../modules/captacao/domain/permissions.ts";
 
@@ -93,6 +95,9 @@ describe("barramentoProvider.authenticate", () => {
   beforeEach(() => {
     registerCatalog();
     clearAdminCache();
+    clearPadraoEmpresaCache();
+    resolveSlug.mockReset();
+    resolveSlug.mockResolvedValue(5);
     process.env.URL_AUTH_BARRAMENTO = "http://barramento.local";
     vi.spyOn(console, "error").mockImplementation(() => {});
   });
@@ -144,7 +149,7 @@ describe("barramentoProvider.authenticate", () => {
 
     const r = await barramentoProvider.authenticate(req({ headers: { authorization: `Bearer ${TOKEN}`, "user-agent": "UA" } }));
     if (r.kind !== "ok") throw new Error("esperava ok");
-    expect(r.context).toMatchObject({ userId: 7, empresaId: DEFAULT_EMPRESA_ID, isSuperAdmin: false, displayName: "Ana", source: "barramento" });
+    expect(r.context).toMatchObject({ userId: 7, empresaId: 5, isSuperAdmin: false, displayName: "Ana", source: "barramento" });
     expect(r.context.permissions.size).toBe(0);
     expect(r.contextVars).toMatchObject({ authToken: TOKEN, barraURL: "http://barramento.local/auth/auditoria/confirmar" });
     expect(r.contextVars?.user).toEqual({ id: 7, name: "Ana", groups_ids: [3] });
@@ -215,5 +220,44 @@ describe("barramentoProvider.authenticate", () => {
     r.afterResponse?.({ status: 200 });
     await new Promise((res) => setTimeout(res, 0));
     expect(console.error).toHaveBeenCalledWith(expect.stringContaining("Falha ao enviar auditoria: falhou"));
+  });
+});
+
+describe("empresa Padrão do modo barramento (por slug, com cache)", () => {
+  beforeEach(() => {
+    clearPadraoEmpresaCache();
+    resolveSlug.mockReset();
+  });
+
+  it("resolve pelo slug 'padrao' e cacheia o id ativo", async () => {
+    resolveSlug.mockResolvedValue(5);
+    expect(await resolvePadraoEmpresaId()).toBe(5);
+    expect(await resolvePadraoEmpresaId()).toBe(5);
+    expect(resolveSlug).toHaveBeenCalledTimes(1);
+    expect(resolveSlug).toHaveBeenCalledWith("padrao");
+  });
+
+  it("não cacheia a ausência (empresa inexistente/inativa => null a cada consulta)", async () => {
+    resolveSlug.mockResolvedValue(null);
+    expect(await resolvePadraoEmpresaId()).toBeNull();
+    expect(await resolvePadraoEmpresaId()).toBeNull();
+    expect(resolveSlug).toHaveBeenCalledTimes(2);
+  });
+
+  it("autenticar sem empresa Padrão ativa: 403 (fail-closed); DB fora: indisponível", async () => {
+    vi.stubEnv("NODE_ENV", "test");
+    resolveSlug.mockResolvedValue(null);
+    const r1 = await barramentoProvider.authenticate(req({ headers: { authorization: `Bearer test-token` } }));
+    expect(r1).toMatchObject({ kind: "unauthenticated", status: 403 });
+    resolveSlug.mockRejectedValue(new Error("db down"));
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const r2 = await barramentoProvider.authenticate(req({ headers: { authorization: `Bearer test-token` } }));
+    expect(r2.kind).toBe("unavailable");
+    vi.unstubAllEnvs();
+  });
+
+  it("hasCredentials: só com o cookie auth_token", () => {
+    expect(barramentoProvider.hasCredentials!(req({ headers: { cookie: `auth_token=${TOKEN}` } }))).toBe(true);
+    expect(barramentoProvider.hasCredentials!(req({ headers: {} }))).toBe(false);
   });
 });

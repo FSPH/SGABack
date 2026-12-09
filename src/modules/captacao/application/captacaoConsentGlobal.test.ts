@@ -100,8 +100,8 @@ describe("PUT (updateConsentConfig)", () => {
     expect(dto).toMatchObject({ consentVersion: "G-2", privacyNotice: privacy, guardianConsentText: null, updatedBy: { id: 42 } });
 
     expect(createdRows()).toEqual([
-      { version: "G-2", kind: "PRIVACY", noticeText: privacy, noticeSha256: sha256Hex(privacy), createdByUserId: 42 },
-      { version: "G-2", kind: "HEALTH", noticeText: HEALTH_CONSENT_TEXT, noticeSha256: sha256Hex(HEALTH_CONSENT_TEXT), createdByUserId: 42 },
+      { empresaOperadoraId: 1, version: "G-2", kind: "PRIVACY", noticeText: privacy, noticeSha256: sha256Hex(privacy), createdByUserId: 42 },
+      { empresaOperadoraId: 1, version: "G-2", kind: "HEALTH", noticeText: HEALTH_CONSENT_TEXT, noticeSha256: sha256Hex(HEALTH_CONSENT_TEXT), createdByUserId: 42 },
     ]);
     expect(prismaMock.captacaoGlobalConsentHead.update).toHaveBeenCalledWith({
       where: { empresaOperadoraId: 1 },

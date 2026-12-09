@@ -56,7 +56,7 @@ export class OperatorDirectoryModel {
     try {
       await db().operatorDirectory.upsert({
         where: { empresaOperadoraId_operatorId: { empresaOperadoraId: currentEmpresaId(), operatorId } },
-        create: { operatorId, name: n },
+        create: { empresaOperadoraId: currentEmpresaId(), operatorId, name: n },
         update: { name: n },
       });
       return true;

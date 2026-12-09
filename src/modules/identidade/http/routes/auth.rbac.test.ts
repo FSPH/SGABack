@@ -318,7 +318,7 @@ describe("super-admin e dados de negócio", () => {
     expect((await sa.loginPlataforma("root@plataforma.com", "super-senha-123")).status).toBe(200);
     expect((await sa.get("/api/negocio")).status).toBe(403);
     const aberto = await sa.get("/api/aberto-autenticado");
-    expect(aberto.status).toBe(500);
+    expect(aberto.status).toBe(403); // TenantContextError => 403 genérico (não 500)
     expect(JSON.stringify(await body(aberto))).not.toMatch(/"empresaId":\d/);
     expect((await sa.get("/api/admin/usuarios")).status).toBe(403);
     expect((await sa.get("/api/admin/roles")).status).toBe(403);

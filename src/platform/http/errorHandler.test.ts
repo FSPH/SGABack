@@ -3,6 +3,7 @@ import { Hono } from "hono";
 import { errorHandler } from "./errorHandler.ts";
 import { redactSensitive, redactedPrint, safeErrorCode } from "./logRedact.ts";
 import { ClientError, NotFoundError } from "./clientError.ts";
+import { TenantContextError } from "../tenant/tenantContext.ts";
 
 const TOKEN = "A".repeat(43);
 let errorSpy: ReturnType<typeof vi.spyOn>;
@@ -140,5 +141,34 @@ describe("logRedact", () => {
     expect(safeErrorCode(Object.assign(new Error("x"), { responseCode: "550 maria@" }))).toBe("ERROR");
     expect(safeErrorCode(new Error("maria@example.com"), "SEND_ERROR")).toBe("SEND_ERROR");
     expect(safeErrorCode(null)).toBe("ERROR");
+  });
+});
+
+describe("errorHandler: TenantContextError (rota de negócio sem empresa)", () => {
+  beforeEach(() => {
+    errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+  });
+
+  it("autenticado (super-admin sem tenant): 403 genérico, sem vazar a mensagem", async () => {
+    const app = new Hono();
+    app.use("*", async (c, next) => {
+      (c as unknown as { set(k: string, v: unknown): void }).set("auth", { userId: 1 });
+      await next();
+    });
+    app.all("*", () => {
+      throw new TenantContextError("detalhe interno do contexto");
+    });
+    app.onError(errorHandler);
+    const res = await app.request("/api/admin/units");
+    expect(res.status).toBe(403);
+    const text = await res.text();
+    expect(JSON.parse(text)).toEqual({ success: false, error: "Acesso negado", code: "FORBIDDEN" });
+    expect(text).not.toContain("detalhe interno");
+  });
+
+  it("sem autenticação: 401 genérico", async () => {
+    const res = await appThrowing(new TenantContextError()).request("/api/tickets");
+    expect(res.status).toBe(401);
+    expect(await res.json()).toEqual({ success: false, error: "Não autenticado", code: "UNAUTHENTICATED" });
   });
 });

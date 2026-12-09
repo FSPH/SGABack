@@ -112,7 +112,7 @@ export class CaptacaoEmailOutboxModel {
         }
       : { status: "SKIPPED", ...(skipReason ? { lastError: skipReason } : {}) };
     return tx.captacaoEmailOutbox.create({
-      data: { agendamentoId, ...(campanhaId != null ? { campanhaId } : {}), kind, ...data },
+      data: { empresaOperadoraId: currentEmpresaId(), agendamentoId, ...(campanhaId != null ? { campanhaId } : {}), kind, ...data },
       select: { id: true, status: true, lastError: true },
     });
   }

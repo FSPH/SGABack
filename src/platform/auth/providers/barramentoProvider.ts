@@ -1,7 +1,7 @@
 /**
  * AuthProvider do modo `barramento` (SSO legado, padrão): valida o token no barramento (com os headers de auditoria), repassa
  * x-new-token/Set-Cookie, audita mutações e traduz os LINKS DE MENU do usuário em chaves do catálogo de permissões.
- * Todo usuário pertence à empresa Padrão (DEFAULT_EMPRESA_ID): o barramento não conhece tenants.
+ * Todo usuário pertence à empresa Padrão (slug 'padrao', resolvida por slug com cache curto): o barramento não conhece tenants.
  */
 import { randomBytes } from "crypto";
 import { Buffer } from "buffer";
@@ -16,7 +16,7 @@ import {
   type ResponseHeader,
 } from "../authPort.ts";
 import { listPermissions, type RegisteredPermission } from "../permissionRegistry.ts";
-import { DEFAULT_EMPRESA_ID } from "../../tenant/defaultEmpresa.ts";
+import { resolveActiveEmpresaBySlug } from "../../tenant/empresaResolver.ts";
 import { ADMIN_ROUTES, BarramentoUnavailableError, loadAppLinks, type AppLinks } from "./barramentoPermissions.ts";
 
 // ── Rota do barramento -> chaves do catálogo ─────────────────────────────────
@@ -58,6 +58,26 @@ export function mapLinksToPermissions(links: Pick<AppLinks, "hasAppLink" | "rout
     grant((k) => k === CAPTACAO_ATENDIMENTO_KEY || k === RECEPCAO_KEY);
   }
   return granted;
+}
+
+// ── Empresa Padrão (modo barramento) ─────────────────────────────────────────
+
+/** Slug da empresa que recebe todos os usuários do barramento (criada no backfill da migration 20261214000002). */
+export const PADRAO_EMPRESA_SLUG = "padrao";
+const PADRAO_CACHE_TTL_MS = 60_000;
+let padraoCache: { id: number; expiresAt: number } | null = null;
+
+/** Id da empresa Padrão ATIVA (cache de 60s: desativá-la passa a valer em até 1 min). null = inexistente/inativa. Erro de DB propaga. */
+export async function resolvePadraoEmpresaId(): Promise<number | null> {
+  if (padraoCache && padraoCache.expiresAt > Date.now()) return padraoCache.id;
+  const id = await resolveActiveEmpresaBySlug(PADRAO_EMPRESA_SLUG);
+  padraoCache = id === null ? null : { id, expiresAt: Date.now() + PADRAO_CACHE_TTL_MS };
+  return id;
+}
+
+/** Uso em testes. */
+export function clearPadraoEmpresaCache(): void {
+  padraoCache = null;
 }
 
 // ── Autenticação ─────────────────────────────────────────────────────────────
@@ -125,7 +145,7 @@ const MAX_BODY_BYTES = 1024 * 1024;
 const AUDITED_METHODS = ["POST", "PATCH", "DELETE"];
 const NO_PERMISSIONS: ReadonlySet<string> = new Set();
 
-function buildContext(token: string, user: BarramentoUser | undefined, userAgent: string | undefined): AuthContext {
+function buildContext(token: string, user: BarramentoUser | undefined, userAgent: string | undefined, empresaId: number): AuthContext {
   let memo: Promise<ReadonlySet<string>> | undefined;
   const resolve = async (): Promise<ReadonlySet<string>> => {
     try {
@@ -137,13 +157,24 @@ function buildContext(token: string, user: BarramentoUser | undefined, userAgent
   };
   return {
     userId: getUserIdFromUser(user),
-    empresaId: DEFAULT_EMPRESA_ID,
+    empresaId,
     permissions: NO_PERMISSIONS,
     isSuperAdmin: false,
     displayName: String(user?.name ?? user?.nome ?? user?.user ?? user?.username ?? ""),
     source: "barramento",
     loadPermissions: () => (memo ??= resolve()),
   };
+}
+
+/** Empresa Padrão ou o AuthResult de recusa (fail-closed: sem empresa ativa ninguém entra; DB fora => indisponível). */
+async function padraoEmpresaOrReject(): Promise<number | AuthResult> {
+  try {
+    const id = await resolvePadraoEmpresaId();
+    return id ?? { kind: "unauthenticated", status: 403, message: "Empresa indisponível" };
+  } catch (e) {
+    console.error(`[AuthMiddleware] falha ao resolver a empresa Padrão: ${e instanceof Error ? e.message : String(e)}`);
+    return { kind: "unavailable" };
+  }
 }
 
 async function authenticate(req: AuthRequest): Promise<AuthResult> {
@@ -157,7 +188,9 @@ async function authenticate(req: AuthRequest): Promise<AuthResult> {
   // Bypass apenas em ambiente de teste; em qualquer outro ambiente o token é validado no barramento.
   if (token === "test-token" && process.env.NODE_ENV === "test") {
     const user = { user: "test", username: "test" };
-    return { kind: "ok", context: buildContext(token, user, undefined), contextVars: { user } };
+    const empresa = await padraoEmpresaOrReject();
+    if (typeof empresa !== "number") return empresa;
+    return { kind: "ok", context: buildContext(token, user, undefined, empresa), contextVars: { user } };
   }
 
   const requestId = `${Date.now()}_${randomBytes(4).toString("hex")}`;
@@ -222,10 +255,12 @@ async function authenticate(req: AuthRequest): Promise<AuthResult> {
 
     const data = (await response.json()) as { user?: BarramentoUser };
     const username = data.user?.user || data.user?.username;
+    const empresa = await padraoEmpresaOrReject();
+    if (typeof empresa !== "number") return { ...empresa, headers };
 
     return {
       kind: "ok",
-      context: buildContext(token, data.user, userAgent || undefined),
+      context: buildContext(token, data.user, userAgent || undefined, empresa),
       headers,
       contextVars: { user: data.user, requestId, barraURL: barramentoAuditUrl, authToken: token },
       afterResponse: ({ status }) => {
@@ -247,4 +282,8 @@ async function authenticate(req: AuthRequest): Promise<AuthResult> {
   }
 }
 
-export const barramentoProvider: AuthProvider = { mode: "barramento", authenticate };
+export const barramentoProvider: AuthProvider = {
+  mode: "barramento",
+  authenticate,
+  hasCredentials: (req) => !!getTokenFromCookie(req.header("cookie")),
+};

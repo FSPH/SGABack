@@ -13,6 +13,7 @@ import { dbUnscoped } from "../../../../platform/db/prisma.ts";
 import { runWithTenant } from "../../../../platform/tenant/tenantContext.ts";
 import { resolveActiveEmpresaBySlug } from "../../../../platform/tenant/empresaResolver.ts";
 import { parseId } from "../../../../platform/http/params.ts";
+import type { AnonymousEmpresaResolution } from "../../infra/realtime/websocket.ts";
 
 export type ResourceKind = "ticket" | "totem" | "panel" | "service" | "unit";
 export interface ResourceRef {
@@ -104,4 +105,35 @@ export async function tenantFromEmpresaSlug(c: Context, next: Next) {
   const empresaId = await resolveEmpresaBySlug(slug);
   if (empresaId === null) return c.json(RESOURCE_NOT_FOUND, 404);
   return runWithTenant(empresaId, () => next());
+}
+
+/**
+ * Handshake do WebSocket SEM login (painel/totem/acompanhamento): a empresa vem de identificadores na query
+ * (`panelId`, `totemId`, `ticketId`, `unitId` ou `empresa`=slug). Todos os informados precisam resolver e concordar.
+ * Valor malformado de um identificador informado => not_found (não é ignorado: evita "burlar" o par com lixo).
+ */
+export async function resolveEmpresaFromWsQuery(query: URLSearchParams): Promise<AnonymousEmpresaResolution> {
+  const kinds = [["panelId", "panel"], ["totemId", "totem"], ["ticketId", "ticket"], ["unitId", "unit"]] as const;
+  const empresas = new Set<number>();
+  let informed = 0;
+
+  for (const [param, kind] of kinds) {
+    const raw = query.get(param);
+    if (raw === null) continue;
+    informed++;
+    const id = positiveInt(raw);
+    const empresaId = id === null ? null : await resolveEmpresaOf({ kind, id });
+    if (empresaId === null) return { kind: "not_found" };
+    empresas.add(empresaId);
+  }
+  const slug = query.get("empresa");
+  if (slug !== null) {
+    informed++;
+    const empresaId = await resolveEmpresaBySlug(slug.trim().toLowerCase());
+    if (empresaId === null) return { kind: "not_found" };
+    empresas.add(empresaId);
+  }
+
+  if (informed === 0) return { kind: "missing" };
+  return empresas.size === 1 ? { kind: "ok", empresaId: [...empresas][0] } : { kind: "mismatch" };
 }

@@ -138,7 +138,7 @@ describe("minimização: o cadastro não carrega saúde, respostas nem responsá
     const arg = prismaMock.captacaoDoador.upsert.mock.calls[0][0];
     const allowed = ["birthDateEnc", "cpfEnc", "email", "name", "phoneEnc", "profileConsentAt", "profileConsentSha256"];
     expect(Object.keys(arg.update).sort()).toEqual(allowed);
-    expect(Object.keys(arg.create).sort()).toEqual([...allowed, "lookupKey"].sort());
+    expect(Object.keys(arg.create).sort()).toEqual([...allowed, "empresaOperadoraId", "lookupKey"].sort());
     const wire = JSON.stringify(arg);
     for (const leak of ["peso", "tatuagem", "doenca", "Pai Silva", "11144477735", "answers", "guardian"]) expect(wire).not.toContain(leak);
     expect(prismaMock.captacaoResposta.create).not.toHaveBeenCalled();

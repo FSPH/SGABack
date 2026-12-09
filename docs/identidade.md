@@ -99,11 +99,44 @@ AUTH_SEED_SUPERADMIN_UNLOCK=true AUTH_SEED_SUPERADMIN_EMAIL=root@empresa.com npm
 Os repositórios (`infra/Prisma*Repository.ts`) usam `dbUnscoped()` com `empresaOperadoraId` **explícito em toda consulta**.
 `dbUnscoped()` só é permitido em `modules/identidade/infra/`, `platform/tenant|db/` e `scripts/` (teste de arquitetura + regra de lint).
 
+## Tempo real (WebSocket) e vídeos por empresa (fatia 6)
+
+**WebSocket** (`/ws` ou `/websocket`) é **por empresa**: todo evento só chega aos sockets da empresa que o gerou; sem empresa no contexto
+o evento é descartado (nunca há broadcast global).
+
+- **Com cookie de sessão** (`auth_token` no modo barramento, `sga_at` no modo local): o handshake é autenticado pela porta `AuthProvider`
+  e o socket fica preso à empresa **do usuário**; cookie inválido => `401`, fonte de auth fora => `503`, super-admin => `403`; query de
+  identificação é ignorada. A credencial é revalidada a cada ~30 s (sessão revogada, usuário/empresa desativados ou troca de empresa =>
+  socket derrubado em até ~1 min). No modo local o access token vence em minutos: o cliente deve renovar (`POST /api/auth/refresh`) e
+  reconectar quando o socket cair ou o handshake devolver `401`.
+- **Sem cookie** (painel/totem/acompanhamento públicos): a empresa vem de **um identificador na query**, resolvido no servidor:
+  `?panelId=<id>`, `?totemId=<id>`, `?ticketId=<id>`, `?unitId=<id>` ou `?empresa=<slug>`. Vários identificadores devem ser da mesma
+  empresa. Sem identificador => `400`; não encontrado/empresa inativa => `404`; empresas diferentes => `422`. Payload reduzido, como antes.
+  **O front dos painéis/totem precisa passar o identificador** (ex.: `new WebSocket(".../ws?panelId=7")`).
+- Cloudflare Durable Object: uma instância por empresa (`idFromName("empresa-<id>")`).
+
+**Vídeos** (`/videos/*`, público): URL nova `/videos/<empresaId>/Painel_<painelId>/<arquivo>`; só é servida se o painel existe, pertence
+à empresa da URL e ela está ativa (`404` caso contrário; sem `..`/`%`/pastas soltas). O formato legado `/videos/Painel_<id>/<arquivo>`
+continua servido para painéis existentes **até a migração dos arquivos**:
+
+```bash
+# no host que monta o volume videos/ (cwd = raiz do app); mova as pastas para videos/<empresaId>/Painel_<id> e reescreva display_settings.media_url
+npm run videos:migrate -- --dry-run   # só lista
+npm run videos:migrate
+```
+
+A migração é idempotente e não sobrescreve arquivos existentes. Uploads novos já gravam no namespace da empresa.
+
+**DEFAULT de tenant removido** (migration `20261216000001`): `empresa_operadora_id` não tem mais `DEFAULT 1`; toda escrita informa a empresa
+(o Prisma Client passou a exigir o campo) e o modo barramento resolve a empresa Padrão pelo slug `padrao` (cache de 60 s). Aplicar a migration
+só junto do código da fatia 6. Rota de negócio sem tenant (`TenantContextError`) responde `403`/`401` genéricos, nunca `500`.
+
 ## Testes
 
 `npm test` roda tudo com fakes em memória (`src/test/identidadeFakes.ts`, `identidadeApp.ts`). O ponta a ponta com Postgres real
 (`src/modules/identidade/identidade.pg.test.ts`) só roda com `IDENTIDADE_TEST_DATABASE_URL` apontando para um banco **descartável** já
-migrado (`prisma migrate deploy`); sem a variável é ignorado.
+migrado (`prisma migrate deploy`); sem a variável é ignorado. A fumaça cross-tenant final (2 empresas: rotas, WS, vídeos, públicas, sem DEFAULT) é
+`src/e2e.multitenant.pg.test.ts` (`E2E_TEST_DATABASE_URL`).
 
 ## Pendências conhecidas (follow-ups; não bloqueiam a fatia 3)
 
@@ -117,4 +150,6 @@ migrado (`prisma migrate deploy`); sem a variável é ignorado.
 - **Backoff de lockout sem decaimento**: o contador só zera com sucesso/desbloqueio (o schema não guarda a data da última falha);
   um usuário com falhas antigas pode ser bloqueado por menos falhas. Considerar coluna `last_failed_at` para decair o contador.
 - **Troca do `AUTH_JWT_SECRET`** invalida todas as sessões (um único segredo; sem `kid`/rotação gradual).
-- **Guards legados**: Chamada/Captação ainda não usam `requirePermission` (fatias 4-5); `AUTH_MODE=local` não vai para produção antes.
+- **Guards legados**: resolvido nas fatias 4-5 (Chamada/Captação usam `requirePermission`).
+- **Vídeos legados**: após rodar `videos:migrate` em todos os ambientes, remover o suporte ao formato `/videos/Painel_<id>/...` (`videosAccess`/`panelVideos`).
+- **Derrubada imediata do WS**: hoje em até ~1 min (revalidação periódica); um gancho de desativação de usuário no WS exigiria evento entre módulos.

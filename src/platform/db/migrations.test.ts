@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { readFileSync, readdirSync } from "fs";
+import { existsSync, readFileSync, readdirSync } from "fs";
 import { join } from "path";
 import {
   EXPECTED_PARTIAL_INDEX_DEFS,
@@ -635,5 +635,28 @@ describe("identidade (20261215000001): permissions_version", () => {
 
   it("schema.prisma casa com a coluna", () => {
     expect(schema).toMatch(/permissionsVersion\s+Int\s+@default\(0\) @map\("permissions_version"\)/);
+  });
+});
+
+describe("multi-tenant (20261216000001): remove o DEFAULT transitório do tenant", () => {
+  const M = "20261216000001_multitenant_remove_default";
+  const schema = readFileSync(join(process.cwd(), "prisma", "schema.prisma"), "utf8");
+
+  it("migration NOVA, transacional, com lock_timeout, idempotente (só colunas que ainda têm default) e com rollback comentado", () => {
+    const names = readdirSync(DIR, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name).sort();
+    expect(names.indexOf(M)).toBeGreaterThan(names.indexOf("20261215000001_identidade_permissions_version"));
+    const sql = read(M);
+    expect(sql).toMatch(/^BEGIN;\nSET LOCAL lock_timeout = '15s';/m);
+    expect(sql.trimEnd()).toMatch(/COMMIT;$/);
+    const code = sql.replace(/--.*$/gm, "");
+    expect(code).toMatch(/column_name = 'empresa_operadora_id'\s+AND column_default IS NOT NULL/);
+    expect(code).toMatch(/ALTER COLUMN "empresa_operadora_id" DROP DEFAULT/);
+    expect(code).not.toMatch(/DROP TABLE|DROP COLUMN|TRUNCATE|DELETE |UPDATE /i);
+    expect(sql).toMatch(/-- Rollback/);
+  });
+
+  it("schema.prisma não tem mais @default em empresaOperadoraId (e não há mais defaultEmpresa.ts)", () => {
+    expect(schema).not.toMatch(/empresaOperadoraId\s+Int\s+@default/);
+    expect(existsSync(join(process.cwd(), "src", "platform", "tenant", "defaultEmpresa.ts"))).toBe(false);
   });
 });

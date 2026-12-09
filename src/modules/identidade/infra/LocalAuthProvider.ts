@@ -24,6 +24,10 @@ export class LocalAuthProvider implements AuthProvider {
     private readonly clock: Clock,
   ) {}
 
+  hasCredentials(req: AuthRequest): boolean {
+    return !!parse(req.header("cookie") ?? "")[ACCESS_COOKIE];
+  }
+
   private async carregarEstado(claims: AccessClaims): Promise<SessionState> {
     const key = `${claims.sub}:${claims.sid}`;
     const hit = this.caches.state.get(key);

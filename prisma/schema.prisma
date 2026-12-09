@@ -12,8 +12,8 @@ datasource db {
 
 model Unit {
   id                 Int              @id @default(autoincrement())
-  empresaOperadoraId Int              @default(1) @map("empresa_operadora_id")
-  /// Tenant (empresa operadora). DEFAULT 1 (empresa Padrão) é TRANSITÓRIO até o runtime escopar por tenant (fatias 4-5); depois é removido.
+  empresaOperadoraId Int              @map("empresa_operadora_id")
+  /// Tenant (empresa operadora). Sem DEFAULT: toda escrita informa a empresa explicitamente (fail-closed).
   empresaOperadora   EmpresaOperadora @relation(fields: [empresaOperadoraId], references: [id], onDelete: Restrict)
   name               String
   cnpj               String?
@@ -39,8 +39,8 @@ model Unit {
 
 model Totem {
   id                 Int              @id @default(autoincrement())
-  empresaOperadoraId Int              @default(1) @map("empresa_operadora_id")
-  /// Tenant (empresa operadora). DEFAULT 1 (empresa Padrão) é TRANSITÓRIO até o runtime escopar por tenant (fatias 4-5); depois é removido.
+  empresaOperadoraId Int              @map("empresa_operadora_id")
+  /// Tenant (empresa operadora). Sem DEFAULT: toda escrita informa a empresa explicitamente (fail-closed).
   empresaOperadora   EmpresaOperadora @relation(fields: [empresaOperadoraId], references: [id], onDelete: Restrict)
   name               String
   unitId             Int              @map("unit_id")
@@ -60,8 +60,8 @@ model Totem {
 
 model Service {
   id                 Int              @id @default(autoincrement())
-  empresaOperadoraId Int              @default(1) @map("empresa_operadora_id")
-  /// Tenant (empresa operadora). DEFAULT 1 (empresa Padrão) é TRANSITÓRIO até o runtime escopar por tenant (fatias 4-5); depois é removido.
+  empresaOperadoraId Int              @map("empresa_operadora_id")
+  /// Tenant (empresa operadora). Sem DEFAULT: toda escrita informa a empresa explicitamente (fail-closed).
   empresaOperadora   EmpresaOperadora @relation(fields: [empresaOperadoraId], references: [id], onDelete: Restrict)
   name               String
   prefix             String
@@ -95,8 +95,8 @@ model Service {
 
 model Room {
   id                       Int              @id @default(autoincrement())
-  empresaOperadoraId       Int              @default(1) @map("empresa_operadora_id")
-  /// Tenant (empresa operadora). DEFAULT 1 (empresa Padrão) é TRANSITÓRIO até o runtime escopar por tenant (fatias 4-5); depois é removido.
+  empresaOperadoraId       Int              @map("empresa_operadora_id")
+  /// Tenant (empresa operadora). Sem DEFAULT: toda escrita informa a empresa explicitamente (fail-closed).
   empresaOperadora         EmpresaOperadora @relation(fields: [empresaOperadoraId], references: [id], onDelete: Restrict)
   unitId                   Int              @map("unit_id")
   name                     String
@@ -178,8 +178,8 @@ model RoomCancelReason {
 
 model Ticket {
   id                 Int              @id @default(autoincrement())
-  empresaOperadoraId Int              @default(1) @map("empresa_operadora_id")
-  /// Tenant (empresa operadora). DEFAULT 1 (empresa Padrão) é TRANSITÓRIO até o runtime escopar por tenant (fatias 4-5); depois é removido.
+  empresaOperadoraId Int              @map("empresa_operadora_id")
+  /// Tenant (empresa operadora). Sem DEFAULT: toda escrita informa a empresa explicitamente (fail-closed).
   empresaOperadora   EmpresaOperadora @relation(fields: [empresaOperadoraId], references: [id], onDelete: Restrict)
   ticketNumber       String           @map("ticket_number")
   serviceId          Int              @map("service_id")
@@ -239,8 +239,8 @@ model Ticket {
 /// Linha do tempo de um ticket (analytics). Nunca guarda PII (sem nome do cliente/notas).
 model TicketEvent {
   id                 BigInt           @id @default(autoincrement())
-  empresaOperadoraId Int              @default(1) @map("empresa_operadora_id")
-  /// Tenant (empresa operadora). DEFAULT 1 (empresa Padrão) é TRANSITÓRIO até o runtime escopar por tenant (fatias 4-5); depois é removido.
+  empresaOperadoraId Int              @map("empresa_operadora_id")
+  /// Tenant (empresa operadora). Sem DEFAULT: toda escrita informa a empresa explicitamente (fail-closed).
   empresaOperadora   EmpresaOperadora @relation(fields: [empresaOperadoraId], references: [id], onDelete: Restrict)
   ticketId           Int              @map("ticket_id")
   eventType          String           @map("event_type") // created|called|recalled|started|paused|resumed|finished|absent|cancelled|forwarded|lost|admin_skipped|admin_reverted
@@ -262,8 +262,8 @@ model TicketEvent {
 
 model Workflow {
   id                 Int              @id @default(autoincrement())
-  empresaOperadoraId Int              @default(1) @map("empresa_operadora_id")
-  /// Tenant (empresa operadora). DEFAULT 1 (empresa Padrão) é TRANSITÓRIO até o runtime escopar por tenant (fatias 4-5); depois é removido.
+  empresaOperadoraId Int              @map("empresa_operadora_id")
+  /// Tenant (empresa operadora). Sem DEFAULT: toda escrita informa a empresa explicitamente (fail-closed).
   empresaOperadora   EmpresaOperadora @relation(fields: [empresaOperadoraId], references: [id], onDelete: Restrict)
   name               String
   description        String?
@@ -323,8 +323,8 @@ model WorkflowStepRoom {
 
 model DisplaySettings {
   id                 Int              @id @default(autoincrement())
-  empresaOperadoraId Int              @default(1) @map("empresa_operadora_id")
-  /// Tenant (empresa operadora). DEFAULT 1 (empresa Padrão) é TRANSITÓRIO até o runtime escopar por tenant (fatias 4-5); depois é removido.
+  empresaOperadoraId Int              @map("empresa_operadora_id")
+  /// Tenant (empresa operadora). Sem DEFAULT: toda escrita informa a empresa explicitamente (fail-closed).
   empresaOperadora   EmpresaOperadora @relation(fields: [empresaOperadoraId], references: [id], onDelete: Restrict)
   name               String           @default("Painel")
   serviceId          Int?             @map("service_id")
@@ -380,8 +380,8 @@ model DisplayPanelRoom {
 
 model PriorityType {
   id                 Int              @id @default(autoincrement())
-  empresaOperadoraId Int              @default(1) @map("empresa_operadora_id")
-  /// Tenant (empresa operadora). DEFAULT 1 (empresa Padrão) é TRANSITÓRIO até o runtime escopar por tenant (fatias 4-5); depois é removido.
+  empresaOperadoraId Int              @map("empresa_operadora_id")
+  /// Tenant (empresa operadora). Sem DEFAULT: toda escrita informa a empresa explicitamente (fail-closed).
   empresaOperadora   EmpresaOperadora @relation(fields: [empresaOperadoraId], references: [id], onDelete: Restrict)
   name               String
   description        String
@@ -434,9 +434,9 @@ model TotemService {
   @@map("totem_services")
 }
 
-/// Configuração por empresa: PK composta (empresa, key). DEFAULT 1 de empresa_operadora_id é transitório (ver EmpresaOperadora).
+/// Configuração por empresa: PK composta (empresa, key). empresa_operadora_id sem DEFAULT (ver EmpresaOperadora).
 model SystemSetting {
-  empresaOperadoraId Int              @default(1) @map("empresa_operadora_id")
+  empresaOperadoraId Int              @map("empresa_operadora_id")
   empresaOperadora   EmpresaOperadora @relation(fields: [empresaOperadoraId], references: [id], onDelete: Restrict)
   key                String
   value              Json
@@ -449,7 +449,7 @@ model SystemSetting {
 
 /// Nome do operador por id (o cadastro de usuários vive no barramento externo). Só nome: sem outros dados pessoais.
 model OperatorDirectory {
-  empresaOperadoraId Int              @default(1) @map("empresa_operadora_id")
+  empresaOperadoraId Int              @map("empresa_operadora_id")
   empresaOperadora   EmpresaOperadora @relation(fields: [empresaOperadoraId], references: [id], onDelete: Restrict)
   operatorId         Int              @map("operator_id")
   name               String
@@ -473,8 +473,8 @@ model OperatorDirectory {
 /// Agenda de captação. status: DRAFT | ACTIVE | INACTIVE.
 model CaptacaoAgenda {
   id                       Int              @id @default(autoincrement())
-  empresaOperadoraId       Int              @default(1) @map("empresa_operadora_id")
-  /// Tenant (empresa operadora). DEFAULT 1 (empresa Padrão) é TRANSITÓRIO até o runtime escopar por tenant (fatias 4-5); depois é removido.
+  empresaOperadoraId       Int              @map("empresa_operadora_id")
+  /// Tenant (empresa operadora). Sem DEFAULT: toda escrita informa a empresa explicitamente (fail-closed).
   empresaOperadora         EmpresaOperadora @relation(fields: [empresaOperadoraId], references: [id], onDelete: Restrict)
   slug                     String
   name                     String
@@ -567,8 +567,8 @@ model CaptacaoAgendaRegra {
 /// RESTRICT (como na agenda). CHECKs e domínios: migration 20261201000001_restaura_integridade.
 model CaptacaoCampanha {
   id                  Int              @id @default(autoincrement())
-  empresaOperadoraId  Int              @default(1) @map("empresa_operadora_id")
-  /// Tenant (empresa operadora). DEFAULT 1 (empresa Padrão) é TRANSITÓRIO até o runtime escopar por tenant (fatias 4-5); depois é removido.
+  empresaOperadoraId  Int              @map("empresa_operadora_id")
+  /// Tenant (empresa operadora). Sem DEFAULT: toda escrita informa a empresa explicitamente (fail-closed).
   empresaOperadora    EmpresaOperadora @relation(fields: [empresaOperadoraId], references: [id], onDelete: Restrict)
   name                String
   slug                String
@@ -665,8 +665,8 @@ model CaptacaoCampanha {
 /// nameKey = chave normalizada do nome (normalizeNameKey): UNIQUE. Inativo não pode ser escolhido em campanha nova.
 model CaptacaoTipoAcao {
   id                 Int              @id @default(autoincrement())
-  empresaOperadoraId Int              @default(1) @map("empresa_operadora_id")
-  /// Tenant (empresa operadora). DEFAULT 1 (empresa Padrão) é TRANSITÓRIO até o runtime escopar por tenant (fatias 4-5); depois é removido.
+  empresaOperadoraId Int              @map("empresa_operadora_id")
+  /// Tenant (empresa operadora). Sem DEFAULT: toda escrita informa a empresa explicitamente (fail-closed).
   empresaOperadora   EmpresaOperadora @relation(fields: [empresaOperadoraId], references: [id], onDelete: Restrict)
   nome               String
   nomeKey            String           @map("nome_key")
@@ -689,8 +689,8 @@ model CaptacaoTipoAcao {
 /// FK das campanhas RESTRICT: parceiro com campanha só é inativado. CHECKs: migration 20261110000001_captacao_parceiros.
 model CaptacaoParceiro {
   id                 Int              @id @default(autoincrement())
-  empresaOperadoraId Int              @default(1) @map("empresa_operadora_id")
-  /// Tenant (empresa operadora). DEFAULT 1 (empresa Padrão) é TRANSITÓRIO até o runtime escopar por tenant (fatias 4-5); depois é removido.
+  empresaOperadoraId Int              @map("empresa_operadora_id")
+  /// Tenant (empresa operadora). Sem DEFAULT: toda escrita informa a empresa explicitamente (fail-closed).
   empresaOperadora   EmpresaOperadora @relation(fields: [empresaOperadoraId], references: [id], onDelete: Restrict)
   name               String
   nameKey            String           @map("name_key")
@@ -938,8 +938,8 @@ model CaptacaoRegraInelegibilidade {
 /// Só guarda os campos que a agenda pede; tokenHash = sha256 do token; personKey = HMAC (CAPTACAO_PEPPER).
 model CaptacaoAgendamento {
   id                     Int              @id @default(autoincrement())
-  empresaOperadoraId     Int              @default(1) @map("empresa_operadora_id")
-  /// Tenant (empresa operadora). DEFAULT 1 (empresa Padrão) é TRANSITÓRIO até o runtime escopar por tenant (fatias 4-5); depois é removido.
+  empresaOperadoraId     Int              @map("empresa_operadora_id")
+  /// Tenant (empresa operadora). Sem DEFAULT: toda escrita informa a empresa explicitamente (fail-closed).
   empresaOperadora       EmpresaOperadora @relation(fields: [empresaOperadoraId], references: [id], onDelete: Restrict)
   agendaId               Int              @map("agenda_id")
   questionarioId         Int?             @map("questionario_id")
@@ -1036,8 +1036,8 @@ model CaptacaoConsentVersion {
 /// bloqueados por trigger (migration 20261030000002). Tipo vazio na versão = sem linha.
 model CaptacaoGlobalConsentVersion {
   id                 Int              @id @default(autoincrement())
-  empresaOperadoraId Int              @default(1) @map("empresa_operadora_id")
-  /// Tenant (empresa operadora). DEFAULT 1 (empresa Padrão) é TRANSITÓRIO até o runtime escopar por tenant (fatias 4-5); depois é removido.
+  empresaOperadoraId Int              @map("empresa_operadora_id")
+  /// Tenant (empresa operadora). Sem DEFAULT: toda escrita informa a empresa explicitamente (fail-closed).
   empresaOperadora   EmpresaOperadora @relation(fields: [empresaOperadoraId], references: [id], onDelete: Restrict)
   kind               String
   version            String
@@ -1057,8 +1057,8 @@ model CaptacaoGlobalConsentVersion {
 /// POST de agendamento FOR SHARE). currentVersion null = global vazio (nenhuma agenda é oferecida).
 model CaptacaoGlobalConsentHead {
   id                 Int              @id @default(autoincrement())
-  empresaOperadoraId Int              @default(1) @map("empresa_operadora_id")
-  /// Tenant (empresa operadora). DEFAULT 1 (empresa Padrão) é TRANSITÓRIO até o runtime escopar por tenant (fatias 4-5); depois é removido.
+  empresaOperadoraId Int              @map("empresa_operadora_id")
+  /// Tenant (empresa operadora). Sem DEFAULT: toda escrita informa a empresa explicitamente (fail-closed).
   empresaOperadora   EmpresaOperadora @relation(fields: [empresaOperadoraId], references: [id], onDelete: Restrict)
   currentVersion     String?          @map("current_version")
   updatedAt          DateTime         @default(now()) @map("updated_at") @db.Timestamptz(3)
@@ -1072,8 +1072,8 @@ model CaptacaoGlobalConsentHead {
 /// e a ação. Sem FK (sobrevive à anonimização). Retenção própria: CAPTACAO_AUDIT_RETENTION_DAYS.
 model CaptacaoAuditLog {
   id                 Int                 @id @default(autoincrement())
-  empresaOperadoraId Int                 @default(1) @map("empresa_operadora_id")
-  /// Tenant (empresa operadora). DEFAULT 1 (empresa Padrão) é TRANSITÓRIO até o runtime escopar por tenant (fatias 4-5); depois é removido.
+  empresaOperadoraId Int                 @map("empresa_operadora_id")
+  /// Tenant (empresa operadora). Sem DEFAULT: toda escrita informa a empresa explicitamente (fail-closed).
   empresaOperadora   EmpresaOperadora    @relation(fields: [empresaOperadoraId], references: [id], onDelete: Restrict)
   userId             Int?                @map("user_id")
   action             String
@@ -1118,8 +1118,8 @@ model CaptacaoResposta {
 /// Corpo (com o link do token) só até SENT ou até a retenção; SKIPPED = mailer desabilitado, sem corpo.
 model CaptacaoEmailOutbox {
   id                 Int              @id @default(autoincrement())
-  empresaOperadoraId Int              @default(1) @map("empresa_operadora_id")
-  /// Tenant (empresa operadora). DEFAULT 1 (empresa Padrão) é TRANSITÓRIO até o runtime escopar por tenant (fatias 4-5); depois é removido.
+  empresaOperadoraId Int              @map("empresa_operadora_id")
+  /// Tenant (empresa operadora). Sem DEFAULT: toda escrita informa a empresa explicitamente (fail-closed).
   empresaOperadora   EmpresaOperadora @relation(fields: [empresaOperadoraId], references: [id], onDelete: Restrict)
   agendamentoId      Int?             @map("agendamento_id")
   /// Só CAMPAIGN_INVITE: campanha do convite (limpar o corpo com o token ao trocar o link/mudar o público). SET NULL ao excluir.
@@ -1156,8 +1156,8 @@ model CaptacaoEmailOutbox {
 /// à anonimização (o teto por destinatário não zera) e é apagado após 48 h pela retenção.
 model CaptacaoEmailQuota {
   id                 Int              @id @default(autoincrement())
-  empresaOperadoraId Int              @default(1) @map("empresa_operadora_id")
-  /// Tenant (empresa operadora). DEFAULT 1 (empresa Padrão) é TRANSITÓRIO até o runtime escopar por tenant (fatias 4-5); depois é removido.
+  empresaOperadoraId Int              @map("empresa_operadora_id")
+  /// Tenant (empresa operadora). Sem DEFAULT: toda escrita informa a empresa explicitamente (fail-closed).
   empresaOperadora   EmpresaOperadora @relation(fields: [empresaOperadoraId], references: [id], onDelete: Restrict)
   recipientHash      String           @map("recipient_hash")
   ipHash             String?          @map("ip_hash")
@@ -1175,8 +1175,8 @@ model CaptacaoEmailQuota {
 /// Sem prazo de retenção: apagado a pedido do titular ou do admin. Nunca guarda saúde, respostas nem dados de responsável.
 model CaptacaoDoador {
   id                   Int              @id @default(autoincrement())
-  empresaOperadoraId   Int              @default(1) @map("empresa_operadora_id")
-  /// Tenant (empresa operadora). DEFAULT 1 (empresa Padrão) é TRANSITÓRIO até o runtime escopar por tenant (fatias 4-5); depois é removido.
+  empresaOperadoraId   Int              @map("empresa_operadora_id")
+  /// Tenant (empresa operadora). Sem DEFAULT: toda escrita informa a empresa explicitamente (fail-closed).
   empresaOperadora     EmpresaOperadora @relation(fields: [empresaOperadoraId], references: [id], onDelete: Restrict)
   lookupKey            String           @map("lookup_key")
   name                 String
@@ -1201,8 +1201,8 @@ model CaptacaoDoador {
 /// Código de 6 dígitos (HMAC) enviado ao e-mail do cadastro. purpose: PREFILL | ERASE. Validade 10 min, máx. 5 tentativas, uso único.
 model CaptacaoDoadorCodigo {
   id                 Int              @id @default(autoincrement())
-  empresaOperadoraId Int              @default(1) @map("empresa_operadora_id")
-  /// Tenant (empresa operadora). DEFAULT 1 (empresa Padrão) é TRANSITÓRIO até o runtime escopar por tenant (fatias 4-5); depois é removido.
+  empresaOperadoraId Int              @map("empresa_operadora_id")
+  /// Tenant (empresa operadora). Sem DEFAULT: toda escrita informa a empresa explicitamente (fail-closed).
   empresaOperadora   EmpresaOperadora @relation(fields: [empresaOperadoraId], references: [id], onDelete: Restrict)
   donorId            Int              @map("donor_id")
   codeHash           String           @map("code_hash")
@@ -1226,8 +1226,8 @@ model CaptacaoDoadorCodigo {
 /// sites autorizados a incorporar. published = false tira a página do ar.
 model CaptacaoPaginaAgendamento {
   id                 Int              @id @default(autoincrement())
-  empresaOperadoraId Int              @default(1) @map("empresa_operadora_id")
-  /// Tenant (empresa operadora). DEFAULT 1 (empresa Padrão) é TRANSITÓRIO até o runtime escopar por tenant (fatias 4-5); depois é removido.
+  empresaOperadoraId Int              @map("empresa_operadora_id")
+  /// Tenant (empresa operadora). Sem DEFAULT: toda escrita informa a empresa explicitamente (fail-closed).
   empresaOperadora   EmpresaOperadora @relation(fields: [empresaOperadoraId], references: [id], onDelete: Restrict)
   published          Boolean          @default(true)
   title              String           @default("Agende seu atendimento")

@@ -35,7 +35,7 @@ describe("OperatorDirectoryModel.remember", () => {
   it("faz upsert por operatorId", async () => {
     expect(await OperatorDirectoryModel.remember(5, "Ana")).toBe(true);
     expect(dbMock.operatorDirectory.upsert).toHaveBeenCalledWith({
-      where: { empresaOperadoraId_operatorId: { empresaOperadoraId: 1, operatorId: 5 } }, create: { operatorId: 5, name: "Ana" }, update: { name: "Ana" },
+      where: { empresaOperadoraId_operatorId: { empresaOperadoraId: 1, operatorId: 5 } }, create: { empresaOperadoraId: 1, operatorId: 5, name: "Ana" }, update: { name: "Ana" },
     });
   });
 

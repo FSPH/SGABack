@@ -18,7 +18,7 @@ export class SystemSettingModel {
       Object.entries(entries).map(([key, value]) =>
         db().systemSetting.upsert({
           where: { empresaOperadoraId_key: { empresaOperadoraId, key } },
-          create: { key, value, updatedBy },
+          create: { empresaOperadoraId, key, value, updatedBy },
           update: { value, updatedBy },
         })
       )

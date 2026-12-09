@@ -39,8 +39,8 @@ export function createApp() {
   app.use("/api/auth/*", csrfOriginGuard);
   app.use("/api/platform/*", csrfOriginGuard);
 
-  // Servir arquivos estáticos (vídeos de painéis)
-  app.use("/videos/*", serveStatic({ root: "./" }));
+  // Servir arquivos estáticos (vídeos de painéis): só /videos/<empresaId>/Painel_<id>/<arquivo> de painel da própria empresa da URL
+  app.use("/videos/*", chamada.videosAccess, serveStatic({ root: "./" }));
 
   // Health Check
   app.get("/health", (c) => c.json({ status: "ok", timestamp: new Date().toISOString() }));

@@ -42,6 +42,7 @@
     "captacao:consent-report": "tsx scripts/captacao-consent-report.ts",
     "captacao:consent-seed": "tsx scripts/captacao-consent-seed.ts",
     "captacao:consent-seed:prod": "node dist/captacao-consent-seed.js",
+    "videos:migrate": "tsx scripts/videos-migrate-namespace.ts",
     "auth:seed-superadmin": "tsx scripts/auth-seed-superadmin.ts",
     "auth:seed-superadmin:prod": "node dist/auth-seed-superadmin.js",
     "seed:captacao": "tsx prisma/seed-captacao.ts",

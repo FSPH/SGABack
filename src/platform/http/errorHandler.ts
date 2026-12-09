@@ -2,6 +2,7 @@ import type { Context } from "hono";
 import { redactSensitive } from "./logRedact.ts";
 import { ClientError } from "./clientError.ts";
 import { prismaCode } from "../db/prismaErrors.ts";
+import { TenantContextError } from "../tenant/tenantContext.ts";
 
 /**
  * Rotas com dado pessoal do doador ou credenciais (identidade: hash de senha, e-mail): nem o log nem a resposta trazem a mensagem
@@ -22,6 +23,12 @@ function describeSensitive(err: Error): string {
 export function errorHandler(err: Error, c: Context) {
   // Erros do cliente (referência inválida/outra empresa, não encontrado): 4xx com código, sem vazar detalhe interno.
   if (err instanceof ClientError) return c.json({ success: false, error: err.message, code: err.code }, err.status);
+  // Rota de negócio sem empresa no contexto (ex.: super-admin fora das rotas de plataforma, ou rota pública que não resolveu o tenant):
+  // fail-closed com resposta genérica (sem detalhe do contexto). Autenticado => 403; sem autenticação => 401.
+  if (err instanceof TenantContextError) {
+    console.error(`❌ [API Error] ${c.req.method} ${redactSensitive(c.req.path)}: ${err.name}`);
+    return c.get("auth") ? c.json({ success: false, error: "Acesso negado", code: "FORBIDDEN" }, 403) : c.json({ success: false, error: "Não autenticado", code: "UNAUTHENTICATED" }, 401);
+  }
   // Prisma P2025 (update/delete de registro inexistente — inclusive o que pertence a OUTRA empresa e o filtro de tenant escondeu): 404.
   if (prismaCode(err) === "P2025") return c.json({ success: false, error: "Registro não encontrado", code: "NOT_FOUND" }, 404);
   if (SENSITIVE_PATH_RE.test(c.req.path)) {

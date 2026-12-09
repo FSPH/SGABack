@@ -19,7 +19,7 @@ describe("SystemSettingModel", () => {
     expect(dbMock.systemSetting.upsert).toHaveBeenCalledTimes(2);
     expect(result[0]).toEqual({
       where: { empresaOperadoraId_key: { empresaOperadoraId: 1, key: "idle_timeout_s" } },
-      create: { key: "idle_timeout_s", value: 300, updatedBy: 9 },
+      create: { empresaOperadoraId: 1, key: "idle_timeout_s", value: 300, updatedBy: 9 },
       update: { value: 300, updatedBy: 9 },
     });
   });

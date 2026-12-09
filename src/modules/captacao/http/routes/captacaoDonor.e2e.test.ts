@@ -317,7 +317,7 @@ describe("minimização e privacidade do cadastro", () => {
     expect(wire).not.toContain("peso_acima_50");
     expect(wire).not.toMatch(/resposta|answer|health|saude/i);
     expect(Object.keys(donors.get(LK)).sort()).toEqual(
-      ["birthDateEnc", "cpfEnc", "email", "id", "lastUsedAt", "lookupKey", "name", "phoneEnc", "profileConsentAt", "profileConsentSha256"],
+      ["birthDateEnc", "cpfEnc", "email", "empresaOperadoraId", "id", "lastUsedAt", "lookupKey", "name", "phoneEnc", "profileConsentAt", "profileConsentSha256"],
     );
   });
 

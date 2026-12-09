@@ -51,7 +51,7 @@ describe("orçamento de e-mail (captacao_email_quota)", () => {
     prismaMock.captacaoEmailQuota.count.mockResolvedValue(0);
     expect(await reserveEmailBudget(prismaMock, appt.donorEmail, { ipHash: IP }, NOW)).toBeNull();
     expect(prismaMock.captacaoEmailQuota.create.mock.calls[0][0]).toEqual({
-      data: { recipientHash: hasher.recipientHash("mariasilva@gmail.com"), ipHash: IP, createdAt: NOW },
+      data: { empresaOperadoraId: 1, recipientHash: hasher.recipientHash("mariasilva@gmail.com"), ipHash: IP, createdAt: NOW },
       select: { id: true },
     });
   });

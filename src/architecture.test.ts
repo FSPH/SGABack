@@ -237,6 +237,11 @@ describe("arquitetura: fronteiras entre módulos", () => {
     ]);
   });
 
+  it("sem tenant padrão embutido: DEFAULT_EMPRESA_ID/defaultEmpresa não existem mais (a empresa Padrão do barramento vem do slug)", () => {
+    const offenders = sourceFiles.filter((rel) => !rel.endsWith("architecture.test.ts") && /DEFAULT_EMPRESA_ID|defaultEmpresa/.test(readFileSync(join(SRC, rel), "utf8")));
+    expect(offenders).toEqual([]);
+  });
+
   it("allowlist de dbUnscoped acusa uso fora dela", () => {
     expect(dbUnscopedOutsideAllowlist([
       { rel: "modules/chamada/infra/Ticket.ts", code: "dbUnscoped().ticket.findMany()" },

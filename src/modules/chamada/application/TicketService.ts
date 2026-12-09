@@ -1,5 +1,6 @@
 import type { Prisma } from "@prisma/client";
 import { db } from "../../../platform/db/prisma.ts";
+import { currentEmpresaId } from "../../../platform/tenant/tenantContext.ts";
 import { getStartOfToday } from "../domain/dateUtils";
 import { broadcastUpdate } from "../infra/realtime/websocket";
 import { TicketModel } from "../infra/Ticket";
@@ -33,7 +34,7 @@ const MS_PER_DAY = 86_400_000;
  */
 async function ensureScheduledPriorityType(tx: Tx) {
   await tx.priorityType.createMany({
-    data: [{ name: "Agendado", description: "Doador com agendamento (check-in da captação)", emoji: "📅", code: SCHEDULED_PRIORITY_CODE, displayOrder: 100 }],
+    data: [{ empresaOperadoraId: currentEmpresaId(), name: "Agendado", description: "Doador com agendamento (check-in da captação)", emoji: "📅", code: SCHEDULED_PRIORITY_CODE, displayOrder: 100 }],
     skipDuplicates: true,
   });
 }

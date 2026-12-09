@@ -22,6 +22,7 @@ import { uniqueIds } from "../../domain/ids.ts";
 import { assertTenantRefs, requireInTenant } from "../../infra/tenantRefs.ts";
 import { MEDIA_TYPES } from "../../domain/domains.ts";
 import { currentEmpresaId } from "../../../../platform/tenant/tenantContext.ts";
+import { listPanelVideos, panelVideoDir, panelVideoUrl, parseVideoUrl, videoFilePath } from "../../infra/panelVideos.ts";
 
 /**
  * Exclusão barrada pelas FKs RESTRICT (histórico de senhas, serviços, etapas de workflow, agendas de captação):
@@ -499,6 +500,7 @@ admin.post("/priority-types", perm(P.CADASTROS_PRIORIDADES_ESCREVER), async (c) 
   if (extras.ok === false) return c.json({ error: extras.error, code: "VALIDATION_ERROR" }, 400);
   const type = await db().priorityType.create({
     data: {
+      empresaOperadoraId: currentEmpresaId(),
       name: data.name,
       description: data.description ?? "",
       emoji: data.emoji ?? "",
@@ -725,52 +727,33 @@ admin.delete("/display-panels/:id", perm(P.DISPOSITIVOS_PAINEIS_ESCREVER), async
 });
 
 /**
- * Vídeos locais: cada painel grava em `videos/Painel_<id>/`. Só enxerga/apaga a pasta de um painel DESTA empresa (as pastas de painéis de
- * outras empresas e os arquivos soltos legados não aparecem nem são apagáveis por aqui). O namespace por empresa do servidor estático
- * (/videos/*, público) é da fatia 6.
+ * Vídeos locais com namespace por empresa: `videos/<empresaId>/Painel_<id>/` (ver infra/panelVideos.ts). Só enxerga/apaga vídeos de painéis
+ * DESTA empresa; a pasta legada `videos/Painel_<id>` de um painel da empresa continua listável/apagável até a migração dos arquivos.
  */
-const PANEL_FOLDER_RE = /^Painel_(\d+)$/;
-const VIDEO_FILE_RE = /\.(mp4|webm|ogg|mov)$/i;
-
 admin.get("/display-panels/videos/list", perm(P.DISPOSITIVOS_PAINEIS_LER), async (c) => {
-  const videosDir = path.join(process.cwd(), "videos");
-  const videoFiles: { url: string, name: string }[] = [];
-
-  if (fs.existsSync(videosDir)) {
-    const ownPanels = new Set((await db().displaySettings.findMany({ select: { id: true } })).map((p) => p.id));
-    for (const folder of fs.readdirSync(videosDir)) {
-      const match = PANEL_FOLDER_RE.exec(folder);
-      if (!match || !ownPanels.has(Number(match[1]))) continue;
-      const folderPath = path.join(videosDir, folder);
-      if (!fs.statSync(folderPath).isDirectory()) continue;
-      for (const file of fs.readdirSync(folderPath)) {
-        if (VIDEO_FILE_RE.test(file)) videoFiles.push({ url: `/videos/${folder}/${file}`, name: `${folder} - ${file}` });
-      }
-    }
-  }
-  return c.json(videoFiles);
+  const ownPanels = (await db().displaySettings.findMany({ select: { id: true } })).map((p) => p.id);
+  return c.json(listPanelVideos(currentEmpresaId(), ownPanels));
 });
 
-// DELETE: Apagar um vídeo da galeria (seguro contra path traversal; só de painel da própria empresa)
+// DELETE: Apagar um vídeo da galeria (caminho montado de ids numéricos; só de painel da própria empresa)
 admin.delete("/display-panels/videos/delete", perm(P.DISPOSITIVOS_PAINEIS_ESCREVER), async (c) => {
   try {
     const { path: videoPath } = await c.req.json() as { path: string };
 
-    // Validação de segurança: aceita apenas /videos/Painel_<id>/<arquivo> (sem ..)
-    const match = typeof videoPath === "string" ? /^\/videos\/Painel_(\d+)\/[^/]+$/.exec(videoPath) : null;
-    if (!match || videoPath.includes("..")) {
+    const parsed = parseVideoUrl(videoPath);
+    if (!parsed) {
       return c.json({ error: "Caminho de vídeo inválido ou não permitido." }, 400);
     }
-    // Painel de outra empresa = inexistente (sem revelar que o arquivo existe)
-    if (!(await db().displaySettings.findUnique({ where: { id: Number(match[1]) }, select: { id: true } }))) {
+    // Painel/empresa de outra empresa = inexistente (sem revelar que o arquivo existe)
+    if (parsed.empresaId !== null && parsed.empresaId !== currentEmpresaId()) {
+      return c.json({ error: "Arquivo não encontrado." }, 404);
+    }
+    if (!(await db().displaySettings.findUnique({ where: { id: parsed.panelId }, select: { id: true } }))) {
       return c.json({ error: "Arquivo não encontrado." }, 404);
     }
 
-    const absolutePath = path.join(process.cwd(), videoPath);
-    const videosBase = path.join(process.cwd(), "videos");
-
-    // Double-check: o path resolvido deve estar dentro da pasta videos/
-    if (!absolutePath.startsWith(videosBase)) {
+    const absolutePath = videoFilePath(parsed);
+    if (!absolutePath) {
       return c.json({ error: "Acesso negado." }, 403);
     }
 
@@ -804,9 +787,9 @@ admin.post("/display-panels/:id/upload-video", perm(P.DISPOSITIVOS_PAINEIS_ESCRE
   const panel = await db().displaySettings.findUnique({ where: { id } });
   if (!panel) return c.json({ error: "Panel not found" }, 404);
 
-  // Cria a pasta para o painel
-  const panelFolderName = `Painel_${id}`;
-  const videosDir = path.join(process.cwd(), "videos", panelFolderName);
+  // Cria a pasta do painel dentro do namespace da empresa
+  const empresaId = currentEmpresaId();
+  const videosDir = panelVideoDir(empresaId, id);
   
   if (!fs.existsSync(videosDir)) {
     fs.mkdirSync(videosDir, { recursive: true });
@@ -820,7 +803,7 @@ admin.post("/display-panels/:id/upload-video", perm(P.DISPOSITIVOS_PAINEIS_ESCRE
   const buffer = Buffer.from(arrayBuffer);
   fs.writeFileSync(filePath, buffer);
 
-  const mediaUrl = `/videos/${panelFolderName}/${filename}`;
+  const mediaUrl = panelVideoUrl(empresaId, id, filename);
 
   await db().displaySettings.update({
     where: { id },

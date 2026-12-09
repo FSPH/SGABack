@@ -1,12 +1,32 @@
 import { WebSocketServer } from "ws";
 import { Server, IncomingMessage } from "http";
 import type { Duplex } from "stream";
-import { getTokenFromCookie, isValidToken, requestBarramentoValidation } from "../../../../platform/auth/barramento.ts";
+import { createHash } from "crypto";
+import { getAuthProvider, type AuthProvider, type AuthRequest } from "../../../../platform/auth/authPort.ts";
 import { isSameHostOrigin, normalizeOrigin, parseOriginList } from "../../../../platform/http/origin.ts";
-import { getUserIdFromUser } from "../../../../platform/auth/operatorId.ts";
+import { currentEmpresaId, hasTenantContext } from "../../../../platform/tenant/tenantContext.ts";
 
+/**
+ * Tempo real POR EMPRESA (multi-tenant). Contrato do handshake (`/ws` ou `/websocket`):
+ *  - COM cookie de sessão (`auth_token` no modo barramento, `sga_at` no modo local): o handshake é autenticado pela porta AuthProvider e o
+ *    socket fica preso à empresa do USUÁRIO (cookie inválido => 401; auth fora => 503; super-admin => 403). Os query params de identificação são ignorados.
+ *  - SEM cookie (painel/totem/acompanhamento públicos): a empresa vem de UM identificador na query, resolvido no servidor:
+ *    `?panelId=<id>`, `?totemId=<id>`, `?ticketId=<id>`, `?unitId=<id>` ou `?empresa=<slug>`. Vários identificadores devem pertencer à mesma empresa.
+ *    Sem identificador => 400; não resolvido/empresa inativa => 404; empresas diferentes => 422. Recebem só o payload reduzido (toPublicMessage).
+ *  - Todo evento é entregue SOMENTE aos sockets da empresa em que foi gerado (sem broadcast global; sem empresa no contexto => descartado).
+ */
 let wss: WebSocketServer | null = null;
+/** Chave `${empresaId}:${operatorId}`: o mesmo id de operador em empresas diferentes nunca se mistura. */
 const operatorSockets = new Map<string, Set<any>>();
+const socketKey = (empresaId: number, operatorId: string) => `${empresaId}:${operatorId}`;
+
+export type AnonymousEmpresaResolution =
+  | { kind: "ok"; empresaId: number }
+  | { kind: "missing" }
+  | { kind: "not_found" }
+  | { kind: "mismatch" };
+/** Resolve a empresa de um cliente anônimo a partir da query do handshake (injetado pela composição do módulo). */
+export type AnonymousEmpresaResolver = (query: URLSearchParams) => Promise<AnonymousEmpresaResolution>;
 
 /**
  * Eventos que carregam dados de operadores (nome/ocupação) ou configuração: só vão para
@@ -62,8 +82,9 @@ const MAX_TOKEN_CACHE = 1000;
 const MAX_WS_PAYLOAD_BYTES = 4 * 1024;
 const TOTEM_HEARTBEAT_MIN_INTERVAL_MS = 1_000;
 
-const authCache = new Map<string, { userId: number; expiresAt: number }>();
-/** Cache negativo: evita martelar o barramento com um token inválido repetido. */
+/** Valor em cache de um handshake autenticado: o usuário e a empresa (namespace) a que o token pertence. */
+const authCache = new Map<string, { userId: number; empresaId: number; expiresAt: number }>();
+/** Cache negativo: evita martelar a fonte de auth com uma credencial inválida repetida. */
 const invalidTokenCache = new Map<string, number>();
 const inflightValidations = new Map<string, Promise<UpgradeAuth>>();
 
@@ -80,75 +101,98 @@ function boundedSet<V>(map: Map<string, V>, key: string, value: V, isExpired: (v
 
 export type UpgradeAuth =
   | { kind: "anonymous" }
-  | { kind: "user"; userId: number }
+  | { kind: "user"; userId: number; empresaId: number }
+  | { kind: "forbidden" }
   | { kind: "invalid" }
   | { kind: "unavailable" };
 
-/** Limpa o cache de tokens do handshake (uso em testes). */
+/** Limpa o cache de credenciais do handshake (uso em testes). */
 export function clearWsAuthCache() {
   authCache.clear();
   invalidTokenCache.clear();
   inflightValidations.clear();
 }
 
-async function requestWsValidation(token: string, userAgent?: string): Promise<UpgradeAuth> {
+type HandshakeHeaders = Pick<IncomingMessage, "headers">;
+
+/** Adapta o handshake ao AuthRequest da porta (GET /ws; sem corpo). */
+function toAuthRequest(request: HandshakeHeaders & { url?: string }): AuthRequest {
+  return {
+    method: "GET",
+    url: `http://localhost${request.url?.startsWith("/") ? request.url : "/ws"}`,
+    header: (name) => {
+      const v = request.headers?.[name.toLowerCase()];
+      return Array.isArray(v) ? v.join(", ") : v;
+    },
+    bodyText: async () => "",
+  };
+}
+
+/** Chave do cache: hash (o cookie nunca fica em memória em claro) do cookie + User-Agent (o barramento amarra o token ao UA). */
+function credentialKey(req: AuthRequest): string {
+  return createHash("sha256").update(`${req.header("cookie") ?? ""}\u0000${req.header("user-agent") ?? ""}`).digest("hex");
+}
+
+async function requestWsValidation(provider: AuthProvider, req: AuthRequest): Promise<UpgradeAuth> {
   try {
-    // O barramento amarra o token ao User-Agent do navegador: repassamos o do handshake.
-    const response = await requestBarramentoValidation(token, userAgent ? { "User-Agent": userAgent } : {});
-    if (response.status >= 500) return { kind: "unavailable" };
-    if (response.status !== 200) return { kind: "invalid" };
-
-    const data = (await response.json().catch(() => null)) as { user?: unknown } | null;
-    const userId = getUserIdFromUser(data?.user);
+    const result = await provider.authenticate(req);
+    if (result.kind === "unavailable") return { kind: "unavailable" };
+    if (result.kind === "unauthenticated") return (result.status ?? 401) >= 500 ? { kind: "unavailable" } : { kind: "invalid" };
+    const { userId, empresaId, isSuperAdmin } = result.context;
+    // Super-admin (plataforma) não tem tenant nem dado de negócio: sem canal de tempo real.
+    if (isSuperAdmin || empresaId === null) return { kind: "forbidden" };
     if (userId === null) return { kind: "invalid" };
-
-    return { kind: "user", userId };
+    return { kind: "user", userId, empresaId };
   } catch {
     return { kind: "unavailable" };
   }
 }
 
-/** Valida o token no barramento (cache de 30s token -> userId; 5s para token inválido). */
-async function validateWsToken(token: string, userAgent?: string): Promise<UpgradeAuth> {
-  if (!isValidToken(token)) return { kind: "invalid" };
-
+/** Valida a credencial pela porta AuthProvider (cache de 30s credencial -> usuário/empresa; 5s para credencial inválida). */
+async function validateWs(provider: AuthProvider, req: AuthRequest): Promise<UpgradeAuth> {
+  const key = credentialKey(req);
   const now = Date.now();
-  const cached = authCache.get(token);
-  if (cached && cached.expiresAt > now) return { kind: "user", userId: cached.userId };
-  const invalidUntil = invalidTokenCache.get(token);
+  const cached = authCache.get(key);
+  if (cached && cached.expiresAt > now) return { kind: "user", userId: cached.userId, empresaId: cached.empresaId };
+  const invalidUntil = invalidTokenCache.get(key);
   if (invalidUntil && invalidUntil > now) return { kind: "invalid" };
 
-  const inflight = inflightValidations.get(token);
+  const inflight = inflightValidations.get(key);
   if (inflight) return inflight;
 
-  const promise = requestWsValidation(token, userAgent)
+  const promise = requestWsValidation(provider, req)
     .then((result) => {
       if (result.kind === "user") {
         boundedSet(
           authCache,
-          token,
-          { userId: result.userId, expiresAt: Date.now() + AUTH_CACHE_TTL_MS },
+          key,
+          { userId: result.userId, empresaId: result.empresaId, expiresAt: Date.now() + AUTH_CACHE_TTL_MS },
           (v) => v.expiresAt <= Date.now()
         );
       } else if (result.kind === "invalid") {
-        boundedSet(invalidTokenCache, token, Date.now() + INVALID_TOKEN_TTL_MS, (v) => v <= Date.now());
+        boundedSet(invalidTokenCache, key, Date.now() + INVALID_TOKEN_TTL_MS, (v) => v <= Date.now());
       }
       return result;
     })
-    .finally(() => inflightValidations.delete(token));
-  inflightValidations.set(token, promise);
+    .finally(() => inflightValidations.delete(key));
+  inflightValidations.set(key, promise);
   return promise;
 }
 
 /**
- * Autentica o handshake pelo cookie `auth_token`. Sem cookie => anônimo (somente leitura);
- * cookie inválido => invalid. O userId vem do servidor (o `?user_id` da URL é ignorado).
+ * Autentica o handshake pelo AuthProvider do modo ativo. Sem credencial (cookie do modo) => anônimo (somente leitura; a empresa vem
+ * da query, ver o contrato acima); credencial inválida => invalid. O usuário/empresa vêm do servidor (`?user_id` da URL é ignorado).
  */
-export async function authenticateUpgrade(request: Pick<IncomingMessage, "headers">): Promise<UpgradeAuth> {
-  const token = getTokenFromCookie(request.headers?.cookie);
-  if (!token) return { kind: "anonymous" };
-  const ua = request.headers?.["user-agent"];
-  return validateWsToken(token, typeof ua === "string" ? ua : undefined);
+export async function authenticateUpgrade(request: HandshakeHeaders & { url?: string }): Promise<UpgradeAuth> {
+  let provider: AuthProvider;
+  try {
+    provider = getAuthProvider();
+  } catch {
+    return { kind: "unavailable" };
+  }
+  const req = toAuthRequest(request);
+  if (!provider.hasCredentials?.(req)) return { kind: "anonymous" };
+  return validateWs(provider, req);
 }
 
 /**
@@ -172,33 +216,35 @@ function rejectUpgrade(socket: Duplex, status: number, text: string) {
 /** Intervalo do ping de protocolo: mantém o proxy (nginx) aberto e detecta conexões mortas. */
 const HEARTBEAT_INTERVAL_MS = 30_000;
 
-function registerSocket(operatorId: string | null, ws: any) {
+function registerSocket(empresaId: number, operatorId: string | null, ws: any) {
   if (!operatorId) return;
 
-  const sockets = operatorSockets.get(operatorId) || new Set<any>();
+  const key = socketKey(empresaId, operatorId);
+  const sockets = operatorSockets.get(key) || new Set<any>();
   sockets.add(ws);
-  operatorSockets.set(operatorId, sockets);
+  operatorSockets.set(key, sockets);
   ws.operatorId = operatorId;
 }
 
 function unregisterSocket(ws: any) {
   const operatorId = ws.operatorId as string | undefined;
-  if (!operatorId) return;
+  if (!operatorId || typeof ws.empresaId !== "number") return;
 
-  const sockets = operatorSockets.get(operatorId);
+  const key = socketKey(ws.empresaId, operatorId);
+  const sockets = operatorSockets.get(key);
   if (!sockets) return;
 
   sockets.delete(ws);
   if (sockets.size === 0) {
     // A liberação de salas de quem saiu é feita pelo RoomOccupancySweeper,
     // baseada no heartbeat autenticado gravado no banco.
-    operatorSockets.delete(operatorId);
+    operatorSockets.delete(key);
   }
 }
 
 /**
- * Periodicamente: derruba sockets mortos, reenvia ping e revalida o token dos autenticados
- * (cache de 30s) — token revogado/expirado => terminate().
+ * Periodicamente: derruba sockets mortos, reenvia ping e revalida a credencial dos autenticados pela porta AuthProvider
+ * (cache de 30s) — sessão revogada/expirada, usuário ou empresa desativados => terminate() (em até ~1 min).
  */
 export function sweepClients() {
   wss?.clients.forEach((client: any) => {
@@ -209,9 +255,17 @@ export function sweepClients() {
     client.isAlive = false;
     client.ping();
 
-    if (client.authToken) {
-      void validateWsToken(client.authToken, client.userAgent ?? undefined).then((auth) => {
-        if (auth.kind === "invalid") client.terminate();
+    if (client.authRequest) {
+      let provider: AuthProvider;
+      try {
+        provider = getAuthProvider();
+      } catch {
+        return;
+      }
+      void validateWs(provider, client.authRequest).then((auth) => {
+        // Trocou de empresa/usuário sob o mesmo cookie não deveria ocorrer; se ocorrer, derruba.
+        const changed = auth.kind === "user" && (auth.empresaId !== client.empresaId || String(auth.userId) !== client.authUserId);
+        if (auth.kind === "invalid" || auth.kind === "forbidden" || changed) client.terminate();
       });
     }
   });
@@ -232,15 +286,26 @@ function relayTotemHeartbeat(ws: any, data: any) {
   if (ws.lastTotemHeartbeatAt && now - ws.lastTotemHeartbeatAt < TOTEM_HEARTBEAT_MIN_INTERVAL_MS) return;
   ws.lastTotemHeartbeatAt = now;
 
-  void broadcastUpdate(null, { type: "totem_heartbeat", totem_id: totemId, ts: new Date(now).toISOString() });
+  void broadcastUpdate(null, { type: "totem_heartbeat", totem_id: totemId, ts: new Date(now).toISOString() }, null, ws.empresaId);
 }
+
+export interface WebSocketServerOptions {
+  /** Resolve a empresa de clientes ANÔNIMOS (painel/totem) pela query. Ausente => anônimos são recusados (fail-closed). */
+  resolveAnonymousEmpresa?: AnonymousEmpresaResolver;
+}
+
+const ANON_REJECTIONS = {
+  missing: [400, "Bad Request"],
+  not_found: [404, "Not Found"],
+  mismatch: [422, "Unprocessable Entity"],
+} as const;
 
 /**
  * Initializes the WebSocket server for Node.js.
  *
  * @param server HTTP Server instance
  */
-export function createWebSocketServer(server: Server) {
+export function createWebSocketServer(server: Server, options: WebSocketServerOptions = {}) {
   wss = new WebSocketServer({ noServer: true, maxPayload: MAX_WS_PAYLOAD_BYTES });
 
   server.on("upgrade", async (request, socket, head) => {
@@ -265,18 +330,37 @@ export function createWebSocketServer(server: Server) {
         rejectUpgrade(socket, 401, "Unauthorized");
         return;
       }
+      if (auth.kind === "forbidden") {
+        rejectUpgrade(socket, 403, "Forbidden");
+        return;
+      }
       if (auth.kind === "unavailable") {
         rejectUpgrade(socket, 503, "Service Unavailable");
         return;
       }
 
-      const token = auth.kind === "user" ? getTokenFromCookie(request.headers.cookie) : undefined;
+      let empresaId: number;
+      if (auth.kind === "user") {
+        empresaId = auth.empresaId;
+      } else {
+        // Anônimo: a empresa vem do recurso identificado na query. Sem resolver => fail-closed.
+        const resolved: AnonymousEmpresaResolution = options.resolveAnonymousEmpresa
+          ? await options.resolveAnonymousEmpresa(new URL(request.url || "/", "http://localhost").searchParams)
+          : { kind: "missing" };
+        if (resolved.kind !== "ok") {
+          const [status, text] = ANON_REJECTIONS[resolved.kind];
+          rejectUpgrade(socket, status, text);
+          return;
+        }
+        empresaId = resolved.empresaId;
+      }
+
+      const authRequest = auth.kind === "user" ? toAuthRequest(request) : null;
       wss?.handleUpgrade(request, socket, head, (ws) => {
         (ws as any).isAnonymous = auth.kind === "anonymous";
+        (ws as any).empresaId = empresaId;
         (ws as any).authUserId = auth.kind === "user" ? String(auth.userId) : null;
-        (ws as any).authToken = token ?? null;
-        const ua = request.headers["user-agent"];
-        (ws as any).userAgent = typeof ua === "string" ? ua : null;
+        (ws as any).authRequest = authRequest;
         wss?.emit("connection", ws, request);
       });
     } catch (e) {
@@ -292,7 +376,7 @@ export function createWebSocketServer(server: Server) {
 
   wss.on("connection", (ws) => {
     console.log("🔌 [WebSocket] Cliente conectado");
-    registerSocket((ws as any).authUserId ?? null, ws);
+    registerSocket((ws as any).empresaId, (ws as any).authUserId ?? null, ws);
 
     (ws as any).isAlive = true;
     ws.on("pong", () => {
@@ -331,13 +415,23 @@ export function createWebSocketServer(server: Server) {
 }
 
 /**
- * Broadcasts a message to all connected clients.
- * Works for both Node.js (via wss) and Cloudflare Workers (via Durable Objects).
+ * Envia a mensagem aos clientes da EMPRESA do contexto de tenant (ou da `empresaId` explícita, p.ex. o heartbeat do totem).
+ * Sem empresa => descartada (fail-closed): nunca há broadcast global.
+ * Works for both Node.js (via wss) and Cloudflare Workers (via Durable Objects, uma instância por empresa).
  *
  * @param env Cloudflare Environment (optional)
  * @param message Message object to broadcast
+ * @param targetOperatorId só o(s) socket(s) deste operador (dentro da empresa)
+ * @param empresaId empresa explícita; padrão: a do contexto de tenant atual
  */
-export async function broadcastUpdate(env: any, message: any, targetOperatorId?: string | null) {
+export async function broadcastUpdate(env: any, message: any, targetOperatorId?: string | null, empresaId?: number) {
+  let empresa: number;
+  try {
+    empresa = empresaId ?? currentEmpresaId();
+  } catch {
+    console.error(`[WebSocket] broadcast "${message?.type}" descartado: sem empresa no contexto`);
+    return;
+  }
   const payload = JSON.stringify(message);
   const sensitive = SENSITIVE_EVENT_TYPES.has(message?.type);
   // Anônimos (e o Durable Object, que não distingue clientes) recebem a versão reduzida, se houver
@@ -348,6 +442,7 @@ export async function broadcastUpdate(env: any, message: any, targetOperatorId?:
   if (wss) {
     wss.clients.forEach((client) => {
       if (client.readyState === 1) { // OPEN
+        if ((client as any).empresaId !== empresa) return;
         if (targetOperatorId && (client as any).operatorId !== targetOperatorId) {
           return;
         }
@@ -363,7 +458,7 @@ export async function broadcastUpdate(env: any, message: any, targetOperatorId?:
   // Eventos sensíveis nunca vão para o DO (ele não diferencia sockets anônimos)
   if (env && env.WEBSOCKET_DO && !sensitive) {
     try {
-      const id = env.WEBSOCKET_DO.idFromName("global");
+      const id = env.WEBSOCKET_DO.idFromName(`empresa-${empresa}`);
       const stub = env.WEBSOCKET_DO.get(id);
       await stub.fetch("http://do/broadcast", {
         method: "POST",
@@ -376,11 +471,12 @@ export async function broadcastUpdate(env: any, message: any, targetOperatorId?:
 }
 
 /**
- * Checks if a given operator is connected via WebSocket.
+ * Checks if a given operator of the CURRENT empresa is connected via WebSocket (sem contexto de tenant => false).
  *
  * @param operatorId Operator ID to check
  */
 export function isOperatorConnected(operatorId: number): boolean {
-  const sockets = operatorSockets.get(String(operatorId));
+  if (!hasTenantContext()) return false;
+  const sockets = operatorSockets.get(socketKey(currentEmpresaId(), String(operatorId)));
   return !!(sockets && sockets.size > 0);
 }

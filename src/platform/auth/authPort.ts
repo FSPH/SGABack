@@ -60,6 +60,11 @@ export type AuthResult =
 export interface AuthProvider {
   readonly mode: AuthMode;
   authenticate(req: AuthRequest): Promise<AuthResult>;
+  /**
+   * A requisição traz a credencial deste modo (cookie)? Usado pelo handshake do WebSocket para separar o cliente ANÔNIMO
+   * (painel/totem, sem cookie) do autenticado (credencial inválida => recusa). Ausente => sempre anônimo.
+   */
+  hasCredentials?(req: AuthRequest): boolean;
 }
 
 export const DEFAULT_AUTH_MODE: AuthMode = "barramento";

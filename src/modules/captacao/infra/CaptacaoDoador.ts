@@ -42,7 +42,7 @@ export class CaptacaoDoadorModel {
     const { lookupKey, ...fields } = data;
     return tx.captacaoDoador.upsert({
       where: { empresaOperadoraId_lookupKey: { empresaOperadoraId: currentEmpresaId(), lookupKey } },
-      create: { lookupKey, ...fields },
+      create: { empresaOperadoraId: currentEmpresaId(), lookupKey, ...fields },
       update: fields,
       select: { id: true },
     });
@@ -72,7 +72,7 @@ export class CaptacaoDoadorModel {
   }
 
   static createCode(tx: Client, data: { donorId: number; codeHash: string; purpose: string; expiresAt: Date; ipHash: string | null }) {
-    return tx.captacaoDoadorCodigo.create({ data, select: { id: true } });
+    return tx.captacaoDoadorCodigo.create({ data: { empresaOperadoraId: currentEmpresaId(), ...data }, select: { id: true } });
   }
 
   /** O código mais novo, aberto (não usado, não vencido, tentativas restantes) da finalidade. */

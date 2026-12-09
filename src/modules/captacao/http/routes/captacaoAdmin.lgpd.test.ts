@@ -176,8 +176,8 @@ describe("auditoria persistente (só ids, sem PII)", () => {
       id: { not: 5 },
     });
     expect(auditRows()).toEqual([
-      { userId: 42, action: "LIST_APPOINTMENTS", agendaId: 1, agendamentoId: null, at: NOW },
-      { userId: 42, action: "VIEW_APPOINTMENT", agendaId: 1, agendamentoId: 5, at: NOW },
+      { empresaOperadoraId: 1, userId: 42, action: "LIST_APPOINTMENTS", agendaId: 1, agendamentoId: null, at: NOW },
+      { empresaOperadoraId: 1, userId: 42, action: "VIEW_APPOINTMENT", agendaId: 1, agendamentoId: 5, at: NOW },
     ]);
     expect(JSON.stringify(auditRows())).not.toMatch(/Maria|maria@|12345678909/);
   });
@@ -237,7 +237,7 @@ describe("POST /agendamentos/busca (titular em todas as agendas)", () => {
     });
     expect(args.where).not.toHaveProperty("agendaId");
     expect(args.take).toBe(100);
-    expect(auditRows()).toEqual([{ userId: 42, action: "PERSON_SEARCH", agendaId: 1, agendamentoId: 5, at: NOW }]);
+    expect(auditRows()).toEqual([{ empresaOperadoraId: 1, userId: 42, action: "PERSON_SEARCH", agendaId: 1, agendamentoId: 5, at: NOW }]);
     expect(JSON.stringify(auditRows())).not.toContain("12345678909");
   });
 
@@ -249,7 +249,7 @@ describe("POST /agendamentos/busca (titular em todas as agendas)", () => {
       { personKey: { in: [hasher.personKey({ email: "maria@example.com" })] } },
       { donorEmail: "maria@example.com" },
     ]);
-    expect(auditRows()).toEqual([{ userId: 42, action: "PERSON_SEARCH", agendaId: null, agendamentoId: null, at: NOW }]);
+    expect(auditRows()).toEqual([{ empresaOperadoraId: 1, userId: 42, action: "PERSON_SEARCH", agendaId: null, agendamentoId: null, at: NOW }]);
   });
 
   it("400 sem termo / com os dois; 503 sem CAPTACAO_PEPPER; termo nunca vai na URL (POST)", async () => {

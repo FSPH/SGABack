@@ -287,8 +287,8 @@ export class CaptacaoAgendamentoModel {
     return db().captacaoAgendamento.findUnique({ where: { tokenHash }, include: { agenda: { select: agendaRefSelect } } });
   }
 
-  static create(tx: Client, data: Prisma.CaptacaoAgendamentoUncheckedCreateInput) {
-    return tx.captacaoAgendamento.create({ data });
+  static create(tx: Client, data: Omit<Prisma.CaptacaoAgendamentoUncheckedCreateInput, "empresaOperadoraId">) {
+    return tx.captacaoAgendamento.create({ data: { ...data, empresaOperadoraId: currentEmpresaId() } });
   }
 
   /**
