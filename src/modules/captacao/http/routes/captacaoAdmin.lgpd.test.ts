@@ -332,7 +332,7 @@ describe("cadastro de doador no admin", () => {
     prismaMock.captacaoDoador.findUnique.mockResolvedValue(meta);
     const body = await (await call("POST", "/agendamentos/busca", { cpf: "12345678909" })).json();
     expect(body.donorProfiles).toEqual([{ id: 3, profileConsentAt: NOW.toISOString(), lastUsedAt: null, createdAt: NOW.toISOString() }]);
-    expect(prismaMock.captacaoDoador.findUnique.mock.calls[0][0].where.lookupKey).toMatch(/^[a-f0-9]{64}$/);
+    expect(prismaMock.captacaoDoador.findUnique.mock.calls[0][0].where.empresaOperadoraId_lookupKey.lookupKey).toMatch(/^[a-f0-9]{64}$/);
     expect(JSON.stringify(auditRows())).not.toContain("12345678909");
   });
 

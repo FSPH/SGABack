@@ -3,6 +3,7 @@ import { db } from "../../../platform/db/prisma.ts";
 import type { CampaignListQuery } from "../domain/captacaoCampanha.ts";
 import type { Client } from "./CaptacaoAgenda.ts";
 import { holdingWhere } from "./CaptacaoAgendamento.ts";
+import { DEFAULT_EMPRESA_ID } from "../../../platform/tenant/defaultEmpresa.ts";
 
 /** Parceiro vinculado e tipo de ação (referências mínimas), carregados junto da campanha: sem N+1 na listagem. */
 const withPartner = {
@@ -32,7 +33,7 @@ export class CaptacaoCampanhaModel {
 
   /** Convite: pelo slug público (a página do convite) ou pelo código curto (/c/<código>). Só o que o convite precisa. */
   static findForInviteBySlug(slug: string, client: Client = db()) {
-    return client.captacaoCampanha.findUnique({ where: { slug }, include: withInvitePublic });
+    return client.captacaoCampanha.findUnique({ where: { empresaOperadoraId_slug: { empresaOperadoraId: DEFAULT_EMPRESA_ID, slug } }, include: withInvitePublic });
   }
 
   static findForInviteByShortCode(code: string, client: Client = db()) {

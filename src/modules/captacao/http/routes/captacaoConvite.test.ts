@@ -98,7 +98,7 @@ beforeEach(() => {
   prismaMock.$queryRaw.mockResolvedValue([{ id: 1 }]);
   row = closedCampaign();
   prismaMock.captacaoCampanha.findUnique.mockImplementation(async ({ where }: any) => {
-    const hit = (where.id != null && where.id === row.id) || (where.slug && where.slug === row.slug) || (where.inviteShortCode && where.inviteShortCode === row.inviteShortCode);
+    const hit = (where.id != null && where.id === row.id) || (where.empresaOperadoraId_slug?.slug && where.empresaOperadoraId_slug.slug === row.slug) || (where.inviteShortCode && where.inviteShortCode === row.inviteShortCode);
     return hit ? { ...row } : null;
   });
   prismaMock.captacaoCampanha.update.mockImplementation(async ({ data }: any) => {

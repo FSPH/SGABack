@@ -59,15 +59,16 @@ function installFakeDb() {
   appointments = [];
   seq = 100;
   const d = prismaMock.captacaoDoador;
-  d.findUnique.mockImplementation(async ({ where }: any) => donors.get(where.lookupKey) ?? null);
+  d.findUnique.mockImplementation(async ({ where }: any) => donors.get(where.empresaOperadoraId_lookupKey.lookupKey) ?? null);
   d.upsert.mockImplementation(async ({ where, create, update }: any) => {
-    const cur = donors.get(where.lookupKey);
+    const lookupKey = where.empresaOperadoraId_lookupKey.lookupKey;
+    const cur = donors.get(lookupKey);
     if (cur) {
       Object.assign(cur, update);
       return { id: cur.id };
     }
     const row = { id: ++seq, lastUsedAt: null, ...create };
-    donors.set(where.lookupKey, row);
+    donors.set(lookupKey, row);
     return { id: row.id };
   });
   d.update.mockImplementation(async ({ where, data }: any) => {

@@ -290,7 +290,7 @@ describe("20261206000001_captacao_tipos_acao", () => {
 
   it("schema.prisma casa: model, FK RESTRICT, único e índice", () => {
     const schema = readFileSync(join(process.cwd(), "prisma", "schema.prisma"), "utf8");
-    expect(schema).toMatch(/model CaptacaoTipoAcao \{[\s\S]*nomeKey\s+String\s+@unique @map\("nome_key"\)[\s\S]*@@map\("captacao_tipos_acao"\)/);
+    expect(schema).toMatch(/model CaptacaoTipoAcao \{[\s\S]*nomeKey\s+String\s+@map\("nome_key"\)[\s\S]*@@unique\(\[empresaOperadoraId, nomeKey\]\)[\s\S]*@@map\("captacao_tipos_acao"\)/);
     expect(schema).toMatch(/actionTypeId\s+Int\s+@map\("action_type_id"\)/);
     expect(schema).toMatch(/tipoAcao\s+CaptacaoTipoAcao\s+@relation\(fields: \[actionTypeId\], references: \[id\], onDelete: Restrict\)/);
     expect(schema).toContain("@@index([actionTypeId])");
@@ -493,5 +493,147 @@ describe("20261209000001_captacao_lgpd_agregados", () => {
     ]) {
       expect(schema).toMatch(m);
     }
+  });
+});
+
+describe("multi-tenant (20261214000001..3)", () => {
+  const M1 = "20261214000001_multitenant_tabelas_colunas";
+  const M2 = "20261214000002_multitenant_backfill_padrao";
+  const M3 = "20261214000003_multitenant_constraints";
+  const schema = readFileSync(join(process.cwd(), "prisma", "schema.prisma"), "utf8");
+  const strip = (s: string) => s.replace(/--.*$/gm, "");
+  /** Tabelas com coluna direta do tenant (as demais herdam via FK). */
+  const TENANT_TABLES = [
+    "units", "totems", "services", "rooms", "tickets", "ticket_events", "workflows", "display_settings", "priority_types",
+    "system_settings", "operator_directory", "captacao_agendas", "captacao_campanhas", "captacao_tipos_acao", "captacao_parceiros",
+    "captacao_agendamentos", "captacao_global_consent_versions", "captacao_global_consent_head", "captacao_audit_log",
+    "captacao_email_outbox", "captacao_email_quota", "captacao_doadores", "captacao_doador_codigos", "captacao_pagina_agendamento",
+  ];
+
+  it("sequenciais, depois da última migration antiga, transacionais e com lock_timeout", () => {
+    const names = readdirSync(DIR, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name).sort();
+    const i = names.indexOf(M1);
+    expect(i).toBeGreaterThan(names.indexOf("20261213000001_captacao_pagina_agendamento"));
+    expect(names.slice(i, i + 3)).toEqual([M1, M2, M3]);
+    for (const m of [M1, M2, M3]) {
+      const sql = read(m);
+      expect(sql).toMatch(/^BEGIN;\nSET LOCAL lock_timeout = '15s';/m);
+      expect(sql.trimEnd().endsWith("COMMIT;")).toBe(true);
+      expect(sql).toMatch(/Rollback/i);
+    }
+  });
+
+  it("passo 1: só aditivo e idempotente; colunas do tenant NULLABLE e sem FK/índice/default", () => {
+    const code = strip(read(M1));
+    expect(code).not.toMatch(/DROP\s+(TABLE|COLUMN)|DELETE\s+FROM|TRUNCATE|UPDATE\s+"/i);
+    expect(code).not.toMatch(/CREATE TABLE (?!IF NOT EXISTS)|ADD COLUMN (?!IF NOT EXISTS)|CREATE (UNIQUE )?INDEX (?!IF NOT EXISTS)/);
+    for (const m of code.matchAll(/ADD CONSTRAINT "([^"]+)"/g)) expect(code).toContain(`DROP CONSTRAINT IF EXISTS "${m[1]}"`);
+    for (const t of TENANT_TABLES) expect(code).toContain(`ALTER TABLE "${t}" ADD COLUMN IF NOT EXISTS "empresa_operadora_id" INTEGER;`);
+    for (const t of ["empresas_operadoras", "users", "permissions", "roles", "role_permissions", "user_roles", "user_permission_overrides", "refresh_tokens", "auth_audit_log"]) {
+      expect(code).toContain(`CREATE TABLE IF NOT EXISTS "${t}"`);
+    }
+  });
+
+  it("sem papéis/permissões/usuários semeados em SQL e sem senha fixa (papéis nascem por tela; catálogo é sincronizado em runtime)", () => {
+    for (const m of [M1, M2, M3]) {
+      const code = strip(read(m));
+      expect(code, m).not.toMatch(/INSERT INTO "(roles|permissions|role_permissions|user_roles|user_permission_overrides|users|refresh_tokens)"/i);
+      expect(code, m).not.toMatch(/crypt\(|argon|password\s*(=|')/i);
+    }
+    expect(strip(read(M1))).not.toContain("is_system");
+    expect(schema).not.toMatch(/isSystem|is_system/);
+  });
+
+  it("modelo de identidade: papel por empresa (NOT NULL, único por nome), papel->permissão, grant/deny por usuário, super-admin sem empresa", () => {
+    const code = strip(read(M1));
+    expect(code).toMatch(/CREATE TABLE IF NOT EXISTS "roles" \([\s\S]*?"empresa_operadora_id" INTEGER NOT NULL,/);
+    expect(code).toContain('CREATE UNIQUE INDEX IF NOT EXISTS "roles_empresa_operadora_id_nome_key" ON "roles"("empresa_operadora_id", "nome")');
+    expect(code).toMatch(/"role_permissions_permission_key_fkey" FOREIGN KEY \("permission_key"\) REFERENCES "permissions"\("key"\)/);
+    expect(code).toContain(`CHECK ("effect" IN ('GRANT', 'DENY'))`);
+    expect(code).toContain('CREATE UNIQUE INDEX IF NOT EXISTS "users_super_admin_email_key" ON "users"("email") WHERE empresa_operadora_id IS NULL');
+    expect(code).toMatch(/users_tenant_check"\s+CHECK \(\("is_super_admin" AND "empresa_operadora_id" IS NULL\) OR \(NOT "is_super_admin" AND "empresa_operadora_id" IS NOT NULL\)\)/);
+    // FKs compostas: papel e usuário do vínculo são da MESMA empresa
+    expect(code).toMatch(/FOREIGN KEY \("user_id", "empresa_operadora_id"\) REFERENCES "users"\("id", "empresa_operadora_id"\)/);
+    expect(code).toMatch(/FOREIGN KEY \("role_id", "empresa_operadora_id"\) REFERENCES "roles"\("id", "empresa_operadora_id"\)/);
+    expect(code).toContain("\"token_hash\" ~ '^[0-9a-f]{64}$'");
+  });
+
+  it("passo 2: empresa Padrão (id 1, slug padrao), preenche todas as tabelas e é idempotente", () => {
+    const code = strip(read(M2));
+    expect(code).toContain(`INSERT INTO "empresas_operadoras" ("id", "nome", "slug") VALUES (1, 'Padrão', 'padrao') ON CONFLICT DO NOTHING`);
+    for (const t of TENANT_TABLES) expect(code).toContain(`UPDATE "${t}" SET "empresa_operadora_id" = 1 WHERE "empresa_operadora_id" IS NULL;`);
+    expect(code).not.toMatch(/DROP\s+(TABLE|COLUMN)|DELETE\s+FROM|TRUNCATE/i);
+    // triggers de imutabilidade do consentimento: fora só durante o backfill e reabilitados na mesma transação
+    for (const trg of ["captacao_global_consent_versions_immutable", "captacao_global_consent_head_check_update"]) {
+      expect(code.indexOf(`DISABLE TRIGGER "${trg}"`)).toBeGreaterThan(-1);
+      expect(code.indexOf(`ENABLE TRIGGER "${trg}"`)).toBeGreaterThan(code.indexOf(`DISABLE TRIGGER "${trg}"`));
+    }
+  });
+
+  it("passo 3: NOT NULL, FK RESTRICT e índice por tenant em todas as tabelas; uniques globais viram compostos", () => {
+    const code = strip(read(M3));
+    for (const t of TENANT_TABLES) {
+      expect(code).toContain(`ALTER TABLE "${t}" ALTER COLUMN "empresa_operadora_id" SET NOT NULL`);
+      expect(code).toContain(`"${t}_empresa_operadora_id_fkey" FOREIGN KEY ("empresa_operadora_id") REFERENCES "empresas_operadoras"("id") ON DELETE RESTRICT`);
+    }
+    // PKs compostas: trocadas num DO guardado por pg_constraint (idempotência própria)
+    for (const m of code.matchAll(/ADD CONSTRAINT "([^"]+)"/g)) if (!m[1].endsWith("_pkey")) expect(code).toContain(`DROP CONSTRAINT IF EXISTS "${m[1]}"`);
+    expect(code).not.toMatch(/CREATE (UNIQUE )?INDEX (?!IF NOT EXISTS)/);
+    for (const idx of ["priority_types_code_key", "captacao_agendas_slug_key", "captacao_campanhas_slug_key", "captacao_campanhas_campaign_code_key",
+      "captacao_tipos_acao_nome_key_key", "captacao_parceiros_name_key_key", "captacao_parceiros_cnpj_key", "captacao_doadores_lookup_key_key",
+      "captacao_global_consent_versions_kind_version_key"]) {
+      expect(code).toContain(`DROP INDEX IF EXISTS "${idx}"`);
+    }
+    // os compostos são criados antes de dropar os globais
+    expect(code.indexOf('"captacao_agendas_empresa_operadora_id_slug_key" ON')).toBeLessThan(code.indexOf('DROP INDEX IF EXISTS "captacao_agendas_slug_key"'));
+    expect(code).toContain('PRIMARY KEY ("empresa_operadora_id", "key")');
+    expect(code).toContain('PRIMARY KEY ("empresa_operadora_id", "operator_id")');
+    // FK da prioridade: composta e continua NOT VALID (histórico órfão tolerado)
+    expect(code).toMatch(/FOREIGN KEY \("empresa_operadora_id", "priority_type"\) REFERENCES "priority_types"\("empresa_operadora_id", "code"\)[^;]*NOT VALID;/);
+    // singletons por empresa: sem CHECK id = 1; UNIQUE por empresa
+    expect(code).toContain('DROP CONSTRAINT IF EXISTS "captacao_pagina_agendamento_single_check"');
+    expect(code).toContain('DROP CONSTRAINT IF EXISTS "captacao_global_consent_head_single_row_check"');
+    expect(code).toContain('"captacao_pagina_agendamento_empresa_operadora_id_key" ON "captacao_pagina_agendamento"("empresa_operadora_id")');
+    expect(code).toContain('"captacao_global_consent_head_empresa_operadora_id_key" ON "captacao_global_consent_head"("empresa_operadora_id")');
+  });
+
+  it("passo 3: funções dos triggers do consentimento escopadas por empresa (triggers e defs inalterados)", () => {
+    const code = strip(read(M3));
+    expect(code).toMatch(/captacao_global_consent_versions_check_insert\(\)[\s\S]*?v\."empresa_operadora_id" = NEW\."empresa_operadora_id" AND v\."kind" = NEW\."kind"/);
+    expect(code).toMatch(/h\."empresa_operadora_id" = NEW\."empresa_operadora_id"/);
+    expect(code).toMatch(/captacao_global_consent_head_check_update\(\)[\s\S]*?não muda de empresa/);
+    expect(code).not.toMatch(/CREATE TRIGGER|DROP TRIGGER/);
+    expect(EXPECTED_TRIGGERS).toContain("captacao_global_consent_head_check_update");
+  });
+
+  it("schema.prisma casa: tenant em todas as tabelas, uniques compostos e modelos de identidade sem papel semente", () => {
+    for (const t of TENANT_TABLES) {
+      const body = schema.split(/^model /m).find((b) => b.includes(`@@map("${t}")`));
+      expect(body, t).toBeDefined();
+      expect(body, t).toContain('@map("empresa_operadora_id")');
+    }
+    for (const u of [
+      /@@unique\(\[empresaOperadoraId, slug\]\)/, /@@unique\(\[empresaOperadoraId, code\]\)/, /@@unique\(\[empresaOperadoraId, nomeKey\]\)/,
+      /@@unique\(\[empresaOperadoraId, nameKey\]\)/, /@@unique\(\[empresaOperadoraId, lookupKey\]\)/, /@@unique\(\[empresaOperadoraId, nome\]\)/,
+      /@@id\(\[empresaOperadoraId, key\]\)/, /@@id\(\[empresaOperadoraId, operatorId\]\)/,
+    ]) expect(schema).toMatch(u);
+    expect(schema).toMatch(/model Role \{[\s\S]*?empresaOperadoraId\s+Int\s+@map\("empresa_operadora_id"\)[\s\S]*?@@map\("roles"\)/);
+    expect(schema).toMatch(/permissoesTeto\s+String\[\]\s+@default\(\[\]\) @map\("permissoes_teto"\)/);
+  });
+});
+
+describe("identidade (20261215000001): permissions_version", () => {
+  const M = "20261215000001_identidade_permissions_version";
+  const schema = readFileSync(join(process.cwd(), "prisma", "schema.prisma"), "utf8");
+  const strip = (s: string) => s.replace(/--.*$/gm, "");
+
+  it("migration NOVA e idempotente (não reescreve as já aplicadas): coluna com IF NOT EXISTS e DEFAULT 0", () => {
+    const code = strip(read(M));
+    expect(code).toMatch(/ALTER TABLE "users" ADD COLUMN IF NOT EXISTS "permissions_version" INTEGER NOT NULL DEFAULT 0/);
+    expect(code).not.toMatch(/DROP |TRUNCATE|DELETE /i);
+  });
+
+  it("schema.prisma casa com a coluna", () => {
+    expect(schema).toMatch(/permissionsVersion\s+Int\s+@default\(0\) @map\("permissions_version"\)/);
   });
 });

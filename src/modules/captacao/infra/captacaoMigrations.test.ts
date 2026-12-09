@@ -391,8 +391,9 @@ describe("migration 20261109000001 (campanhas)", () => {
     expect(schema).toMatch(/campanhaId\s+Int\?\s+@map\("campanha_id"\)/);
     expect(code()).not.toMatch(/latitude|longitude|geo_check/);
     expect(model).not.toMatch(/latitude|longitude/);
-    expect(model).toMatch(/slug\s+String\s+@unique/);
-    expect(model).toMatch(/campaignCode\s+String\s+@unique @map\("campaign_code"\)/);
+    // multi-tenant (20261214000003): slug e código são únicos POR EMPRESA
+    expect(model).toMatch(/@@unique\(\[empresaOperadoraId, slug\]\)/);
+    expect(model).toMatch(/@@unique\(\[empresaOperadoraId, campaignCode\]\)/);
   });
 });
 
@@ -495,8 +496,9 @@ describe("migration 20261110000001 (parceiros)", () => {
     for (const col of columns) {
       expect(model.includes(`@map("${col}")`) || new RegExp(`^\\s+${col}\\s`, "m").test(model), col).toBe(true);
     }
-    expect(model).toMatch(/nameKey\s+String\s+@unique @map\("name_key"\)/);
-    expect(model).toMatch(/cnpj\s+String\?\s+@unique/);
+    // multi-tenant (20261214000003): nome normalizado e CNPJ são únicos POR EMPRESA
+    expect(model).toMatch(/@@unique\(\[empresaOperadoraId, nameKey\]\)/);
+    expect(model).toMatch(/@@unique\(\[empresaOperadoraId, cnpj\]\)/);
     const campaign = /model CaptacaoCampanha \{([\s\S]*?)\n\}/.exec(schema())![1];
     expect(campaign).toMatch(/partner\s+CaptacaoParceiro\?\s+@relation\(fields: \[partnerId\], references: \[id\], onDelete: Restrict\)/);
     expect(campaign).toMatch(/partnerId\s+Int\?\s+@map\("partner_id"\)/);

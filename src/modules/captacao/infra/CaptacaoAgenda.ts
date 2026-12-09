@@ -1,6 +1,7 @@
 import type { Prisma } from "@prisma/client";
 import { db } from "../../../platform/db/prisma.ts";
 import type { AgendaRegraInput, BloqueioInput } from "../domain/captacao.ts";
+import { DEFAULT_EMPRESA_ID } from "../../../platform/tenant/defaultEmpresa.ts";
 
 export type Client = Prisma.TransactionClient;
 
@@ -68,7 +69,7 @@ export class CaptacaoAgendaModel {
   }
 
   static findBySlug(slug: string, client: Client = db()): Promise<AgendaWithSchedule | null> {
-    return client.captacaoAgenda.findUnique({ where: { slug }, include: scheduleInclude });
+    return client.captacaoAgenda.findUnique({ where: { empresaOperadoraId_slug: { empresaOperadoraId: DEFAULT_EMPRESA_ID, slug } }, include: scheduleInclude });
   }
 
   /**

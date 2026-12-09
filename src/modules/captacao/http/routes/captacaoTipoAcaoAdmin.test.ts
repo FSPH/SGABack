@@ -106,7 +106,7 @@ describe("POST /tipos-acao", () => {
 
   it("409 ACTION_TYPE_CONFLICT com o existente quando o nome (sem acento/caixa/espaços) já existe", async () => {
     const res = await call("POST", "/tipos-acao", { nome: "MUTIRÃO " });
-    expect(prismaMock.captacaoTipoAcao.findUnique).toHaveBeenCalledWith(expect.objectContaining({ where: { nomeKey: "mutirao" } }));
+    expect(prismaMock.captacaoTipoAcao.findUnique).toHaveBeenCalledWith(expect.objectContaining({ where: { empresaOperadoraId_nomeKey: { empresaOperadoraId: 1, nomeKey: "mutirao" } } }));
     expect(res.status).toBe(409);
     expect(await res.json()).toMatchObject({ code: "ACTION_TYPE_CONFLICT", fields: { nome: expect.any(String) }, existing: { id: 2, nome: "Mutirão" } });
     expect(prismaMock.captacaoTipoAcao.create).not.toHaveBeenCalled();
@@ -186,7 +186,7 @@ describe("PATCH /tipos-acao/:id", () => {
 
   it("409 ACTION_TYPE_CONFLICT ao renomear para o nome de OUTRO tipo", async () => {
     prismaMock.captacaoTipoAcao.findUnique.mockImplementation(async ({ where }: any) =>
-      where.id === 2 ? tipoAcaoRow() : where.nomeKey === "campanha online" ? tipoAcaoRow({ id: 3, nome: "Campanha online", nomeKey: "campanha online" }) : null,
+      where.id === 2 ? tipoAcaoRow() : where.empresaOperadoraId_nomeKey?.nomeKey === "campanha online" ? tipoAcaoRow({ id: 3, nome: "Campanha online", nomeKey: "campanha online" }) : null,
     );
     const res = await call("PATCH", "/tipos-acao/2", { nome: "Campanha Online" });
     expect(res.status).toBe(409);
@@ -207,7 +207,7 @@ describe("PATCH /tipos-acao/:id", () => {
 
   it("corrida pega pelo UNIQUE (P2002) => 409", async () => {
     prismaMock.captacaoTipoAcao.findUnique.mockImplementation(async ({ where }: any) =>
-      where.id === 2 ? tipoAcaoRow() : where.nomeKey ? (prismaMock.raced ? tipoAcaoRow({ id: 3, nomeKey: "feira" }) : null) : null,
+      where.id === 2 ? tipoAcaoRow() : where.empresaOperadoraId_nomeKey ? (prismaMock.raced ? tipoAcaoRow({ id: 3, nomeKey: "feira" }) : null) : null,
     );
     prismaMock.captacaoTipoAcao.update.mockImplementation(async () => {
       prismaMock.raced = true;

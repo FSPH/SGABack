@@ -1,5 +1,6 @@
 import type { Client } from "./CaptacaoAgenda.ts";
 import { db } from "../../../platform/db/prisma.ts";
+import { DEFAULT_EMPRESA_ID } from "../../../platform/tenant/defaultEmpresa.ts";
 
 /** Campos já cifrados/derivados (a cifra e a chave vivem em services/captacaoDonor.ts). */
 export type DonorRecord = {
@@ -29,18 +30,18 @@ const donorMetaSelect = {
  */
 export class CaptacaoDoadorModel {
   static findByLookupKey(client: Client, lookupKey: string) {
-    return client.captacaoDoador.findUnique({ where: { lookupKey } });
+    return client.captacaoDoador.findUnique({ where: { empresaOperadoraId_lookupKey: { empresaOperadoraId: DEFAULT_EMPRESA_ID, lookupKey } } });
   }
 
   static findMetaByLookupKey(client: Client, lookupKey: string) {
-    return client.captacaoDoador.findUnique({ where: { lookupKey }, select: donorMetaSelect });
+    return client.captacaoDoador.findUnique({ where: { empresaOperadoraId_lookupKey: { empresaOperadoraId: DEFAULT_EMPRESA_ID, lookupKey } }, select: donorMetaSelect });
   }
 
   /** Cria ou atualiza (só com e-mail verificado: confirmação por link). Não mexe em lastUsedAt. */
   static upsert(tx: Client, data: DonorRecord) {
     const { lookupKey, ...fields } = data;
     return tx.captacaoDoador.upsert({
-      where: { lookupKey },
+      where: { empresaOperadoraId_lookupKey: { empresaOperadoraId: DEFAULT_EMPRESA_ID, lookupKey } },
       create: { lookupKey, ...fields },
       update: fields,
       select: { id: true },
