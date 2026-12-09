@@ -1294,6 +1294,9 @@ model EmpresaOperadora {
   users                         User[]
   roles                         Role[]
   authAuditLogs                 AuthAuditLog[]
+  billingConta                  BillingConta?
+  billingRegua                  BillingRegua?
+  billingAuditLogs              BillingAuditLog[]
 
   @@map("empresas_operadoras")
 }
@@ -1462,4 +1465,214 @@ model AuthAuditLog {
   @@index([actorUserId, at])
   @@index([event, at])
   @@map("auth_audit_log")
+}
+
+// ─── Cobrança (módulo cobranca): Stripe Billing recorrente mensal em BRL ─────────────────────────────────────────
+// Tabelas GLOBAIS da plataforma (TENANT_SCOPE: globalScope): a empresa aparece como `empresaId` (NÃO `empresaOperadoraId`) e é sempre
+// explícita no repositório (dbUnscoped em modules/cobranca/infra), nunca injetada pela extensão de tenant. Dinheiro = centavos inteiros.
+
+/// Módulo comercial editável pelo super-admin. `permissionModules` = CHAVES do catálogo de permissões que o módulo libera (o Núcleo —
+/// identidade e cobrança — nunca entra: é sempre livre). Semente em SQL (chamada, captacao, analytics).
+model BillingModule {
+  id                Int      @id @default(autoincrement())
+  code              String   @unique
+  nome              String
+  descricao         String?
+  permissionModules String[] @default([]) @map("permission_modules")
+  ativo             Boolean  @default(true)
+  ordem             Int      @default(0)
+  createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt         DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  prices            BillingModulePrice[]
+  subscriptionItems BillingSubscriptionItem[]
+
+  @@map("billing_modules")
+}
+
+/// Preço VERSIONADO e IMUTÁVEL: mudou o preço = linha nova (a anterior só perde `isCurrent`). Uma única `isCurrent` por módulo (índice parcial).
+model BillingModulePrice {
+  id          Int      @id @default(autoincrement())
+  moduleId    Int      @map("module_id")
+  amountCents Int      @map("amount_cents")
+  currency    String   @default("brl")
+  interval    String   @default("month")
+  isCurrent   Boolean  @default(true) @map("is_current")
+  motivo      String?
+  createdBy   Int?     @map("created_by")
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  module BillingModule             @relation(fields: [moduleId], references: [id], onDelete: Restrict)
+  items  BillingSubscriptionItem[]
+
+  @@unique([moduleId], map: "billing_module_prices_current_key", where: raw("is_current"))
+  @@index([moduleId, createdAt])
+  @@map("billing_module_prices")
+}
+
+/// Conta de cobrança 1:1 com a empresa. exempt <=> accessState = ISENTA (CHECK). Backfill: toda empresa existente isenta ('legado'; Padrão = 'padrao').
+model BillingConta {
+  id                  Int       @id @default(autoincrement())
+  empresaId           Int       @unique @map("empresa_id")
+  exempt              Boolean   @default(false)
+  exemptReason        String?   @map("exempt_reason")
+  exemptBy            Int?      @map("exempt_by")
+  stripeCustomerId    String?   @unique @map("stripe_customer_id")
+  trialEndsAt         DateTime? @map("trial_ends_at") @db.Timestamptz(3)
+  accessState         String    @default("TRIAL") @map("access_state")
+  accessStateSince    DateTime  @default(now()) @map("access_state_since") @db.Timestamptz(3)
+  nextReviewAt        DateTime? @map("next_review_at") @db.Timestamptz(3)
+  factsVerifiedAt     DateTime? @map("facts_verified_at") @db.Timestamptz(3)
+  entitlementsVersion Int       @default(0) @map("entitlements_version")
+  livemode            Boolean   @default(false)
+  createdAt           DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt           DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  empresa       EmpresaOperadora      @relation(fields: [empresaId], references: [id], onDelete: Restrict)
+  subscriptions BillingSubscription[]
+  invoices      BillingInvoice[]
+  stateHistory  BillingStateHistory[]
+
+  @@index([accessState, nextReviewAt])
+  @@map("billing_contas")
+}
+
+model BillingSubscription {
+  id                   Int       @id @default(autoincrement())
+  contaId              Int       @map("conta_id")
+  stripeSubscriptionId String?   @unique @map("stripe_subscription_id")
+  status               String
+  currentPeriodStart   DateTime? @map("current_period_start") @db.Timestamptz(3)
+  currentPeriodEnd     DateTime? @map("current_period_end") @db.Timestamptz(3)
+  trialEnd             DateTime? @map("trial_end") @db.Timestamptz(3)
+  cancelAtPeriodEnd    Boolean   @default(false) @map("cancel_at_period_end")
+  canceledAt           DateTime? @map("canceled_at") @db.Timestamptz(3)
+  livemode             Boolean   @default(false)
+  createdAt            DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt            DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  conta    BillingConta              @relation(fields: [contaId], references: [id], onDelete: Restrict)
+  items    BillingSubscriptionItem[]
+  invoices BillingInvoice[]
+
+  @@index([contaId])
+  @@map("billing_subscriptions")
+}
+
+/// Módulo contratado, com a VERSÃO de preço contratada (`priceId`): mudar o preço do catálogo não reescreve o item.
+model BillingSubscriptionItem {
+  id                       Int      @id @default(autoincrement())
+  subscriptionId           Int      @map("subscription_id")
+  moduleId                 Int      @map("module_id")
+  priceId                  Int      @map("price_id")
+  stripeSubscriptionItemId String?  @unique @map("stripe_subscription_item_id")
+  stripePriceId            String?  @map("stripe_price_id")
+  quantity                 Int      @default(1)
+  createdAt                DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt                DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  subscription BillingSubscription @relation(fields: [subscriptionId], references: [id], onDelete: Restrict)
+  module       BillingModule       @relation(fields: [moduleId], references: [id], onDelete: Restrict)
+  price        BillingModulePrice  @relation(fields: [priceId], references: [id], onDelete: Restrict)
+
+  @@unique([subscriptionId, moduleId])
+  @@index([moduleId])
+  @@index([priceId])
+  @@map("billing_subscription_items")
+}
+
+model BillingInvoice {
+  id               Int       @id @default(autoincrement())
+  contaId          Int       @map("conta_id")
+  subscriptionId   Int?      @map("subscription_id")
+  stripeInvoiceId  String    @unique @map("stripe_invoice_id")
+  status           String
+  amountDueCents   Int       @map("amount_due_cents")
+  amountPaidCents  Int       @default(0) @map("amount_paid_cents")
+  currency         String    @default("brl")
+  dueDate          DateTime? @map("due_date") @db.Timestamptz(3)
+  paidAt           DateTime? @map("paid_at") @db.Timestamptz(3)
+  periodStart      DateTime? @map("period_start") @db.Timestamptz(3)
+  periodEnd        DateTime? @map("period_end") @db.Timestamptz(3)
+  hostedInvoiceUrl String?   @map("hosted_invoice_url")
+  livemode         Boolean   @default(false)
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  conta        BillingConta         @relation(fields: [contaId], references: [id], onDelete: Restrict)
+  subscription BillingSubscription? @relation(fields: [subscriptionId], references: [id], onDelete: Restrict)
+
+  @@index([contaId, dueDate])
+  @@index([subscriptionId])
+  @@map("billing_invoices")
+}
+
+/// Inbox idempotente dos webhooks do Stripe (stripe_event_id único).
+model BillingStripeEvent {
+  id            BigInt    @id @default(autoincrement())
+  stripeEventId String    @unique @map("stripe_event_id")
+  type          String
+  livemode      Boolean   @default(false)
+  payload       Json
+  receivedAt    DateTime  @default(now()) @map("received_at") @db.Timestamptz(3)
+  processedAt   DateTime? @map("processed_at") @db.Timestamptz(3)
+  attempts      Int       @default(0)
+  lastError     String?   @map("last_error")
+
+  @@index([processedAt, receivedAt])
+  @@map("billing_stripe_events")
+}
+
+/// Régua de inadimplência. empresaId NULL = GLOBAL (uma só: índice parcial billing_regua_global_key, criado só em SQL — o Prisma não modela
+/// índice de expressão); preenchido = override campo a campo (null herda do global). Dias após o vencimento, estritamente crescentes.
+model BillingRegua {
+  id           Int      @id @default(autoincrement())
+  empresaId    Int?     @unique @map("empresa_id")
+  trialDays    Int?     @map("trial_days")
+  diasAviso    Int?     @map("dias_aviso")
+  diasRestrita Int?     @map("dias_restrita")
+  diasSuspensa Int?     @map("dias_suspensa")
+  diasCortada  Int?     @map("dias_cortada")
+  staleHours   Int?     @map("stale_hours")
+  updatedBy    Int?     @map("updated_by")
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  empresa EmpresaOperadora? @relation(fields: [empresaId], references: [id], onDelete: Restrict)
+
+  @@map("billing_regua")
+}
+
+model BillingStateHistory {
+  id          BigInt   @id @default(autoincrement())
+  contaId     Int      @map("conta_id")
+  fromState   String?  @map("from_state")
+  toState     String   @map("to_state")
+  reason      String
+  source      String
+  actorUserId Int?     @map("actor_user_id")
+  details     Json?
+  at          DateTime @default(now()) @db.Timestamptz(3)
+
+  conta BillingConta @relation(fields: [contaId], references: [id], onDelete: Restrict)
+
+  @@index([contaId, at])
+  @@map("billing_state_history")
+}
+
+/// Auditoria administrativa da cobrança (ator, ação, motivo). empresaId NULL = ação global (catálogo/régua).
+model BillingAuditLog {
+  id          BigInt   @id @default(autoincrement())
+  empresaId   Int?     @map("empresa_id")
+  actorUserId Int?     @map("actor_user_id")
+  action      String
+  motivo      String?
+  details     Json?
+  at          DateTime @default(now()) @db.Timestamptz(3)
+
+  empresa EmpresaOperadora? @relation(fields: [empresaId], references: [id], onDelete: Restrict)
+
+  @@index([empresaId, at])
+  @@index([action, at])
+  @@map("billing_audit_log")
 }

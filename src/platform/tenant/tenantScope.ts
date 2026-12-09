@@ -81,6 +81,17 @@ export const TENANT_SCOPE: Readonly<Record<string, TenantScopeEntry>> = {
   RolePermission: via("role", "Role"),
   EmpresaOperadora: globalScope("é o próprio tenant; gerida só pela plataforma (super-admin)"),
   Permission: globalScope("catálogo global de permissões"),
+  // Cobrança (plataforma): tabelas globais; a empresa é `empresaId` EXPLÍCITO nos repositórios (dbUnscoped em modules/cobranca/infra), nunca injetada pela extensão.
+  BillingModule: globalScope("catálogo comercial de módulos, igual para todas as empresas (gerido só pelo super-admin)"),
+  BillingModulePrice: globalScope("preço versionado do catálogo global de módulos (gerido só pelo super-admin)"),
+  BillingRegua: globalScope("régua de inadimplência global + override por empresa (empresaId explícito; gerida pela plataforma)"),
+  BillingConta: globalScope("conta de cobrança 1:1 da empresa, gerida pela plataforma/Stripe (empresaId explícito, dbUnscoped em cobranca/infra)"),
+  BillingSubscription: globalScope("assinatura Stripe da conta de cobrança (acesso só pela infra da cobrança, por contaId)"),
+  BillingSubscriptionItem: globalScope("item da assinatura (módulo + versão de preço; acesso só pela infra da cobrança, por assinatura)"),
+  BillingInvoice: globalScope("fatura Stripe da conta de cobrança (acesso só pela infra da cobrança, por contaId)"),
+  BillingStripeEvent: globalScope("inbox global dos webhooks do Stripe (sem empresa; idempotência por stripe_event_id)"),
+  BillingStateHistory: globalScope("histórico de estado de acesso da conta de cobrança (acesso só pela infra da cobrança, por contaId)"),
+  BillingAuditLog: globalScope("auditoria administrativa da cobrança (empresaId opcional e explícito; ações globais não têm empresa)"),
 };
 
 /** Models da Chamada (fatia 4): a extensão do Prisma injeta/valida a empresa neles (e lança sem contexto de tenant). */

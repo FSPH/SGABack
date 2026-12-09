@@ -19,7 +19,7 @@ Módulo `src/modules/identidade/` (fatia 3 do multi-tenant). Só importa `platfo
 - Permissões efetivas = `(papéis ∪ grants) − denies ∩ teto da empresa`. `escrever`/`gerir` implica `ler` (quando existe);
   `captacao.*.gerir` implica `captacao.atendimento`; negar `.ler` derruba `.escrever`/`.gerir`. O administrador da empresa
   (`is_empresa_admin`) parte de todo o catálogo, ainda limitado pelo teto e pelos denies. Teto vazio = nenhuma permissão.
-- Super-admin: só `plataforma.empresas.gerir` (platformOnly, nunca atribuível a empresa). **Não acessa dados de negócio**: roda sem
+- Super-admin: **todas as chaves `platformOnly` do catálogo** (hoje `plataforma.empresas.gerir` e, do módulo de cobrança, `plataforma.cobranca.gerir`; nunca atribuíveis a empresa; a identidade não conhece os módulos que as registram). **Não acessa dados de negócio**: roda sem
   contexto de tenant (o `db()` escopado falha fechado) e nenhuma rota de negócio exige a permissão dele.
 - Anti-escalonamento: o ator só concede o que possui e que está no teto (403); chave fora do catálogo = 422; só administrador mexe
   em administradores; ninguém altera o próprio acesso nem se desativa (409); o **último administrador ativo** é protegido

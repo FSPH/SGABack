@@ -1,11 +1,11 @@
 import { effectivePermissions } from "../domain/effectivePermissions.ts";
-import { IDENTIDADE_PERMISSION } from "../domain/permissions.ts";
 import type { Usuario } from "../domain/usuario.ts";
 import type { PermissionCatalogPort, Repos, UnitOfWork } from "./ports.ts";
 
 /**
  * Permissões efetivas do usuário: (papéis ∪ grants) − denies ∩ teto da empresa (domínio). Super-admin: só o escopo de plataforma
- * (nenhuma permissão de negócio). Empresa inativa ou inexistente => nada (fail-closed).
+ * (nenhuma permissão de negócio): TODAS as chaves platformOnly do catálogo (qualquer módulo que registre uma, ex.: cobrança, vale sem a
+ * identidade conhecê-lo). Empresa inativa ou inexistente => nada (fail-closed).
  */
 export class PermissaoEfetivaService {
   constructor(
@@ -15,7 +15,7 @@ export class PermissaoEfetivaService {
 
   /** `repos` permite calcular dentro da transação do chamador (leitura consistente com o que ele está alterando). */
   async calcular(usuario: Usuario, repos: Repos = this.uow.repos): Promise<Set<string>> {
-    if (usuario.isSuperAdmin) return new Set([IDENTIDADE_PERMISSION.PLATAFORMA_EMPRESAS_GERIR]);
+    if (usuario.isSuperAdmin) return new Set(this.catalog.list().filter((p) => p.platformOnly).map((p) => p.key));
     if (usuario.empresaId === null) return new Set();
     const { empresas, roles } = repos;
     const empresa = await empresas.findById(usuario.empresaId);

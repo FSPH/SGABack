@@ -13,6 +13,7 @@ import { createApp } from "./app.ts";
 import * as chamada from "./modules/chamada/index.ts";
 import * as captacao from "./modules/captacao/index.ts";
 import * as identidade from "./modules/identidade/index.ts";
+import * as cobranca from "./modules/cobranca/index.ts";
 import { assertProxyConfig } from "./platform/http/rateLimit.ts";
 
 // IP do cliente atrás de proxy (rate limit / teto por rede da Captação): em produção sem TRUST_PROXY_HOPS
@@ -24,6 +25,8 @@ chamada.bootChecks();
 captacao.bootChecks();
 // Identidade: com AUTH_MODE=local exige AUTH_JWT_SECRET (>= 32 bytes; sem ele o processo não sobe) e sincroniza o catálogo de permissões.
 await identidade.bootChecks();
+// Cobrança: lê/valida COBRANCA_ENABLED e BILLING_TIMEZONE (sem gate de acesso na fatia 1).
+cobranca.bootChecks();
 
 const app = createApp();
 

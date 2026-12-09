@@ -46,7 +46,7 @@ describe("TENANT_SCOPE x schema (dmmf)", () => {
   });
 
   it("a Chamada inteira está escopada: todo model da Chamada classificado direct/via está em SCOPED_MODELS (fatia 4)", () => {
-    const chamada = Object.keys(TENANT_SCOPE).filter((n) => !/^(Captacao|User|Role|UserRole|UserPermissionOverride|RefreshToken|RolePermission|AuthAuditLog|EmpresaOperadora|Permission)/.test(n));
+    const chamada = Object.keys(TENANT_SCOPE).filter((n) => !/^(Captacao|Billing|User|Role|UserRole|UserPermissionOverride|RefreshToken|RolePermission|AuthAuditLog|EmpresaOperadora|Permission)/.test(n));
     expect(chamada.sort()).toEqual([...CHAMADA_SCOPED_MODELS].sort());
     for (const name of CHAMADA_SCOPED_MODELS) expect(SCOPED_MODELS.has(name), name).toBe(true);
   });
@@ -58,6 +58,20 @@ describe("TENANT_SCOPE x schema (dmmf)", () => {
     expect(captacao.filter((n) => !globals.includes(n)).sort()).toEqual([...CAPTACAO_SCOPED_MODELS].sort());
     for (const name of CAPTACAO_SCOPED_MODELS) expect(SCOPED_MODELS.has(name), name).toBe(true);
     expect(SCOPED_MODELS.has("CaptacaoAuditAction")).toBe(false);
+  });
+
+  it("a cobrança inteira é GLOBAL (billing_*: empresa explícita no repositório, dbUnscoped só em cobranca/infra) e fora de SCOPED_MODELS", () => {
+    const billing = Object.keys(TENANT_SCOPE).filter((n) => n.startsWith("Billing"));
+    expect(billing.sort()).toEqual([
+      "BillingAuditLog", "BillingConta", "BillingInvoice", "BillingModule", "BillingModulePrice", "BillingRegua", "BillingStateHistory", "BillingStripeEvent",
+      "BillingSubscription", "BillingSubscriptionItem",
+    ]);
+    for (const name of billing) {
+      expect(TENANT_SCOPE[name].kind, name).toBe("global");
+      expect(SCOPED_MODELS.has(name), name).toBe(false);
+      // a empresa é `empresaId` (NUNCA `empresaOperadoraId`: isso a faria "direct" e a extensão de tenant a filtraria)
+      expect(models.find((m) => m.name === name)!.fields.some((f) => f.name === "empresaOperadoraId"), name).toBe(false);
+    }
   });
 
   it("SCOPED_MODELS só contém models classificados e não-globais", () => {

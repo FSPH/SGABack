@@ -14,6 +14,7 @@ import { redactedPrint } from "./platform/http/logRedact.ts";
 import * as chamada from "./modules/chamada/index.ts";
 import * as captacao from "./modules/captacao/index.ts";
 import * as identidade from "./modules/identidade/index.ts";
+import * as cobranca from "./modules/cobranca/index.ts";
 
 export function createApp() {
   const app = new Hono();
@@ -72,6 +73,8 @@ export function createApp() {
   app.route("/api/admin/captacao", captacao.routers.admin);
   // Identidade (só respondem com AUTH_MODE=local): auth, plataforma (super-admin) e administração da empresa. Também ANTES de /api/admin.
   app.route("/api/auth", identidade.routers.auth);
+  // Cobrança (super-admin: catálogo de módulos, preços e régua; plataforma.cobranca.gerir) ANTES de /api/platform: a cadeia de auth dela responde primeiro.
+  app.route("/api/platform/billing", cobranca.routers.platform);
   app.route("/api/platform", identidade.routers.platform);
   app.route("/api/admin/usuarios", identidade.routers.adminUsuarios);
   app.route("/api/admin/roles", identidade.routers.adminRoles);

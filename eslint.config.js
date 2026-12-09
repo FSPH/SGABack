@@ -48,6 +48,7 @@ export default tseslint.config(
           patterns: [
             { group: ["**/captacao/**"], message: "chamada não importa modules/captacao/**" },
             { group: ["**/identidade/**"], message: "chamada não importa modules/identidade/**" },
+            { group: ["**/cobranca/**"], message: "chamada não importa modules/cobranca/**" },
           ],
         },
       ],
@@ -67,6 +68,7 @@ export default tseslint.config(
               message: "captacao só importa da chamada via modules/chamada/public",
             },
             { group: ["**/identidade/**"], message: "captacao não importa modules/identidade/**" },
+            { group: ["**/cobranca/**"], message: "captacao não importa modules/cobranca/**" },
           ],
         },
       ],
@@ -79,18 +81,29 @@ export default tseslint.config(
     rules: {
       "no-restricted-imports": [
         "error",
-        { patterns: [{ group: ["**/chamada/**", "**/captacao/**"], message: "identidade só importa platform/** (não importa chamada/captacao)" }] },
+        { patterns: [{ group: ["**/chamada/**", "**/captacao/**", "**/cobranca/**"], message: "identidade só importa platform/** (não importa chamada/captacao/cobranca)" }] },
+      ],
+    },
+  },
+  {
+    // Cobrança só importa a platform (nunca Chamada/Captação/Identidade); ninguém importa a cobrança (só a composição: app.ts/index.ts).
+    files: ["src/modules/cobranca/**/*.ts"],
+    ignores: ["**/*.test.ts"],
+    rules: {
+      "no-restricted-imports": [
+        "error",
+        { patterns: [{ group: ["**/chamada/**", "**/captacao/**", "**/identidade/**"], message: "cobranca só importa platform/** (não importa chamada/captacao/identidade)" }] },
       ],
     },
   },
   {
     // dbUnscoped() (sem filtro de tenant) só na allowlist (espelho de DBUNSCOPED_ALLOWLIST em src/architecture.test.ts).
     files: ["src/**/*.ts"],
-    ignores: ["**/*.test.ts", "src/modules/identidade/infra/**", "src/platform/tenant/**", "src/platform/db/**", "src/modules/chamada/http/middleware/publicTenant.ts", "src/modules/captacao/http/middleware/publicTenant.ts"],
+    ignores: ["**/*.test.ts", "src/modules/identidade/infra/**", "src/modules/cobranca/infra/**", "src/platform/tenant/**", "src/platform/db/**", "src/modules/chamada/http/middleware/publicTenant.ts", "src/modules/captacao/http/middleware/publicTenant.ts"],
     rules: {
       "no-restricted-syntax": [
         "error",
-        { selector: "Identifier[name='dbUnscoped']", message: "dbUnscoped() só em identidade/infra, platform/tenant|db e scripts (isolamento por empresa)" },
+        { selector: "Identifier[name='dbUnscoped']", message: "dbUnscoped() só em identidade/infra, cobranca/infra, platform/tenant|db e scripts (isolamento por empresa)" },
       ],
     },
   },

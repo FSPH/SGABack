@@ -4,7 +4,8 @@
  * - modules/chamada/** não importa modules/captacao/**;
  * - modules/captacao/** só importa da Chamada via modules/chamada/public/** (Facade/Port);
  * - modules/identidade/** só importa platform/** (nunca Chamada/Captação) e Chamada/Captação não importam a identidade;
- * - dbUnscoped() (client sem filtro de tenant) só em identidade/infra, platform/tenant|db, resolvers públicos revisados e scripts (allowlist abaixo);
+ * - modules/cobranca/** só importa platform/** (nunca Chamada/Captação/Identidade) e ninguém importa a cobrança (só a composição: app.ts/index.ts);
+ * - dbUnscoped() (client sem filtro de tenant) só em identidade/infra, cobranca/infra, platform/tenant|db, resolvers públicos revisados e scripts (allowlist abaixo);
  * - raw SQL ($queryRaw/$executeRaw/Prisma.sql) sobre tabela escopada por tenant cita `empresa_operadora_id` ou o marcador `tenant-ok` (abaixo);
  * - só src/app.ts e src/index.ts importam modules/<m>/index.ts (composição);
  * - arquivos da Captação não usam os delegates Prisma / tabelas da Chamada (ticket, service, unit, operatorDirectory).
@@ -18,7 +19,7 @@ import { join, posix, relative, sep } from "node:path";
 import { describe, expect, it } from "vitest";
 import { SCOPED_MODELS } from "./platform/tenant/tenantScope.ts";
 
-type Owner = "root" | "platform" | "chamada" | "chamada-public" | "captacao" | "identidade" | "unknown";
+type Owner = "root" | "platform" | "chamada" | "chamada-public" | "captacao" | "identidade" | "cobranca" | "unknown";
 
 const SRC = join(process.cwd(), "src");
 
@@ -28,6 +29,7 @@ export function moduleOf(rel: string): Owner {
   if (rel.startsWith("modules/chamada/")) return "chamada";
   if (rel.startsWith("modules/captacao/")) return "captacao";
   if (rel.startsWith("modules/identidade/")) return "identidade";
+  if (rel.startsWith("modules/cobranca/")) return "cobranca";
   if (rel.startsWith("platform/")) return "platform";
   return "unknown";
 }
@@ -71,6 +73,8 @@ export function violationOf(fromRel: string, toRel: string): string | null {
   if (from === "captacao" && to === "chamada") return "captacao importa internals da chamada";
   if (from === "identidade" && to !== "identidade" && to !== "platform") return "identidade importa fora de platform";
   if (to === "identidade" && from !== "identidade" && from !== "root") return "módulo importa a identidade";
+  if (from === "cobranca" && to !== "cobranca" && to !== "platform") return "cobranca importa fora de platform";
+  if (to === "cobranca" && from !== "cobranca" && from !== "root") return "módulo importa a cobranca";
   return null;
 }
 
@@ -105,11 +109,12 @@ function currentDelegateUses(): string[] {
 
 /**
  * Quem pode chamar dbUnscoped() (sem filtro de tenant): identidade/infra (login/refresh/super-admin, empresaId sempre explícito),
- * a infra de tenant e de db da platform e scripts (fora de src). Resolvers públicos futuros (ticket/painel/totem/agenda por id/slug)
+ * cobranca/infra (tabelas billing_* GLOBAIS da plataforma; empresaId explícito quando é de uma empresa), a infra de tenant e de db da platform e scripts (fora de src). Resolvers públicos futuros (ticket/painel/totem/agenda por id/slug)
  * entram AQUI, um a um, com revisão explícita — qualquer outro uso é falha de isolamento.
  */
 export const DBUNSCOPED_ALLOWLIST: readonly string[] = [
   "modules/identidade/infra/",
+  "modules/cobranca/infra/",
   "platform/tenant/",
   "platform/db/",
   // Resolver das rotas PÚBLICAS da Chamada: lê só empresaOperadoraId/isActive do recurso (totem, painel, senha, serviço, unidade) ou a empresa por slug.
@@ -225,16 +230,20 @@ describe("arquitetura: fronteiras entre módulos", () => {
     expect(currentViolations()).toEqual([]);
   });
 
-  it("dbUnscoped só é usado na allowlist (identidade/infra, platform/tenant|db)", () => {
+  it("dbUnscoped só é usado na allowlist (identidade/infra, cobranca/infra, platform/tenant|db)", () => {
     const files = sourceFiles.map((rel) => ({ rel, code: readFileSync(join(SRC, rel), "utf8") }));
     expect(dbUnscopedOutsideAllowlist(files)).toEqual([]);
   });
 
   it("allowlist de dbUnscoped: só os resolvers públicos da Chamada e da Captação são arquivos de módulo de negócio permitidos", () => {
-    expect(DBUNSCOPED_ALLOWLIST.filter((p) => p.startsWith("modules/") && !p.startsWith("modules/identidade/"))).toEqual([
+    expect(DBUNSCOPED_ALLOWLIST.filter((p) => p.startsWith("modules/") && !p.startsWith("modules/identidade/") && !p.startsWith("modules/cobranca/infra/"))).toEqual([
       "modules/chamada/http/middleware/publicTenant.ts",
       "modules/captacao/http/middleware/publicTenant.ts",
     ]);
+  });
+
+  it("allowlist de dbUnscoped: da cobrança só a infra (diretório), nunca application/domain/http", () => {
+    expect(DBUNSCOPED_ALLOWLIST.filter((p) => p.startsWith("modules/cobranca/"))).toEqual(["modules/cobranca/infra/"]);
   });
 
   it("sem tenant padrão embutido: DEFAULT_EMPRESA_ID/defaultEmpresa não existem mais (a empresa Padrão do barramento vem do slug)", () => {
@@ -247,9 +256,11 @@ describe("arquitetura: fronteiras entre módulos", () => {
       { rel: "modules/chamada/infra/Ticket.ts", code: "dbUnscoped().ticket.findMany()" },
       { rel: "modules/identidade/infra/prismaDb.ts", code: "dbUnscoped()" },
       { rel: "modules/identidade/application/Login.ts", code: "import { dbUnscoped } from 'x'" },
+      { rel: "modules/cobranca/infra/prismaDb.ts", code: "dbUnscoped()" },
+      { rel: "modules/cobranca/application/CatalogoService.ts", code: "dbUnscoped()" },
       { rel: "platform/tenant/tenantContext.ts", code: "dbUnscoped()" },
       { rel: "modules/captacao/infra/a.ts", code: "db()" },
-    ])).toEqual(["modules/chamada/infra/Ticket.ts", "modules/identidade/application/Login.ts"]);
+    ])).toEqual(["modules/chamada/infra/Ticket.ts", "modules/cobranca/application/CatalogoService.ts", "modules/identidade/application/Login.ts"]);
   });
 
   it("raw SQL sobre tabela escopada cita empresa_operadora_id ou tenant-ok", () => {
@@ -300,6 +311,8 @@ describe("arquitetura: classificador e parser de imports", () => {
     expect(moduleOf("index.ts")).toBe("root");
     expect(moduleOf("modules/captacao/infra/emailWorker.ts")).toBe("captacao");
     expect(moduleOf("modules/identidade/infra/PrismaUsuarioRepository.ts")).toBe("identidade");
+    expect(moduleOf("modules/cobranca/infra/PrismaCatalogoRepository.ts")).toBe("cobranca");
+    expect(moduleOf("modules/cobranca/index.ts")).toBe("cobranca");
     expect(moduleOf("services/Ticket.ts")).toBe("unknown");
   });
 
@@ -344,6 +357,20 @@ describe("arquitetura: classificador e parser de imports", () => {
     expect(violationOf("platform/auth/a.ts", "modules/identidade/domain/b.ts")).not.toBeNull();
     expect(violationOf("app.ts", "modules/identidade/index.ts")).toBeNull();
     expect(violationOf("modules/chamada/http/a.ts", "modules/identidade/index.ts")).not.toBeNull();
+    // cobranca só importa platform; ninguém (exceto a composição) importa a cobranca
+    expect(violationOf("modules/cobranca/infra/a.ts", "platform/db/prisma.ts")).toBeNull();
+    expect(violationOf("modules/cobranca/application/a.ts", "modules/cobranca/domain/b.ts")).toBeNull();
+    expect(violationOf("modules/cobranca/application/a.ts", "modules/chamada/infra/b.ts")).not.toBeNull();
+    expect(violationOf("modules/cobranca/application/a.ts", "modules/chamada/public/index.ts")).not.toBeNull();
+    expect(violationOf("modules/cobranca/application/a.ts", "modules/captacao/infra/b.ts")).not.toBeNull();
+    expect(violationOf("modules/cobranca/application/a.ts", "modules/identidade/domain/b.ts")).not.toBeNull();
+    expect(violationOf("modules/chamada/infra/a.ts", "modules/cobranca/domain/b.ts")).not.toBeNull();
+    expect(violationOf("modules/captacao/infra/a.ts", "modules/cobranca/domain/b.ts")).not.toBeNull();
+    expect(violationOf("modules/identidade/application/a.ts", "modules/cobranca/domain/b.ts")).not.toBeNull();
+    expect(violationOf("platform/auth/a.ts", "modules/cobranca/domain/b.ts")).not.toBeNull();
+    expect(violationOf("app.ts", "modules/cobranca/index.ts")).toBeNull();
+    expect(violationOf("index.ts", "modules/cobranca/index.ts")).toBeNull();
+    expect(violationOf("modules/chamada/http/a.ts", "modules/cobranca/index.ts")).not.toBeNull();
   });
 
   it("detecta delegate da Chamada", () => {

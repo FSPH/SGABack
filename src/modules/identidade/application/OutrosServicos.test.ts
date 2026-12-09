@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { createHarness, seedEmpresa, seedSuperAdmin, seedUsuario, TEST_CATALOG, type Harness } from "../../../test/identidadeFakes.ts";
+import { PermissaoEfetivaService } from "./PermissaoEfetivaService.ts";
 import { SuperAdminSeedService } from "./SuperAdminSeedService.ts";
 
 let h: Harness;
@@ -45,6 +46,20 @@ describe("PermissaoEfetivaService / MeService", () => {
     expect((await h.identidade.services.me.obter(u.id, e.id)).permissoes).toEqual([]);
     const sa = await seedSuperAdmin(h);
     expect(await h.identidade.services.me.obter(sa.id, null)).toMatchObject({ empresa: null, permissoes: ["plataforma.empresas.gerir"] });
+  });
+
+  it("super-admin recebe TODAS as chaves platformOnly do catálogo (de qualquer módulo); usuário de empresa nunca", async () => {
+    const catalog = { list: () => [...TEST_CATALOG, { key: "plataforma.cobranca.gerir", descricao: "Cobrança", module: "cobranca", platformOnly: true }, { key: "assinatura.ler", descricao: "Assinatura", module: "cobranca" }] };
+    const svc = new PermissaoEfetivaService(h.uow, catalog);
+    const sa = await seedSuperAdmin(h);
+    const root = (await h.uow.repos.usuarios.findById(null, sa.id))!;
+    expect([...(await svc.calcular(root))].sort()).toEqual(["plataforma.cobranca.gerir", "plataforma.empresas.gerir"]);
+    const e = await seedEmpresa(h, "a", ["app.acessar", "assinatura.ler", "plataforma.cobranca.gerir"]);
+    const u = await seedUsuario(h, e.id, "u@a.com", { isEmpresaAdmin: true });
+    const adm = (await h.uow.repos.usuarios.findById(e.id, u.id))!;
+    const efetivas = await svc.calcular(adm);
+    expect(efetivas.has("plataforma.cobranca.gerir")).toBe(false);
+    expect(efetivas.has("assinatura.ler")).toBe(true);
   });
 
   it("me de usuário inexistente/inativo/de outra empresa => 401", async () => {
