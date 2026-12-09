@@ -127,6 +127,19 @@ describe("empresas (super-admin)", () => {
     expect((await sa.post("/api/platform/empresas", { ...NOVA, slug: "outra", permissoesTeto: ["x.y"] })).status).toBe(422);
     expect((await sa.post("/api/platform/empresas", { ...NOVA, slug: "outra", permissoesTeto: ["plataforma.empresas.gerir"] })).status).toBe(422);
     expect((await sa.post("/api/platform/empresas", { nome: "x" })).status).toBe(400);
+    expect((await sa.post("/api/platform/empresas", { ...NOVA, slug: "api" })).status).toBe(400); // slug reservado
+  });
+
+  it("CNPJ: máscara aceita e gravada só com dígitos; inválido 422 (não 500); duplicado 409; vazio => null", async () => {
+    const ok = await sa.post("/api/platform/empresas", { ...NOVA, cnpj: "94.005.318/0001-09" });
+    expect(ok.status).toBe(201);
+    expect((await body(ok)).empresa.cnpj).toBe("94005318000109");
+    const ruim = await sa.post("/api/platform/empresas", { ...NOVA, slug: "outra", cnpj: "123" });
+    expect(ruim.status).toBe(422);
+    expect(await body(ruim)).toMatchObject({ code: "VALIDATION", message: "CNPJ inválido: informe 14 dígitos" });
+    expect((await sa.post("/api/platform/empresas", { ...NOVA, slug: "outra", cnpj: "94005318000109" })).status).toBe(409);
+    const vazio = await sa.post("/api/platform/empresas", { ...NOVA, slug: "vazia", cnpj: "" });
+    expect((await body(vazio)).empresa.cnpj).toBeNull();
   });
 
   it("lista, obtém, atualiza, define teto (reflete no acesso) e desativa (derruba a sessão)", async () => {

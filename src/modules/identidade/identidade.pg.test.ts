@@ -81,6 +81,8 @@ describe.skipIf(!PG_URL)("identidade ponta a ponta (Postgres real)", () => {
     expect(cb.status).toBe(201); // mesmo e-mail em outra empresa é permitido
     const empresaB = (await body(cb)).empresa.id;
     expect((await sa.post("/api/platform/empresas", { nome: "Empresa A", slug: slugA, permissoesTeto: [], admin: { nome: "x1", email: "x@a.test", senhaInicial: "senha-inicial-a1" } })).status).toBe(409);
+    // CNPJ com máscara é normalizado (CHECK ^[0-9]{14}$); inválido => 422 (nunca 500)
+    expect((await sa.post("/api/platform/empresas", { nome: "Empresa Z", slug: `emp-z-${run}`, cnpj: "123", permissoesTeto: [], admin: { nome: "x1", email: "z@a.test", senhaInicial: "senha-inicial-a1" } })).status).toBe(422);
 
     // primeiro acesso do admin A
     const adm = browser();

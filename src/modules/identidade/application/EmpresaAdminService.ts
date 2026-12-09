@@ -2,7 +2,7 @@ import { AUTH_AUDIT } from "../domain/auditEvents.ts";
 import { identidadeError } from "../domain/errors.ts";
 import { passwordProblem } from "../domain/passwordPolicy.ts";
 import { assertValidCeiling } from "../domain/privilegeCeiling.ts";
-import { parseEmail, parseSlug } from "../domain/valueObjects.ts";
+import { parseCnpj, parseEmail, parseSlug } from "../domain/valueObjects.ts";
 import { empresaDto, usuarioDto, type EmpresaDto, type UsuarioDto } from "./dto.ts";
 import { diff } from "./adminSupport.ts";
 import type { AuthCacheInvalidator, Clock, PasswordHasher, PermissionCatalogPort, UnitOfWork } from "./ports.ts";
@@ -50,6 +50,7 @@ export class EmpresaAdminService {
   async criar(actorUserId: number | null, input: CriarEmpresaInput): Promise<{ empresa: EmpresaDto; admin: UsuarioDto }> {
     const nome = validarNome(input.nome);
     const slug = parseSlug(input.slug);
+    const cnpj = parseCnpj(input.cnpj);
     const adminNome = validarNome(input.admin.nome);
     const adminEmail = parseEmail(input.admin.email);
     const fraca = passwordProblem(input.admin.senhaInicial);
@@ -58,7 +59,7 @@ export class EmpresaAdminService {
     const passwordHash = await this.hasher.hash(input.admin.senhaInicial);
 
     return this.uow.run(async (repos) => {
-      const empresa = await repos.empresas.create({ nome, slug, cnpj: input.cnpj?.trim() || null, permissoesTeto: teto });
+      const empresa = await repos.empresas.create({ nome, slug, cnpj, permissoesTeto: teto });
       const admin = await repos.usuarios.create({
         empresaId: empresa.id, nome: adminNome, email: adminEmail, passwordHash, isEmpresaAdmin: true, mustChangePassword: true,
       });
@@ -71,10 +72,11 @@ export class EmpresaAdminService {
 
   async atualizar(actorUserId: number | null, id: number, input: AtualizarEmpresaInput): Promise<EmpresaDto> {
     const nome = input.nome === undefined ? undefined : validarNome(input.nome);
+    const cnpj = input.cnpj === undefined ? undefined : parseCnpj(input.cnpj);
     const empresa = await this.uow.run(async (repos) => {
       const atual = await repos.empresas.findById(id);
       if (!atual) throw identidadeError.notFound("Empresa não encontrada");
-      const atualizada = await repos.empresas.update(id, { nome, cnpj: input.cnpj === undefined ? undefined : input.cnpj?.trim() || null, isActive: input.isActive });
+      const atualizada = await repos.empresas.update(id, { nome, cnpj, isActive: input.isActive });
       if (!atualizada) throw identidadeError.notFound("Empresa não encontrada");
       if (input.isActive === false && atual.isActive) {
         await repos.sessoes.revokeAllForEmpresa(id, this.clock.now());

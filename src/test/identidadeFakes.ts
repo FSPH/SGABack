@@ -215,6 +215,7 @@ class EmpresasFake implements EmpresaRepository {
   async list() { return [...this.s.empresas.values()]; }
   async create(n: { nome: string; slug: string; cnpj: string | null; permissoesTeto: readonly string[] }) {
     if ([...this.s.empresas.values()].some((e) => e.slug === n.slug)) throw identidadeError.conflict("SLUG_IN_USE", "slug em uso");
+    if (n.cnpj && [...this.s.empresas.values()].some((e) => e.cnpj === n.cnpj)) throw identidadeError.conflict("CNPJ_IN_USE", "cnpj em uso");
     const e: EmpresaRecord = { id: this.s.nextId("empresa"), nome: n.nome, slug: n.slug, cnpj: n.cnpj, isActive: true, permissoesTeto: [...n.permissoesTeto], createdAt: new Date() };
     this.s.empresas.set(e.id, e);
     return e;
@@ -222,6 +223,7 @@ class EmpresasFake implements EmpresaRepository {
   async update(id: number, patch: { nome?: string; cnpj?: string | null; isActive?: boolean; permissoesTeto?: readonly string[] }) {
     const e = this.s.empresas.get(id);
     if (!e) return null;
+    if (patch.cnpj && [...this.s.empresas.values()].some((o) => o.id !== id && o.cnpj === patch.cnpj)) throw identidadeError.conflict("CNPJ_IN_USE", "cnpj em uso");
     const next = { ...e, ...Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined)) } as EmpresaRecord;
     this.s.empresas.set(id, next);
     return next;
