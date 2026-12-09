@@ -21,6 +21,25 @@ export const CAPTACAO_PERMISSION = {
 
 export type CaptacaoPermission = (typeof CAPTACAO_PERMISSION)[keyof typeof CAPTACAO_PERMISSION];
 
+/**
+ * Permissões de GESTÃO da Captação (tudo além do check-in do dia): quem tem alguma delas atua no nível "gestao"; só `captacao.atendimento`
+ * (e/ou o consentimento, que é do administrador) => nível "atendimento" (só o dia de hoje e só check-in). Qualquer `.gerir` implica
+ * `captacao.atendimento` (identidade) e `agendamentos.gerir` implica `agendamentos.ler`.
+ */
+export const CAPTACAO_MANAGEMENT_PERMISSIONS: readonly CaptacaoPermission[] = [
+  CAPTACAO_PERMISSION.AGENDAS_GERIR,
+  CAPTACAO_PERMISSION.AGENDAMENTOS_GERIR,
+  CAPTACAO_PERMISSION.AGENDAMENTOS_LER,
+  CAPTACAO_PERMISSION.DOADORES_GERIR,
+  CAPTACAO_PERMISSION.CAMPANHAS_GERIR,
+  CAPTACAO_PERMISSION.PARCEIROS_GERIR,
+  CAPTACAO_PERMISSION.TIPOSACAO_GERIR,
+  CAPTACAO_PERMISSION.PAGINA_GERIR,
+];
+
+/** Nível de acesso à Captação: gestão (alguma permissão de gestão) ou atendimento (só check-in do dia). */
+export type CaptacaoLevel = "gestao" | "atendimento";
+
 const d = (key: CaptacaoPermission, descricao: string): PermissionDef => ({ key, descricao });
 
 export const CAPTACAO_PERMISSION_DEFS: readonly PermissionDef[] = [

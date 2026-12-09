@@ -1,5 +1,6 @@
 import { Prisma } from "@prisma/client";
 import { db } from "../../../platform/db/prisma.ts";
+import { currentEmpresaId } from "../../../platform/tenant/tenantContext.ts";
 import type { ExistingMeta, ExistingSituacao, GoalsCounts, GoalsPlan } from "../domain/captacaoMetas.ts";
 import type { Client } from "./CaptacaoAgenda.ts";
 
@@ -161,6 +162,7 @@ export class CaptacaoCampanhaMetaModel {
           USING "captacao_agendamentos" a, "captacao_agendas" g
           WHERE m."agendamento_id" = a."id" AND a."agenda_id" = g."id" AND g."campanha_id" IS NOT NULL
             AND a."status" = 'COMPARECEU' AND a."id" IN (${Prisma.join(ids)})
+            AND a."empresa_operadora_id" = ${currentEmpresaId()} AND g."empresa_operadora_id" = ${currentEmpresaId()}
           RETURNING g."campanha_id" AS "campanha_id", m."meta_opcao_id" AS "meta_opcao_id", m."situacao_id" AS "situacao_id"
         ), agg AS (
           SELECT "campanha_id", "meta_opcao_id", "situacao_id", count(*)::int AS "qtd" FROM del GROUP BY 1, 2, 3

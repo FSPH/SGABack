@@ -1,7 +1,7 @@
 import type { Prisma } from "@prisma/client";
 import { db } from "../../../platform/db/prisma.ts";
 import type { Client } from "./CaptacaoAgenda.ts";
-import { DEFAULT_EMPRESA_ID } from "../../../platform/tenant/defaultEmpresa.ts";
+import { currentEmpresaId } from "../../../platform/tenant/tenantContext.ts";
 
 /** Sempre com a contagem de campanhas (uma só consulta, sem N+1). */
 const withCount = { _count: { select: { campanhas: true } } } satisfies Prisma.CaptacaoTipoAcaoInclude;
@@ -15,7 +15,7 @@ export class CaptacaoTipoAcaoModel {
   }
 
   static findByNameKey(nomeKey: string, client: Client = db()) {
-    return client.captacaoTipoAcao.findUnique({ where: { empresaOperadoraId_nomeKey: { empresaOperadoraId: DEFAULT_EMPRESA_ID, nomeKey } }, include: withCount });
+    return client.captacaoTipoAcao.findUnique({ where: { empresaOperadoraId_nomeKey: { empresaOperadoraId: currentEmpresaId(), nomeKey } }, include: withCount });
   }
 
   /** Todos (inclusive inativos), por nome. São poucos: sem paginação. */

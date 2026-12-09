@@ -10,7 +10,9 @@
  *   as tentativas, vira FAILED.
  * - `lastError` guarda só um código (ex.: "EAUTH 535"), nunca a mensagem do SMTP (pode ter o e-mail).
  * - Falha de e-mail NUNCA altera o agendamento: o worker só escreve no outbox.
- * - Circuit breaker global: no máximo CAPTACAO_EMAIL_MAX_PER_HOUR enviados (+ em envio) por hora, somando
+ * - POR EMPRESA: o outbox, o claim e o teto são da empresa do contexto de tenant (a varredura roda uma vez por empresa ativa, em
+ *   forEachEmpresa: falha numa empresa não impede as demais; a tentativa imediata herda o contexto da requisição).
+ * - Circuit breaker (por empresa): no máximo CAPTACAO_EMAIL_MAX_PER_HOUR enviados (+ em envio) por hora, somando
  *   todas as instâncias (contado no banco). Estourou => a rodada não reivindica nada; os PENDING esperam.
  *   A janela é deslizante, então o envio volta assim que os envios de 1 h atrás saem da conta. Para que
  *   uma enxurrada não deixe doadores reais para trás: (1) a varredura reivindica primeiro
@@ -24,6 +26,7 @@ import { CaptacaoEmailOutboxModel, type ClaimedEmail } from "./CaptacaoEmailOutb
 import { safeErrorCode } from "../../../platform/http/logRedact.ts";
 import { captacaoSetting } from "../application/captacaoConfig.ts";
 import { getTransport, type MailTransport } from "../../../platform/mail/mailer.ts";
+import { currentEmpresaId, forEachEmpresa } from "../../../platform/tenant/tenantContext.ts";
 
 export const MAX_ATTEMPTS = 5;
 /** Espera após a 1ª, 2ª, 3ª e 4ª falha. */
@@ -37,7 +40,7 @@ export const IMMEDIATE_HEADROOM = BATCH_SIZE;
 
 export type ProcessResult = { sent: number; retried: number; failed: number };
 
-let breakerWarnedAt = 0;
+const breakerWarnedAt = new Map<number, number>();
 
 /**
  * Quantos e-mails ainda cabem na hora corrente (null = sem teto). Aviso no log no máximo 1x/hora.
@@ -46,9 +49,10 @@ async function hourlyBudget(now: Date, cap: number): Promise<number | null> {
   if (cap <= 0) return null;
   const used = (await CaptacaoEmailOutboxModel.countSentOrSendingSince(new Date(now.getTime() - HOUR_MS))) ?? 0;
   const remaining = cap - used;
-  if (remaining <= 0 && now.getTime() - breakerWarnedAt >= HOUR_MS) {
-    breakerWarnedAt = now.getTime();
-    console.warn(`[emailWorker] teto global de ${cap} e-mails/hora atingido: envio pausado até a janela liberar`);
+  const empresaId = currentEmpresaId();
+  if (remaining <= 0 && now.getTime() - (breakerWarnedAt.get(empresaId) ?? 0) >= HOUR_MS) {
+    breakerWarnedAt.set(empresaId, now.getTime());
+    console.warn(`[emailWorker] empresa ${empresaId}: teto de ${cap} e-mails/hora atingido: envio pausado até a janela liberar`);
   }
   return Math.max(0, remaining);
 }
@@ -93,7 +97,7 @@ export type ProcessOptions = {
   hourlyCap?: number;
 };
 
-/** Uma rodada: recupera SENDING presos, reivindica e envia. Sem mailer => não faz nada. */
+/** Uma rodada NA EMPRESA DO CONTEXTO: recupera SENDING presos, reivindica e envia. Sem mailer => não faz nada. */
 export async function processOutbox(opts: ProcessOptions = {}): Promise<ProcessResult> {
   const result: ProcessResult = { sent: 0, retried: 0, failed: 0 };
   const transport = opts.transport === undefined ? getTransport() : opts.transport;
@@ -158,7 +162,7 @@ export function notifyEmailQueued(outboxId: number | null | undefined): void {
 
 export type EmailWorkerHandle = { stop(): Promise<void> };
 
-/** Varredura periódica. Sem mailer configurado não agenda nada. Rodadas não se sobrepõem. */
+/** Varredura periódica de TODAS as empresas ativas (uma rodada por empresa). Sem mailer configurado não agenda nada. Rodadas não se sobrepõem. */
 export function startEmailWorker(intervalMs = POLL_INTERVAL_MS): EmailWorkerHandle {
   if (!getTransport()) return { stop: async () => {} };
   let running = false;
@@ -166,7 +170,12 @@ export function startEmailWorker(intervalMs = POLL_INTERVAL_MS): EmailWorkerHand
     if (running) return;
     running = true;
     void track(
-      processOutbox()
+      forEachEmpresa(
+        async () => {
+          await processOutbox();
+        },
+        (empresaId, err) => console.error(`[emailWorker] falha na varredura da empresa ${empresaId}: ${safeErrorCode(err)}`),
+      )
         .catch((err) => console.error(`[emailWorker] falha na varredura: ${safeErrorCode(err)}`))
         .finally(() => {
           running = false;

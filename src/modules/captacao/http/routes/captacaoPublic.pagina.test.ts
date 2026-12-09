@@ -5,19 +5,24 @@ import { NOW, PEPPER, agendaRow, appointmentBody } from "../../../../test/captac
 
 // Página de agendamento no lado público: configuração, publicação, serviços exibidos e regras (guardar, recuperar, cancelar).
 let prismaMock: any = createPrismaMock();
-vi.mock("../../../../platform/db/prisma.ts", () => ({ db: () => prismaMock }));
+vi.mock("../../../../platform/db/prisma.ts", async () => ({
+  db: () => prismaMock,
+  dbUnscoped: (await import("../../../../test/publicTenantFake.ts")).dbUnscopedFake,
+}));
 vi.mock("../../infra/emailWorker.ts", () => ({ notifyEmailQueued: vi.fn() }));
 
 const captacaoPublic = (await import("./captacaoPublic.ts")).default;
 const { resetPublicRateLimits } = await import("./captacaoPublic.ts");
 const { errorHandler } = await import("../../../../platform/http/errorHandler.ts");
 
-const BASE = "/api/public/captacao";
+const MOUNT = "/api/public/captacao";
+/** Rotas por empresa: slug da empresa no caminho (a empresa Padrão, id 1, no resolver de teste). */
+const BASE = `${MOUNT}/e/padrao`;
 let ip = "";
 let seq = 0;
 const request = (method: string, path: string, body?: unknown) => {
   const a = new Hono();
-  a.route(BASE, captacaoPublic);
+  a.route(MOUNT, captacaoPublic);
   a.onError(errorHandler);
   return a.request(`${BASE}${path}`, { method, headers: { "content-type": "application/json", "x-forwarded-for": ip }, body: body === undefined ? undefined : JSON.stringify(body) });
 };

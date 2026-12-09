@@ -7,20 +7,12 @@ import { NOW, PEPPER, SLOT, agendaRow, appointmentBody, campanhaRow, parceiroRow
 // campanha em memória (o update grava de verdade), então "token estável", "novo link" e "link antigo" são provados ponta a ponta.
 let prismaMock: any = createPrismaMock();
 let level = "gestao";
-vi.mock("../../../../platform/db/prisma.ts", () => ({ db: () => prismaMock }));
-vi.mock("../../../../platform/auth/authMiddleware.ts", () => ({
-  default: async (c: any, next: any) => {
-    c.set("user", { id: 42 });
-    await next();
-  },
+vi.mock("../../../../platform/db/prisma.ts", async () => ({
+  db: () => prismaMock,
+  dbUnscoped: (await import("../../../../test/publicTenantFake.ts")).dbUnscopedFake,
 }));
-vi.mock("../../../../platform/auth/requireAdmin.ts", () => ({ default: async (_c: any, next: any) => next() }));
-vi.mock("../captacaoAuth.ts", () => ({
-  requireCaptacao: async (_c: any, next: any) => next(),
-  requireCaptacaoByLevel: () => async (c: any, next: any) => {
-    c.set("captacaoLevel", level);
-    await next();
-  },
+vi.mock("../../../../platform/auth/authMiddleware.ts", async () => ({
+  default: (await import("../../../../test/fakeAuth.ts")).fakeUserAuth(42, () => (level === "gestao" ? undefined : ["captacao.atendimento"])),
 }));
 const notifyEmailQueued = vi.fn();
 vi.mock("../../infra/emailWorker.ts", () => ({ notifyEmailQueued: (...a: unknown[]) => notifyEmailQueued(...a) }));
@@ -35,7 +27,8 @@ const { hashToken } = await import("../../infra/captacaoToken.ts");
 const invite = await import("../../application/captacaoConvite.ts");
 
 const ADMIN = "/api/admin/captacao";
-const PUBLIC = "/api/public/captacao";
+const PUBLIC_MOUNT = "/api/public/captacao";
+const PUBLIC = `${PUBLIC_MOUNT}/e/padrao`;
 const ORIGIN = "https://site.example";
 let ipSeq = 0;
 let ip = "";
@@ -45,7 +38,7 @@ let rollbacks = 0;
 function app() {
   const a = new Hono();
   a.route(ADMIN, captacaoAdmin);
-  a.route(PUBLIC, captacaoPublic);
+  a.route(PUBLIC_MOUNT, captacaoPublic);
   a.onError(errorHandler);
   return a;
 }
@@ -455,7 +448,11 @@ describe("GET /convite-curto/:code (público)", () => {
     const dto = await (await admin("GET", "/campanhas/1/convite")).json();
     const res = await pub(`/convite-curto/${dto.shortCode}`);
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ slug: "novembro-vermelho", token: tokenOf(dto.url) });
+    expect(await res.json()).toEqual({ empresa: "padrao", slug: "novembro-vermelho", token: tokenOf(dto.url) });
+    // Link já emitido (sem a empresa na URL): o código curto resolve a empresa pelo próprio registro.
+    const legacy = await app().request(`${PUBLIC_MOUNT}/convite-curto/${dto.shortCode}`, { headers: { "x-forwarded-for": ip } });
+    expect(legacy.status).toBe(200);
+    expect((await legacy.json()).empresa).toBe("padrao");
     await admin("POST", "/campanhas/1/convite/novo");
     expect((await pub(`/convite-curto/${dto.shortCode}`)).status).toBe(404);
   });

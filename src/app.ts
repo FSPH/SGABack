@@ -62,8 +62,8 @@ export function createApp() {
   app.route("/api/operator", chamada.routers.operator);
   app.route("/api/display", chamada.routers.display);
   app.route("/api/workflows", chamada.routers.workflows);
-  // Captação ANTES de /api/admin: a cadeia de auth dela (authMiddleware + requireCaptacao: link
-  // /captacao ou /admin) responde primeiro e não herda os guards por permissão do router admin.
+  // Captação ANTES de /api/admin: a cadeia de auth dela (authMiddleware + guards por permissão da Captação)
+  // responde primeiro e não herda os guards por permissão do router admin da Chamada.
   app.route("/api/admin/captacao", captacao.routers.admin);
   // Identidade (só respondem com AUTH_MODE=local): auth, plataforma (super-admin) e administração da empresa. Também ANTES de /api/admin.
   app.route("/api/auth", identidade.routers.auth);
@@ -76,7 +76,7 @@ export function createApp() {
   app.route("/api/dashboard", chamada.routers.dashboard);
   app.route("/api/analytics", chamada.routers.analytics);
   app.route("/api/live", chamada.routers.live);
-  // Público, sem authMiddleware
+  // Público, sem authMiddleware (a empresa vem do recurso: /e/:empresa/..., token do agendamento, código curto do convite)
   app.route("/api/public/captacao", captacao.routers.public);
 
   // Global Error Handler

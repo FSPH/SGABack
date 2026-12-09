@@ -3,7 +3,11 @@ import { Prisma } from "@prisma/client";
 import { createPrismaMock } from "../../../test/prismaMock.ts";
 
 let prismaMock: any = createPrismaMock();
-vi.mock("../../../platform/db/prisma.ts", () => ({ db: () => prismaMock }));
+vi.mock("../../../platform/db/prisma.ts", () => ({
+  db: () => prismaMock,
+  // forEachEmpresa (jobs periódicos): uma empresa ativa (id 1)
+  dbUnscoped: () => ({ empresaOperadora: { findMany: async () => [{ id: 1 }] } }),
+}));
 
 const {
   DEFAULT_RETENTION_DAYS,
@@ -613,7 +617,7 @@ describe("startRetentionJob", () => {
     await vi.advanceTimersByTimeAsync(10);
     await handle.stop();
     const logged = (console.error as any).mock.calls.flat().join(" ");
-    expect(logged).toContain("falha: P1001");
+    expect(logged).toContain("falha (empresa 1): P1001");
     expect(logged).not.toContain("maria@");
   });
 });

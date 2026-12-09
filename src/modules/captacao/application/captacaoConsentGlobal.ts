@@ -18,6 +18,7 @@
  * - Cache em memória (TTL curto) SÓ para os GETs públicos; o POST de agendamento e o admin nunca usam cache.
  */
 import { db } from "../../../platform/db/prisma.ts";
+import { currentEmpresaId } from "../../../platform/tenant/tenantContext.ts";
 import type { Client } from "../infra/CaptacaoAgenda.ts";
 import {
   CONSENT_KINDS,
@@ -264,8 +265,8 @@ export async function updateConsentConfig(body: unknown, actor: Actor) {
   });
 
   if (outcome.changed) {
-    invalidateGlobalConsentCache();
-    invalidateAvailability(); // a oferta pública de todas as agendas depende do global
+    invalidateGlobalConsentCache(currentEmpresaId());
+    invalidateAvailability(); // a oferta pública de todas as agendas depende do global (limpa tudo: invalidação a mais é só custo)
   }
   return toConfigDto(outcome.consent, outcome.agendas);
 }

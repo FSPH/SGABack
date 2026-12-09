@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Prisma } from "@prisma/client";
-import { CHAMADA_SCOPED_MODELS, SCOPED_MODELS, TENANT_SCOPE, TenantScopeError, scopeArgs, tenantFilter } from "./tenantScope.ts";
+import { CAPTACAO_SCOPED_MODELS, CHAMADA_SCOPED_MODELS, SCOPED_MODELS, TENANT_SCOPE, TenantScopeError, scopeArgs, tenantFilter } from "./tenantScope.ts";
 
 const models = Prisma.dmmf.datamodel.models;
 const schema = readFileSync(join(process.cwd(), "prisma", "schema.prisma"), "utf8");
@@ -49,6 +49,15 @@ describe("TENANT_SCOPE x schema (dmmf)", () => {
     const chamada = Object.keys(TENANT_SCOPE).filter((n) => !/^(Captacao|User|Role|UserRole|UserPermissionOverride|RefreshToken|RolePermission|AuthAuditLog|EmpresaOperadora|Permission)/.test(n));
     expect(chamada.sort()).toEqual([...CHAMADA_SCOPED_MODELS].sort());
     for (const name of CHAMADA_SCOPED_MODELS) expect(SCOPED_MODELS.has(name), name).toBe(true);
+  });
+
+  it("a Captação inteira está escopada: todo model Captacao* não-global está em SCOPED_MODELS, e só o catálogo de ações é global (fatia 5)", () => {
+    const captacao = Object.keys(TENANT_SCOPE).filter((n) => n.startsWith("Captacao"));
+    const globals = captacao.filter((n) => TENANT_SCOPE[n].kind === "global");
+    expect(globals).toEqual(["CaptacaoAuditAction"]);
+    expect(captacao.filter((n) => !globals.includes(n)).sort()).toEqual([...CAPTACAO_SCOPED_MODELS].sort());
+    for (const name of CAPTACAO_SCOPED_MODELS) expect(SCOPED_MODELS.has(name), name).toBe(true);
+    expect(SCOPED_MODELS.has("CaptacaoAuditAction")).toBe(false);
   });
 
   it("SCOPED_MODELS só contém models classificados e não-globais", () => {

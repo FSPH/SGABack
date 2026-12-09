@@ -7,3 +7,7 @@ import { registerPermissions } from "../platform/auth/permissionRegistry.ts";
 import { CHAMADA_PERMISSION_DEFS } from "../modules/chamada/domain/permissions.ts";
 
 registerPermissions("chamada", CHAMADA_PERMISSION_DEFS);
+// A Captação também usa guards por permissão: o catálogo dela entra junto (o provider barramento só concede chaves registradas).
+import { CAPTACAO_PERMISSION_DEFS } from "../modules/captacao/domain/permissions.ts";
+
+registerPermissions("captacao", CAPTACAO_PERMISSION_DEFS);

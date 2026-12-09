@@ -11,6 +11,7 @@
 import type { Context, Next } from "hono";
 import { dbUnscoped } from "../../../../platform/db/prisma.ts";
 import { runWithTenant } from "../../../../platform/tenant/tenantContext.ts";
+import { resolveActiveEmpresaBySlug } from "../../../../platform/tenant/empresaResolver.ts";
 import { parseId } from "../../../../platform/http/params.ts";
 
 export type ResourceKind = "ticket" | "totem" | "panel" | "service" | "unit";
@@ -37,11 +38,7 @@ export async function resolveEmpresaOf(ref: ResourceRef): Promise<number | null>
 }
 
 /** Empresa ATIVA pelo slug (identificador público e estável da empresa), ou null. */
-export async function resolveEmpresaBySlug(slug: string): Promise<number | null> {
-  if (!/^[a-z0-9][a-z0-9-]{0,62}$/.test(slug)) return null;
-  const row = await dbUnscoped().empresaOperadora.findFirst({ where: { slug, isActive: true }, select: { id: true } });
-  return row?.id ?? null;
-}
+export const resolveEmpresaBySlug = resolveActiveEmpresaBySlug;
 
 export type Identify = (c: Context) => Promise<readonly ResourceRef[] | Response>;
 

@@ -8,7 +8,7 @@ vi.mock("../../application/RoomReportService.ts", () => ({ RoomReportService: { 
 vi.mock("../../application/LiveDashboardService.ts", () => ({ LiveDashboardService: { get: (...a: unknown[]) => get(...a) } }));
 
 const live = (await import("./live.ts")).default;
-const { clearAdminCache } = await import("../../../../platform/auth/requireAdmin.ts");
+const { clearAdminCache } = await import("../../../../platform/auth/providers/barramentoPermissions.ts");
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 const TOKEN = `h.${Buffer.from(JSON.stringify({ groups_ids: [3] })).toString("base64url")}.s`;

@@ -7,21 +7,8 @@ import { NOW, PEPPER, PRIVACY_NOTICE, agendaRow } from "../../../../test/captaca
 // busca por titular, cancelamento em lote por ipHash e bodyLimit.
 let prismaMock: any = createPrismaMock();
 vi.mock("../../../../platform/db/prisma.ts", () => ({ db: () => prismaMock }));
-vi.mock("../../../../platform/auth/authMiddleware.ts", () => ({
-  default: async (c: any, next: any) => {
-    c.set("user", { id: 42 });
-    await next();
-  },
-}));
-vi.mock("../../../../platform/auth/requireAdmin.ts", () => ({
-  default: async (_c: any, next: any) => next(),
-}));
-vi.mock("../captacaoAuth.ts", () => ({
-  requireCaptacao: async (_c: any, next: any) => next(),
-  requireCaptacaoByLevel: () => async (c: any, next: any) => {
-    c.set("captacaoLevel", "gestao");
-    await next();
-  },
+vi.mock("../../../../platform/auth/authMiddleware.ts", async () => ({
+  default: (await import("../../../../test/fakeAuth.ts")).fakeUserAuth(42, () => undefined),
 }));
 const notifyEmailQueued = vi.fn();
 vi.mock("../../infra/emailWorker.ts", () => ({ notifyEmailQueued: (id: unknown) => notifyEmailQueued(id) }));

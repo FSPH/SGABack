@@ -36,7 +36,7 @@ vi.mock("../../../../platform/auth/authMiddleware.ts", async () => ({
 }));
 
 const adminRoutes = (await import("../routes/admin.ts")).default;
-const { clearAdminCache } = await import("../../../../platform/auth/requireAdmin.ts");
+const { clearAdminCache } = await import("../../../../platform/auth/providers/barramentoPermissions.ts");
 
 function buildApp() {
   const app = new Hono();

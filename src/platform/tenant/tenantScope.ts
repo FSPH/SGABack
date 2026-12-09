@@ -88,10 +88,18 @@ export const CHAMADA_SCOPED_MODELS: readonly string[] = [
 ];
 
 /**
- * Models em que a extensão do Prisma já injeta/valida a empresa. Cresce a cada fatia: Chamada (4); Captação (5) e identidade
- * (que acessa por dbUnscoped com empresa explícita) entram quando os respectivos módulos forem escopados.
+ * Models da Captação (fatia 5): todos, exceto o catálogo global de ações de auditoria (CaptacaoAuditAction). Derivado de
+ * TENANT_SCOPE para que model novo `Captacao*` classificado como direct|via entre automaticamente no escopo.
  */
-export const SCOPED_MODELS: ReadonlySet<string> = new Set<string>([...CHAMADA_SCOPED_MODELS]);
+export const CAPTACAO_SCOPED_MODELS: readonly string[] = Object.entries(TENANT_SCOPE)
+  .filter(([name, entry]) => name.startsWith("Captacao") && entry.kind !== "global")
+  .map(([name]) => name);
+
+/**
+ * Models em que a extensão do Prisma já injeta/valida a empresa. Cresce a cada fatia: Chamada (4), Captação (5) e identidade
+ * (que acessa por dbUnscoped com empresa explícita) entra quando o módulo for escopado.
+ */
+export const SCOPED_MODELS: ReadonlySet<string> = new Set<string>([...CHAMADA_SCOPED_MODELS, ...CAPTACAO_SCOPED_MODELS]);
 
 /** Violação de isolamento (tentativa de gravar/ler outra empresa ou forma de operação não suportada): nunca é ignorada. */
 export class TenantScopeError extends Error {

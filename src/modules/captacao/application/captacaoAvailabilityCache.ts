@@ -7,7 +7,11 @@
  *   agendamento (criação, confirmação, cancelamento, presença, expiração, exclusão); sem id => tudo.
  * - Por processo: em várias réplicas cada uma tem o seu (o TTL limita a defasagem entre elas).
  * - Teto de entradas: ao lotar, sai a mais antiga (ordem de inserção).
+ * - POR EMPRESA: o slug da agenda só é único dentro da empresa, então a chave leva o empresaId do contexto de tenant (get/set lançam
+ *   sem contexto: fail-closed). `invalidateAvailability(agendaId)` usa o id da agenda (único global); sem id limpa TUDO (todas as empresas).
  */
+import { currentEmpresaId } from "../../../platform/tenant/tenantContext.ts";
+
 export const AVAILABILITY_TTL_MS = 15_000;
 const MAX_ENTRIES = 1_000;
 
@@ -17,7 +21,7 @@ const entries = new Map<string, Entry>();
 const systemClock = () => Date.now();
 let clock: () => number = systemClock;
 
-const keyOf = (slug: string, from: string, to: string) => `${slug}|${from}|${to}`;
+const keyOf = (slug: string, from: string, to: string) => `${currentEmpresaId()}|${slug}|${from}|${to}`;
 
 export function getCachedAvailability<T>(slug: string, from: string, to: string): T | undefined {
   const key = keyOf(slug, from, to);

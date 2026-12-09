@@ -3,17 +3,45 @@
 Decisões do controlador (instituição) que definem o comportamento do módulo. Variáveis de ambiente
 estão em `.env.example`.
 
-## Perfis e guard: gestão e atendimento
+## Multiempresa (escopo por empresa operadora)
 
-O acesso vem dos links da aplicação (id 9) cadastrados no barramento, via `authMiddleware` +
-`requireCaptacaoByLevel` (`src/modules/captacao/http/captacaoAuth.ts`, `src/modules/captacao/http/routes/captacaoAdmin.ts`). O guard grava o nível
-em `c.get("captacaoLevel")` (`"gestao"` | `"atendimento"`). Igualdade exata de rota, fail-closed (dúvida ou
-barramento fora do ar: 403/503).
+Tudo da Captação pertence a UMA empresa operadora (`empresa_operadora_id`, `db()` escopado). Agendas, campanhas, agendamentos, doadores,
+parceiros, tipos de ação, página de agendamento, consentimento global, outbox de e-mail e auditoria são por empresa; id de outra empresa
+responde 404 e referência de outra empresa no corpo (unidade, serviço, tipo de ação...) responde erro de validação. O slug da agenda e da
+campanha é único DENTRO da empresa. Consentimento, página, tipos de ação e parceiros nascem sob demanda com defaults para cada empresa nova.
+Caches em memória (disponibilidade, consentimento) são chaveados pela empresa. Jobs (outbox de e-mail, retenção/anonimização/expiração)
+rodam uma empresa por vez (`forEachEmpresa`); a falha de uma não afeta as outras. Scripts `captacao:consent-seed` e `captacao:consent-report`
+aceitam `--empresa <slug>` (padrão `padrao`): o seed do consentimento é uma vez por empresa.
 
-| Nível | Rotas do barramento a cadastrar | O que pode |
-|---|---|---|
-| Gestão | `/captacao` (alias `/capitacao`), `/admin`, `/administrador` | Tudo no módulo (e também o check-in) |
-| Atendimento | `/captacao/atendimento` (alias `/capitacao/atendimento`) | SOMENTE: `GET /agendamentos`, `POST /agendamentos/dia/busca`, `PATCH /agendamentos/:id/status` |
+### URLs públicas (mudança de contrato)
+
+A empresa vem do recurso, nunca de um id numérico do cliente. Tudo sob `/api/public/captacao/e/:empresa/...` (slug da empresa):
+`agendas`, `agendas/:slug`, `agendas/:slug/disponibilidade`, `POST agendas/:slug/agendamentos`, `pagina`, `filtros`, `convite/:slug`,
+`doadores/codigo|verificar|excluir`. As URLs antigas sem empresa para esses recursos respondem 404. Links JÁ EMITIDOS continuam valendo sem
+a empresa: `/agendamentos/:token/...` e `/convite-curto/:code` resolvem a empresa pelo próprio registro (também aceitos sob `/e/:empresa/`).
+`GET /convite-curto/:code` agora devolve `{ empresa, slug, token }` (o site monta as demais URLs com `empresa`).
+Empresa inexistente, inativa ou recurso inexistente: 404 sem distinguir os casos; slug de uma empresa com token/código de outra: 422 `TENANT_MISMATCH`.
+O token do agendamento continua redigido nos logs também sob `/e/:empresa/`.
+
+## Perfis e permissões: gestão e atendimento
+
+O acesso vem das permissões do catálogo (`src/modules/captacao/domain/permissions.ts`) no `AuthContext` (barramento: links da aplicação
+mapeados para permissões; local: concedidas na empresa), via `authMiddleware` + `requirePermission`/`requireAnyPermission`
+(`src/modules/captacao/http/middleware/guards.ts` e `http/routes/captacaoAdmin.ts`). O nível `c.get("captacaoLevel")` (`"gestao"` | `"atendimento"`)
+é derivado das permissões. Fail-closed (sem contexto 401, sem permissão 403, fonte de permissões fora 503). A matriz rota x permissão
+(`captacaoAdmin.permissions.test.ts`) falha se uma rota não tiver permissão mapeada.
+
+| Permissão | O que alcança |
+|---|---|
+| `captacao.atendimento` | SOMENTE: `GET /agendamentos`, `POST /agendamentos/dia/busca`, `PATCH /agendamentos/:id/status` |
+| `captacao.agendas.gerir` | agendas, regras, bloqueios, questionário, preview |
+| `captacao.agendamentos.ler` / `.gerir` | listas e calendário / detalhe, cancelar, anonimizar, busca por titular, reenviar e-mail |
+| `captacao.doadores.gerir` | busca e exclusão do cadastro de doador |
+| `captacao.campanhas.gerir`, `.parceiros.gerir`, `.tiposacao.gerir`, `.pagina.gerir` | o respectivo recurso |
+| `sistema.consentimento.gerir` | SOMENTE `consent-config` (administrador) |
+
+Qualquer `.gerir` implica `captacao.atendimento`; `agendamentos.gerir` implica `.ler`. Modo barramento: `/captacao` (alias `/capitacao`),
+`/admin`, `/administrador` mapeiam para gestão; `/captacao/atendimento` para o atendimento.
 
 O atendimento nunca alcança agendas, regras, bloqueios, questionário, preview, `GET /agendas/:id/agendamentos`,
 detalhe `GET /agendamentos/:id`, busca por titular `POST /agendamentos/busca`, cancelar, cancelar-mesmo-ip,

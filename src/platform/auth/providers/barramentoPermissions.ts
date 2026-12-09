@@ -1,7 +1,7 @@
 /**
  * Permissões do usuário pelos LINKS DE MENU do barramento (SSO): grupos do usuário -> links da aplicação APP_ID.
  * Fonte única do modo `barramento` (cache de 60s e fail-closed compartilhados). O barramentoProvider traduz estes links
- * para chaves do catálogo (`mapLinksToPermissions`); requireAdmin.ts re-exporta o que os guards legados ainda usam.
+ * para chaves do catálogo (`mapLinksToPermissions`).
  */
 import { Buffer } from "buffer";
 import { fetchBarramento, getBarramentoBaseUrl, isValidToken } from "../barramento.ts";

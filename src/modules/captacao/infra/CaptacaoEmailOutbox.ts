@@ -1,5 +1,6 @@
 import { Prisma } from "@prisma/client";
 import { db } from "../../../platform/db/prisma.ts";
+import { currentEmpresaId } from "../../../platform/tenant/tenantContext.ts";
 import type { Client } from "./CaptacaoAgenda.ts";
 
 /**
@@ -130,16 +131,20 @@ export class CaptacaoEmailOutboxModel {
    * Ordem (importa quando o disjuntor global limita o lote): primeiro o que destrava um doador
    * (CONFIRMATION_REQUEST e CONFIRMATION), depois cancelamento, por último o aviso de duplicidade; dentro
    * de cada prioridade, por ordem de criação (quem entrou antes na fila sai antes).
+   * POR EMPRESA: o claim roda no contexto de tenant (o job usa forEachEmpresa) e só reivindica linhas da empresa do contexto
+   * (empresa_operadora_id no UPDATE e na subconsulta): um worker de A nunca marca SENDING nem envia e-mail de B.
    */
   static claim(opts: { now: Date; staleBefore: Date; limit: number; maxAttempts: number; onlyId?: number }) {
     const { now, staleBefore, limit, maxAttempts, onlyId } = opts;
     const byId = onlyId === undefined ? Prisma.empty : Prisma.sql`AND "id" = ${onlyId}`;
+    const empresaId = currentEmpresaId();
     return db().$queryRaw<ClaimedEmail[]>`
       UPDATE "captacao_email_outbox" AS o
       SET "status" = 'SENDING', "attempts" = o."attempts" + 1, "updated_at" = ${now}
-      WHERE o."id" IN (
+      WHERE o."empresa_operadora_id" = ${empresaId} AND o."id" IN (
         SELECT "id" FROM "captacao_email_outbox"
-        WHERE (("status" = 'PENDING' AND "next_attempt_at" <= ${now})
+        WHERE "empresa_operadora_id" = ${empresaId}
+          AND (("status" = 'PENDING' AND "next_attempt_at" <= ${now})
             OR ("status" = 'SENDING' AND "updated_at" < ${staleBefore} AND "attempts" < ${maxAttempts}))
           ${byId}
         ORDER BY CASE "kind" WHEN 'CONFIRMATION_REQUEST' THEN 0 WHEN 'CONFIRMATION' THEN 0 WHEN 'DONOR_RECOVERY_CODE' THEN 0

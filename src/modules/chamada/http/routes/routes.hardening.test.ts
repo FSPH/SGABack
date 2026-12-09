@@ -32,7 +32,7 @@ const workflows = (await import("./workflows.ts")).default;
 const dashboard = (await import("./dashboard.ts")).default;
 const admin = (await import("./admin.ts")).default;
 const tickets = (await import("./tickets.ts")).default;
-const { clearAdminCache } = await import("../../../../platform/auth/requireAdmin.ts");
+const { clearAdminCache } = await import("../../../../platform/auth/providers/barramentoPermissions.ts");
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });

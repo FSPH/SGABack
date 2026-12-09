@@ -15,7 +15,10 @@ import {
 } from "../../../../test/captacaoFixtures.ts";
 
 let prismaMock: any = createPrismaMock();
-vi.mock("../../../../platform/db/prisma.ts", () => ({ db: () => prismaMock }));
+vi.mock("../../../../platform/db/prisma.ts", async () => ({
+  db: () => prismaMock,
+  dbUnscoped: (await import("../../../../test/publicTenantFake.ts")).dbUnscopedFake,
+}));
 // A tentativa imediata de envio é do worker (testado em services/emailWorker.test.ts); aqui só o disparo.
 const notifyEmailQueued = vi.fn();
 vi.mock("../../infra/emailWorker.ts", () => ({ notifyEmailQueued: (id: unknown) => notifyEmailQueued(id) }));
@@ -28,13 +31,15 @@ const { noticeSha256 } = await import("../../application/captacaoConsent.ts");
 const { setTransport } = await import("../../../../platform/mail/mailer.ts");
 const fakeTransport = { send: vi.fn(async () => {}) };
 
-const BASE = "/api/public/captacao";
+const MOUNT = "/api/public/captacao";
+/** Rotas por empresa: slug da empresa no caminho (a empresa Padrão, id 1, no resolver de teste). */
+const BASE = `${MOUNT}/e/padrao`;
 let ipSeq = 0;
 let ip = "";
 
 function app() {
   const a = new Hono();
-  a.route(BASE, captacaoPublic);
+  a.route(MOUNT, captacaoPublic);
   a.onError(errorHandler);
   return a;
 }

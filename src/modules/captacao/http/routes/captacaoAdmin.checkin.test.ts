@@ -7,23 +7,10 @@ import { NOW } from "../../../../test/captacaoFixtures.ts";
 // Auth/RBAC simulados (nível por teste); o guard real está em captacaoAdmin.rbac.test.ts.
 let prismaMock: any = createPrismaMock();
 vi.mock("../../../../platform/db/prisma.ts", () => ({ db: () => prismaMock }));
-vi.mock("../../../../platform/auth/authMiddleware.ts", () => ({
-  default: async (c: any, next: any) => {
-    c.set("user", { id: 42 });
-    await next();
-  },
+vi.mock("../../../../platform/auth/authMiddleware.ts", async () => ({
+  default: (await import("../../../../test/fakeAuth.ts")).fakeUserAuth(42, () => (guard.level === "gestao" ? undefined : ["captacao.atendimento"])),
 }));
 const guard = vi.hoisted(() => ({ level: "gestao" as "gestao" | "atendimento" }));
-vi.mock("../../../../platform/auth/requireAdmin.ts", () => ({
-  default: async (_c: any, next: any) => next(),
-}));
-vi.mock("../captacaoAuth.ts", () => ({
-  requireCaptacao: async (_c: any, next: any) => next(),
-  requireCaptacaoByLevel: () => async (c: any, next: any) => {
-    c.set("captacaoLevel", guard.level);
-    await next();
-  },
-}));
 const recorder = vi.hoisted(() => ({ record: vi.fn(async (_e: unknown) => {}) }));
 const broadcastUpdate = vi.hoisted(() => vi.fn(async (..._a: unknown[]) => {}));
 vi.mock("../../../chamada/application/TicketEventRecorder.ts", () => ({ TicketEventRecorder: recorder }));

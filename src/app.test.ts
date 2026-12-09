@@ -4,7 +4,10 @@ import { agendaRow } from "./test/captacaoFixtures.ts";
 
 // Composição real do app: CORS público x CORS com credentials, rotas públicas sem auth, logs redigidos.
 let prismaMock: any = createPrismaMock();
-vi.mock("./platform/db/prisma.ts", () => ({ db: () => prismaMock }));
+vi.mock("./platform/db/prisma.ts", async () => ({
+  db: () => prismaMock,
+  dbUnscoped: (await import("./test/publicTenantFake.ts")).dbUnscopedFake,
+}));
 vi.mock("./modules/chamada/infra/realtime/websocket.ts", () => ({ broadcastUpdate: vi.fn(), isOperatorConnected: vi.fn() }));
 
 const { createApp } = await import("./app.ts");
@@ -43,9 +46,9 @@ afterEach(() => {
 
 describe("rotas públicas da captação", () => {
   it("respondem sem token e sem chamar o barramento (fora do authMiddleware)", async () => {
-    const list = await req("/api/public/captacao/agendas");
+    const list = await req("/api/public/captacao/e/padrao/agendas");
     expect(list.status).toBe(200);
-    expect((await req("/api/public/captacao/agendas/doacao-sangue")).status).toBe(200);
+    expect((await req("/api/public/captacao/e/padrao/agendas/doacao-sangue")).status).toBe(200);
     expect(fetch).not.toHaveBeenCalled();
     expect(list.headers.get("set-cookie")).toBeNull();
     expect(list.headers.get("cache-control")).toBe("no-store");
@@ -100,6 +103,19 @@ describe("rotas públicas da captação", () => {
     const logged = logSpy.mock.calls.flat().join("\n");
     expect(logged).toContain("/api/public/captacao/agendamentos/[redacted]");
     expect(logged).not.toContain(token);
+  });
+
+  it("o token também é redigido sob /e/<empresa>/ e as URLs antigas sem empresa (slug da agenda) não existem mais (404)", async () => {
+    const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+    prismaMock.captacaoAgendamento.findUnique.mockResolvedValue(null);
+    const token = generateToken();
+    expect((await req(`/api/public/captacao/e/padrao/agendamentos/${token}`)).status).toBe(404);
+    const logged = logSpy.mock.calls.flat().join("\n");
+    expect(logged).toContain("/api/public/captacao/e/padrao/agendamentos/[redacted]");
+    expect(logged).not.toContain(token);
+    expect((await req("/api/public/captacao/agendas")).status).toBe(404);
+    expect((await req("/api/public/captacao/agendas/doacao-sangue")).status).toBe(404);
+    expect((await req("/api/public/captacao/e/outra/agendas")).status).toBe(404);
   });
 });
 

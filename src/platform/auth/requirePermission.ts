@@ -1,6 +1,6 @@
 /**
- * Guards por permissão do catálogo (substituem, ao fim da migração, requireAdmin/requireAppAccess/requireAdminUnlessPublicRead/
- * captacaoAuth). Lêem o AuthContext gravado pelo authMiddleware (c.get("auth")); fail-closed: sem contexto 401, fonte de permissões
+ * Guards por permissão do catálogo (substituíram requireAdmin/requireAppAccess/requireAdminUnlessPublicRead/
+  * captacaoAuth (removidos). Lêem o AuthContext gravado pelo authMiddleware (c.get("auth")); fail-closed: sem contexto 401, fonte de permissões
  * fora 503, permissão ausente 403. Super-admin NÃO tem atalho: só passa onde a permissão estiver no seu contexto.
  */
 import type { Context, Next } from "hono";
@@ -10,7 +10,7 @@ export const UNAUTHENTICATED_MESSAGE = "No token provided";
 export const UNAVAILABLE_MESSAGE = "Serviço de autenticação indisponível.";
 export const FORBIDDEN_MESSAGE = "Sem permissão para esta operação";
 
-/** Respostas de negação compartilhadas com o guard legado (requireAdmin.ts): um só formato de 401/403/503. */
+/** Respostas de negação compartilhadas entre os guards: um só formato de 401/403/503. */
 export const deny = {
   unauthenticated: (c: Context) => c.json({ error: UNAUTHENTICATED_MESSAGE, message: UNAUTHENTICATED_MESSAGE }, 401),
   unavailable: (c: Context, label: string, e: unknown) => {

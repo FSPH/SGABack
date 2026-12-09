@@ -114,6 +114,8 @@ export const DBUNSCOPED_ALLOWLIST: readonly string[] = [
   "platform/db/",
   // Resolver das rotas PÚBLICAS da Chamada: lê só empresaOperadoraId/isActive do recurso (totem, painel, senha, serviço, unidade) ou a empresa por slug.
   "modules/chamada/http/middleware/publicTenant.ts",
+  // Resolver das rotas PÚBLICAS da Captação: só empresaOperadoraId/slug/isActive do token do agendamento (hash) ou do código curto do convite.
+  "modules/captacao/http/middleware/publicTenant.ts",
 ];
 const DBUNSCOPED_RE = /\bdbUnscoped\b/;
 
@@ -228,9 +230,10 @@ describe("arquitetura: fronteiras entre módulos", () => {
     expect(dbUnscopedOutsideAllowlist(files)).toEqual([]);
   });
 
-  it("allowlist de dbUnscoped: o resolver público da Chamada é o ÚNICO arquivo de módulo de negócio permitido", () => {
+  it("allowlist de dbUnscoped: só os resolvers públicos da Chamada e da Captação são arquivos de módulo de negócio permitidos", () => {
     expect(DBUNSCOPED_ALLOWLIST.filter((p) => p.startsWith("modules/") && !p.startsWith("modules/identidade/"))).toEqual([
       "modules/chamada/http/middleware/publicTenant.ts",
+      "modules/captacao/http/middleware/publicTenant.ts",
     ]);
   });
 
@@ -250,7 +253,9 @@ describe("arquitetura: fronteiras entre módulos", () => {
     const files = sourceFiles
       .filter((rel) => !DBUNSCOPED_ALLOWLIST.some((p) => p.startsWith("platform/") && rel.startsWith(p)))
       .map((rel) => ({ rel, code: readFileSync(join(SRC, rel), "utf8") }));
-    expect(scopedTables(schema)).toEqual(expect.arrayContaining(["tickets", "rooms", "room_occupancies", "ticket_events", "operator_directory"]));
+    expect(scopedTables(schema)).toEqual(
+      expect.arrayContaining(["tickets", "rooms", "room_occupancies", "ticket_events", "operator_directory", "captacao_agendas", "captacao_agendamentos", "captacao_email_outbox", "captacao_global_consent_head", "captacao_agendamento_metas"]),
+    );
     expect(rawSqlWithoutTenant(files, scopedTables(schema))).toEqual([]);
   });
 
@@ -286,7 +291,7 @@ describe("arquitetura: classificador e parser de imports", () => {
     expect(moduleOf("platform/db/prisma.ts")).toBe("platform");
     expect(moduleOf("modules/chamada/public/index.ts")).toBe("chamada-public");
     expect(moduleOf("modules/chamada/infra/Ticket.ts")).toBe("chamada");
-    expect(moduleOf("modules/captacao/http/captacaoAuth.ts")).toBe("captacao");
+    expect(moduleOf("modules/captacao/http/middleware/guards.ts")).toBe("captacao");
     expect(moduleOf("index.ts")).toBe("root");
     expect(moduleOf("modules/captacao/infra/emailWorker.ts")).toBe("captacao");
     expect(moduleOf("modules/identidade/infra/PrismaUsuarioRepository.ts")).toBe("identidade");

@@ -3,6 +3,7 @@ import { db } from "../../../platform/db/prisma.ts";
 import { canonicalEmail, type AdminAppointmentsQuery } from "../domain/captacao.ts";
 import { dateKeyToDb, type Client } from "./CaptacaoAgenda.ts";
 import { emailStatusSelect } from "./CaptacaoEmailOutbox.ts";
+import { currentEmpresaId } from "../../../platform/tenant/tenantContext.ts";
 
 /** Nome gravado no lugar do nome do doador ao anonimizar. */
 export const ANONYMIZED_NAME = "Anonimizado";
@@ -425,7 +426,7 @@ export class CaptacaoAgendamentoModel {
           "created_at" = (date_trunc('day', "created_at" AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'),
           "cancelled_at" = (date_trunc('day', "cancelled_at" AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'),
           "anonymized_at" = ${now}, "updated_at" = ${now}
-      WHERE "id" IN (${Prisma.join(ids)}) AND "anonymized_at" IS NULL
+      WHERE "id" IN (${Prisma.join(ids)}) AND "empresa_operadora_id" = ${currentEmpresaId()} AND "anonymized_at" IS NULL
       RETURNING "id"`;
     return rows.map((r) => r.id);
   }

@@ -15,7 +15,7 @@ import "../../../../test/registerChamadaPermissions.ts";
 vi.mock("../../../../platform/db/prisma.ts", () => ({ db: () => prismaMock }));
 
 const analytics = (await import("./analytics.ts")).default;
-const { clearAdminCache } = await import("../../../../platform/auth/requireAdmin.ts");
+const { clearAdminCache } = await import("../../../../platform/auth/providers/barramentoPermissions.ts");
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });

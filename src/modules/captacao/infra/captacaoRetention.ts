@@ -28,6 +28,8 @@
  * - e-mail CAMPAIGN_INVITE (corpo com o token do convite) que não saiu em CAMPAIGN_INVITE_TTL_HOURS (48 h) perde destinatário, assunto e
  *   corpo (FAILED/EXPIRED), na mesma varredura; trocar o link/mudar o público já limpa antes (captacaoConvite/captacaoCampanhaAdmin).
  * Tudo idempotente: rodar de novo não muda nada nem conta de novo.
+ * POR EMPRESA: runRetention/runPendingExpiry atuam na empresa do contexto de tenant (db() escopado); os jobs periódicos as executam
+ * uma vez por empresa ativa (forEachEmpresa: a falha numa empresa não impede as demais). Prazos/políticas vêm do ambiente (iguais para todas).
  */
 import { db } from "../../../platform/db/prisma.ts";
 import type { Client } from "./CaptacaoAgenda.ts";
@@ -39,6 +41,7 @@ import { CaptacaoAuditLogModel } from "./CaptacaoAuditLog.ts";
 import { CaptacaoEmailOutboxModel } from "./CaptacaoEmailOutbox.ts";
 import { CaptacaoEmailQuotaModel } from "./CaptacaoEmailQuota.ts";
 import { safeErrorCode } from "../../../platform/http/logRedact.ts";
+import { forEachEmpresa } from "../../../platform/tenant/tenantContext.ts";
 import { invalidateAvailability } from "../application/captacaoAvailabilityCache.ts";
 import { CAPTACAO_ENV, captacaoSetting, intFromEnv } from "../application/captacaoConfig.ts";
 import { DONOR_CODE_TTL_MINUTES } from "../application/captacaoDonor.ts";
@@ -189,10 +192,13 @@ export function startRetentionJob(
   let sweeping: Promise<unknown> | null = null;
   const sweep = () => {
     if (sweeping) return;
-    sweeping = runPendingExpiry()
-      .then((r) => {
-        if (r.expired || r.anonymized) console.info(`[captacaoRetention] pendentes expirados=${r.expired} anonimizados=${r.anonymized}`);
-      })
+    sweeping = forEachEmpresa(
+      async (empresaId) => {
+        const r = await runPendingExpiry();
+        if (r.expired || r.anonymized) console.info(`[captacaoRetention] empresa=${empresaId} pendentes expirados=${r.expired} anonimizados=${r.anonymized}`);
+      },
+      (empresaId, err) => console.error(`[captacaoRetention] falha na varredura de pendentes (empresa ${empresaId}): ${safeErrorCode(err)}`),
+    )
       .catch((err) => console.error(`[captacaoRetention] falha na varredura de pendentes: ${safeErrorCode(err)}`))
       .finally(() => {
         sweeping = null;
@@ -200,14 +206,17 @@ export function startRetentionJob(
   };
   const run = () => {
     if (current) return;
-    current = runRetention()
-      .then((r) => {
+    current = forEachEmpresa(
+      async (empresaId) => {
+        const r = await runRetention();
         if (r.anonymized || r.respostasDeleted || r.outboxCleared || r.outboxDeleted || r.auditDeleted || r.ticketNamesCleared) {
           console.info(
-            `[captacaoRetention] nomesDeSenhaLimpos=${r.ticketNamesCleared} anonimizados=${r.anonymized} respostas=${r.respostasDeleted} outboxLimpos=${r.outboxCleared} outboxApagados=${r.outboxDeleted} auditoriaApagada=${r.auditDeleted}`,
+            `[captacaoRetention] empresa=${empresaId} nomesDeSenhaLimpos=${r.ticketNamesCleared} anonimizados=${r.anonymized} respostas=${r.respostasDeleted} outboxLimpos=${r.outboxCleared} outboxApagados=${r.outboxDeleted} auditoriaApagada=${r.auditDeleted}`,
           );
         }
-      })
+      },
+      (empresaId, err) => console.error(`[captacaoRetention] falha (empresa ${empresaId}): ${safeErrorCode(err)}`),
+    )
       .catch((err) => console.error(`[captacaoRetention] falha: ${safeErrorCode(err)}`))
       .finally(() => {
         current = null;

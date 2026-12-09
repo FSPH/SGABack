@@ -18,7 +18,10 @@ import {
 // Correções LGPD/segurança nas rotas públicas: aviso obrigatório, prova de consentimento, nome restrito,
 // teto por IP, teto de e-mail por destinatário e exclusão pelo titular.
 let prismaMock: any = createPrismaMock();
-vi.mock("../../../../platform/db/prisma.ts", () => ({ db: () => prismaMock }));
+vi.mock("../../../../platform/db/prisma.ts", async () => ({
+  db: () => prismaMock,
+  dbUnscoped: (await import("../../../../test/publicTenantFake.ts")).dbUnscopedFake,
+}));
 const notifyEmailQueued = vi.fn();
 vi.mock("../../infra/emailWorker.ts", () => ({ notifyEmailQueued: (id: unknown) => notifyEmailQueued(id) }));
 
@@ -29,14 +32,16 @@ const { generateToken, hashToken, createCaptacaoHasher } = await import("../../i
 const { noticeSha256 } = await import("../../application/captacaoConsent.ts");
 const { setTransport } = await import("../../../../platform/mail/mailer.ts");
 
-const BASE = "/api/public/captacao";
+const MOUNT = "/api/public/captacao";
+/** Rotas por empresa: slug da empresa no caminho (a empresa Padrão, id 1, no resolver de teste). */
+const BASE = `${MOUNT}/e/padrao`;
 let ipSeq = 0;
 let ip = "";
 const hasher = createCaptacaoHasher(PEPPER);
 
 function request(method: string, path: string, body?: unknown) {
   const a = new Hono();
-  a.route(BASE, captacaoPublic);
+  a.route(MOUNT, captacaoPublic);
   a.onError(errorHandler);
   return a.request(`${BASE}${path}`, {
     method,

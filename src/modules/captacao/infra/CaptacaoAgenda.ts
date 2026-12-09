@@ -1,7 +1,7 @@
 import type { Prisma } from "@prisma/client";
 import { db } from "../../../platform/db/prisma.ts";
 import type { AgendaRegraInput, BloqueioInput } from "../domain/captacao.ts";
-import { DEFAULT_EMPRESA_ID } from "../../../platform/tenant/defaultEmpresa.ts";
+import { currentEmpresaId } from "../../../platform/tenant/tenantContext.ts";
 
 export type Client = Prisma.TransactionClient;
 
@@ -69,7 +69,7 @@ export class CaptacaoAgendaModel {
   }
 
   static findBySlug(slug: string, client: Client = db()): Promise<AgendaWithSchedule | null> {
-    return client.captacaoAgenda.findUnique({ where: { empresaOperadoraId_slug: { empresaOperadoraId: DEFAULT_EMPRESA_ID, slug } }, include: scheduleInclude });
+    return client.captacaoAgenda.findUnique({ where: { empresaOperadoraId_slug: { empresaOperadoraId: currentEmpresaId(), slug } }, include: scheduleInclude });
   }
 
   /**
@@ -110,7 +110,7 @@ export class CaptacaoAgendaModel {
    * agendamento, troca de questionário e publicação. Retorna false se a agenda não existe.
    */
   static async lockForUpdate(tx: Client, id: number): Promise<boolean> {
-    const rows = await tx.$queryRaw<{ id: number }[]>`SELECT id FROM "captacao_agendas" WHERE id = ${id} FOR UPDATE`;
+    const rows = await tx.$queryRaw<{ id: number }[]>`SELECT id FROM "captacao_agendas" WHERE id = ${id} AND "empresa_operadora_id" = ${currentEmpresaId()} FOR UPDATE`;
     return Array.isArray(rows) && rows.length > 0;
   }
 

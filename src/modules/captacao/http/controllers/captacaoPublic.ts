@@ -27,6 +27,7 @@ import { DonorCodeRequestSchema, DonorCodeVerifySchema, type DonorCodeRequestInp
 import { agendaDeliveryPolicy } from "../../domain/captacaoDelivery.ts";
 import { CaptacaoPepperError, captacaoHasherFromEnv, requireCaptacaoHasher } from "../../infra/captacaoToken.ts";
 import { clientIp, createRateLimiter, tooManyRequests } from "../../../../platform/http/rateLimit.ts";
+import { currentEmpresaId } from "../../../../platform/tenant/tenantContext.ts";
 
 /**
  * Mesma pessoa (personKey) na mesma agenda A PARTIR DA MESMA REDE (ipHash): tentativas por hora que passaram
@@ -36,7 +37,7 @@ import { clientIp, createRateLimiter, tooManyRequests } from "../../../../platfo
 export const personLimiter = createRateLimiter({ windowMs: 60 * 60_000, max: 5 });
 
 /**
- * Cadastro de doador, por lookup_key (HMAC do par CPF + e-mail), independente da rede: pedidos de código por hora
+ * Cadastro de doador, por EMPRESA + lookup_key (HMAC do par CPF + e-mail), independente da rede: pedidos de código por hora
  * e tentativas de verificação/exclusão por 10 min. Vale igual com ou sem cadastro (não revela existência).
  */
 export const donorCodeKeyLimiter = createRateLimiter({ windowMs: 60 * 60_000, max: 5 });
@@ -95,8 +96,13 @@ export const CaptacaoPublicController = {
   /** Página do convite da campanha fechada: OK | REPLACED | CLOSED (sempre 200; ver captacaoConvite). */
   invite: withCaptacaoErrors(async (c) => c.json(await getPublicInvite(slugParam(c), inviteQuery(c), new Date()))),
 
-  /** Link curto /c/<código> -> { slug, token }; 404 genérico. */
-  inviteShort: withCaptacaoErrors(async (c) => c.json(await resolveInviteShortCode(c.req.param("code") ?? ""))),
+  /**
+   * Link curto /c/<código> -> { empresa, slug, token }; 404 genérico. `empresa` = slug da empresa dona da campanha (resolvida pelo código,
+   * pelo middleware): o site monta com ele as URLs `/e/<empresa>/...` do restante do fluxo.
+   */
+  inviteShort: withCaptacaoErrors(async (c) =>
+    c.json({ empresa: (c.get("publicEmpresaSlug") as string | null) ?? null, ...(await resolveInviteShortCode(c.req.param("code") ?? "")) }),
+  ),
 
   /**
    * Ordem: consentimento global (sem cache) + agenda -> links públicos configurados (503, só EMAIL_CONFIRM) -> corpo ->
@@ -144,7 +150,7 @@ export const CaptacaoPublicController = {
     const input = parseOrThrow(DonorCodeRequestSchema, await readJson(c)) as DonorCodeRequestInput;
     const hasher = requireCaptacaoHasher();
     await verifyCaptcha(input.captchaToken, clientIp(c));
-    const decision = donorCodeKeyLimiter.hit(hasher.donorLookupKey(input.cpf, input.email));
+    const decision = donorCodeKeyLimiter.hit(`${currentEmpresaId()}:${hasher.donorLookupKey(input.cpf, input.email)}`);
     if (decision.allowed === false) return tooManyRequests(c, decision.retryAfterSeconds);
     await requestDonorCode(input, { ipHash: hasher.ipHash(clientIp(c)), now: new Date() });
     return c.json({ ok: true }, 202);
@@ -155,7 +161,7 @@ export const CaptacaoPublicController = {
     assertDonorProfileEnabled();
     if (!(await pageRules()).allowRecover) throw new CaptacaoError(403, "RECOVER_DISABLED", "A recuperação de dados está desligada");
     const input = parseOrThrow(DonorCodeVerifySchema, await readJson(c)) as DonorCodeVerifyInput;
-    const decision = donorVerifyKeyLimiter.hit(requireCaptacaoHasher().donorLookupKey(input.cpf, input.email));
+    const decision = donorVerifyKeyLimiter.hit(`${currentEmpresaId()}:${requireCaptacaoHasher().donorLookupKey(input.cpf, input.email)}`);
     if (decision.allowed === false) return tooManyRequests(c, decision.retryAfterSeconds);
     return c.json({ donor: await verifyDonorCode(input, new Date()) });
   }),
@@ -164,7 +170,7 @@ export const CaptacaoPublicController = {
   eraseDonor: withCaptacaoErrors(async (c) => {
     assertDonorProfileEnabled();
     const input = parseOrThrow(DonorCodeVerifySchema, await readJson(c)) as DonorCodeVerifyInput;
-    const decision = donorVerifyKeyLimiter.hit(requireCaptacaoHasher().donorLookupKey(input.cpf, input.email));
+    const decision = donorVerifyKeyLimiter.hit(`${currentEmpresaId()}:${requireCaptacaoHasher().donorLookupKey(input.cpf, input.email)}`);
     if (decision.allowed === false) return tooManyRequests(c, decision.retryAfterSeconds);
     await eraseDonorWithCode(input, new Date());
     return c.json({ erased: true as const });

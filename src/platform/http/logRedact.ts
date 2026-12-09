@@ -1,8 +1,8 @@
 /**
  * Redação de segredos em linhas de log: o token do doador viaja no path das rotas públicas; o código curto do convite
- * (/convite-curto/<code>) leva ao token do convite; o token do convite viaja na query `?c=` das rotas públicas da Captação.
+ * (/convite-curto/<code>) leva ao token do convite (na raiz ou sob /e/<empresa>/); o token do convite viaja na query `?c=` das rotas públicas da Captação.
  */
-const TOKEN_PATH_RE = /(\/api\/public\/captacao\/(?:agendamentos|convite-curto)\/)[^/?#\s]+/g;
+const TOKEN_PATH_RE = /(\/api\/public\/captacao\/(?:e\/[^/?#\s]+\/)?(?:agendamentos|convite-curto)\/)[^/?#\s]+/g;
 const INVITE_QUERY_RE = /(\/api\/public\/captacao\/[^\s?#]*\?(?:[^\s#]*&)?c=)[^&#\s]*/g;
 
 /** `?busca=` (listagens administrativas: pode ser nome/e-mail de usuário ou doador digitado na tela). */

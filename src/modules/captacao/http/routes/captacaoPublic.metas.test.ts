@@ -7,7 +7,10 @@ import { createHash } from "node:crypto";
 // Público: perguntas de meta/situação da campanha no agendamento (whitelist: nunca alvo numérico nem prioritária),
 // gravação das respostas e limpeza no cancelamento/exclusão.
 let prismaMock: any = createPrismaMock();
-vi.mock("../../../../platform/db/prisma.ts", () => ({ db: () => prismaMock }));
+vi.mock("../../../../platform/db/prisma.ts", async () => ({
+  db: () => prismaMock,
+  dbUnscoped: (await import("../../../../test/publicTenantFake.ts")).dbUnscopedFake,
+}));
 vi.mock("../../infra/emailWorker.ts", () => ({ notifyEmailQueued: vi.fn() }));
 
 const captacaoPublic = (await import("./captacaoPublic.ts")).default;
@@ -18,14 +21,16 @@ const { invalidateAvailability } = await import("../../application/captacaoAvail
 const { generateToken } = await import("../../infra/captacaoToken.ts");
 const { anonymizeInTx } = await import("../../infra/captacaoRetention.ts");
 
-const BASE = "/api/public/captacao";
+const MOUNT = "/api/public/captacao";
+/** Rotas por empresa: slug da empresa no caminho (a empresa Padrão, id 1, no resolver de teste). */
+const BASE = `${MOUNT}/e/padrao`;
 let ipSeq = 0;
 let ip = "";
 const fakeTransport = { send: vi.fn(async () => {}) };
 
 function request(method: string, path: string, body?: unknown) {
   const a = new Hono();
-  a.route(BASE, captacaoPublic);
+  a.route(MOUNT, captacaoPublic);
   a.onError(errorHandler);
   return a.request(`${BASE}${path}`, {
     method,

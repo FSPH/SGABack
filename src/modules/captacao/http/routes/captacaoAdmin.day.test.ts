@@ -7,24 +7,11 @@ import { NOW, PEPPER } from "../../../../test/captacaoFixtures.ts";
 // captacaoAdmin.rbac.test.ts.
 let prismaMock: any = createPrismaMock();
 vi.mock("../../../../platform/db/prisma.ts", () => ({ db: () => prismaMock }));
-vi.mock("../../../../platform/auth/authMiddleware.ts", () => ({
-  default: async (c: any, next: any) => {
-    c.set("user", { id: 42 });
-    await next();
-  },
+vi.mock("../../../../platform/auth/authMiddleware.ts", async () => ({
+  default: (await import("../../../../test/fakeAuth.ts")).fakeUserAuth(42, () => (guard.level === "gestao" ? undefined : ["captacao.atendimento"])),
 }));
 // O nível (gestao|atendimento) que o guard real gravaria no contexto; muda por teste.
 const guard = vi.hoisted(() => ({ level: "gestao" as "gestao" | "atendimento" }));
-vi.mock("../../../../platform/auth/requireAdmin.ts", () => ({
-  default: async (_c: any, next: any) => next(),
-}));
-vi.mock("../captacaoAuth.ts", () => ({
-  requireCaptacao: async (_c: any, next: any) => next(),
-  requireCaptacaoByLevel: () => async (c: any, next: any) => {
-    c.set("captacaoLevel", guard.level);
-    await next();
-  },
-}));
 
 const captacaoAdmin = (await import("./captacaoAdmin.ts")).default;
 const { errorHandler } = await import("../../../../platform/http/errorHandler.ts");

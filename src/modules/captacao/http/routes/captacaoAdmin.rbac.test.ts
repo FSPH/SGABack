@@ -2,15 +2,14 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { createPrismaMock } from "../../../../test/prismaMock.ts";
 import { agendaRow } from "../../../../test/captacaoFixtures.ts";
 
-// Integração de RBAC com a ORDEM DE MONTAGEM REAL (createApp): authMiddleware e requireAdmin reais
-// (a captação exige administrador em todas as rotas, inclusive leituras);
-// só o barramento (fetch) e a persistência são simulados.
+// Integração de RBAC com a ORDEM DE MONTAGEM REAL (createApp): authMiddleware REAL (barramento: links de menu => permissões do catálogo)
+// e guards por PERMISSÃO da Captação (inclusive nas leituras: PII e dado de saúde); só o barramento (fetch) e a persistência são simulados.
 let prismaMock: any = createPrismaMock();
 vi.mock("../../../../platform/db/prisma.ts", () => ({ db: () => prismaMock }));
 vi.mock("../../../chamada/infra/realtime/websocket.ts", () => ({ broadcastUpdate: vi.fn(), isOperatorConnected: vi.fn() }));
 
 const { createApp } = await import("../../../../app.ts");
-const { clearAdminCache } = await import("../../../../platform/auth/requireAdmin.ts");
+const { clearAdminCache } = await import("../../../../platform/auth/providers/barramentoPermissions.ts");
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -68,7 +67,7 @@ const validAgenda = {
   slug: "doacao", name: "Doação", unitId: 1, serviceId: 2, slotCapacity: 2,
 };
 
-describe("/api/admin/captacao RBAC (authMiddleware + requireAdmin)", () => {
+describe("/api/admin/captacao RBAC (authMiddleware + guards por permissão)", () => {
   it("sem token: 401 em leitura e mutação", async () => {
     stubBarramento(adminLinks);
     expect((await call("GET", "/captacao/agendas", { token: null })).status).toBe(401);
@@ -81,7 +80,7 @@ describe("/api/admin/captacao RBAC (authMiddleware + requireAdmin)", () => {
     for (const [m, p] of [["GET", "/captacao/agendas"], ["POST", "/captacao/agendas"], ["GET", "/captacao/agendamentos/1"]]) {
       const res = await call(m, p, { body: validAgenda });
       expect(res.status, `${m} ${p}`).toBe(403);
-      expect((await res.json()).error).toBe("Acesso restrito à Captação");
+      expect((await res.json()).error).toBe("Sem permissão para esta operação");
     }
     expect(prismaMock.captacaoAgenda.create).not.toHaveBeenCalled();
   });
@@ -102,7 +101,7 @@ describe("/api/admin/captacao RBAC (authMiddleware + requireAdmin)", () => {
     expect((await call("GET", "/captacao/agendas")).status).toBe(200);
   });
 
-  it("perfil só /captacao NÃO abre o resto de /api/admin (guard requireAdmin intacto)", async () => {
+  it("perfil só /captacao NÃO abre o resto de /api/admin (guards da Chamada intactos)", async () => {
     stubBarramento(appAccessLinks);
     expect((await call("GET", "/settings")).status).toBe(403);
     expect((await call("POST", "/units")).status).toBe(403);
@@ -249,11 +248,14 @@ describe("/api/admin/captacao: dois níveis (gestão x atendimento)", () => {
     }
   });
 
-  it("atendimento: método errado nas rotas do check-in também é negado (POST /agendamentos, GET /status, DELETE)", async () => {
+  it("atendimento: método errado nas rotas do check-in também é negado (POST /agendamentos, GET /status, DELETE /status): nunca 200", async () => {
     stubBarramento(atendimentoLinks);
+    // Sem rota registrada para o método => 404 (nada executa); o 403 só aparece onde há rota de gestão.
     for (const [m, p] of [["POST", "/captacao/agendamentos"], ["GET", "/captacao/agendamentos/5/status"], ["DELETE", "/captacao/agendamentos/5/status"]]) {
-      expect((await call(m, p, { body })).status, `${m} ${p}`).toBe(403);
+      expect([403, 404], `${m} ${p}`).toContain((await call(m, p, { body })).status);
     }
+    // DELETE /agendamentos/:id existe e é de gestão: 403 (a rota de status ao lado é do atendimento, esta não)
+    expect((await call("DELETE", "/captacao/agendamentos/5")).status).toBe(403);
   });
 
   it("atendimento não alcança o resto de /api/admin", async () => {
@@ -300,16 +302,18 @@ describe("/api/admin/captacao: dois níveis (gestão x atendimento)", () => {
       ["PATCH", "/captacao/agendas/1/captacao/agendamentos/5/status"],
       ["POST", "/captacao/agendamentos/5/captacao/agendamentos/dia/busca"],
     ]) {
-      expect((await call(m, p, { body: { status: "COMPARECEU", q: "maria" } })).status, `${m} ${p}`).toBe(403);
+      // 403 (rota de gestão alcançada pelo sufixo) ou 404 (nenhuma rota): nunca o handler do check-in.
+      expect([403, 404], `${m} ${p}`).toContain((await call(m, p, { body: { status: "COMPARECEU", q: "maria" } })).status);
     }
     expect(prismaMock.captacaoAgendamento.findMany).not.toHaveBeenCalled();
     expect(prismaMock.captacaoAgendamento.findUnique).not.toHaveBeenCalled();
     expect(prismaMock.captacaoAgenda.findMany).not.toHaveBeenCalled();
   });
 
-  it("HEAD /captacao/agendamentos com atendimento => 403 (método fora da allowlist)", async () => {
+  it("HEAD /captacao/agendamentos segue o GET permitido ao atendimento (mesma permissão, sem corpo); HEAD de rota de gestão => 403", async () => {
     stubBarramento(atendimentoLinks);
-    expect((await call("HEAD", "/captacao/agendamentos")).status).toBe(403);
+    expect((await call("HEAD", "/captacao/agendamentos")).status).toBe(200);
+    expect((await call("HEAD", "/captacao/agendas")).status).toBe(403);
   });
 
   it("caracterização: trailing slash, caixa e encoding nunca viram gestão", async () => {
@@ -356,7 +360,7 @@ describe("/api/admin/captacao/consent-config: SÓ administrador", () => {
       for (const [method, body] of ROUTES) {
         const res = await call(method, "/captacao/consent-config", { body });
         expect(res.status, `${method} ${JSON.stringify(links)}`).toBe(403);
-        expect((await res.json()).error).toBe("Acesso restrito a administradores");
+        expect((await res.json()).error).toBe("Sem permissão para esta operação");
       }
     }
     expect(prismaMock.captacaoGlobalConsentVersion.createMany).not.toHaveBeenCalled();
@@ -364,7 +368,7 @@ describe("/api/admin/captacao/consent-config: SÓ administrador", () => {
     expect(prismaMock.$transaction).not.toHaveBeenCalled();
   });
 
-  it("outros métodos no path (POST/DELETE) também exigem admin: gestão leva 403, não 404", async () => {
+  it("outros métodos no path (POST/DELETE) também exigem admin: gestão leva 403, não 404 (guard do path inteiro)", async () => {
     stubBarramento(gestaoLinks);
     for (const method of ["POST", "DELETE", "PATCH"]) {
       expect((await call(method, "/captacao/consent-config", { body: {} })).status, method).toBe(403);

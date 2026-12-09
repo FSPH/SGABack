@@ -36,11 +36,13 @@ describe("extensão de tenant (handler)", () => {
     expect(query).toHaveBeenCalledWith({ x: 1 });
   });
 
-  it("o padrão (SCOPED_MODELS) já cobre a Chamada: model da Chamada sem contexto falha fechado; Captação ainda passa direto", async () => {
+  it("o padrão (SCOPED_MODELS) cobre Chamada e Captação: sem contexto falha fechado; só o catálogo global de auditoria e a identidade passam direto", async () => {
     const query = vi.fn().mockResolvedValue([]);
     await expect(createTenantQueryHandler()({ model: "Ticket", operation: "findMany", args: { x: 1 }, query })).rejects.toThrow(TenantContextError);
+    await expect(createTenantQueryHandler()({ model: "CaptacaoAgenda", operation: "findMany", args: { x: 1 }, query })).rejects.toThrow(TenantContextError);
+    await expect(createTenantQueryHandler()({ model: "CaptacaoResposta", operation: "findMany", args: { x: 1 }, query })).rejects.toThrow(TenantContextError);
     expect(query).not.toHaveBeenCalled();
-    await createTenantQueryHandler()({ model: "CaptacaoAgenda", operation: "findMany", args: { x: 1 }, query });
+    await createTenantQueryHandler()({ model: "CaptacaoAuditAction", operation: "findMany", args: { x: 1 }, query });
     expect(query).toHaveBeenCalledWith({ x: 1 });
   });
 });

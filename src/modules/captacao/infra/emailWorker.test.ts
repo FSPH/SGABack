@@ -3,7 +3,12 @@ import { Prisma } from "@prisma/client";
 import { createPrismaMock } from "../../../test/prismaMock.ts";
 
 let prismaMock: any = createPrismaMock();
-vi.mock("../../../platform/db/prisma.ts", () => ({ db: () => prismaMock }));
+/** Empresas ativas que forEachEmpresa percorre (dbUnscoped): cada varredura roda uma vez por empresa. */
+const empresasAtivas = vi.hoisted(() => ({ ids: [1] as number[] }));
+vi.mock("../../../platform/db/prisma.ts", () => ({
+  db: () => prismaMock,
+  dbUnscoped: () => ({ empresaOperadora: { findMany: async () => empresasAtivas.ids.map((id) => ({ id })) } }),
+}));
 
 const {
   BACKOFF_MINUTES,
@@ -18,6 +23,7 @@ const {
   startEmailWorker,
 } = await import("./emailWorker.ts");
 const { setTransport } = await import("../../../platform/mail/mailer.ts");
+const { TenantContextError, currentEmpresaId, runUnscoped, runWithTenant } = await import("../../../platform/tenant/tenantContext.ts");
 
 const NOW = new Date("2026-11-02T12:00:00.000Z");
 const clock = () => NOW;
@@ -45,6 +51,7 @@ beforeEach(() => {
   // count 0: nenhum SENDING preso esgotado (failExhaustedStale) por padrão
   prismaMock.captacaoEmailOutbox.updateMany.mockResolvedValue({ count: 0 });
   prismaMock.$queryRaw.mockResolvedValue([]);
+  empresasAtivas.ids = [1];
   vi.spyOn(console, "warn").mockImplementation(() => {});
   vi.spyOn(console, "error").mockImplementation(() => {});
 });
@@ -281,6 +288,7 @@ describe("startEmailWorker", () => {
     const handle = startEmailWorker();
     expect(globalThis.setInterval).toHaveBeenCalledWith(expect.any(Function), POLL_INTERVAL_MS);
     expect(unref).toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(0); // forEachEmpresa lista as empresas antes de rodar a rodada
     expect(prismaMock.captacaoEmailOutbox.updateMany).toHaveBeenCalledTimes(1);
 
     // Primeira rodada ainda presa: o tick seguinte é ignorado
@@ -306,7 +314,27 @@ describe("startEmailWorker", () => {
     await vi.advanceTimersByTimeAsync(0);
     await vi.advanceTimersByTimeAsync(1000);
     expect(prismaMock.captacaoEmailOutbox.updateMany).toHaveBeenCalledTimes(2);
-    expect((console.error as any).mock.calls.flat().join(" ")).toContain("falha na varredura: P1001");
+    expect((console.error as any).mock.calls.flat().join(" ")).toContain("falha na varredura da empresa 1: P1001");
+    await handle.stop();
+  });
+
+  it("POR EMPRESA: uma rodada por empresa ativa, cada uma no próprio contexto de tenant; falha numa não impede as outras", async () => {
+    vi.useFakeTimers();
+    setTransport({ send: vi.fn(async () => {}) });
+    empresasAtivas.ids = [3, 5, 8];
+    const seen: number[] = [];
+    prismaMock.captacaoEmailOutbox.updateMany.mockImplementation(async () => {
+      seen.push(currentEmpresaId());
+      if (currentEmpresaId() === 5) throw Object.assign(new Error("x"), { code: "P1001" });
+      return { count: 0 };
+    });
+    const handle = startEmailWorker(60_000);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(seen).toEqual([3, 5, 8]);
+    const erros = (console.error as any).mock.calls.flat().join(" ");
+    expect(erros).toContain("falha na varredura da empresa 5: P1001");
+    expect(erros).not.toContain("empresa 3");
+    expect(erros).not.toContain("empresa 8");
     await handle.stop();
   });
 });
@@ -329,8 +357,22 @@ describe("circuit breaker global por hora (CAPTACAO_EMAIL_MAX_PER_HOUR)", () => 
     await processOutbox({ transport: t, clock, hourlyCap: 10 });
     expect(prismaMock.$queryRaw).not.toHaveBeenCalled();
     expect(t.send).not.toHaveBeenCalled();
-    const warns = (console.warn as any).mock.calls.flat().filter((m: string) => m.includes("teto global"));
+    const warns = (console.warn as any).mock.calls.flat().filter((m: string) => m.includes("teto de 10 e-mails/hora"));
     expect(warns).toHaveLength(1);
+    // O aviso é por empresa: outra empresa no teto avisa de novo
+    await runWithTenant(2, () => processOutbox({ transport: t, clock, hourlyCap: 10 }));
+    expect((console.warn as any).mock.calls.flat().filter((m: string) => m.includes("teto de 10 e-mails/hora"))).toHaveLength(2);
+  });
+
+  it("o claim é DA EMPRESA do contexto: empresa_operadora_id no UPDATE e na subconsulta, com o id do contexto", async () => {
+    await runWithTenant(7, () => processOutbox({ transport: transport(), clock, hourlyCap: 0 }));
+    const { sql, values } = rawCall();
+    expect(sql.match(/"empresa_operadora_id" = [?$]/g)).toHaveLength(2);
+    expect(values.filter((v: unknown) => v === 7)).toHaveLength(2);
+    // sem contexto de tenant não há claim (fail-closed)
+    prismaMock.$queryRaw.mockClear();
+    await expect(runUnscoped(() => processOutbox({ transport: transport(), clock, hourlyCap: 0 }))).rejects.toThrow(TenantContextError);
+    expect(prismaMock.$queryRaw).not.toHaveBeenCalled();
   });
 
   it("perto do teto: o claim pede só o que ainda cabe na hora", async () => {

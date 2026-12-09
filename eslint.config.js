@@ -86,7 +86,7 @@ export default tseslint.config(
   {
     // dbUnscoped() (sem filtro de tenant) só na allowlist (espelho de DBUNSCOPED_ALLOWLIST em src/architecture.test.ts).
     files: ["src/**/*.ts"],
-    ignores: ["**/*.test.ts", "src/modules/identidade/infra/**", "src/platform/tenant/**", "src/platform/db/**", "src/modules/chamada/http/middleware/publicTenant.ts"],
+    ignores: ["**/*.test.ts", "src/modules/identidade/infra/**", "src/platform/tenant/**", "src/platform/db/**", "src/modules/chamada/http/middleware/publicTenant.ts", "src/modules/captacao/http/middleware/publicTenant.ts"],
     rules: {
       "no-restricted-syntax": [
         "error",
