@@ -34,4 +34,11 @@ describe("módulo Captação (composição)", () => {
     expect(stops.email).toHaveBeenCalledTimes(1);
     expect(stops.retention).toHaveBeenCalledTimes(1);
   });
+
+  it("registra o catálogo de permissões do módulo no registry da platform", async () => {
+    const { listPermissions } = await import("../../platform/auth/permissionRegistry.ts");
+    const { CAPTACAO_PERMISSION_DEFS } = await import("./domain/permissions.ts");
+    const mine = listPermissions().filter((p) => p.module === "captacao").map((p) => p.key).sort();
+    expect(mine).toEqual(CAPTACAO_PERMISSION_DEFS.map((d) => d.key).sort());
+  });
 });

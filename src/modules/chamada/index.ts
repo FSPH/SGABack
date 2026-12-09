@@ -14,6 +14,11 @@ import tickets from "./http/routes/tickets.ts";
 import workflows from "./http/routes/workflows.ts";
 import { RoomOccupancySweeper } from "./infra/jobs/RoomOccupancySweeper.ts";
 import { createWebSocketServer } from "./infra/realtime/websocket.ts";
+import { registerPermissions } from "../../platform/auth/permissionRegistry.ts";
+import { CHAMADA_PERMISSION_DEFS } from "./domain/permissions.ts";
+
+/** Catálogo de permissões do módulo (a platform só enxerga o registro). */
+registerPermissions("chamada", CHAMADA_PERMISSION_DEFS);
 
 /** Routers Hono; o prefixo e a ORDEM de montagem ficam em app.ts. */
 export const routers = { tickets, services, operator, display, workflows, admin, dashboard, analytics, live };

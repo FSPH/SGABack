@@ -33,4 +33,11 @@ describe("módulo Chamada (composição)", () => {
     chamada.startJobs(server);
     expect(calls).toEqual([["ws", server], ["sweeper"]]);
   });
+
+  it("registra o catálogo de permissões do módulo no registry da platform", async () => {
+    const { listPermissions } = await import("../../platform/auth/permissionRegistry.ts");
+    const { CHAMADA_PERMISSION_DEFS } = await import("./domain/permissions.ts");
+    const mine = listPermissions().filter((p) => p.module === "chamada").map((p) => p.key).sort();
+    expect(mine).toEqual(CHAMADA_PERMISSION_DEFS.map((d) => d.key).sort());
+  });
 });

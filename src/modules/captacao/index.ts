@@ -8,6 +8,11 @@ import { startRetentionJob } from "./infra/captacaoRetention.ts";
 import { startEmailWorker } from "./infra/emailWorker.ts";
 import captacaoAdmin from "./http/routes/captacaoAdmin.ts";
 import captacaoPublic from "./http/routes/captacaoPublic.ts";
+import { registerPermissions } from "../../platform/auth/permissionRegistry.ts";
+import { CAPTACAO_PERMISSION_DEFS } from "./domain/permissions.ts";
+
+/** Catálogo de permissões do módulo (a platform só enxerga o registro). */
+registerPermissions("captacao", CAPTACAO_PERMISSION_DEFS);
 
 /** Routers Hono; o prefixo e a ORDEM de montagem ficam em app.ts (admin ANTES de /api/admin). */
 export const routers = { admin: captacaoAdmin, public: captacaoPublic };
