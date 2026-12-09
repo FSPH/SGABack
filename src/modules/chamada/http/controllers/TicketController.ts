@@ -6,6 +6,7 @@ import { loadPriorityCatalog } from "../../domain/priorityInfo.ts";
 import { buildQueueView } from "../../domain/ticketQueueView.ts";
 import { getStartOfToday } from "../../domain/dateUtils";
 import { db } from "../../../../platform/db/prisma.ts";
+import { toPublicCreatedTicketDto } from "../publicDto.ts";
 import { safeErrorCode } from "../../../../platform/http/logRedact.ts";
 
 export class TicketController {
@@ -89,12 +90,7 @@ export class TicketController {
       const { ticket, afterCommit } = await createTicket(await parsePublicTicketRequest(body));
       await afterCommit();
 
-      return c.json({
-        ticket: {
-          ...ticket,
-          ticket_number: ticket.ticketNumber
-        }
-      });
+      return c.json({ ticket: toPublicCreatedTicketDto(ticket) });
     } catch (error: any) {
       if (error instanceof PublicTicketRequestError) return c.json({ error: error.message }, error.status);
       if (error instanceof TicketServiceNotFoundError) return c.json({ error: "Service not found" }, 404);

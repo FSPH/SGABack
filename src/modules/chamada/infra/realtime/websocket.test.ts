@@ -469,6 +469,12 @@ describe("helpers", () => {
     expect(toPublicMessage({ type: "rooms_updated" })).toBeNull();
   });
 
+  it("toPublicMessage nunca expõe empresaOperadoraId (nem aninhada no ticket)", () => {
+    const reduced = toPublicMessage({ type: "ticket_created", empresaOperadoraId: 7, ticket: { id: 1, empresaOperadoraId: 7, ticketNumber: "A1", status: "waiting" } });
+    expect(JSON.stringify(reduced)).not.toContain("empresaOperadoraId");
+    expect(reduced).toEqual({ type: "ticket_created", ticket: { id: 1, ticketNumber: "A1", status: "waiting" } });
+  });
+
   it("authenticateUpgrade: sem cookie => anonymous; com cookie válido => user com a empresa", async () => {
     expect(await authenticateUpgrade({ headers: {} })).toEqual({ kind: "anonymous" });
     tokens.u = ok(8, 3);

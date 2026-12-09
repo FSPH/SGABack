@@ -2,7 +2,10 @@
  * Regras de isolamento por empresa, PURAS (sem I/O): classificação de TODOS os models do schema e `scopeArgs`, que reescreve os
  * argumentos de uma operação do Prisma para só enxergar/gravar a empresa do contexto.
  *  - direct: o model tem `empresaOperadoraId` (filtro/grava direto);
- *  - via: sem coluna própria; herda a empresa de um pai OBRIGATÓRIO (filtro por relação; a FK composta protege a escrita);
+ *  - via: sem coluna própria; herda a empresa de um pai OBRIGATÓRIO (filtro por relação; a LEITURA é filtrada aqui). ATENÇÃO: a escrita NÃO é protegida por FK composta: só user_roles
+ *    (user+empresa, role+empresa) e tickets.priority_type têm FK composta com a empresa. Nas demais tabelas o id de relação vindo do
+ *    corpo/rota é validado NA APLICAÇÃO (assertTenantRefs/requireInTenant na Chamada; checagens equivalentes na Captação) —
+ *    o banco aceitaria um id de outra empresa (FK simples). architecture.test.ts (refs de tenant) tenta travar a omissão;
  *  - global: não pertence a tenant (catálogo, a própria empresa, ações de auditoria) — nunca filtrado.
  * Model novo no schema sem classificação aqui falha em tenantScope.test.ts (dmmf). SCOPED_MODELS = onde a extensão já atua;
  * cresce a cada fatia (Chamada na 4, Captação na 5).
@@ -180,7 +183,8 @@ function withTenantData(model: string, data: Record<string, any>, empresaId: num
  * escopado => TenantScopeError (fail-closed). Não altera o objeto recebido.
  *
  * Limites conhecidos: escritas ANINHADAS (`data.filhos.create`) e `include/select` não são reescritos (o pai já está no tenant
- * e as FKs compostas do banco protegem os filhos); criação direta de model `via` não é validada aqui (a FK composta/pai valida).
+ * e o id do pai foi checado na aplicação; NÃO há FK composta protegendo os filhos, exceto user_roles/tickets.priority_type);
+ * criação direta de model `via` não é validada aqui: quem grava precisa checar o pai/referências (assertTenantRefs/requireInTenant).
  */
 export function scopeArgs(model: string, operation: string, args: Args, empresaId: number): Args {
   const filter = tenantFilter(model, empresaId);

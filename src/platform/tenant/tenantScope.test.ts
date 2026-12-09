@@ -156,7 +156,7 @@ describe("scopeArgs", () => {
     expect(() => scopeArgs("Unit", "createMany", { data: [{ name: "a", empresaOperadoraId: 8 }] }, E)).toThrow(TenantScopeError);
   });
 
-  it("create em model via não é reescrito (a FK composta/pai valida)", () => {
+  it("create em model via não é reescrito (o pai/referências são checados na aplicação; só user_roles e tickets.priority_type têm FK composta)", () => {
     const args = { data: { roomId: 1 } };
     expect(scopeArgs("RoomOccupancy", "create", args, E)).toBe(args);
   });

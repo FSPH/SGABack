@@ -73,7 +73,7 @@ Módulo `src/modules/identidade/` (fatia 3 do multi-tenant). Só importa `platfo
 | `/api/admin/auditoria` | `auditoria.ler` |
 | `GET /api/platform/auditoria` (eventos sem empresa: login/bloqueio/desbloqueio do super-admin) | `plataforma.empresas.gerir` |
 
-`/api/auth/*`, `/api/platform/*` e `/api/admin/*` passam pelo `csrfOriginGuard`. O `empresaId` das rotas `/api/admin/*` vem do token
+`/api/auth/*`, `/api/platform/*`, `/api/admin/*`, `/api/operator/*`, `/api/analytics/*`, `/api/workflows/*` (e, sem mutação hoje, `/api/dashboard/*` e `/api/live/*`) passam pelo `csrfOriginGuard`; `/api/tickets`, `/api/services`, `/api/display` e `/api/public/*` são públicos e ficam fora (guards próprios). O `empresaId` das rotas `/api/admin/*` vem do token
 (nunca do cliente); empresa/usuário/papel de outra empresa responde 404. Auditoria em `auth_audit_log` (eventos `login.ok`,
 `login.failed`, `login.locked`, `logout`, `refresh.reuse`, `password.*`, `user.*`, `role.*`, `empresa.*`).
 
@@ -98,6 +98,19 @@ AUTH_SEED_SUPERADMIN_UNLOCK=true AUTH_SEED_SUPERADMIN_EMAIL=root@empresa.com npm
 
 Os repositórios (`infra/Prisma*Repository.ts`) usam `dbUnscoped()` com `empresaOperadoraId` **explícito em toda consulta**.
 `dbUnscoped()` só é permitido em `modules/identidade/infra/`, `platform/tenant|db/` e `scripts/` (teste de arquitetura + regra de lint).
+
+### O que protege a ESCRITA entre empresas (e o que não)
+
+- **FK composta com a empresa** só existe em `user_roles` (`(user_id, empresa)` e `(role_id, empresa)`) e em `tickets.priority_type`
+  (`(empresa, code)`). Nas demais tabelas as FKs são simples (`id`): o Postgres aceitaria um id de relação de OUTRA empresa.
+- Nelas, a proteção é **da aplicação**: o `db()` escopado filtra leituras e injeta a empresa nas criações, e todo id de relação vindo do
+  corpo/rota é validado antes de gravar: Chamada com `assertTenantRefs` (corpo) e `requireInTenant` (caminho) em `infra/tenantRefs.ts`
+  (id de outra empresa = inexistente: 422 `INVALID_REFERENCE` / 404); Captação com leitura escopada (`findById` do model,
+  `assertServiceBelongsToUnit`, `assertServicesInTenant`, ...).
+- `src/architecture.tenantRefs.test.ts` falha se (1) um campo `*Id`/`*Ids` novo entrar nos schemas zod da Captação sem registro da checagem
+  ou (2) um arquivo de escrita da Chamada/Captação gravar id de relação sem marcador de checagem nem entrada justificada na allowlist.
+  É heurística por arquivo (limites descritos no próprio teste): não substitui revisão.
+- Conhecido: `captacao_campanhas.responsible_user_id` guarda um id de usuário do authz externo, sem checagem de tenant no banco local.
 
 ## Tempo real (WebSocket) e vídeos por empresa (fatia 6)
 

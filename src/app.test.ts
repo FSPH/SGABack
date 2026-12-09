@@ -119,6 +119,31 @@ describe("rotas públicas da captação", () => {
   });
 });
 
+describe("CSRF por Origin nas mutações autenticadas por cookie", () => {
+  const EVIL = "https://evil.example";
+  const post = (path: string, origin?: string, method = "POST") =>
+    req(path, { method, headers: { "content-type": "application/json", ...(origin ? { Origin: origin } : {}) }, body: method === "DELETE" ? undefined : "{}" });
+
+  it.each([
+    ["POST", "/api/workflows"],
+    ["PUT", "/api/workflows/1"],
+    ["PATCH", "/api/workflows/1/steps/2"],
+    ["DELETE", "/api/workflows/1"],
+    ["POST", "/api/workflows/1/toggle"],
+    ["POST", "/api/dashboard/summary"],
+    ["POST", "/api/live"],
+  ])("%s %s: Origin de outro site => 403; sem Origin e com Origin permitida seguem (auth => 401)", async (method, path) => {
+    expect((await post(path, EVIL, method)).status).toBe(403);
+    expect((await post(path, undefined, method)).status).toBe(401);
+    expect((await post(path, SGA, method)).status).toBe(401);
+  });
+
+  it("rotas públicas de mutação NÃO usam o CSRF por Origin (POST /api/tickets do totem com Origin qualquer)", async () => {
+    expect((await post("/api/tickets", EVIL)).status).not.toBe(403);
+    expect((await post("/api/public/captacao/e/padrao/agendamentos", SITE)).status).not.toBe(403);
+  });
+});
+
 describe("regressão: CORS das rotas existentes (com credentials)", () => {
   it("origem de CORS_ORIGINS mantém ACAO + Allow-Credentials em /api/admin e /api/tickets", async () => {
     for (const path of ["/api/admin/units", "/api/tickets/1"]) {

@@ -161,4 +161,21 @@ describe("DisplayController.getDisplayData", () => {
     expect(res.status).toBe(200);
     expect((await res.json()).currentCall).toMatchObject({ priority_name: "pcd", priority_emoji: null });
   });
+
+  it("contrato público: a resposta do painel nunca carrega empresaOperadoraId nem dado interno do ticket", async () => {
+    prisma.displaySettings.findUnique.mockResolvedValue(panel({ unitId: 4, empresaOperadoraId: 7 }));
+    prisma.service.findMany.mockResolvedValue([{ id: 21 }]);
+    const row = {
+      id: 3, empresaOperadoraId: 7, ticketNumber: "A001", status: "called", calledAt: new Date(), createdAt: new Date(), isPriority: false,
+      operatorId: 9, notes: "n", service: { name: "S", color: "#fff", empresaOperadoraId: 7, slaMinutes: 5 }, room: { name: "G1", roomType: "x", empresaOperadoraId: 7 },
+    };
+    prisma.ticket.findFirst.mockResolvedValue(row);
+    prisma.ticket.findMany.mockResolvedValue([row]);
+    const body = await (await app.request("/display/1")).json();
+    const text = JSON.stringify(body);
+    expect(text).not.toMatch(/empresaOperadoraId|empresa_operadora_id|operatorId|notes|slaMinutes/);
+    expect(Object.keys(body.currentCall).sort()).toEqual(
+      expect.arrayContaining(["id", "ticket_number", "service_name", "room_name", "called_at", "status"]),
+    );
+  });
 });

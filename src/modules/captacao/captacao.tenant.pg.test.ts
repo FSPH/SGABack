@@ -131,6 +131,21 @@ describe.skipIf(!PG_URL)("Captação: isolamento por empresa (Postgres real)", (
       expect(row?.name).toBe("Doação A");
     });
 
+    it("DELETE de agenda/agendamento inexistente ou de outra empresa => 404 (nunca 500)", async () => {
+      for (const as of ["A", "B"] as const) {
+        const a = await admin(as, "DELETE", "/agendas/999999999");
+        expect(a.status, a.text).toBe(404);
+        const g = await admin(as, "DELETE", "/agendamentos/999999999");
+        expect(g.status, g.text).toBe(404);
+      }
+      const start = new Date("2030-01-07T12:00:00Z");
+      const appt = await prisma.captacaoAgendamento.create({
+        data: { empresaOperadoraId: E.A, agendaId: ids.A.agenda, slotDate: start, slotStart: start, status: "CANCELADO", tokenHash: `h-${run}-del`, personKey: `pk-${run}`, consentVersion: "v1", consentAt: start, consentSource: "AGENDA" } as any,
+      });
+      const cross = await admin("B", "DELETE", `/agendamentos/${appt.id}`);
+      expect(cross.status, cross.text).toBe(404);
+    });
+
     it("campanha, parceiro e tipo de ação", async () => {
       expect((await admin("B", "GET", `/campanhas/${ids.A.campanha}`)).status).toBe(404);
       expect((await admin("B", "GET", `/campanhas/${ids.A.campanha}/convite`)).status).toBe(404);

@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 
 const recorder = { record: vi.fn(async () => {}) };
 const broadcastUpdate = vi.fn();
-const ticketModel = { create: vi.fn(), countByServiceToday: vi.fn() };
+const ticketModel: any = { create: vi.fn(), countByServiceToday: vi.fn() };
 const prismaMock: any = {
   service: { findUnique: vi.fn() },
   totem: { findUnique: vi.fn() },
@@ -30,6 +30,24 @@ beforeEach(() => {
   prismaMock.totem.findUnique.mockResolvedValue({ isActive: true, unitId: 2 });
   prismaMock.workflow.findFirst.mockResolvedValue(null);
   ticketModel.countByServiceToday.mockResolvedValue(0);
+});
+
+describe("TicketController.getById: contrato público", () => {
+  it("não expõe empresaOperadoraId nem dado interno (notes, operador, cliente)", async () => {
+    const ticketRow = {
+      id: 8, empresaOperadoraId: 7, ticketNumber: "A008", status: "finished", serviceId: 1, workflowId: null, currentStep: null, unitId: 2,
+      isPriority: false, priorityType: null, createdAt: new Date(), calledAt: null, notes: "n", operatorId: 4, customerName: "Maria",
+      service: { name: "S", color: "#fff", empresaOperadoraId: 7 }, room: null, unit: { name: "U", empresaOperadoraId: 7 },
+    };
+    ticketModel.findById = vi.fn().mockResolvedValue(ticketRow);
+    prismaMock.priorityType.findMany = vi.fn().mockResolvedValue([]);
+    prismaMock.ticket = { findMany: vi.fn().mockResolvedValue([]), count: vi.fn().mockResolvedValue(0), findFirst: vi.fn().mockResolvedValue(null) };
+    const c: any = { req: { param: () => "8" }, json: (b: unknown, s = 200) => ({ body: b, status: s }) };
+    const res: any = await TicketController.getById(c);
+    expect(res.status).toBe(200);
+    expect(JSON.stringify(res.body)).not.toMatch(/empresaOperadoraId|notes|operatorId|customerName|Maria/);
+    expect(res.body).toMatchObject({ id: 8, ticket_number: "A008", service_name: "S" });
+  });
 });
 
 describe("TicketController.create: totem desativado", () => {
@@ -92,6 +110,8 @@ describe("TicketController.create: regressão do contrato HTTP (via TicketServic
     ticketModel.create.mockImplementation(async (data: any) => ({ id: 21, ...data }));
     const res: any = await TicketController.create(ctx({ service_id: 1, unit_id: 1 }));
     expect(res.body.ticket.ticket_number).toBe("A001");
+    // contrato público: nada interno na resposta (empresa, cliente, notas, workflow)
+    expect(Object.keys(res.body.ticket).sort()).toEqual(["createdAt", "id", "status", "ticketNumber", "ticket_number"]);
     expect(ticketModel.create.mock.calls[0][0]).toMatchObject({ isPriority: false, priorityType: null, workflowId: null, currentStep: null, totemId: null });
   });
 

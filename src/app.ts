@@ -32,12 +32,17 @@ export function createApp() {
   // CORS: /api/public/* tem CORS próprio sem credentials (CAPTACAO_PUBLIC_ORIGINS); o resto de /api/*
   // mantém a allowlist CORS_ORIGINS com credentials (ver platform/http/publicCors.ts e platform/http/originGuard.ts)
   app.use("/api/*", apiCors);
-  // CSRF por Origin nas rotas autenticadas por cookie (não se aplica a /api/tickets público nem ao totem)
+  // CSRF por Origin nas rotas autenticadas por cookie. NÃO se aplica a /api/tickets, /api/services e /api/display (públicas: totem,
+  // acompanhamento e painel, sem cookie; o POST /api/tickets e a captação pública têm guards próprios) nem a /api/public/*.
+  // /api/dashboard e /api/live só têm GET (o guard é no-op), mas ficam cobertos caso ganhem mutação.
   app.use("/api/admin/*", csrfOriginGuard);
   app.use("/api/operator/*", csrfOriginGuard);
   app.use("/api/analytics/*", csrfOriginGuard);
   app.use("/api/auth/*", csrfOriginGuard);
   app.use("/api/platform/*", csrfOriginGuard);
+  app.use("/api/workflows/*", csrfOriginGuard);
+  app.use("/api/dashboard/*", csrfOriginGuard);
+  app.use("/api/live/*", csrfOriginGuard);
 
   // Servir arquivos estáticos (vídeos de painéis): só /videos/<empresaId>/Painel_<id>/<arquivo> de painel da própria empresa da URL
   app.use("/videos/*", chamada.videosAccess, serveStatic({ root: "./" }));
