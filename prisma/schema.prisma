@@ -1299,7 +1299,8 @@ model EmpresaOperadora {
 }
 
 /// Usuário da autenticação própria. empresaOperadoraId NULL SÓ para super-admin (CHECK users_tenant_check). E-mail guardado em
-/// minúsculas (CHECK) e único por empresa (super-admin: índice parcial users_super_admin_email_key). passwordHash = argon2id (nunca em claro).
+/// minúsculas (CHECK) e GLOBALMENTE único (login unificado): UNIQUE INDEX users_email_lower_key ON users (lower(email)) — criado só em SQL
+/// (migration 20261217000001; o Prisma não modela índice funcional). Os únicos por empresa / super-admin abaixo ficam como redundância. passwordHash = argon2id (nunca em claro).
 model User {
   id                 Int       @id @default(autoincrement())
   empresaOperadoraId Int?      @map("empresa_operadora_id")
@@ -1325,6 +1326,7 @@ model User {
   overrides        UserPermissionOverride[]
   refreshTokens    RefreshToken[]
 
+  /// Redundante com users_email_lower_key (índice funcional, só em SQL), mantido para não reescrever o histórico.
   @@unique([empresaOperadoraId, email])
   /// Alvo das FKs compostas (user_roles): o usuário e o papel têm de ser da MESMA empresa.
   @@unique([id, empresaOperadoraId], map: "users_id_empresa_key")

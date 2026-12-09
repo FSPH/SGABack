@@ -44,11 +44,12 @@ describe("criar", () => {
     expect(h.store.auditEvents(AUTH_AUDIT.USER_CREATED)).toHaveLength(1);
   });
 
-  it("e-mail duplicado na empresa => 409; em outra empresa é permitido", async () => {
+  it("e-mail duplicado => 409 (global: também em outra empresa, mensagem genérica)", async () => {
     await svc().criar(admin, A, novo());
     await expect(svc().criar(admin, A, novo({ email: "CARLOS@acme.com" }))).rejects.toMatchObject({ kind: "conflict", code: "EMAIL_IN_USE" });
     const adminB = await seedUsuario(h, B, "admin@beta.com", { isEmpresaAdmin: true });
-    await expect(svc().criar(await atorDe(adminB.id, B), B, novo())).resolves.toMatchObject({ empresaId: B });
+    await expect(svc().criar(await atorDe(adminB.id, B), B, novo())).rejects.toMatchObject({ kind: "conflict", code: "EMAIL_IN_USE", message: "Este e-mail já está em uso" });
+    await expect(svc().criar(await atorDe(adminB.id, B), B, novo({ email: "outro@beta.com" }))).resolves.toMatchObject({ empresaId: B });
   });
 
   it("valida nome, e-mail e senha (política ≥ 10)", async () => {
@@ -168,7 +169,7 @@ describe("desativar / ativar / desbloquear / redefinir senha", () => {
   });
 
   it("desativar revoga TODAS as sessões, incrementa a versão e audita; ativar reverte", async () => {
-    const login = await h.identidade.services.login.login({ scope: { kind: "empresa", slug: "acme" }, email: "carlos@acme.com", senha: "senha-inicial-1", ipHash: null, userAgent: null });
+    const login = await h.identidade.services.login.login({ scope: { kind: "unificado", slug: "acme" }, email: "carlos@acme.com", senha: "senha-inicial-1", ipHash: null, userAgent: null });
     expect(login.tokens.refreshToken).toBeTruthy();
     const r = await svc().desativar(admin, A, alvo);
     expect(r.isActive).toBe(false);

@@ -37,7 +37,7 @@ export function createPlatformRouter(deps: PlatformRoutesDeps) {
     const body = await parseBody(c, platformLoginBody).catch(() => {
       throw new IdentidadeError("validation", "VALIDATION", "Dados inválidos");
     });
-    const limited = hitLoginLimiters(c, limiters, `platform:${normalizeEmail(body.email) ?? "?"}`);
+    const limited = hitLoginLimiters(c, limiters, `login:${normalizeEmail(body.email) ?? "?"}`);
     if (limited) return limited;
     try {
       const { tokens, me } = await services.login.login({ scope: { kind: "plataforma" }, email: body.email, senha: body.senha, ...clientInfo(c, hashIp) });

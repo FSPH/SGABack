@@ -35,7 +35,12 @@ Módulo `src/modules/identidade/` (fatia 3 do multi-tenant). Só importa `platfo
 
 ## Sessão
 
-- Login por **slug da empresa + e-mail + senha** (sem slug = empresa `padrao`); o super-admin entra por `POST /api/platform/auth/login`.
+- **Login unificado: e-mail + senha** (`POST /api/auth/login`, corpo `{ email, senha }`). O usuário **não digita a empresa**: o e-mail é
+  **globalmente único** (índice `users_email_lower_key` em `lower(email)`, migration `20261217000001`), então a empresa é reconhecida por ele.
+  A sessão abre na empresa do usuário; se o e-mail for do **super-admin** (sem empresa), o mesmo endpoint emite a sessão de plataforma
+  (resposta `usuario.isSuperAdmin = true`, `empresa = null`). `POST /api/platform/auth/login` segue funcionando (compatibilidade).
+  Campo **legado e opcional** `empresa` (alias `slug`): se vier, só **restringe** (tem de ser a empresa do usuário; senão o mesmo 401).
+  Respostas: `200` (me + cookies), `400 VALIDATION`, `401 INVALID_CREDENTIALS` (único código de falha), `429 RATE_LIMITED`.
 - Access JWT HS256 (`iss`/`aud` fixos, `alg` fixado na verificação), 10–15 min, claims `sub/emp/sid/ver`, **sem permissões**.
   `ver` = `users.permissions_version`: qualquer mudança de acesso (papéis, overrides, teto, desativação, senha) a incrementa e o token
   antigo deixa de valer até o refresh. Estado/permissões em cache curto (10 s / 60 s) por processo, invalidado nas mudanças locais.
@@ -52,9 +57,22 @@ Módulo `src/modules/identidade/` (fatia 3 do multi-tenant). Só importa `platfo
   ou desbloqueio administrativo zera. A senha atual errada em `trocar-senha` conta no mesmo contador (e conta bloqueada não troca senha).
   Usuário inexistente, senha errada, bloqueado, inativo e empresa inativa dão a **mesma resposta** (401 `Credenciais inválidas`) e o
   mesmo custo (a senha é sempre verificada).
-- Rate limit do login (chaves só da entrada, em memória): por IP (30/15 min); por **(IP, empresa+e-mail)** (10/15 min: um IP martelando
+- Rate limit do login (chaves só da entrada, em memória): por IP (30/15 min); por **(IP, e-mail)** (10/15 min: um IP martelando
   uma conta esgota só o próprio orçamento); e pelo **alvo isolado** com limiar mais alto (40/15 min, contra ataque distribuído). Assim
-  poucas requisições de terceiros não esgotam o login do usuário legítimo.
+  poucas requisições de terceiros não esgotam o login do usuário legítimo. A chave é só o **e-mail normalizado** (o slug legado não entra:
+  variá-lo não driblaria o limite) e é a mesma nas duas rotas de login (sem dobrar o orçamento de tentativas).
+- **Sem enumeração pelo login**: a busca por e-mail é global (repositório de identidade, acesso explícito), mas e-mail inexistente, senha
+  errada, bloqueado, inativo, empresa inativa e slug legado divergente respondem o mesmo 401 e fazem o mesmo trabalho de senha (hash
+  descartável); a empresa nunca aparece na falha e a auditoria da falha de usuário desconhecido não leva empresa.
+
+### Trade-off aceito: e-mail único na plataforma
+
+Com o e-mail globalmente único, criar/atualizar usuário (ou o primeiro admin de uma empresa) com um e-mail já usado **em qualquer empresa**
+responde `409 EMAIL_IN_USE` com mensagem genérica (`Este e-mail já está em uso`). Consequência conhecida e **aceita**: um administrador
+de uma empresa consegue descobrir que um e-mail existe em *algum* lugar da plataforma (não qual empresa nem o usuário). Em troca, o
+usuário não precisa informar a empresa no login. Normalização: e-mail sempre `trim` + minúsculas (CHECK `users_email_check`), na criação,
+atualização e login. Aplicar a migration: ela **aborta com mensagem clara** se já houver e-mails duplicados (sem apagar nada); resolver
+(renomear/desativar) e reaplicar. Rollback: `DROP INDEX IF EXISTS "users_email_lower_key"`.
 - Desbloqueio: usuário de empresa por `usuarios.gerir` (`POST /api/admin/usuarios/:id/desbloquear`, sujeito à regra de contenção acima)
   ou pelo super-admin; **super-admin** bloqueado só pelo CLI abaixo (não há outro super-admin nem endpoint). `login.locked` do super-admin
   é auditado com empresa nula e consultável em `GET /api/platform/auditoria`.

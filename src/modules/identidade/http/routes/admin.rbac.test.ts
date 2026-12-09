@@ -145,7 +145,7 @@ describe("usuários via HTTP", () => {
   });
 
   it("autodesativação e auto-edição de acesso => 409; gestor não mexe em administrador (403)", async () => {
-    const admId = (await h.uow.repos.usuarios.findByEmail(A, "adm@acme.com"))!.id;
+    const admId = (await h.uow.repos.usuarios.findByEmailGlobal("adm@acme.com"))!.id;
     expect((await body(await adm.post(`/api/admin/usuarios/${admId}/desativar`))).code).toBe("SELF_DEACTIVATION");
     expect((await body(await adm.patch(`/api/admin/usuarios/${admId}`, { isEmpresaAdmin: false }))).code).toBe("SELF_MODIFICATION");
     await seedUsuario(h, A, "gestor@acme.com", { grants: ["usuarios.gerir"] });

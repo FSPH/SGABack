@@ -5,7 +5,8 @@ const nome = z.string().trim().min(2).max(120);
 const email = z.string().trim().max(254);
 const senha = z.string().min(1).max(128);
 
-export const loginBody = z.object({ slug: z.string().trim().max(60).optional(), email, senha });
+/** `empresa`/`slug` são LEGADOS e opcionais: o login unificado reconhece a empresa pelo e-mail; se vierem, só restringem (têm de bater). */
+export const loginBody = z.object({ empresa: z.string().trim().max(60).optional(), slug: z.string().trim().max(60).optional(), email, senha });
 export const platformLoginBody = z.object({ email, senha });
 export const trocarSenhaBody = z.object({ senhaAtual: senha, novaSenha: senha });
 

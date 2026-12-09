@@ -138,7 +138,7 @@ describe("empresas (super-admin)", () => {
     expect(ruim.status).toBe(422);
     expect(await body(ruim)).toMatchObject({ code: "VALIDATION", message: "CNPJ inválido: informe 14 dígitos" });
     expect((await sa.post("/api/platform/empresas", { ...NOVA, slug: "outra", cnpj: "94005318000109" })).status).toBe(409);
-    const vazio = await sa.post("/api/platform/empresas", { ...NOVA, slug: "vazia", cnpj: "" });
+    const vazio = await sa.post("/api/platform/empresas", { ...NOVA, slug: "vazia", cnpj: "", admin: { ...NOVA.admin, email: "admin@vazia.com" } });
     expect((await body(vazio)).empresa.cnpj).toBeNull();
   });
 

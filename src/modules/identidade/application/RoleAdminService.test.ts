@@ -107,7 +107,7 @@ describe("RoleAdminService", () => {
     for (let i = 0; i < 20; i++) {
       const role = await svc().criar(admin, A, { nome: `Op${i}`, permissoes: ["app.acessar"] });
       const u = await seedUsuario(h, A, `u${i}@acme.com`);
-      const adminAtor = await atorDe((await h.uow.repos.usuarios.findByEmail(A, "admin@acme.com"))!.id, A);
+      const adminAtor = await atorDe((await h.uow.repos.usuarios.findByEmailGlobal("admin@acme.com"))!.id, A);
       const [del, atr] = await Promise.allSettled([
         svc().excluir(admin, A, role.id),
         h.identidade.services.usuarios.atualizar(adminAtor, A, u.id, { roleIds: [role.id] }),

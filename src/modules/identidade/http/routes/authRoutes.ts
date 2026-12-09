@@ -1,6 +1,6 @@
 /**
  * /api/auth/*: login, refresh, logout, trocar-senha, me. Cookies httpOnly (sga_at em /, sga_rt em /api/auth), sem tokens no corpo.
- * Erros de login são genéricos e idênticos (inexistente/senha errada/bloqueado); rate limit por IP e por e-mail.
+ * Login unificado: só e-mail+senha (a empresa é reconhecida pelo e-mail; super-admin entra aqui também). Erros de login são genéricos e idênticos (inexistente/senha errada/bloqueado); rate limit por IP e por e-mail.
  */
 import { Hono } from "hono";
 import { getCookie } from "hono/cookie";
@@ -10,7 +10,7 @@ import { rateLimitByIp, type RateLimiter } from "../../../../platform/http/rateL
 import type { IdentidadeServices } from "../../application/services.ts";
 import { IdentidadeError } from "../../domain/errors.ts";
 import { REFRESH_COOKIE } from "../../domain/sessionCookies.ts";
-import { normalizeEmail, normalizeSlug } from "../../domain/valueObjects.ts";
+import { normalizeEmail } from "../../domain/valueObjects.ts";
 import { loginBody, trocarSenhaBody } from "../schemas.ts";
 import { authOf, clearSessionCookies, clientInfo, h, hitLimiter, hitLoginLimiters, parseBody, requireLocalMode, setSessionCookies } from "../support.ts";
 
@@ -31,11 +31,12 @@ export function createAuthRouter(deps: AuthRoutesDeps) {
     const body = await parseBody(c, loginBody).catch(() => {
       throw new IdentidadeError("validation", "VALIDATION", "Dados inválidos");
     });
-    const alvo = `${normalizeSlug(body.slug ?? "padrao") ?? "?"}:${normalizeEmail(body.email) ?? "?"}`;
+    // Rate limit por IP e por E-MAIL (o slug legado não entra na chave: variá-lo não pode driblar o limite). Mesmo bucket da rota de plataforma.
+    const alvo = `login:${normalizeEmail(body.email) ?? "?"}`;
     const limited = hitLoginLimiters(c, limiters, alvo);
     if (limited) return limited;
     try {
-      const { tokens, me } = await services.login.login({ scope: { kind: "empresa", slug: body.slug }, email: body.email, senha: body.senha, ...clientInfo(c, hashIp) });
+      const { tokens, me } = await services.login.login({ scope: { kind: "unificado", slug: body.empresa ?? body.slug }, email: body.email, senha: body.senha, ...clientInfo(c, hashIp) });
       setSessionCookies(c, tokens, secureCookies);
       return c.json(me);
     } catch (e) {

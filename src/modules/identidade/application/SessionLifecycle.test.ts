@@ -9,7 +9,7 @@ let empresaId: number;
 let userId: number;
 
 const login = async (): Promise<SessionTokens> =>
-  (await h.identidade.services.login.login({ scope: { kind: "empresa", slug: "acme" }, email: "ana@acme.com", senha: "senha-correta-123", ...CLIENT })).tokens;
+  (await h.identidade.services.login.login({ scope: { kind: "unificado", slug: "acme" }, email: "ana@acme.com", senha: "senha-correta-123", ...CLIENT })).tokens;
 const refresh = (t: string) => h.identidade.services.refresh.refresh(t, CLIENT);
 
 beforeEach(async () => {
@@ -74,7 +74,7 @@ describe("refresh rotativo", () => {
     const semCarencia = createHarness({ policy: { ...DEFAULT_AUTH_POLICY, refreshGraceMs: 0 } });
     const e = await seedEmpresa(semCarencia, "acme");
     await seedUsuario(semCarencia, e.id, "ana@acme.com");
-    const t1 = (await semCarencia.identidade.services.login.login({ scope: { kind: "empresa", slug: "acme" }, email: "ana@acme.com", senha: "senha-correta-123", ...CLIENT })).tokens;
+    const t1 = (await semCarencia.identidade.services.login.login({ scope: { kind: "unificado", slug: "acme" }, email: "ana@acme.com", senha: "senha-correta-123", ...CLIENT })).tokens;
     await semCarencia.identidade.services.refresh.refresh(t1.refreshToken, CLIENT);
     await expect(semCarencia.identidade.services.refresh.refresh(t1.refreshToken, CLIENT)).rejects.toMatchObject({ code: "INVALID_SESSION" });
   });
@@ -164,7 +164,7 @@ describe("trocar senha", () => {
     await expect(trocar("nova-senha-456", "outra-senha-789")).rejects.toMatchObject({ code: "WRONG_CURRENT_PASSWORD" });
     expect(h.store.users.get(userId)!.passwordHash).toBe("fake$nova-senha-456");
     // e o login também fica bloqueado (mesmo lockout)
-    await expect(h.identidade.services.login.login({ scope: { kind: "empresa", slug: "acme" }, email: "ana@acme.com", senha: "nova-senha-456", ...CLIENT })).rejects.toMatchObject({ code: "INVALID_CREDENTIALS" });
+    await expect(h.identidade.services.login.login({ scope: { kind: "unificado", slug: "acme" }, email: "ana@acme.com", senha: "nova-senha-456", ...CLIENT })).rejects.toMatchObject({ code: "INVALID_CREDENTIALS" });
   });
 
   it("recusa: senha atual errada (422), fraca (422), igual à atual (422) e usuário inexistente (401)", async () => {

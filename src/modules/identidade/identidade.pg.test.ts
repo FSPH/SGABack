@@ -74,19 +74,24 @@ describe.skipIf(!PG_URL)("identidade ponta a ponta (Postgres real)", () => {
     const slugA = `emp-a-${run}`;
     const slugB = `emp-b-${run}`;
     const teto = ["app.acessar", "usuarios.gerir", "papeis.gerir", "cadastros.salas.escrever", "analytics.ler"];
-    const ca = await sa.post("/api/platform/empresas", { nome: "Empresa A", slug: slugA, permissoesTeto: teto, admin: { nome: "Admin A", email: "adm@a.test", senhaInicial: "senha-inicial-a1" } });
+    const ca = await sa.post("/api/platform/empresas", { nome: "Empresa A", slug: slugA, permissoesTeto: teto, admin: { nome: "Admin A", email: `adm-${run}@a.test`, senhaInicial: "senha-inicial-a1" } });
     expect(ca.status).toBe(201);
     const empresaA = (await body(ca)).empresa.id;
-    const cb = await sa.post("/api/platform/empresas", { nome: "Empresa B", slug: slugB, permissoesTeto: teto, admin: { nome: "Admin B", email: "adm@a.test", senhaInicial: "senha-inicial-b1" } });
-    expect(cb.status).toBe(201); // mesmo e-mail em outra empresa é permitido
+    const cb = await sa.post("/api/platform/empresas", { nome: "Empresa B", slug: slugB, permissoesTeto: teto, admin: { nome: "Admin B", email: `admb-${run}@a.test`, senhaInicial: "senha-inicial-b1" } });
+    expect(cb.status).toBe(201);
+    // e-mail GLOBALMENTE único: repetir o e-mail do admin A em outra empresa => 409 genérico, e a empresa NÃO fica criada (transação)
+    const dupe = await sa.post("/api/platform/empresas", { nome: "Empresa D", slug: `emp-d-${run}`, permissoesTeto: teto, admin: { nome: "Admin D", email: `ADM-${run}@a.test`, senhaInicial: "senha-inicial-a1" } });
+    expect(dupe.status).toBe(409);
+    expect(await body(dupe)).toMatchObject({ code: "EMAIL_IN_USE", message: "Este e-mail já está em uso" });
+    expect(await prisma.empresaOperadora.count({ where: { slug: `emp-d-${run}` } })).toBe(0);
     const empresaB = (await body(cb)).empresa.id;
-    expect((await sa.post("/api/platform/empresas", { nome: "Empresa A", slug: slugA, permissoesTeto: [], admin: { nome: "x1", email: "x@a.test", senhaInicial: "senha-inicial-a1" } })).status).toBe(409);
+    expect((await sa.post("/api/platform/empresas", { nome: "Empresa A", slug: slugA, permissoesTeto: [], admin: { nome: "x1", email: `x-${run}@a.test`, senhaInicial: "senha-inicial-a1" } })).status).toBe(409);
     // CNPJ com máscara é normalizado (CHECK ^[0-9]{14}$); inválido => 422 (nunca 500)
-    expect((await sa.post("/api/platform/empresas", { nome: "Empresa Z", slug: `emp-z-${run}`, cnpj: "123", permissoesTeto: [], admin: { nome: "x1", email: "z@a.test", senhaInicial: "senha-inicial-a1" } })).status).toBe(422);
+    expect((await sa.post("/api/platform/empresas", { nome: "Empresa Z", slug: `emp-z-${run}`, cnpj: "123", permissoesTeto: [], admin: { nome: "x1", email: `z-${run}@a.test`, senhaInicial: "senha-inicial-a1" } })).status).toBe(422);
 
     // primeiro acesso do admin A
     const adm = browser();
-    const login = await adm.login(slugA, "adm@a.test", "senha-inicial-a1");
+    const login = await adm.login(slugA, `adm-${run}@a.test`, "senha-inicial-a1");
     expect(login.status).toBe(200);
     expect((await body(login)).usuario.mustChangePassword).toBe(true);
     expect((await adm.get("/api/admin/usuarios")).status).toBe(403);
@@ -103,14 +108,14 @@ describe.skipIf(!PG_URL)("identidade ponta a ponta (Postgres real)", () => {
     expect((await adm.post("/api/admin/roles", { nome: "Salas", permissoes: [] })).status).toBe(409);
 
     // usuário com o papel
-    const cu = await adm.post("/api/admin/usuarios", { nome: "Operador", email: "op@a.test", senhaInicial: "senha-inicial-op1", roleIds: [roleId], denies: ["cadastros.salas.ler"] });
+    const cu = await adm.post("/api/admin/usuarios", { nome: "Operador", email: `op-${run}@a.test`, senhaInicial: "senha-inicial-op1", roleIds: [roleId], denies: ["cadastros.salas.ler"] });
     expect(cu.status).toBe(201);
     const opId = (await body(cu)).id;
-    expect((await adm.post("/api/admin/usuarios", { nome: "Operador", email: "op@a.test", senhaInicial: "senha-inicial-op1" })).status).toBe(409);
+    expect((await adm.post("/api/admin/usuarios", { nome: "Operador", email: `op-${run}@a.test`, senhaInicial: "senha-inicial-op1" })).status).toBe(409);
     expect((await adm.delete(`/api/admin/roles/${roleId}`)).status).toBe(409); // em uso
 
     const op = browser();
-    expect((await op.login(slugA, "OP@a.test", "senha-inicial-op1")).status).toBe(200);
+    expect((await op.login(slugA, `OP-${run}@a.test`, "senha-inicial-op1")).status).toBe(200);
     expect((await op.get("/api/admin/usuarios")).status).toBe(403); // mustChange
     await op.post("/api/auth/trocar-senha", { senhaAtual: "senha-inicial-op1", novaSenha: "senha-definitiva-op9" });
     // deny de .ler derrubou .escrever; sobrou app.acessar
@@ -119,13 +124,13 @@ describe.skipIf(!PG_URL)("identidade ponta a ponta (Postgres real)", () => {
 
     // isolamento: admin de B não vê/edita nada de A; admin de A não vê B
     const admB = browser();
-    await admB.login(slugB, "adm@a.test", "senha-inicial-b1");
+    await admB.login(slugB, `admb-${run}@a.test`, "senha-inicial-b1");
     await admB.post("/api/auth/trocar-senha", { senhaAtual: "senha-inicial-b1", novaSenha: "senha-definitiva-b9" });
     expect((await admB.get(`/api/admin/usuarios/${opId}`)).status).toBe(404);
     expect((await admB.patch(`/api/admin/usuarios/${opId}`, { nome: "Hack" })).status).toBe(404);
     expect((await admB.post(`/api/admin/usuarios/${opId}/desativar`)).status).toBe(404);
     expect((await admB.get(`/api/admin/roles/${roleId}`)).status).toBe(404);
-    expect((await body(await admB.get("/api/admin/usuarios"))).items.map((u: any) => u.email)).toEqual(["adm@a.test"]);
+    expect((await body(await admB.get("/api/admin/usuarios"))).items.map((u: any) => u.email)).toEqual([`admb-${run}@a.test`]);
     expect((await body(await adm.get("/api/admin/usuarios"))).total).toBe(2);
     const outroRole = await body(await admB.post("/api/admin/roles", { nome: "Papel B", permissoes: ["app.acessar"] }));
     expect((await adm.patch(`/api/admin/usuarios/${opId}`, { roleIds: [outroRole.id] })).status).toBe(422); // papel de outra empresa
@@ -141,12 +146,12 @@ describe.skipIf(!PG_URL)("identidade ponta a ponta (Postgres real)", () => {
 
     // desativar derruba a sessão; auditoria registrada
     const op2 = browser();
-    await op2.login(slugA, "op@a.test", "senha-definitiva-op9");
+    await op2.login(slugA, `op-${run}@a.test`, "senha-definitiva-op9");
     expect((await op2.get("/api/negocio")).status).toBe(404); // rota fictícia inexistente no app real: só prova que a sessão existe
     expect((await adm.post(`/api/admin/usuarios/${opId}/desativar`)).status).toBe(200);
     expect((await op2.get("/api/auth/me")).status).toBe(401);
     expect((await op2.post("/api/auth/refresh")).status).toBe(401);
-    expect((await browser().login(slugA, "op@a.test", "senha-definitiva-op9")).status).toBe(401);
+    expect((await browser().login(slugA, `op-${run}@a.test`, "senha-definitiva-op9")).status).toBe(401);
     const eventos = await prisma.authAuditLog.findMany({ where: { empresaOperadoraId: empresaA }, select: { event: true } });
     expect(eventos.map((e) => e.event)).toEqual(expect.arrayContaining(["empresa.created", "login.ok", "user.created", "role.created", "user.deactivated", "password.changed"]));
     const log = JSON.stringify(await prisma.authAuditLog.findMany({ where: { empresaOperadoraId: empresaA }, select: { event: true, details: true, ipHash: true } }));
@@ -165,29 +170,29 @@ describe.skipIf(!PG_URL)("identidade ponta a ponta (Postgres real)", () => {
     const sa = browser();
     await sa.loginPlataforma(SA_EMAIL, SA_PASS_FINAL);
     const slug = `emp-l-${run}`;
-    const c = await body(await sa.post("/api/platform/empresas", { nome: "Empresa L", slug, permissoesTeto: ["app.acessar", "usuarios.gerir"], admin: { nome: "Adm L", email: "adm@l.test", senhaInicial: "senha-inicial-l1" } }));
+    const c = await body(await sa.post("/api/platform/empresas", { nome: "Empresa L", slug, permissoesTeto: ["app.acessar", "usuarios.gerir"], admin: { nome: "Adm L", email: `adm-${run}@l.test`, senhaInicial: "senha-inicial-l1" } }));
     const respostas = new Set<string>();
     for (let i = 0; i < 6; i++) {
-      const r = await browser().login(slug, "adm@l.test", "senha-errada-123");
+      const r = await browser().login(slug, `adm-${run}@l.test`, "senha-errada-123");
       expect(r.status).toBe(i < 4 ? 401 : r.status);
       respostas.add(JSON.stringify(await body(r)));
     }
-    const bloqueado = await browser().login(slug, "adm@l.test", "senha-inicial-l1");
+    const bloqueado = await browser().login(slug, `adm-${run}@l.test`, "senha-inicial-l1");
     expect(bloqueado.status).toBe(401);
     respostas.add(JSON.stringify(await body(bloqueado)));
     expect(respostas.size).toBe(1);
     const admId = c.admin.id;
     expect((await body(await sa.get(`/api/platform/empresas/${c.empresa.id}/usuarios/${admId}`))).bloqueado).toBe(true);
     expect((await sa.post(`/api/platform/empresas/${c.empresa.id}/usuarios/${admId}/desbloquear`)).status).toBe(200);
-    expect((await browser().login(slug, "adm@l.test", "senha-inicial-l1")).status).toBe(200);
+    expect((await browser().login(slug, `adm-${run}@l.test`, "senha-inicial-l1")).status).toBe(200);
   });
 
   it("CONCORRÊNCIA real (FOR UPDATE): dois administradores se desativando ao mesmo tempo => um sucesso e um 409 LAST_ADMIN; sobra um ativo", async () => {
     const sa = browser();
     await sa.loginPlataforma(SA_EMAIL, SA_PASS_FINAL);
     const slug = `emp-c-${run}`;
-    const c = await body(await sa.post("/api/platform/empresas", { nome: "Empresa C", slug, permissoesTeto: ["app.acessar", "usuarios.gerir"], admin: { nome: "Adm C1", email: "c1@c.test", senhaInicial: "senha-inicial-c1" } }));
-    const segundo = await body(await sa.post(`/api/platform/empresas/${c.empresa.id}/usuarios`, { nome: "Adm C2", email: "c2@c.test", senhaInicial: "senha-inicial-c2", isEmpresaAdmin: true }));
+    const c = await body(await sa.post("/api/platform/empresas", { nome: "Empresa C", slug, permissoesTeto: ["app.acessar", "usuarios.gerir"], admin: { nome: "Adm C1", email: `c1-${run}@c.test`, senhaInicial: "senha-inicial-c1" } }));
+    const segundo = await body(await sa.post(`/api/platform/empresas/${c.empresa.id}/usuarios`, { nome: "Adm C2", email: `c2-${run}@c.test`, senhaInicial: "senha-inicial-c2", isEmpresaAdmin: true }));
     const { UsuarioAdminService } = await import("./application/UsuarioAdminService.ts");
     const { Argon2PasswordHasher } = await import("./infra/Argon2PasswordHasher.ts");
     const { PrismaUnitOfWork } = await import("./infra/PrismaUnitOfWork.ts");
@@ -225,17 +230,17 @@ describe.skipIf(!PG_URL)("identidade ponta a ponta (Postgres real)", () => {
       const sa = await saSession();
       const slug = `emp-e-${run}`;
       const teto = ["app.acessar", "usuarios.gerir", "papeis.gerir", "analytics.ler"];
-      const c = await body(await sa.post("/api/platform/empresas", { nome: "Empresa E", slug, permissoesTeto: teto, admin: { nome: "Adm E", email: "adm@e.test", senhaInicial: "senha-inicial-e1" } }));
+      const c = await body(await sa.post("/api/platform/empresas", { nome: "Empresa E", slug, permissoesTeto: teto, admin: { nome: "Adm E", email: `adm-${run}@e.test`, senhaInicial: "senha-inicial-e1" } }));
       const adm = browser();
-      expect((await adm.login(slug, "adm@e.test", "senha-inicial-e1")).status).toBe(200);
+      expect((await adm.login(slug, `adm-${run}@e.test`, "senha-inicial-e1")).status).toBe(200);
       expect((await adm.post("/api/auth/trocar-senha", { senhaAtual: "senha-inicial-e1", novaSenha: "senha-definitiva-e9" })).status).toBe(200);
       const mk = async (email: string, extra: Record<string, unknown>) =>
         (await body(await adm.post("/api/admin/usuarios", { nome: email.split("@")[0], email, senhaInicial: "senha-inicial-u1", ...extra }))).id as number;
-      await mk("gestor@e.test", { grants: ["usuarios.gerir", "app.acessar"] });
-      const chefeId = await mk("chefe@e.test", { grants: ["papeis.gerir"] });
-      const estagiarioId = await mk("estagiario@e.test", { grants: ["app.acessar"] });
+      await mk(`gestor-${run}@e.test`, { grants: ["usuarios.gerir", "app.acessar"] });
+      const chefeId = await mk(`chefe-${run}@e.test`, { grants: ["papeis.gerir"] });
+      const estagiarioId = await mk(`estagiario-${run}@e.test`, { grants: ["app.acessar"] });
       const gestor = browser();
-      expect((await gestor.login(slug, "gestor@e.test", "senha-inicial-u1")).status).toBe(200);
+      expect((await gestor.login(slug, `gestor-${run}@e.test`, "senha-inicial-u1")).status).toBe(200);
       expect((await gestor.post("/api/auth/trocar-senha", { senhaAtual: "senha-inicial-u1", novaSenha: "senha-definitiva-u9" })).status).toBe(200);
       ctx = { empresaId: c.empresa.id, adm, gestor, chefeId, estagiarioId };
       return ctx;
@@ -246,7 +251,7 @@ describe.skipIf(!PG_URL)("identidade ponta a ponta (Postgres real)", () => {
       const antes = await prisma.user.findUniqueOrThrow({ where: { id: chefeId }, select: { passwordHash: true, email: true, isActive: true } });
       for (const r of [
         await gestor.post(`/api/admin/usuarios/${chefeId}/redefinir-senha`, { novaSenha: "senha-do-atacante-1" }),
-        await gestor.patch(`/api/admin/usuarios/${chefeId}`, { email: "atacante@evil.test" }),
+        await gestor.patch(`/api/admin/usuarios/${chefeId}`, { email: `atacante-${run}@evil.test` }),
         await gestor.post(`/api/admin/usuarios/${chefeId}/desativar`),
         await gestor.post(`/api/admin/usuarios/${chefeId}/desbloquear`),
       ]) {
@@ -262,7 +267,7 @@ describe.skipIf(!PG_URL)("identidade ponta a ponta (Postgres real)", () => {
     it("MÉDIO: remover um deny reativa a permissão: gestor sem a chave => 403; administrador => 200", async () => {
       const { gestor, adm } = await cenario();
       const role = await body(await adm.post("/api/admin/roles", { nome: "Analista", permissoes: ["app.acessar", "analytics.ler"] }));
-      const alvo = await body(await adm.post("/api/admin/usuarios", { nome: "Alvo", email: "alvo@e.test", senhaInicial: "senha-inicial-u1", roleIds: [role.id], denies: ["analytics.ler"] }));
+      const alvo = await body(await adm.post("/api/admin/usuarios", { nome: "Alvo", email: `alvo-${run}@e.test`, senhaInicial: "senha-inicial-u1", roleIds: [role.id], denies: ["analytics.ler"] }));
       // efetivas do alvo = {app.acessar} (contido no gestor), mas o gestor NÃO possui analytics.ler
       const r = await gestor.patch(`/api/admin/usuarios/${alvo.id}`, { denies: [] });
       expect(r.status).toBe(403);
@@ -297,7 +302,7 @@ describe.skipIf(!PG_URL)("identidade ponta a ponta (Postgres real)", () => {
       expect(ev.map((e) => e.event).sort()).toEqual(expect.arrayContaining(["refresh.grace", "refresh.reuse"]));
       // a família do admin foi revogada de propósito: nova sessão para os próximos testes
       const novo = browser();
-      expect((await novo.login(`emp-e-${run}`, "adm@e.test", "senha-definitiva-e9")).status).toBe(200);
+      expect((await novo.login(`emp-e-${run}`, `adm-${run}@e.test`, "senha-definitiva-e9")).status).toBe(200);
       (await cenario()).adm = novo;
     });
 
@@ -322,7 +327,7 @@ describe.skipIf(!PG_URL)("identidade ponta a ponta (Postgres real)", () => {
 
     it("BAIXO: excluir papel em uso concorrente com atribuição: nunca deixa vínculo órfão (Postgres real, FOR UPDATE/FOR SHARE)", async () => {
       const { adm, empresaId } = await cenario();
-      const alvo = await body(await adm.post("/api/admin/usuarios", { nome: "Alvo Role", email: "alvo-role@e.test", senhaInicial: "senha-inicial-u1" }));
+      const alvo = await body(await adm.post("/api/admin/usuarios", { nome: "Alvo Role", email: `alvo-role-${run}@e.test`, senhaInicial: "senha-inicial-u1" }));
       for (let i = 0; i < 8; i++) {
         const role = await body(await adm.post("/api/admin/roles", { nome: `Corrida ${i}`, permissoes: ["app.acessar"] }));
         const [del, atr] = await Promise.all([adm.delete(`/api/admin/roles/${role.id}`), adm.patch(`/api/admin/usuarios/${alvo.id}`, { roleIds: [role.id] })]);
@@ -342,5 +347,125 @@ describe.skipIf(!PG_URL)("identidade ponta a ponta (Postgres real)", () => {
     expect((await sa.get("/api/admin/usuarios")).status).toBe(403);
     expect((await sa.get("/api/auth/me")).status).toBe(200);
     expect(await prisma.user.count({ where: { isSuperAdmin: true, empresaOperadoraId: null, email: SA_EMAIL } })).toBe(1);
+  });
+
+  describe("login unificado (e-mail globalmente único) em Postgres real", () => {
+    // IP próprio por requisição (TRUST_PROXY_HOPS=1): o limite por IP é do app e não pode ser esgotado pelos outros testes do arquivo
+    let ipSeq = 0;
+    const ip = () => ({ "x-forwarded-for": `198.51.100.${(ipSeq++ % 250) + 1}` });
+    const entrar = (br: InstanceType<typeof Browser>, path: string, payload: object) => br.request("POST", path, payload, ip());
+    const login = (email: string, senha: string, extra: object = {}) => entrar(browser(), "/api/auth/login", { email, senha, ...extra });
+    const loginPlat = (br: InstanceType<typeof Browser>, senha = SA_PASS_FINAL) => entrar(br, "/api/platform/auth/login", { email: SA_EMAIL, senha });
+    let slugA = "";
+    let slugB = "";
+    const emailA = `ua-${run}@uni.test`;
+    const emailB = `ub-${run}@uni.test`;
+
+    beforeAll(async () => {
+      process.env.TRUST_PROXY_HOPS = "1";
+      const sa = browser();
+      expect((await loginPlat(sa)).status).toBe(200);
+      slugA = `uni-a-${run}`;
+      slugB = `uni-b-${run}`;
+      const teto = ["app.acessar", "usuarios.gerir"];
+      expect((await sa.post("/api/platform/empresas", { nome: "Uni A", slug: slugA, permissoesTeto: teto, admin: { nome: "Admin UA", email: emailA, senhaInicial: "senha-inicial-a1" } })).status).toBe(201);
+      expect((await sa.post("/api/platform/empresas", { nome: "Uni B", slug: slugB, permissoesTeto: teto, admin: { nome: "Admin UB", email: emailB, senhaInicial: "senha-inicial-b1" } })).status).toBe(201);
+    });
+
+    it("sem empresa: usuário de A e de B entram só com e-mail+senha e caem na empresa certa; e-mail em outra caixa também", async () => {
+      const ra = await login(emailA, "senha-inicial-a1");
+      const rb = await login(emailB.toUpperCase(), "senha-inicial-b1");
+      expect(ra.status).toBe(200);
+      expect(rb.status).toBe(200);
+      expect((await body(ra)).empresa.slug).toBe(slugA);
+      expect((await body(rb)).empresa.slug).toBe(slugB);
+    });
+
+    it("campo legado 'empresa': certo entra; da outra empresa => 401 idêntico", async () => {
+      expect((await login(emailA, "senha-inicial-a1", { empresa: slugA })).status).toBe(200);
+      const errado = await login(emailA, "senha-inicial-a1", { empresa: slugB });
+      expect(errado.status).toBe(401);
+      expect(await body(errado)).toEqual({ error: "Credenciais inválidas", message: "Credenciais inválidas", code: "INVALID_CREDENTIALS" });
+    });
+
+    it("super-admin entra pelo mesmo endpoint (empresa null, isSuperAdmin) e a rota legada de plataforma continua", async () => {
+      const sa = browser();
+      const r = await entrar(sa, "/api/auth/login", { email: SA_EMAIL.toUpperCase(), senha: SA_PASS_FINAL });
+      expect(r.status).toBe(200);
+      expect(await body(r)).toMatchObject({ empresa: null, usuario: { isSuperAdmin: true } });
+      expect((await sa.get("/api/platform/empresas")).status).toBe(200);
+      expect((await loginPlat(browser())).status).toBe(200);
+    });
+
+    it("401 idêntico para e-mail inexistente, senha errada e empresa inativa (sem vazar empresa)", async () => {
+      const inativo = `ui-${run}@uni.test`;
+      const sa = browser();
+      await loginPlat(sa);
+      const c = await sa.post("/api/platform/empresas", { nome: "Uni I", slug: `uni-i-${run}`, permissoesTeto: ["app.acessar"], admin: { nome: "Admin UI", email: inativo, senhaInicial: "senha-inicial-i1" } });
+      const idI = (await body(c)).empresa.id;
+      expect((await sa.patch(`/api/platform/empresas/${idI}`, { isActive: false })).status).toBe(200);
+      const corpos = [];
+      for (const [e, p] of [[`nao-${run}@uni.test`, "qualquer-senha-1"], [emailA, "senha-errada-123"], [inativo, "senha-inicial-i1"]] as const) {
+        const r = await login(e, p);
+        expect(r.status).toBe(401);
+        corpos.push(JSON.stringify(await body(r)));
+      }
+      expect(new Set(corpos).size).toBe(1);
+    });
+
+    it("e-mail duplicado => 409 em qualquer empresa (criar e atualizar usuário) e o índice do banco barra mesmo sem a aplicação", async () => {
+      const adm = browser();
+      expect((await entrar(adm, "/api/auth/login", { email: emailA, senha: "senha-inicial-a1" })).status).toBe(200);
+      await adm.post("/api/auth/trocar-senha", { senhaAtual: "senha-inicial-a1", novaSenha: "senha-definitiva-a9" });
+      const dup = await adm.post("/api/admin/usuarios", { nome: "Dup", email: emailB, senhaInicial: "senha-inicial-d1" });
+      expect(dup.status).toBe(409);
+      expect(await body(dup)).toMatchObject({ code: "EMAIL_IN_USE", message: "Este e-mail já está em uso" });
+      const ok = await adm.post("/api/admin/usuarios", { nome: "Novo", email: `novo-${run}@uni.test`, senhaInicial: "senha-inicial-n1" });
+      expect(ok.status).toBe(201);
+      const id = (await body(ok)).id;
+      expect((await adm.patch(`/api/admin/usuarios/${id}`, { email: emailB })).status).toBe(409);
+      expect((await adm.post("/api/admin/usuarios", { nome: "Dup2", email: `NOVO-${run}@UNI.test`, senhaInicial: "senha-inicial-d1" })).status).toBe(409); // caixa
+      // INSERT direto (sem a aplicação): o índice funcional users_email_lower_key barra o duplicado exato
+      const emp = await prisma.empresaOperadora.findFirstOrThrow({ where: { slug: slugB }, select: { id: true } });
+      await expect(prisma.user.create({ data: { empresaOperadoraId: emp.id, nome: "x", email: emailA, passwordHash: "x" } })).rejects.toMatchObject({ code: "P2002" });
+    });
+
+    it("rate limit por e-mail: o 429 vale para existente ou não (mesma resposta, sem enumeração)", async () => {
+      const alvo = `martelo-${run}@uni.test`;
+      let limitado = 0;
+      for (let i = 0; i < 45; i++) if ((await login(alvo, "x")).status === 429) limitado++; // IPs distintos: quem barra é o limite POR E-MAIL
+      expect(limitado).toBeGreaterThan(0);
+    });
+  });
+
+  it("migration 20261217000001: aborta com mensagem clara se houver e-mails duplicados e é idempotente (schema temporário)", async () => {
+    const { readFileSync } = await import("fs");
+    const { join } = await import("path");
+    const sql = readFileSync(join(process.cwd(), "prisma", "migrations", "20261217000001_identidade_email_unico_global", "migration.sql"), "utf8");
+    // conexão DEDICADA (a migration tem BEGIN/COMMIT e várias instruções) + schema temporário: nunca toca nos dados do banco de teste
+    const { Client } = await import("pg");
+    const schema = `mig_${run}`;
+    const c = new Client({ connectionString: PG_URL });
+    await c.connect();
+    const indices = async () => (await c.query(`SELECT 1 FROM pg_indexes WHERE schemaname = $1 AND indexname = 'users_email_lower_key'`, [schema])).rowCount;
+    try {
+      await c.query(`CREATE SCHEMA "${schema}"`);
+      await c.query(`SET search_path TO "${schema}"`);
+      await c.query(`CREATE TABLE users (id serial primary key, empresa_operadora_id int, email text not null)`);
+      await c.query(`INSERT INTO users (empresa_operadora_id, email) VALUES (1, 'dup@x.test'), (2, 'DUP@x.test'), (null, 'solo@x.test')`);
+      await expect(c.query(sql)).rejects.toThrow(/duplicado/);
+      await c.query("ROLLBACK"); // a transação da migration ficou abortada: nada foi alterado
+      expect(await indices()).toBe(0);
+      expect((await c.query(`SELECT count(*)::int AS n FROM users`)).rows[0].n).toBe(3);
+      await c.query(`UPDATE users SET email = 'dup2@x.test' WHERE id = 2`);
+      await c.query(sql);
+      await c.query(sql); // 2ª execução = no-op
+      expect(await indices()).toBe(1);
+      await expect(c.query(`INSERT INTO users (empresa_operadora_id, email) VALUES (3, 'SOLO@x.test')`)).rejects.toThrow(/users_email_lower_key/);
+    } finally {
+      await c.query("ROLLBACK").catch(() => {});
+      await c.query(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`).catch(() => {});
+      await c.end();
+    }
   });
 });

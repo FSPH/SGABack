@@ -64,20 +64,55 @@ describe("POST /api/auth/login", () => {
     for (const c of res.headers.getSetCookie()) expect(c).toMatch(/Secure/i);
   });
 
-  it("sem slug usa a empresa 'padrao'", async () => {
-    const padrao = await seedEmpresa(h, "padrao");
-    await seedUsuario(h, padrao.id, "bia@padrao.com");
-    const res = await b.login(undefined, "bia@padrao.com", "senha-correta-123");
-    expect(res.status).toBe(200);
-    expect((await body(res)).empresa.slug).toBe("padrao");
+  it("login unificado: SEM empresa no corpo; a empresa vem do e-mail (usuários de A e de B)", async () => {
+    const beta = await seedEmpresa(h, "beta");
+    await seedUsuario(h, beta.id, "bia@beta.com", { grants: ["app.acessar"] });
+    const ra = await new Browser(app).loginUnificado("ana@acme.com", "senha-correta-123");
+    const rb = await new Browser(app).loginUnificado("BIA@beta.com", "senha-correta-123");
+    expect(ra.status).toBe(200);
+    expect(rb.status).toBe(200);
+    expect((await body(ra)).empresa.slug).toBe("acme");
+    expect((await body(rb)).empresa.slug).toBe("beta");
   });
 
-  it("401 IDÊNTICO (corpo e sem cookies) para inexistente, senha errada, slug errado e bloqueado", async () => {
+  it("campo LEGADO: 'empresa' e 'slug' opcionais só restringem; errado => 401 genérico", async () => {
+    await seedEmpresa(h, "beta");
+    const post = (extra: object) => new Browser(app).post("/api/auth/login", { email: "ana@acme.com", senha: "senha-correta-123", ...extra });
+    expect((await post({ empresa: "acme" })).status).toBe(200);
+    expect((await post({ slug: "acme" })).status).toBe(200);
+    const errado = await post({ empresa: "beta" });
+    expect(errado.status).toBe(401);
+    expect(await body(errado)).toEqual({ error: "Credenciais inválidas", message: "Credenciais inválidas", code: "INVALID_CREDENTIALS" });
+  });
+
+  it("super-admin entra por /api/auth/login (sessão de plataforma, isSuperAdmin, empresa null) e a rota legada de plataforma segue valendo", async () => {
+    await seedSuperAdmin(h);
+    const sa = new Browser(app);
+    const r = await sa.loginUnificado("root@plataforma.com", "super-senha-123");
+    expect(r.status).toBe(200);
+    expect(await body(r)).toMatchObject({ empresa: null, usuario: { isSuperAdmin: true }, permissoes: ["plataforma.empresas.gerir"] });
+    expect((await sa.get("/api/platform/empresas")).status).toBe(200);
+    expect((await new Browser(app).loginPlataforma("root@plataforma.com", "super-senha-123")).status).toBe(200);
+    expect((await new Browser(app).loginPlataforma("ana@acme.com", "senha-correta-123")).status).toBe(401); // empresa não entra pela plataforma
+  });
+
+  it("e-mail do super-admin e de empresa compartilham o MESMO limite por e-mail nas duas rotas (sem dobrar tentativas)", async () => {
+    setup({ limits: { loginEmail: 2, loginIp: 100 } });
+    await seedEmpresa(h, "acme");
+    expect((await new Browser(app).loginUnificado("alvo@x.com", "x")).status).toBe(401);
+    expect((await new Browser(app).loginPlataforma("alvo@x.com", "x")).status).toBe(401);
+    expect((await new Browser(app).loginUnificado("alvo@x.com", "x")).status).toBe(429);
+    expect((await new Browser(app).loginPlataforma("alvo@x.com", "x")).status).toBe(429);
+  });
+
+  it("401 IDÊNTICO (corpo e sem cookies) para inexistente, senha errada, slug legado errado, sem empresa e bloqueado", async () => {
     const respostas: string[] = [];
     const tentativas: Array<[string | undefined, string, string]> = [
       ["acme", "nao@existe.com", "qualquer-senha-1"],
       ["acme", "ana@acme.com", "senha-errada-123"],
       ["outra", "ana@acme.com", "senha-correta-123"],
+      [undefined, "nao@existe.com", "qualquer-senha-1"],
+      [undefined, "ana@acme.com", "senha-errada-123"],
     ];
     for (const [s, e, p] of tentativas) {
       const r = await new Browser(app).login(s, e, p);
@@ -181,7 +216,7 @@ describe("GET /api/auth/me e sessão", () => {
   it("mudança de acesso invalida o access em circulação (ver) até o refresh", async () => {
     await b.login("acme", "ana@acme.com", "senha-correta-123");
     expect((await b.get("/api/negocio")).status).toBe(200);
-    const ana = (await h.uow.repos.usuarios.findByEmail(empresaId, "ana@acme.com"))!;
+    const ana = (await h.uow.repos.usuarios.findByEmailGlobal("ana@acme.com"))!;
     await h.uow.repos.usuarios.update(empresaId, ana.id, { bumpVersion: true });
     h.identidade.caches.invalidateAll();
     expect((await b.get("/api/negocio")).status).toBe(401);
@@ -191,7 +226,7 @@ describe("GET /api/auth/me e sessão", () => {
 
   it("usuário desativado perde o acesso (mesmo com access válido) e a empresa inativa também", async () => {
     await b.login("acme", "ana@acme.com", "senha-correta-123");
-    const ana = (await h.uow.repos.usuarios.findByEmail(empresaId, "ana@acme.com"))!;
+    const ana = (await h.uow.repos.usuarios.findByEmailGlobal("ana@acme.com"))!;
     await h.uow.repos.usuarios.update(empresaId, ana.id, { isActive: false });
     h.identidade.caches.invalidateAll();
     expect((await b.get("/api/negocio")).status).toBe(401);

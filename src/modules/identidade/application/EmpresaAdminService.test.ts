@@ -20,7 +20,7 @@ describe("EmpresaAdminService", () => {
     expect(r.admin).toMatchObject({ empresaId: r.empresa.id, isEmpresaAdmin: true, mustChangePassword: true, email: "admin@norte.com" });
     expect(h.store.auditEvents(AUTH_AUDIT.EMPRESA_CREATED)[0]).toMatchObject({ actorUserId: 9, empresaId: r.empresa.id });
     // o primeiro admin entra por slug + e-mail + senha e vê usuarios.gerir (implica usuarios.ler)
-    const login = await h.identidade.services.login.login({ scope: { kind: "empresa", slug: "hemo-norte" }, email: "admin@norte.com", senha: "senha-inicial-1", ipHash: null, userAgent: null });
+    const login = await h.identidade.services.login.login({ scope: { kind: "unificado", slug: "hemo-norte" }, email: "admin@norte.com", senha: "senha-inicial-1", ipHash: null, userAgent: null });
     expect(login.me.permissoes).toEqual(["app.acessar", "usuarios.gerir", "usuarios.ler"]);
     expect(login.me.usuario.mustChangePassword).toBe(true);
   });
@@ -44,7 +44,7 @@ describe("EmpresaAdminService", () => {
     for (const ruim of ["123", "94.005.318/0001-10", "00000000000000", "abcdefghijklmn", "940053180001099"]) {
       await expect(svc().criar(1, input({ slug: "ruim", cnpj: ruim }))).rejects.toMatchObject({ kind: "invalid", code: "VALIDATION", message: "CNPJ inválido: informe 14 dígitos" });
     }
-    expect((await svc().criar(1, input({ slug: "sem-a", cnpj: "  " }))).empresa.cnpj).toBeNull();
+    expect((await svc().criar(1, input({ slug: "sem-a", cnpj: "  ", admin: { nome: "Ad", email: "d@d.co", senhaInicial: "senha-inicial-1" } }))).empresa.cnpj).toBeNull();
     expect((await svc().criar(1, input({ slug: "sem-b", cnpj: undefined, admin: { nome: "Ad", email: "c@c.co", senhaInicial: "senha-inicial-1" } }))).empresa.cnpj).toBeNull();
     const a = await seedEmpresa(h, "emp-x");
     await expect(svc().atualizar(1, a.id, { cnpj: "12" })).rejects.toMatchObject({ code: "VALIDATION", kind: "invalid" });
@@ -52,6 +52,11 @@ describe("EmpresaAdminService", () => {
     expect(await svc().atualizar(1, a.id, { cnpj: "11.222.333/0001-81" })).toMatchObject({ cnpj: "11222333000181" });
     expect(await svc().atualizar(1, a.id, { cnpj: "" })).toMatchObject({ cnpj: null });
     expect(await svc().atualizar(1, a.id, { cnpj: null })).toMatchObject({ cnpj: null });
+  });
+
+  it("e-mail do primeiro admin já usado em OUTRA empresa => 409 EMAIL_IN_USE (a transação real reverte a empresa: coberto no pg test)", async () => {
+    await svc().criar(1, input());
+    await expect(svc().criar(1, input({ slug: "outra-emp", cnpj: undefined }))).rejects.toMatchObject({ kind: "conflict", code: "EMAIL_IN_USE", message: "Este e-mail já está em uso" });
   });
 
   it("slug reservado (CHECK do banco) => validação, não 500", async () => {
@@ -90,13 +95,13 @@ describe("EmpresaAdminService", () => {
   it("atualizar: nome/cnpj; desativar revoga as sessões e zera as permissões; 404", async () => {
     const a = await seedEmpresa(h, "emp-a");
     const u = await seedUsuario(h, a.id, "u@a.com");
-    const login = await h.identidade.services.login.login({ scope: { kind: "empresa", slug: "emp-a" }, email: "u@a.com", senha: "senha-correta-123", ipHash: null, userAgent: null });
+    const login = await h.identidade.services.login.login({ scope: { kind: "unificado", slug: "emp-a" }, email: "u@a.com", senha: "senha-correta-123", ipHash: null, userAgent: null });
     expect(await svc().atualizar(1, a.id, { nome: "Novo Nome", cnpj: " 94.005.318/0001-09 " })).toMatchObject({ nome: "Novo Nome", cnpj: "94005318000109" });
     await svc().atualizar(1, a.id, { isActive: false });
     expect([...h.store.tokens.values()].every((t) => t.revokedAt !== null)).toBe(true);
     expect(h.store.users.get(u.id)!.permissionsVersion).toBe(1);
     await expect(h.identidade.services.refresh.refresh(login.tokens.refreshToken, { ipHash: null, userAgent: null })).rejects.toMatchObject({ code: "INVALID_SESSION" });
-    await expect(h.identidade.services.login.login({ scope: { kind: "empresa", slug: "emp-a" }, email: "u@a.com", senha: "senha-correta-123", ipHash: null, userAgent: null })).rejects.toMatchObject({ code: "INVALID_CREDENTIALS" });
+    await expect(h.identidade.services.login.login({ scope: { kind: "unificado", slug: "emp-a" }, email: "u@a.com", senha: "senha-correta-123", ipHash: null, userAgent: null })).rejects.toMatchObject({ code: "INVALID_CREDENTIALS" });
     expect((await h.identidade.services.me.montar(h.store.toUsuario(h.store.users.get(u.id)!))).permissoes).toEqual([]);
     await expect(svc().atualizar(1, 999, { nome: "xx" })).rejects.toMatchObject({ kind: "not_found" });
   });

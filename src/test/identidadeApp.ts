@@ -85,6 +85,10 @@ export class Browser {
   async login(slug: string | undefined, email: string, senha: string): Promise<Response> {
     return this.post("/api/auth/login", { ...(slug ? { slug } : {}), email, senha });
   }
+  /** Login unificado: só e-mail + senha (a empresa é reconhecida pelo e-mail). */
+  async loginUnificado(email: string, senha: string): Promise<Response> {
+    return this.post("/api/auth/login", { email, senha });
+  }
   async loginPlataforma(email: string, senha: string): Promise<Response> {
     return this.post("/api/platform/auth/login", { email, senha });
   }

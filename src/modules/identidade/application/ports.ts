@@ -130,14 +130,15 @@ export interface UsuarioListQuery {
 }
 
 export interface UsuarioRepository {
-  findByEmail(empresaId: number, email: string): Promise<Usuario | null>;
+  /** Login unificado: o e-mail é ÚNICO NA PLATAFORMA (índice users_email_lower_key), então a busca é global (qualquer empresa ou super-admin). */
+  findByEmailGlobal(email: string): Promise<Usuario | null>;
   findSuperAdminByEmail(email: string): Promise<Usuario | null>;
   /** Usuário da empresa (null = super-admin). Outra empresa => null. */
   findById(empresaId: number | null, id: number): Promise<Usuario | null>;
   /** Sem filtro de empresa: só para resolver o dono de um refresh token. */
   findByIdAny(id: number): Promise<Usuario | null>;
   listByEmpresa(empresaId: number, query: UsuarioListQuery): Promise<{ items: Usuario[]; total: number }>;
-  /** Lança conflict EMAIL_IN_USE quando o e-mail já existe na empresa. */
+  /** Lança conflict EMAIL_IN_USE quando o e-mail já existe em QUALQUER empresa (unicidade global). */
   create(novo: NovoUsuario): Promise<Usuario>;
   update(empresaId: number | null, id: number, patch: UsuarioPatch): Promise<Usuario | null>;
   replaceRoles(empresaId: number, userId: number, roleIds: readonly number[], assignedBy: number | null): Promise<void>;

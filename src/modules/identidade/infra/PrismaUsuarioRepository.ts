@@ -7,6 +7,9 @@ import { isPrismaCode, type Db } from "./prismaDb.ts";
 const INCLUDE = { roles: { select: { roleId: true } }, overrides: { select: { permissionKey: true, effect: true } } } as const;
 type Row = Prisma.UserGetPayload<{ include: typeof INCLUDE }>;
 
+/** Mensagem genérica (409): o e-mail é único na plataforma inteira; ver docs/identidade.md (trade-off). */
+export const EMAIL_IN_USE_MSG = "Este e-mail já está em uso";
+
 const OVERRIDE_GRANT = "GRANT"; // CHECK user_permission_overrides_effect_check
 const OVERRIDE_DENY = "DENY";
 
@@ -35,8 +38,9 @@ function toUsuario(row: Row): Usuario {
 export class PrismaUsuarioRepository implements UsuarioRepository {
   constructor(private readonly db: Db) {}
 
-  async findByEmail(empresaId: number, email: string): Promise<Usuario | null> {
-    const row = await this.db.user.findFirst({ where: { empresaOperadoraId: empresaId, email, isSuperAdmin: false }, include: INCLUDE });
+  /** Global por desenho (login unificado): usa lower(email) = lower($1), coberto por users_email_lower_key. Só a identidade chega aqui (rootDb). */
+  async findByEmailGlobal(email: string): Promise<Usuario | null> {
+    const row = await this.db.user.findFirst({ where: { email: { equals: email, mode: "insensitive" } }, include: INCLUDE });
     return row ? toUsuario(row) : null;
   }
 
@@ -78,7 +82,7 @@ export class PrismaUsuarioRepository implements UsuarioRepository {
       });
       return toUsuario(row);
     } catch (err) {
-      if (isPrismaCode(err, "P2002")) throw identidadeError.conflict("EMAIL_IN_USE", "Já existe um usuário com este e-mail nesta empresa");
+      if (isPrismaCode(err, "P2002")) throw identidadeError.conflict("EMAIL_IN_USE", EMAIL_IN_USE_MSG);
       throw err;
     }
   }
@@ -92,7 +96,7 @@ export class PrismaUsuarioRepository implements UsuarioRepository {
       });
       if (result.count === 0) return null;
     } catch (err) {
-      if (isPrismaCode(err, "P2002")) throw identidadeError.conflict("EMAIL_IN_USE", "Já existe um usuário com este e-mail nesta empresa");
+      if (isPrismaCode(err, "P2002")) throw identidadeError.conflict("EMAIL_IN_USE", EMAIL_IN_USE_MSG);
       throw err;
     }
     return this.findById(empresaId, id);

@@ -19,7 +19,7 @@ export function parseSlug(raw: unknown): string {
   return slug;
 }
 
-/** E-mail: trim + minúsculas; formato simples (a unicidade é por empresa no banco). */
+/** E-mail: trim + minúsculas; formato simples (a unicidade é GLOBAL no banco: users_email_lower_key). */
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const EMAIL_MAX = 254;
 

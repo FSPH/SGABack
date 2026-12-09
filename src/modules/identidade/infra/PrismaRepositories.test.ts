@@ -26,16 +26,16 @@ function fakeDb(): any {
 const NOW = new Date("2026-12-09T12:00:00Z");
 
 describe("PrismaUsuarioRepository", () => {
-  it("toda leitura filtra a empresa explicitamente (null = super-admin)", async () => {
+  it("toda leitura filtra a empresa explicitamente (null = super-admin), exceto a busca global de e-mail do login unificado", async () => {
     const db = fakeDb();
     const repo = new PrismaUsuarioRepository(db);
-    await repo.findByEmail(7, "a@b.co");
+    await repo.findByEmailGlobal("a@b.co");
     await repo.findById(7, 1);
     await repo.findById(null, 1);
     await repo.listByEmpresa(7, { busca: "x", page: 2, pageSize: 10 });
     await repo.findSuperAdminByEmail("root@x.co");
     const wheres = db.user.findFirst.mock.calls.map((c: any[]) => c[0].where);
-    expect(wheres[0]).toMatchObject({ empresaOperadoraId: 7, email: "a@b.co", isSuperAdmin: false });
+    expect(wheres[0]).toEqual({ email: { equals: "a@b.co", mode: "insensitive" } }); // global por desenho (e-mail único na plataforma)
     expect(wheres[1]).toEqual({ id: 1, empresaOperadoraId: 7 });
     expect(wheres[2]).toEqual({ id: 1, empresaOperadoraId: null });
     expect(wheres[3]).toMatchObject({ empresaOperadoraId: null, isSuperAdmin: true });

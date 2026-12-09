@@ -638,6 +638,30 @@ describe("identidade (20261215000001): permissions_version", () => {
   });
 });
 
+describe("identidade (20261217000001): e-mail globalmente único", () => {
+  const M = "20261217000001_identidade_email_unico_global";
+  const schema = readFileSync(join(process.cwd(), "prisma", "schema.prisma"), "utf8");
+
+  it("migration NOVA, transacional, com lock_timeout, idempotente, aborta em duplicados (sem apagar dados) e com rollback comentado", () => {
+    const names = readdirSync(DIR, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name).sort();
+    expect(names.indexOf(M)).toBeGreaterThan(names.indexOf("20261216000001_multitenant_remove_default"));
+    const sql = read(M);
+    expect(sql).toMatch(/^BEGIN;\r?\nSET LOCAL lock_timeout = '15s';/m);
+    expect(sql.trimEnd()).toMatch(/COMMIT;$/);
+    const code = sql.replace(/--.*$/gm, "");
+    expect(code).toMatch(/GROUP BY lower\(email\) HAVING count\(\*\) > 1/);
+    expect(code).toMatch(/RAISE EXCEPTION/);
+    expect(code).toContain('CREATE UNIQUE INDEX IF NOT EXISTS "users_email_lower_key" ON "users" (lower("email"));');
+    expect(code).not.toMatch(/DROP |TRUNCATE|DELETE |UPDATE /i);
+    expect(sql).toMatch(/-- Rollback \(manual\): DROP INDEX IF EXISTS "users_email_lower_key";/);
+  });
+
+  it("schema.prisma documenta a unicidade global (índice funcional só em SQL)", () => {
+    expect(schema).toMatch(/GLOBALMENTE único/);
+    expect(schema).toContain("users_email_lower_key");
+  });
+});
+
 describe("multi-tenant (20261216000001): remove o DEFAULT transitório do tenant", () => {
   const M = "20261216000001_multitenant_remove_default";
   const schema = readFileSync(join(process.cwd(), "prisma", "schema.prisma"), "utf8");

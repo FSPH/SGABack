@@ -9,7 +9,7 @@ let empresaId: number;
 
 const login = (over: { slug?: string; email?: unknown; senha?: string; scope?: "empresa" | "plataforma" } = {}) =>
   h.identidade.services.login.login({
-    scope: over.scope === "plataforma" ? { kind: "plataforma" } : { kind: "empresa", slug: over.slug },
+    scope: over.scope === "plataforma" ? { kind: "plataforma" } : { kind: "unificado", slug: over.slug },
     email: over.email ?? "ana@acme.com",
     senha: over.senha ?? "senha-correta-123",
     ...CLIENT,
@@ -43,7 +43,7 @@ describe("LoginService", () => {
     expect([...h.store.tokens.values()].every((t) => t.tokenHash !== r.tokens.refreshToken)).toBe(true);
   });
 
-  it("sem slug => empresa 'padrao'; e-mail é normalizado", async () => {
+  it("sem slug a empresa vem do e-mail; e-mail é normalizado", async () => {
     const padrao = await seedEmpresa(h, "padrao");
     await seedUsuario(h, padrao.id, "bia@padrao.com");
     const r = await login({ email: "  BIA@Padrao.com ", slug: undefined });
@@ -111,17 +111,46 @@ describe("LoginService", () => {
 
   it("usuário inativo não entra (erro genérico)", async () => {
     await seedUsuario(h, empresaId, "off@acme.com");
-    const off = (await h.uow.repos.usuarios.findByEmail(empresaId, "off@acme.com"))!;
+    const off = (await h.uow.repos.usuarios.findByEmailGlobal("off@acme.com"))!;
     await h.uow.repos.usuarios.update(empresaId, off.id, { isActive: false });
     expect(await falha(login({ slug: "acme", email: "off@acme.com" }))).toMatchObject({ code: "INVALID_CREDENTIALS" });
     expect(h.store.auditEvents(AUTH_AUDIT.LOGIN_FAILED).at(-1)!.details).toMatchObject({ motivo: "inativo" });
   });
 
-  it("e-mail igual em empresas diferentes são contas diferentes", async () => {
+  it("login unificado: SEM empresa, a empresa é reconhecida pelo e-mail (usuários de A e de B, e-mails distintos)", async () => {
     const b = await seedEmpresa(h, "beta");
-    await seedUsuario(h, b.id, "ana@acme.com", { senha: "outra-senha-123" });
-    expect((await login({ slug: "beta", senha: "outra-senha-123" })).me.empresa?.slug).toBe("beta");
-    expect(await falha(login({ slug: "beta" }))).toMatchObject({ code: "INVALID_CREDENTIALS" });
+    await seedUsuario(h, b.id, "bia@beta.com", { senha: "outra-senha-123" });
+    const ra = await login({ email: "ana@acme.com" });
+    const rb = await login({ email: "BIA@beta.com ", senha: "outra-senha-123" });
+    expect(ra.me.empresa?.slug).toBe("acme");
+    expect(rb.me.empresa?.slug).toBe("beta");
+    expect(rb.me.usuario.isSuperAdmin).toBe(false);
+    // a sessão é da empresa do usuário (claim emp)
+    expect([...h.store.tokens.values()].length).toBe(2);
+  });
+
+  it("e-mail é GLOBALMENTE único: o mesmo e-mail em outra empresa (ou em caixa diferente) é recusado", async () => {
+    const b = await seedEmpresa(h, "beta");
+    await expect(h.uow.repos.usuarios.create({ empresaId: b.id, nome: "Dup", email: "ana@acme.com", passwordHash: "x", isEmpresaAdmin: false, mustChangePassword: true }))
+      .rejects.toMatchObject({ kind: "conflict", code: "EMAIL_IN_USE", message: "Este e-mail já está em uso" });
+  });
+
+  it("slug LEGADO opcional: se vier, tem de ser o da empresa do usuário; senão erro genérico (sem vazar a empresa)", async () => {
+    await seedEmpresa(h, "beta");
+    expect((await login({ slug: "acme" })).me.empresa?.slug).toBe("acme");
+    expect((await login({ slug: "  " })).me.empresa?.slug).toBe("acme"); // vazio = ausente
+    const errado = await falha(login({ slug: "beta" }));
+    expect(errado).toMatchObject({ code: "INVALID_CREDENTIALS", message: "Credenciais inválidas" });
+    expect(h.store.auditEvents(AUTH_AUDIT.LOGIN_FAILED).at(-1)).toMatchObject({ empresaId: null, targetUserId: null });
+    expect(await falha(login({ slug: "inexistente" }))).toMatchObject({ code: "INVALID_CREDENTIALS" });
+  });
+
+  it("empresa inativa: erro genérico idêntico, mesmo custo (senha verificada) e sem bloquear o usuário", async () => {
+    await h.uow.repos.empresas.update(empresaId, { isActive: false });
+    const antes = h.hasher.verifyCalls;
+    expect(await falha(login({}))).toMatchObject({ code: "INVALID_CREDENTIALS", message: "Credenciais inválidas" });
+    expect(h.hasher.verifyCalls - antes).toBe(1);
+    expect(h.store.auditEvents(AUTH_AUDIT.LOGIN_FAILED).at(-1)).toMatchObject({ empresaId, details: { motivo: "desconhecido" } });
   });
 
   it("super-admin: bloqueio por tentativas na rota de plataforma audita login.failed e login.locked (empresa nula, escopo plataforma)", async () => {
@@ -138,11 +167,20 @@ describe("LoginService", () => {
     expect(trilha.items.map((i) => i.event)).toContain("login.locked");
   });
 
-  it("super-admin NÃO entra pela rota de empresa; usuário de empresa NÃO entra pela de plataforma", async () => {
+  it("super-admin entra pelo login unificado (sessão de plataforma, empresa nula); com slug legado NÃO entra; usuário de empresa NÃO entra pela rota de plataforma", async () => {
     await seedSuperAdmin(h);
     expect(await falha(login({ slug: "acme", email: "root@plataforma.com", senha: "super-senha-123" }))).toMatchObject({ code: "INVALID_CREDENTIALS" });
     expect(await falha(login({ scope: "plataforma" }))).toMatchObject({ code: "INVALID_CREDENTIALS" });
-    const r = await login({ scope: "plataforma", email: "root@plataforma.com", senha: "super-senha-123" });
+    const r = await login({ email: "root@plataforma.com", senha: "super-senha-123" });
     expect(r.me).toMatchObject({ empresa: null, permissoes: ["plataforma.empresas.gerir"], usuario: { isSuperAdmin: true } });
+    expect(h.store.auditEvents(AUTH_AUDIT.LOGIN_OK).at(-1)).toMatchObject({ empresaId: null });
+    const legado = await login({ scope: "plataforma", email: "root@plataforma.com", senha: "super-senha-123" });
+    expect(legado.me.usuario.isSuperAdmin).toBe(true); // rota legada segue funcionando
+  });
+
+  it("falha do super-admin pelo login unificado audita escopo plataforma e bloqueia como qualquer usuário", async () => {
+    const sa = await seedSuperAdmin(h);
+    for (let i = 0; i < 5; i++) await falha(login({ email: "root@plataforma.com", senha: "errada-errada-1" }));
+    expect(h.store.auditEvents(AUTH_AUDIT.LOGIN_LOCKED)[0]).toMatchObject({ empresaId: null, targetUserId: sa.id, details: { escopo: "plataforma" } });
   });
 });

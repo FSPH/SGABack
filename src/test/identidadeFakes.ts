@@ -114,7 +114,7 @@ class UsuariosFake implements UsuarioRepository {
     const row = [...this.s.users.values()].find(pred);
     return row ? this.s.toUsuario(row) : null;
   }
-  async findByEmail(empresaId: number, email: string) { return this.find((u) => u.empresaId === empresaId && u.email === email && !u.isSuperAdmin); }
+  async findByEmailGlobal(email: string) { return this.find((u) => u.email.toLowerCase() === email.toLowerCase()); }
   async findSuperAdminByEmail(email: string) { return this.find((u) => u.empresaId === null && u.isSuperAdmin && u.email === email); }
   async findById(empresaId: number | null, id: number) { return this.find((u) => u.id === id && u.empresaId === empresaId); }
   async findByIdAny(id: number) { return this.find((u) => u.id === id); }
@@ -125,8 +125,8 @@ class UsuariosFake implements UsuarioRepository {
     return { total: all.length, items: all.slice((q.page - 1) * q.pageSize, q.page * q.pageSize).map((u) => this.s.toUsuario(u)) };
   }
   async create(n: NovoUsuario) {
-    const dup = [...this.s.users.values()].some((u) => u.empresaId === n.empresaId && u.email === n.email);
-    if (dup) throw identidadeError.conflict("EMAIL_IN_USE", "Já existe um usuário com este e-mail nesta empresa");
+    const dup = [...this.s.users.values()].some((u) => u.email.toLowerCase() === n.email.toLowerCase());
+    if (dup) throw identidadeError.conflict("EMAIL_IN_USE", "Este e-mail já está em uso");
     const row: UserRow = {
       id: this.s.nextId("user"), empresaId: n.empresaId, nome: n.nome, email: n.email, passwordHash: n.passwordHash, isActive: true,
       isSuperAdmin: n.isSuperAdmin ?? false, isEmpresaAdmin: n.isEmpresaAdmin, mustChangePassword: n.mustChangePassword, lastLoginAt: null,
@@ -139,8 +139,8 @@ class UsuariosFake implements UsuarioRepository {
     const row = this.s.users.get(id);
     if (!row || row.empresaId !== empresaId) return null;
     const { bumpVersion, ...fields } = patch;
-    if (fields.email !== undefined && [...this.s.users.values()].some((u) => u.id !== id && u.empresaId === empresaId && u.email === fields.email)) {
-      throw identidadeError.conflict("EMAIL_IN_USE", "Já existe um usuário com este e-mail nesta empresa");
+    if (fields.email !== undefined && [...this.s.users.values()].some((u) => u.id !== id && u.email.toLowerCase() === fields.email!.toLowerCase())) {
+      throw identidadeError.conflict("EMAIL_IN_USE", "Este e-mail já está em uso");
     }
     for (const [k, v] of Object.entries(fields)) if (v !== undefined) (row as any)[k] = v;
     if (bumpVersion) row.permissionsVersion++;
