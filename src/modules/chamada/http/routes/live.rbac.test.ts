@@ -3,6 +3,7 @@ import { Hono } from "hono";
 
 const get = vi.fn();
 const report = vi.fn();
+import "../../../../test/registerChamadaPermissions.ts";
 vi.mock("../../application/RoomReportService.ts", () => ({ RoomReportService: { get: (...a: unknown[]) => report(...a) } }));
 vi.mock("../../application/LiveDashboardService.ts", () => ({ LiveDashboardService: { get: (...a: unknown[]) => get(...a) } }));
 

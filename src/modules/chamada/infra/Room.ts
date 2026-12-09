@@ -1,4 +1,6 @@
 import { db } from "../../../platform/db/prisma.ts";
+import { currentEmpresaId } from "../../../platform/tenant/tenantContext.ts";
+import { assertTenantRefs } from "./tenantRefs.ts";
 import { isOperatorConnected } from "./realtime/websocket.ts";
 import { SettingsService } from "../application/SettingsService.ts";
 import { clearTombstone, setTombstone } from "../application/OccupancyTombstones.ts";
@@ -74,10 +76,12 @@ export class RoomModel {
   }
 
   static async create(data: any) {
+    await assertTenantRefs({ unit: [data.unitId] });
     return db().room.create({ data });
   }
 
   static async update(id: number, data: any) {
+    await assertTenantRefs({ unit: [data.unitId] });
     return db().room.update({ where: { id }, data });
   }
 
@@ -188,9 +192,11 @@ export class RoomModel {
     const timeoutMs = await SettingsService.getOccupancyTimeoutMs();
 
     const result = await db().$transaction(async (tx): Promise<ClaimResult> => {
-      // Serializa claims do MESMO operador (duas salas ao mesmo tempo): lock da transação, liberado no commit
-      await tx.$queryRaw`SELECT pg_advisory_xact_lock(${operatorId}::bigint)::text`;
-      await tx.$queryRaw`SELECT id FROM "rooms" WHERE id = ${id} FOR UPDATE`;
+      // Serializa claims do MESMO operador (duas salas ao mesmo tempo): lock da transação, liberado no commit.
+      // Chave (empresa, operador): operadores de empresas diferentes nunca se serializam entre si.
+      const empresaId = currentEmpresaId();
+      await tx.$queryRaw`/* tenant-ok: advisory lock (empresa, operador), sem tabela */ SELECT pg_advisory_xact_lock(${empresaId}::bigint * 4294967296 + ${operatorId}::bigint)::text`;
+      await tx.$queryRaw`SELECT id FROM "rooms" WHERE id = ${id} AND "empresa_operadora_id" = ${empresaId} FOR UPDATE`;
 
       const room = await tx.room.findUnique({ where: { id } });
       if (!room) return { status: "not_found" };
@@ -301,14 +307,17 @@ export class RoomModel {
     const cutoff = new Date(now - ttl);
     const hardCutoff = new Date(now - occupancyGraceTtlMs(ttl));
     const startOfDay = getStartOfToday();
+    const empresaId = currentEmpresaId();
+    // room_occupancies não tem coluna de empresa: o escopo vem da sala (rooms.empresa_operadora_id), como no filtro "via" do Prisma.
     const rows = await db().$queryRaw<RawRemoved[]>`
       DELETE FROM "room_occupancies" AS o
       WHERE o."updatedAt" < ${cutoff}
+        AND EXISTS (SELECT 1 FROM "rooms" r WHERE r."id" = o."room_id" AND r."empresa_operadora_id" = ${empresaId})
         AND (
           o."updatedAt" < ${hardCutoff}
           OR NOT EXISTS (
             SELECT 1 FROM "tickets" t
-            WHERE t."room_id" = o."room_id" AND t."operator_id" = o."operator_id"
+            WHERE t."room_id" = o."room_id" AND t."operator_id" = o."operator_id" AND t."empresa_operadora_id" = ${empresaId}
               AND t."status" IN ('called', 'in_service', 'paused')
               AND t."createdAt" >= ${startOfDay}
           )
@@ -356,7 +365,7 @@ export class RoomModel {
    */
   static async toggleActive(id: number) {
     return db().$transaction(async (tx) => {
-      await tx.$queryRaw`SELECT id FROM "rooms" WHERE id = ${id} FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM "rooms" WHERE id = ${id} AND "empresa_operadora_id" = ${currentEmpresaId()} FOR UPDATE`;
       const room = await tx.room.findUnique({ where: { id } });
       if (!room) return null;
 

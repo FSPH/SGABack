@@ -1,7 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { Hono } from "hono";
 
-const prismaMock: any = { workflow: { create: vi.fn(), update: vi.fn() } };
+const countAll = { count: async ({ where }: any) => (Array.isArray(where.id?.in) ? where.id.in.length : 1) };
+const prismaMock: any = { workflow: { create: vi.fn(), update: vi.fn() }, service: { ...countAll }, room: { ...countAll } };
 vi.mock("../../../../platform/db/prisma.ts", () => ({ db: () => prismaMock }));
 vi.mock("../../infra/realtime/websocket", () => ({ broadcastUpdate: vi.fn() }));
 

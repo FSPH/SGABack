@@ -103,7 +103,7 @@ describe("chamada (porta pública): limpeza do nome do doador nas senhas", () =>
     expect(q.sql).toMatch(/UPDATE "tickets" SET "customer_name" = NULL/);
     expect(q.sql).toMatch(/"customer_name" IS NOT NULL/);
     expect(q.sql).not.toMatch(/createdAt/);
-    expect(q.values).toEqual([10, 11]);
+    expect(q.values).toEqual([1, 10, 11]); // 1 = empresa do contexto (filtro de tenant no raw SQL)
   });
 
   it("lista vazia não roda UPDATE", async () => {
@@ -118,7 +118,7 @@ describe("chamada (porta pública): limpeza do nome do doador nas senhas", () =>
     prismaMock.$executeRaw.mockResolvedValueOnce(1000).mockResolvedValueOnce(3).mockResolvedValueOnce(4);
     expect(await chamada.clearCustomerNames([...ids, 1, 2])).toBe(1007);
     const sizes = prismaMock.$executeRaw.mock.calls.map((c: any[]) => sqlOf(c).values.length);
-    expect(sizes).toEqual([CLEAR_NAMES_BATCH, CLEAR_NAMES_BATCH, 500]);
+    expect(sizes).toEqual([CLEAR_NAMES_BATCH + 1, CLEAR_NAMES_BATCH + 1, 500 + 1]); // + empresa
   });
 
   it("clearCustomerNamesCreatedBefore: filtra pelo corte em cada lote", async () => {
@@ -132,7 +132,7 @@ describe("chamada (porta pública): limpeza do nome do doador nas senhas", () =>
       expect(q.sql).toMatch(/"customer_name" IS NOT NULL\s+AND "createdAt" < \?/);
       expect(q.values[0]).toEqual(cutoff);
     }
-    expect(calls[1].values).toEqual([cutoff, CLEAR_NAMES_BATCH + 1]);
+    expect(calls[1].values).toEqual([cutoff, 1, CLEAR_NAMES_BATCH + 1]);
 
     tx.$executeRaw.mockResolvedValue(1);
     await chamada.clearCustomerNamesCreatedBefore(cutoff, [1], tx);

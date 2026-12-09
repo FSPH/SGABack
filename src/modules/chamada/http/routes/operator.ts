@@ -1,14 +1,14 @@
 import { Hono } from "hono";
 import { OperatorController } from "../controllers/OperatorController.ts";
 import authMiddleware from "../../../../platform/auth/authMiddleware.ts";
-import { requireAppAccess } from "../../../../platform/auth/requireAdmin.ts";
+import { PERM as P, requirePermission } from "../middleware/guards.ts";
 import { requireNumericId } from "../../../../platform/http/params.ts";
 
 const operator = new Hono();
 
 operator.use(authMiddleware);
-// Exige acesso à aplicação (link da APP_ID em algum grupo do usuário no barramento)
-operator.use(requireAppAccess);
+// Operar a chamada (ocupar sala, chamar, atender). No modo barramento todo link da aplicação concede chamada.operar.
+operator.use(requirePermission(P.CHAMADA_OPERAR));
 
 // :id precisa ser inteiro positivo (400 em vez de NaN no banco)
 operator.use("/rooms/:id", requireNumericId);

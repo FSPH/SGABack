@@ -8,12 +8,8 @@ const ticketModelMock = { findById: vi.fn(), markOldAsLost: vi.fn() };
 vi.mock("../../infra/Ticket.ts", () => ({ TicketModel: ticketModelMock }));
 vi.mock("../../../../platform/db/prisma.ts", () => ({ db: () => prismaMock }));
 vi.mock("../../infra/realtime/websocket.ts", () => ({ broadcastUpdate: vi.fn(), isOperatorConnected: vi.fn() }));
-vi.mock("../../../../platform/auth/authMiddleware.ts", () => ({
-  default: async (c: any, next: any) => {
-    c.set("user", { id: 1 });
-    c.set("authToken", `h.${Buffer.from(JSON.stringify({ groups_ids: [3] })).toString("base64url")}.s`);
-    await next();
-  },
+vi.mock("../../../../platform/auth/authMiddleware.ts", async () => ({
+  default: (await import("../../../../test/fakeAuth.ts")).barramentoLinksAuthMiddleware,
 }));
 
 const admin = (await import("../routes/admin.ts")).default;

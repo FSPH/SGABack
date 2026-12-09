@@ -2,6 +2,7 @@ import { Context } from "hono";
 import { db } from "../../../../platform/db/prisma.ts";
 import { broadcastUpdate } from "../../infra/realtime/websocket";
 import { uniqueIds } from "../../domain/ids.ts";
+import { assertTenantRefs } from "../../infra/tenantRefs.ts";
 
 /** UNIQUE (workflow_id, step_order) no banco: ordem repetida no corpo vira 400 antes de gravar. */
 export function hasDuplicateStepOrder(steps: unknown): boolean {
@@ -17,6 +18,18 @@ export function alternationOf(value: unknown): number | null {
 }
 
 const DUPLICATE_STEP_ORDER = { success: false, code: "DUPLICATE_STEP_ORDER", error: "Duas etapas com a mesma ordem" };
+const SERVICE_REQUIRED = { success: false, code: "SERVICE_REQUIRED", error: "Informe o serviço (service_id) do fluxo para criar etapas" };
+
+/**
+ * Serviço e salas do fluxo precisam ser da empresa do contexto (as FKs do banco não distinguem empresas). Etapa sem `service_id` no
+ * fluxo não é mais aceita (antes caía no serviço 1, que pode ser de outra empresa). Devolve a resposta 400 quando falta o serviço.
+ */
+async function validateWorkflowRefs(serviceId: unknown, steps: unknown): Promise<Response | null> {
+  const stepList = Array.isArray(steps) ? steps : [];
+  if (stepList.length > 0 && (serviceId === null || serviceId === undefined)) return Response.json(SERVICE_REQUIRED, { status: 400 });
+  await assertTenantRefs({ service: [serviceId as number | null | undefined], room: stepList.flatMap((st: any) => uniqueIds(st?.room_ids)) });
+  return null;
+}
 
 export class WorkflowController {
   static async listWorkflows(c: Context) {
@@ -63,6 +76,8 @@ export class WorkflowController {
     const prisma = db();
     const { name, description, is_active, service_id, steps } = await c.req.json();
     if (hasDuplicateStepOrder(steps)) return c.json(DUPLICATE_STEP_ORDER, 400);
+    const invalid = await validateWorkflowRefs(service_id, steps);
+    if (invalid) return invalid;
 
     const workflow = await prisma.workflow.create({
       data: {
@@ -73,7 +88,7 @@ export class WorkflowController {
         steps: {
           create:
             steps?.map((step: any) => ({
-              serviceId: service_id ?? 1,
+              serviceId: service_id,
               name: step.name,
               stepOrder: step.step_order,
               isOptional: !!step.is_optional,
@@ -95,6 +110,8 @@ export class WorkflowController {
     const id = Number(c.req.param("id"));
     const { name, description, is_active, service_id, steps } = await c.req.json();
     if (hasDuplicateStepOrder(steps)) return c.json(DUPLICATE_STEP_ORDER, 400);
+    const invalid = await validateWorkflowRefs(service_id, steps);
+    if (invalid) return invalid;
 
     await prisma.workflow.update({
       where: { id },
@@ -107,7 +124,7 @@ export class WorkflowController {
           deleteMany: {},
           create:
             steps?.map((step: any) => ({
-              serviceId: service_id ?? 1,
+              serviceId: service_id,
               name: step.name,
               stepOrder: step.step_order,
               isOptional: !!step.is_optional,
@@ -193,9 +210,9 @@ export class WorkflowController {
     const prisma = db();
     const id = Number(c.req.param("id"));
     const workflow = await prisma.workflow.findUnique({ where: { id } });
-    if (workflow) {
-      await prisma.workflow.update({ where: { id }, data: { isActive: !workflow.isActive } });
-    }
+    // Inexistente ou de outra empresa (o db() escopado não o enxerga): 404, nunca "sucesso" silencioso.
+    if (!workflow) return c.json({ error: "Fluxo não encontrado", code: "NOT_FOUND" }, 404);
+    await prisma.workflow.update({ where: { id }, data: { isActive: !workflow.isActive } });
     await broadcastUpdate(null, { type: "workflows_updated" });
     return c.json({ success: true });
   }

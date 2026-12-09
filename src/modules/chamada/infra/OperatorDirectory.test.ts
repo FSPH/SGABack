@@ -35,7 +35,7 @@ describe("OperatorDirectoryModel.remember", () => {
   it("faz upsert por operatorId", async () => {
     expect(await OperatorDirectoryModel.remember(5, "Ana")).toBe(true);
     expect(dbMock.operatorDirectory.upsert).toHaveBeenCalledWith({
-      where: { operatorId: 5 }, create: { operatorId: 5, name: "Ana" }, update: { name: "Ana" },
+      where: { empresaOperadoraId_operatorId: { empresaOperadoraId: 1, operatorId: 5 } }, create: { operatorId: 5, name: "Ana" }, update: { name: "Ana" },
     });
   });
 
@@ -79,7 +79,7 @@ describe("OperatorDirectoryModel.findName", () => {
   it("devolve o nome; ausente, nome vazio ou falha do banco => null sem lancar", async () => {
     dbMock.operatorDirectory.findUnique.mockResolvedValueOnce({ name: "Ana" });
     expect(await OperatorDirectoryModel.findName(5)).toBe("Ana");
-    expect(dbMock.operatorDirectory.findUnique.mock.calls[0][0].where).toEqual({ operatorId: 5 });
+    expect(dbMock.operatorDirectory.findUnique.mock.calls[0][0].where).toEqual({ empresaOperadoraId_operatorId: { empresaOperadoraId: 1, operatorId: 5 } });
     dbMock.operatorDirectory.findUnique.mockResolvedValueOnce(null);
     expect(await OperatorDirectoryModel.findName(5)).toBeNull();
     dbMock.operatorDirectory.findUnique.mockResolvedValueOnce({ name: null });

@@ -24,19 +24,15 @@ vi.mock("../../infra/Service.ts", () => ({ ServiceModel: serviceModelMock }));
 vi.mock("../../infra/Room.ts", () => ({ RoomModel: roomModelMock }));
 vi.mock("../../application/RoomEvents.ts", () => ({ RoomEvents: roomEvents }));
 vi.mock("../../infra/realtime/websocket.ts", () => ({ broadcastUpdate: vi.fn(), isOperatorConnected: vi.fn() }));
-vi.mock("../../../../platform/db/prisma.ts", () => ({ db: () => ({}) }));
+// requireInTenant (recurso do caminho da empresa) consulta count: o recurso "existe" na empresa do contexto.
+vi.mock("../../../../platform/db/prisma.ts", () => ({ db: () => ({ service: { count: async () => 1 }, room: { count: async () => 1 } }) }));
 vi.mock("./SettingsController.ts", () => ({ SettingsController: settingsController }));
 vi.mock("../../application/SettingsService.ts", () => ({
   SettingsService: { getAll: vi.fn(async () => ({ default_max_operators: 1 })) },
 }));
 // Autenticação (barramento) é substituída; requireAdmin é o REAL.
-vi.mock("../../../../platform/auth/authMiddleware.ts", () => ({
-  default: async (c: any, next: any) => {
-    const raw = c.req.header("x-user");
-    if (raw) c.set("user", JSON.parse(raw));
-    c.set("authToken", `h.${Buffer.from(JSON.stringify({ groups_ids: [3] })).toString("base64url")}.s`);
-    await next();
-  },
+vi.mock("../../../../platform/auth/authMiddleware.ts", async () => ({
+  default: (await import("../../../../test/fakeAuth.ts")).barramentoLinksAuthMiddleware,
 }));
 
 const adminRoutes = (await import("../routes/admin.ts")).default;

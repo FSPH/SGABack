@@ -1,4 +1,5 @@
 import { db } from "../../../platform/db/prisma.ts";
+import { NotFoundError } from "../../../platform/http/clientError.ts";
 
 export class UnitModel {
   static async findAll() {
@@ -30,7 +31,7 @@ export class UnitModel {
 
   static async toggleActive(id: number) {
     const unit = await this.findById(id);
-    if (!unit) throw new Error("Unit not found");
+    if (!unit) throw new NotFoundError("Unidade não encontrada");
     return db().unit.update({ 
       where: { id }, 
       data: { isActive: !unit.isActive } 

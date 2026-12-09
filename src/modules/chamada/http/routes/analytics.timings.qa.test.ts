@@ -11,6 +11,7 @@ const prismaMock: any = {
   unit: { findMany: vi.fn() },
   room: { findMany: vi.fn() },
 };
+import "../../../../test/registerChamadaPermissions.ts";
 vi.mock("../../../../platform/db/prisma.ts", () => ({ db: () => prismaMock }));
 
 const analytics = (await import("./analytics.ts")).default;

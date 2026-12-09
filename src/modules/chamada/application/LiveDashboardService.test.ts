@@ -38,3 +38,15 @@ describe("LiveDashboardService.get", () => {
     expect(model.tickets).toHaveBeenCalledTimes(2);
   });
 });
+
+describe("LiveDashboardService: cache por empresa", () => {
+  it("a mesma unidade em empresas diferentes não compartilha cache (nenhum dado de A serve B)", async () => {
+    const { runWithTenant } = await import("../../../platform/tenant/tenantContext.ts");
+    await runWithTenant(1, () => LiveDashboardService.get(1));
+    await runWithTenant(2, () => LiveDashboardService.get(1));
+    expect(model.tickets).toHaveBeenCalledTimes(2);
+    await runWithTenant(1, () => LiveDashboardService.get(1));
+    await runWithTenant(2, () => LiveDashboardService.get(1));
+    expect(model.tickets).toHaveBeenCalledTimes(2);
+  });
+});

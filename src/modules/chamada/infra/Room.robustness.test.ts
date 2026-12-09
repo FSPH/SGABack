@@ -137,7 +137,9 @@ describe("7. Expiração com atendimento ativo", () => {
     expect(sql.toLowerCase()).toContain("not exists");
     expect(sql).toContain('FROM "tickets"');
     expect(sql).toContain("RETURNING"); // continua atômico (DELETE ... RETURNING)
-    const [, cutoff, hardCutoff, startOfDay] = dbMock.$queryRaw.mock.calls[0] as [unknown, Date, Date, Date];
+    // parâmetros: cutoff, empresa (sala), hardCutoff, empresa (senha), início do dia
+    const [, cutoff, empresaSala, hardCutoff, empresaSenha, startOfDay] = dbMock.$queryRaw.mock.calls[0] as [unknown, Date, number, Date, number, Date];
+    expect([empresaSala, empresaSenha]).toEqual([1, 1]);
     expect(cutoff.getTime()).toBe(T0 - 90_000);
     expect(hardCutoff.getTime()).toBe(T0 - 30 * 60_000); // teto absoluto: depois disso expira mesmo com senha ativa
     expect(startOfDay).toBeInstanceOf(Date);

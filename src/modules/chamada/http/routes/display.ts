@@ -1,15 +1,15 @@
 import { Hono } from "hono";
 import { DisplayController } from "../controllers/DisplayController.ts";
 import { db } from "../../../../platform/db/prisma.ts";
-
+import { identifyPanelParam, tenantFromEmpresaSlug, tenantFromResources } from "../middleware/publicTenant.ts";
 
 const display = new Hono();
 
-// display.use(authMiddleware);
+// Rotas PÚBLICAS (painel/APK, sem login): a empresa vem do recurso (painel) ou do slug da empresa; ver publicTenant.ts.
 
-// ─── Rota PÚBLICA: lista painéis para seleção no APK (sem auth) ───────────────
-// Expõe apenas id e name — sem dados sensíveis.
-display.get("/panels", async (c) => {
+// ─── Lista painéis ativos de UMA empresa para seleção no APK (?empresa=<slug>) ────────────────────────────
+// Expõe apenas id, name e media_type — sem dados sensíveis.
+display.get("/panels", tenantFromEmpresaSlug, async (c) => {
   try {
     const panels = await db().displaySettings.findMany({
       where: { isActive: true },
@@ -24,7 +24,7 @@ display.get("/panels", async (c) => {
   }
 });
 
-// Get display data for a specific panel or overall
-display.get("/:panelId?", DisplayController.getDisplayData);
+// Get display data for a specific panel (o id do painel resolve a empresa)
+display.get("/:panelId?", tenantFromResources(identifyPanelParam), DisplayController.getDisplayData);
 
 export default display;

@@ -7,8 +7,9 @@ const prismaMock: any = {
 };
 vi.mock("../../../../platform/db/prisma.ts", () => ({ db: () => prismaMock }));
 vi.mock("../../infra/realtime/websocket.ts", () => ({ broadcastUpdate: vi.fn(), isOperatorConnected: vi.fn() }));
-vi.mock("../../../../platform/auth/authMiddleware.ts", () => ({ default: async (_c: any, next: any) => next() }));
-vi.mock("../../../../platform/auth/requireAdmin.ts", () => ({ requireAdminUnlessPublicRead: () => async (_c: any, next: any) => next() }));
+vi.mock("../../../../platform/auth/authMiddleware.ts", async () => ({
+  default: (await import("../../../../test/fakeAuth.ts")).fakeAuthMiddleware,
+}));
 
 const admin = (await import("./admin.ts")).default;
 const app = new Hono();

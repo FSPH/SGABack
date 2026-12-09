@@ -6,6 +6,7 @@ const ticketModel = { create: vi.fn(), countByServiceToday: vi.fn() };
 const prismaMock: any = {
   service: { findUnique: vi.fn() },
   totem: { findUnique: vi.fn() },
+  unit: { findUnique: vi.fn() },
   priorityType: { findUnique: vi.fn() },
   workflow: { findFirst: vi.fn() },
   $executeRaw: vi.fn(),
@@ -25,6 +26,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   prismaMock.service.findUnique.mockResolvedValue({ prefix: "A", name: "Doação", isActive: true, unitId: null });
   prismaMock.priorityType.findUnique.mockResolvedValue({ isActive: true });
+  prismaMock.unit.findUnique.mockResolvedValue({ isActive: true });
   prismaMock.totem.findUnique.mockResolvedValue({ isActive: true, unitId: 2 });
   prismaMock.workflow.findFirst.mockResolvedValue(null);
   ticketModel.countByServiceToday.mockResolvedValue(0);

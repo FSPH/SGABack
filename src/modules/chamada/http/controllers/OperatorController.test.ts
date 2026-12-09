@@ -45,26 +45,13 @@ vi.mock("../../application/SettingsService.ts", () => ({
     getAll: vi.fn(async () => ({ idle_timeout_s: 600, idle_warning_s: 60, heartbeat_interval_s: 15 })),
   },
 }));
-// A rota real aplica authMiddleware (chama o barramento externo); substituímos por um
-// passthrough que injeta o usuário a partir do header x-user (JSON).
-vi.mock("../../../../platform/auth/authMiddleware.ts", () => ({
-  default: async (c: any, next: any) => {
-    const raw = c.req.header("x-user");
-    if (raw) c.set("user", JSON.parse(raw));
-    const token = c.req.header("x-token");
-    if (token) c.set("authToken", token);
-    await next();
-  },
+// A rota real aplica authMiddleware (chama o barramento externo); substituímos por um fake que injeta o usuário (header x-user, JSON)
+// e as permissões (header x-perms; ausente = todas as da Chamada, "" = nenhuma). Ver src/test/fakeAuth.ts.
+vi.mock("../../../../platform/auth/authMiddleware.ts", async () => ({
+  default: (await import("../../../../test/fakeAuth.ts")).fakeAuthMiddleware,
 }));
 
-// RBAC de aplicação (barramento) é coberto em requireAdmin.test.ts; aqui só o encaixe na rota.
-const appAccess = vi.fn(async (_c: any, next: any) => next());
-const isAdminUser = vi.fn();
-vi.mock("../../../../platform/auth/requireAdmin.ts", () => ({
-  requireAppAccess: (c: any, next: any) => appAccess(c, next),
-  isAdminUser: (...args: any[]) => isAdminUser(...args),
-  default: async (_c: any, next: any) => next(),
-}));
+// RBAC (requirePermission) é coberto em requirePermission.test.ts e admin.permissions.test.ts; aqui o encaixe na rota.
 
 const operatorRoutes = (await import("../routes/operator.ts")).default;
 const { setTombstone, clearAllTombstones } = await import("../../application/OccupancyTombstones.ts");
@@ -84,18 +71,21 @@ const post = (path: string, body: unknown, user: unknown = { id: 5 }) =>
 
 beforeEach(() => {
   vi.resetAllMocks();
-  appAccess.mockImplementation(async (_c: any, next: any) => next());
   ticketModelMock.updateStatusIf.mockResolvedValue(true);
   clearAllTombstones();
 });
 
 describe("RBAC de aplicação e validação de :id em /api/operator", () => {
-  it("403 em qualquer rota quando o usuário não tem acesso à aplicação (requireAppAccess)", async () => {
-    appAccess.mockImplementation(async (c: any) => c.json({ message: "Sem acesso a esta aplicação" }, 403));
-    const res = await post("/rooms/1/claim", {});
+  it("403 em qualquer rota quando o usuário não tem a permissão chamada.operar", async () => {
+    const res = await buildApp().request("/api/operator/rooms/1/claim", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-user": JSON.stringify({ id: 5 }), "x-perms": "" },
+      body: "{}",
+    });
     expect(res.status).toBe(403);
     expect(roomModelMock.claim).not.toHaveBeenCalled();
-    expect((await get("/state?room_id=1")).status).toBe(403);
+    const st = await buildApp().request("/api/operator/state?room_id=1", { headers: { "x-user": JSON.stringify({ id: 5 }), "x-perms": "" } });
+    expect(st.status).toBe(403);
   });
 
   it("400 para :id não numérico em /rooms/:id/* e /tickets/:id/*", async () => {
@@ -140,19 +130,16 @@ describe("POST /rooms/:id/claim", () => {
         body: JSON.stringify({ is_admin: true }), // flag do corpo é ignorada
       });
 
-    it("admin (barramento) entra como ocupante extra: reexecuta o claim com allowOverMax e loga o override", async () => {
+    it("quem tem cadastros.salas.liberar entra como ocupante extra: reexecuta o claim com allowOverMax e loga o override", async () => {
       const log = vi.spyOn(console, "log").mockImplementation(() => {});
       roomModelMock.claim
         .mockResolvedValueOnce({ status: "full" })
         .mockResolvedValueOnce({ status: "ok", room: { id: 1 }, releasedRoomIds: [] });
       roomModelMock.formatWithOccupants.mockResolvedValue({ id: 1 });
-      isAdminUser.mockResolvedValue({ admin: true });
-
-      const res = await postAs({ "x-token": "tok" });
+      const res = await postAs({});
 
       expect(res.status).toBe(200);
       expect(roomModelMock.claim).toHaveBeenNthCalledWith(2, 1, 5, undefined, { allowOverMax: true });
-      expect(isAdminUser).toHaveBeenCalledWith("tok", { id: 5 }, undefined);
       expect(log).toHaveBeenCalledWith("[claimRoom] admin override room=1 operatorId=5");
       expect(roomEvents.claimed).toHaveBeenCalledWith(1, 5);
       log.mockRestore();
@@ -160,50 +147,30 @@ describe("POST /rooms/:id/claim", () => {
 
     it("não-admin continua com 409 ROOM_FULL (sem segundo claim)", async () => {
       roomModelMock.claim.mockResolvedValue({ status: "full" });
-      isAdminUser.mockResolvedValue({ admin: false, reason: "x" });
-      const res = await postAs({ "x-token": "tok" });
+      const res = await postAs({ "x-perms": "chamada.operar" });
       expect(res.status).toBe(409);
       expect((await res.json()).code).toBe("ROOM_FULL");
       expect(roomModelMock.claim).toHaveBeenCalledTimes(1);
     });
 
-    it("barramento indisponível => fail-closed: 409 ROOM_FULL, sem 500", async () => {
-      const err = vi.spyOn(console, "error").mockImplementation(() => {});
-      roomModelMock.claim.mockResolvedValue({ status: "full" });
-      isAdminUser.mockRejectedValue(new Error("barramento respondeu 503"));
-      const res = await postAs({ "x-token": "tok" });
-      expect(res.status).toBe(409);
-      expect((await res.json()).code).toBe("ROOM_FULL");
-      expect(roomModelMock.claim).toHaveBeenCalledTimes(1);
-      err.mockRestore();
-    });
-
-    it("sem token => não consulta o barramento e mantém ROOM_FULL", async () => {
-      roomModelMock.claim.mockResolvedValue({ status: "full" });
-      const res = await postAs({});
-      expect(res.status).toBe(409);
-      expect(isAdminUser).not.toHaveBeenCalled();
-    });
-
-    it("sala não cheia não consulta o barramento", async () => {
+    it("sala não cheia: um só claim, sem override", async () => {
       roomModelMock.claim.mockResolvedValue({ status: "ok", room: { id: 1 }, releasedRoomIds: [] });
       roomModelMock.formatWithOccupants.mockResolvedValue({ id: 1 });
-      expect((await postAs({ "x-token": "tok" })).status).toBe(200);
-      expect(isAdminUser).not.toHaveBeenCalled();
+      expect((await postAs({})).status).toBe(200);
+      expect(roomModelMock.claim).toHaveBeenCalledTimes(1);
     });
 
     it("admin em sala inativa ou com senha em outra sala: recusa do 2º claim é mantida", async () => {
-      isAdminUser.mockResolvedValue({ admin: true });
       roomModelMock.claim
         .mockResolvedValueOnce({ status: "full" })
         .mockResolvedValueOnce({ status: "inactive" });
-      const inactive = await postAs({ "x-token": "tok" });
+      const inactive = await postAs({});
       expect((await inactive.json()).code).toBe("ROOM_INACTIVE");
 
       roomModelMock.claim
         .mockResolvedValueOnce({ status: "full" })
         .mockResolvedValueOnce({ status: "already_in_other_room", roomName: "Sala 2" });
-      const other = await postAs({ "x-token": "tok" });
+      const other = await postAs({});
       expect((await other.json()).code).toBe("ALREADY_IN_OTHER_ROOM");
     });
   });

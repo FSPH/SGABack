@@ -1,11 +1,14 @@
 import { Prisma } from "@prisma/client";
 import { db } from "../../../platform/db/prisma.ts";
+import { currentEmpresaId } from "../../../platform/tenant/tenantContext.ts";
 import type { AnalyticsFilters, Period } from "../domain/analytics/filters.ts";
 import type { CohortRow } from "../domain/analytics/sla.ts";
 import type { TimelineEvent } from "../domain/analytics/workflowTimings.ts";
 
 /**
  * Consultas do analytics. Todo SQL é parametrizado (Prisma.sql / tagged template), sem concatenação.
+ * MULTI-TENANT: cada statement filtra `empresa_operadora_id` da empresa do contexto (raw SQL não passa pela extensão do Prisma);
+ * o teste de arquitetura (architecture.test.ts) falha se um statement sobre tabela escopada não citá-lo.
  * Colunas de `tickets` em camelCase ("createdAt") vs snake_case seguem o schema.prisma real.
  * `tickets.createdAt/called_at/...` são `timestamp` SEM tz gravados em UTC: as fronteiras são enviadas
  * como texto 'YYYY-MM-DD HH:MM:SS.mmm' com cast ::timestamp (evita conversão pelo fuso da sessão).
@@ -48,6 +51,10 @@ function ticketConditions(f: AnalyticsFilters): Prisma.Sql[] {
   return c;
 }
 
+/** Condições adicionais (` AND a AND b`) após o filtro de empresa que cada statement já traz. */
+const andOf = (conds: Prisma.Sql[]) => (conds.length ? Prisma.sql` AND ${Prisma.join(conds, " AND ")}` : Prisma.empty);
+
+/** WHERE só com as condições (para subconsultas sem tabela escopada própria, ex.: o filtro de hora sobre `x.local_ts`). */
 const whereOf = (conds: Prisma.Sql[]) => (conds.length ? Prisma.sql`WHERE ${Prisma.join(conds, " AND ")}` : Prisma.empty);
 
 function hourCondition(f: AnalyticsFilters, localTs: Prisma.Sql): Prisma.Sql[] {
@@ -72,6 +79,7 @@ export class AnalyticsModel {
   static async fetchCohort(
     f: AnalyticsFilters, period: Period, useEvents: boolean
   ): Promise<{ rows: CohortRow[]; truncated: boolean }> {
+    const empresaId = currentEmpresaId();
     const local = Prisma.sql`((t."createdAt" AT TIME ZONE 'UTC') AT TIME ZONE ${f.timezone}::text)`;
     const conds = [
       Prisma.sql`t."createdAt" >= ${naive(period.fromUtc)}::timestamp`,
@@ -87,7 +95,7 @@ export class AnalyticsModel {
           SELECT MIN(e.occurred_at) FILTER (WHERE e.event_type = 'called') AS first_called,
                  MIN(e.occurred_at) FILTER (WHERE e.event_type = 'started') AS first_started,
                  BOOL_OR(e.event_type = 'created') AS has_events
-          FROM ticket_events e WHERE e.ticket_id = t.id
+          FROM ticket_events e WHERE e.ticket_id = t.id AND e.empresa_operadora_id = ${empresaId}
         ) ev ON true`
       : Prisma.empty;
 
@@ -99,9 +107,9 @@ export class AnalyticsModel {
              t.customer_name AS "customerName",
              ${eventsSelect}
       FROM tickets t
-      JOIN services s ON s.id = t.service_id
+      JOIN services s ON s.id = t.service_id AND s.empresa_operadora_id = ${empresaId}
       ${eventsJoin}
-      ${whereOf(conds)}
+      WHERE t.empresa_operadora_id = ${empresaId}${andOf(conds)}
       ORDER BY t."createdAt" ASC, t.id ASC
       LIMIT ${COHORT_LIMIT + 1}
     `));
@@ -145,13 +153,14 @@ export class AnalyticsModel {
   static async fetchTimelineEvents(
     f: AnalyticsFilters, period: Period
   ): Promise<{ events: TimelineEvent[]; truncated: boolean }> {
+    const empresaId = currentEmpresaId();
     const local = Prisma.sql`((t."createdAt" AT TIME ZONE 'UTC') AT TIME ZONE ${f.timezone}::text)`;
     const conds = [
       Prisma.sql`t."createdAt" >= ${naive(period.fromUtc)}::timestamp`,
       Prisma.sql`t."createdAt" < ${naive(period.toUtc)}::timestamp`,
       ...ticketConditions({ ...f, operatorId: undefined }),
       ...hourCondition(f, local),
-      Prisma.sql`EXISTS (SELECT 1 FROM ticket_events ce WHERE ce.ticket_id = t.id AND ce.event_type = 'created')`,
+      Prisma.sql`EXISTS (SELECT 1 FROM ticket_events ce WHERE ce.ticket_id = t.id AND ce.event_type = 'created' AND ce.empresa_operadora_id = ${empresaId})`,
     ];
     const raw = await this.run((tx) => tx.$queryRaw<any[]>(Prisma.sql`
       SELECT e.id, e.ticket_id AS "ticketId", tk.workflow_id AS "workflowId", tk.service_id AS "serviceId", tk."createdAt" AS "ticketCreatedAt",
@@ -159,11 +168,11 @@ export class AnalyticsModel {
       FROM (
         SELECT t.id, t.workflow_id, t.service_id, t."createdAt"
         FROM tickets t
-        ${whereOf(conds)}
+        WHERE t.empresa_operadora_id = ${empresaId}${andOf(conds)}
         ORDER BY t."createdAt" ASC, t.id ASC
         LIMIT ${COHORT_LIMIT + 1}
       ) tk
-      JOIN ticket_events e ON e.ticket_id = tk.id
+      JOIN ticket_events e ON e.ticket_id = tk.id AND e.empresa_operadora_id = ${empresaId}
       ORDER BY e.ticket_id ASC, e.occurred_at ASC, e.id ASC
     `));
     return AnalyticsModel.toTimeline(raw);
@@ -206,7 +215,7 @@ export class AnalyticsModel {
     const rows = await db().$queryRaw<any[]>(Prisma.sql`
       SELECT w.id AS "workflowId", w.name AS "workflowName", ws.step_order AS "stepOrder", ws.name AS "stepName"
       FROM workflows w LEFT JOIN workflow_steps ws ON ws.workflow_id = w.id
-      WHERE w.id IN (${Prisma.join(workflowIds)})
+      WHERE w.empresa_operadora_id = ${currentEmpresaId()} AND w.id IN (${Prisma.join(workflowIds)})
     `);
     for (const r of rows) {
       workflows.set(Number(r.workflowId), String(r.workflowName));
@@ -223,7 +232,8 @@ export class AnalyticsModel {
     if (ids.length === 0) return out;
     try {
       const rows = await db().$queryRaw<Array<{ operatorId: number; name: string }>>(Prisma.sql`
-        SELECT operator_id AS "operatorId", name FROM operator_directory WHERE operator_id IN (${Prisma.join(ids)})
+        SELECT operator_id AS "operatorId", name FROM operator_directory
+        WHERE empresa_operadora_id = ${currentEmpresaId()} AND operator_id IN (${Prisma.join(ids)})
       `);
       for (const r of rows) out.set(Number(r.operatorId), String(r.name));
     } catch (e) {
@@ -246,7 +256,7 @@ export class AnalyticsModel {
 
   /** Primeira data com eventos registrados (null se a tabela estiver vazia). */
   static async eventsSince(): Promise<Date | null> {
-    const res = await db().$queryRaw<Array<{ since: Date | null }>>`SELECT MIN(occurred_at) AS since FROM ticket_events`;
+    const res = await db().$queryRaw<Array<{ since: Date | null }>>`SELECT MIN(occurred_at) AS since FROM ticket_events WHERE empresa_operadora_id = ${currentEmpresaId()}`;
     return res[0]?.since ?? null;
   }
 
@@ -254,6 +264,7 @@ export class AnalyticsModel {
   static async fetchDemand(
     f: AnalyticsFilters, metric: DemandMetric, useEvents: boolean
   ): Promise<DemandRow[]> {
+    const empresaId = currentEmpresaId();
     const tz = f.timezone;
     const tconds = ticketConditions(f);
     const from = naive(f.fromUtc);
@@ -264,7 +275,7 @@ export class AnalyticsModel {
       const local = Prisma.sql`((t."createdAt" AT TIME ZONE 'UTC') AT TIME ZONE ${tz}::text)`;
       source = Prisma.sql`
         SELECT ${local} AS local_ts FROM tickets t
-        ${whereOf([
+        WHERE t.empresa_operadora_id = ${empresaId}${andOf([
           Prisma.sql`t."createdAt" >= ${from}::timestamp`, Prisma.sql`t."createdAt" < ${to}::timestamp`, ...tconds,
         ])}`;
     } else {
@@ -273,19 +284,19 @@ export class AnalyticsModel {
       const fallbackStatus = metric === "finished" ? [Prisma.sql`t.status IN ('finished', 'unfit')`] : [];
       const fallbackLocal = Prisma.sql`((${fallbackCol} AT TIME ZONE 'UTC') AT TIME ZONE ${tz}::text)`;
       const fallbackNoEvents = useEvents
-        ? [Prisma.sql`NOT EXISTS (SELECT 1 FROM ticket_events ce WHERE ce.ticket_id = t.id AND ce.event_type = 'created')`]
+        ? [Prisma.sql`NOT EXISTS (SELECT 1 FROM ticket_events ce WHERE ce.ticket_id = t.id AND ce.event_type = 'created' AND ce.empresa_operadora_id = ${empresaId})`]
         : [];
       const fromTickets = Prisma.sql`
         SELECT ${fallbackLocal} AS local_ts FROM tickets t
-        ${whereOf([
+        WHERE t.empresa_operadora_id = ${empresaId}${andOf([
           Prisma.sql`${fallbackCol} >= ${from}::timestamp`, Prisma.sql`${fallbackCol} < ${to}::timestamp`,
           ...fallbackStatus, ...fallbackNoEvents, ...tconds,
         ])}`;
       if (useEvents) {
         source = Prisma.sql`
           SELECT (e.occurred_at AT TIME ZONE ${tz}::text) AS local_ts
-          FROM ticket_events e JOIN tickets t ON t.id = e.ticket_id
-          ${whereOf([
+          FROM ticket_events e JOIN tickets t ON t.id = e.ticket_id AND t.empresa_operadora_id = ${empresaId}
+          WHERE e.empresa_operadora_id = ${empresaId}${andOf([
             Prisma.sql`e.event_type = ${eventType}`,
             Prisma.sql`e.occurred_at >= ${from + "+00"}::timestamptz`,
             Prisma.sql`e.occurred_at < ${to + "+00"}::timestamptz`,

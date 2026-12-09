@@ -11,7 +11,9 @@ import { broadcastUpdate } from "../../infra/realtime/websocket.ts";
 import { RoomEvents } from "../../application/RoomEvents.ts";
 import { SettingsService } from "../../application/SettingsService.ts";
 import { getTombstone, setTombstone } from "../../application/OccupancyTombstones.ts";
-import { isAdminUser } from "../../../../platform/auth/requireAdmin.ts";
+import { hasPermission } from "../../../../platform/auth/requirePermission.ts";
+import { currentEmpresaId } from "../../../../platform/tenant/tenantContext.ts";
+import { CHAMADA_PERMISSION } from "../../domain/permissions.ts";
 import { getStartOfToday } from "../../domain/dateUtils.ts";
 import { TicketEventRecorder } from "../../application/TicketEventRecorder.ts";
 import { authenticatedOperatorName, firstName } from "../../domain/operatorName.ts";
@@ -152,17 +154,12 @@ function claimErrorResponse(c: Context, result: Exclude<ClaimResult, { status: "
   return c.json({ error: "Essa sala já está com o número máximo de operadores", code: "ROOM_FULL" }, 409);
 }
 
-/** Admin pelo barramento. Fail-closed: sem token, barramento indisponível ou erro => não-admin (log sem PII). */
-async function isAdminForRoomOverride(c: Context): Promise<boolean> {
-  const token = c.get("authToken") as string | undefined;
-  if (!token) return false;
-  try {
-    const check = await isAdminUser(token, c.get("user"), c.req.header("user-agent") || undefined);
-    return check.admin;
-  } catch (e) {
-    console.error(`[claimRoom] verificação de admin indisponível: ${e instanceof Error ? e.message : String(e)}`);
-    return false;
-  }
+/**
+ * Quem pode entrar como ocupante EXTRA numa sala lotada: tem `cadastros.salas.liberar` (no modo barramento, só o administrador).
+ * Fail-closed: sem contexto de autenticação ou fonte de permissões indisponível => false (log sem PII, dentro de hasPermission).
+ */
+function canOverrideRoomLimit(c: Context): Promise<boolean> {
+  return hasPermission(c, CHAMADA_PERMISSION.CADASTROS_SALAS_LIBERAR);
 }
 
 /** Chamar senha exige ocupação válida da sala (nunca ocupa implicitamente). */
@@ -215,9 +212,9 @@ export class OperatorController {
     const operatorName = resolveOperatorName(c, body?.operator_name);
 
     let claimed = await RoomModel.claim(id, operatorId, operatorName);
-    // Sala lotada: administrador (decidido SÓ pelo barramento, só quando necessário) entra como ocupante extra.
+    // Sala lotada: quem tem cadastros.salas.liberar (administrador; decidido só quando necessário) entra como ocupante extra.
     // O novo claim reavalia tudo sob o lock da sala/operador (sem corrida).
-    if (claimed.status === "full" && (await isAdminForRoomOverride(c))) {
+    if (claimed.status === "full" && (await canOverrideRoomLimit(c))) {
       claimed = await RoomModel.claim(id, operatorId, operatorName, { allowOverMax: true });
       if (claimed.status === "ok") console.log(`[claimRoom] admin override room=${id} operatorId=${operatorId}`);
     }
@@ -399,10 +396,12 @@ export class OperatorController {
         AND status IN ('finished', 'unfit') 
         AND finished_at >= $2
         AND started_at IS NOT NULL
+        AND empresa_operadora_id = $3
     `;
+    const empresaId = currentEmpresaId();
     const avgResult = operatorId
-      ? await prisma.$queryRawUnsafe<{ avg_seconds: number }[]>(avgQueryBase + ` AND operator_id = $3`, roomId, startOfDay, operatorId)
-      : await prisma.$queryRawUnsafe<{ avg_seconds: number }[]>(avgQueryBase, roomId, startOfDay);
+      ? await prisma.$queryRawUnsafe<{ avg_seconds: number }[]>(avgQueryBase + ` AND operator_id = $4`, roomId, startOfDay, empresaId, operatorId)
+      : await prisma.$queryRawUnsafe<{ avg_seconds: number }[]>(avgQueryBase, roomId, startOfDay, empresaId);
 
     // Fila da sala = só senhas dos serviços vinculados a ela (sem vínculo => fila vazia)
     const roomServiceIds = await getRoomServiceIds(roomId);

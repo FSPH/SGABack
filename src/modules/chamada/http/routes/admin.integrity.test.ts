@@ -9,9 +9,13 @@ const tx: any = {
   displayPanelService: { createMany: vi.fn() },
   displayPanelRoom: { createMany: vi.fn() },
 };
+// Checagem de empresa (assertTenantRefs/requireInTenant): todo id informado "existe" na empresa do contexto.
+const countAll = { count: async ({ where }: any) => (Array.isArray(where.id?.in) ? where.id.in.length : 1) };
 const prismaMock: any = {
-  unit: { delete: vi.fn() },
-  service: { delete: vi.fn(), findUnique: vi.fn() },
+  unit: { delete: vi.fn(), ...countAll },
+  room: { ...countAll },
+  totem: { ...countAll },
+  service: { delete: vi.fn(), findUnique: vi.fn(), ...countAll },
   serviceCancelReason: { findMany: vi.fn() },
   workflow: { findUnique: vi.fn() },
   displaySettings: { findUnique: vi.fn(), update: vi.fn() },
@@ -24,8 +28,9 @@ vi.mock("../../../../platform/db/prisma.ts", () => ({ db: () => prismaMock }));
 const totemModel = { findById: vi.fn(), update: vi.fn() };
 vi.mock("../../infra/Totem.ts", () => ({ TotemModel: totemModel }));
 vi.mock("../../infra/realtime/websocket.ts", () => ({ broadcastUpdate: vi.fn(), isOperatorConnected: vi.fn() }));
-vi.mock("../../../../platform/auth/authMiddleware.ts", () => ({ default: async (_c: any, next: any) => next() }));
-vi.mock("../../../../platform/auth/requireAdmin.ts", () => ({ requireAdminUnlessPublicRead: () => async (_c: any, next: any) => next() }));
+vi.mock("../../../../platform/auth/authMiddleware.ts", async () => ({
+  default: (await import("../../../../test/fakeAuth.ts")).fakeAuthMiddleware,
+}));
 
 const { default: admin, parsePriorityExtras, logoUrlError } = await import("./admin.ts");
 const app = new Hono();

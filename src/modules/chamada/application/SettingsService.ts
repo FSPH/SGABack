@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { SystemSettingModel } from "../infra/SystemSetting.ts";
+import { currentEmpresaId } from "../../../platform/tenant/tenantContext.ts";
 
 /** Intervalo (s) do heartbeat do cliente. Constante exposta; não configurável. */
 export const HEARTBEAT_INTERVAL_S = 15;
@@ -51,15 +52,24 @@ export class SettingsValidationError extends Error {
   }
 }
 
-let cache: { at: number; value: SettingsDTO } | null = null;
+/** Cache por empresa: as configurações são de cada empresa (nunca uma entrada serve a outra). */
+const caches = new Map<number, { at: number; value: SettingsDTO }>();
 
 export class SettingsService {
+  /** Descarta o cache da empresa do contexto (após gravar as configurações dela). */
   static invalidate() {
-    cache = null;
+    caches.delete(currentEmpresaId());
   }
 
-  /** Defaults sobrepostos pelas linhas do banco (sem exigir linhas pré-existentes). */
+  /** Descarta o cache de todas as empresas (uso em testes). */
+  static invalidateAll() {
+    caches.clear();
+  }
+
+  /** Defaults sobrepostos pelas linhas do banco da empresa (sem exigir linhas pré-existentes: empresa nova usa os defaults). */
   static async getAll(): Promise<SettingsDTO> {
+    const empresaId = currentEmpresaId();
+    const cache = caches.get(empresaId);
     if (cache && Date.now() - cache.at < CACHE_TTL_MS) return cache.value;
 
     const rows = await SystemSettingModel.findAll();
@@ -77,7 +87,7 @@ export class SettingsService {
       heartbeat_interval_s: HEARTBEAT_INTERVAL_S,
       updated_at: updatedAt ? updatedAt.toISOString() : null,
     };
-    cache = { at: Date.now(), value };
+    caches.set(empresaId, { at: Date.now(), value });
     return value;
   }
 

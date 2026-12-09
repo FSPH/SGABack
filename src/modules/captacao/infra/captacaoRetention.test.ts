@@ -273,7 +273,7 @@ describe("nome do doador na senha do check-in (tickets.customer_name)", () => {
     const [clear] = clearsOf();
     expect(clear.sql).toMatch(/SET "customer_name" = NULL/);
     expect(clear.sql).not.toMatch(/SET "ticket_id"/);
-    expect(clear.values).toEqual([501]);
+    expect(clear.values).toEqual([1, 501]);
     expect(prismaMock.$transaction).toHaveBeenCalledTimes(1);
   });
 
@@ -297,12 +297,12 @@ describe("nome do doador na senha do check-in (tickets.customer_name)", () => {
     expect(r.ticketNamesCleared).toBe(3);
     const [q] = clearsOf();
     expect(q.sql).toMatch(/"customer_name" IS NOT NULL\s+AND "createdAt" < \?/);
-    expect(q.values).toEqual([new Date(NOW.getTime() - DAY), 41]);
+    expect(q.values).toEqual([new Date(NOW.getTime() - DAY), 1, 41]);
 
     process.env.CAPTACAO_TICKET_NAME_RETENTION_DAYS = "5";
     prismaMock.$executeRaw.mockClear();
     await runRetention(NOW);
-    expect(clearsOf()[0].values).toEqual([new Date(NOW.getTime() - 5 * DAY), 41]);
+    expect(clearsOf()[0].values).toEqual([new Date(NOW.getTime() - 5 * DAY), 1, 41]);
     delete process.env.CAPTACAO_TICKET_NAME_RETENTION_DAYS;
   });
 
@@ -315,7 +315,7 @@ describe("nome do doador na senha do check-in (tickets.customer_name)", () => {
     const txClears = tx.$executeRaw.mock.calls.map(sqlOf).filter((q: any) => q.sql.includes('UPDATE "tickets"'));
     expect(txClears).toHaveLength(1);
     expect(txClears[0].sql).not.toMatch(/createdAt/);
-    expect(txClears[0].values).toEqual([501]);
+    expect(txClears[0].values).toEqual([1, 501]);
     // vínculo lido pela tx, restrito aos ids do lote
     const txLinkReads = tx.captacaoAgendamento.findMany.mock.calls.filter(([a]: any) => a?.select?.ticketId);
     expect(txLinkReads.map(([a]: any) => a.where)).toEqual([{ id: { in: [1, 2] }, ticketId: { not: null } }]);
@@ -333,12 +333,12 @@ describe("nome do doador na senha do check-in (tickets.customer_name)", () => {
     const r = await runRetention(NOW);
     expect(r.ticketNamesCleared).toBe(1007);
     const qs = clearsOf();
-    expect(qs.map((q: any) => q.values.length - 1)).toEqual([1000, 1000, 100]);
+    expect(qs.map((q: any) => q.values.length - 2)).toEqual([1000, 1000, 100]);
     for (const q of qs) {
       expect(q.sql).toMatch(/"customer_name" IS NOT NULL\s+AND "createdAt" < \?/);
       expect(q.values[0]).toEqual(new Date(NOW.getTime() - DAY));
     }
-    const ids = qs.flatMap((q: any) => q.values.slice(1));
+    const ids = qs.flatMap((q: any) => q.values.slice(2));
     expect(new Set(ids).size).toBe(2100);
     // a leitura de vínculos para a limpeza por idade não filtra por agendamento (todas as senhas de agendados)
     const ageRead = prismaMock.captacaoAgendamento.findMany.mock.calls.filter(([a]: any) => a?.select?.ticketId && !a.where.id);

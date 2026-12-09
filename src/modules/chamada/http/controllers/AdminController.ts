@@ -136,7 +136,7 @@ export class AdminController {
       OR: [
         { ticketNumber: { contains: search, mode: "insensitive" } },
         { service: { name: { contains: search, mode: "insensitive" } } },
-        // Busca pelo nome do usuário: só administradores chegam aqui (a rota exige requireAdmin).
+        // Busca pelo nome do usuário: só quem tem acompanhamento.historico.ler chega aqui.
         { customerName: { contains: search, mode: "insensitive" } },
       ],
     };

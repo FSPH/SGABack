@@ -42,7 +42,15 @@ export default tseslint.config(
     files: ["src/modules/chamada/**/*.ts"],
     ignores: ["**/*.test.ts"],
     rules: {
-      "no-restricted-imports": ["error", { patterns: [{ group: ["**/captacao/**"], message: "chamada não importa modules/captacao/**" }] }],
+      "no-restricted-imports": [
+        "error",
+        {
+          patterns: [
+            { group: ["**/captacao/**"], message: "chamada não importa modules/captacao/**" },
+            { group: ["**/identidade/**"], message: "chamada não importa modules/identidade/**" },
+          ],
+        },
+      ],
     },
   },
   {
@@ -58,8 +66,31 @@ export default tseslint.config(
               group: ["**/chamada/**", "!**/chamada/public", "!**/chamada/public/**"],
               message: "captacao só importa da chamada via modules/chamada/public",
             },
+            { group: ["**/identidade/**"], message: "captacao não importa modules/identidade/**" },
           ],
         },
+      ],
+    },
+  },
+  {
+    // Identidade só importa a platform (nunca Chamada/Captação).
+    files: ["src/modules/identidade/**/*.ts"],
+    ignores: ["**/*.test.ts"],
+    rules: {
+      "no-restricted-imports": [
+        "error",
+        { patterns: [{ group: ["**/chamada/**", "**/captacao/**"], message: "identidade só importa platform/** (não importa chamada/captacao)" }] },
+      ],
+    },
+  },
+  {
+    // dbUnscoped() (sem filtro de tenant) só na allowlist (espelho de DBUNSCOPED_ALLOWLIST em src/architecture.test.ts).
+    files: ["src/**/*.ts"],
+    ignores: ["**/*.test.ts", "src/modules/identidade/infra/**", "src/platform/tenant/**", "src/platform/db/**", "src/modules/chamada/http/middleware/publicTenant.ts"],
+    rules: {
+      "no-restricted-syntax": [
+        "error",
+        { selector: "Identifier[name='dbUnscoped']", message: "dbUnscoped() só em identidade/infra, platform/tenant|db e scripts (isolamento por empresa)" },
       ],
     },
   },

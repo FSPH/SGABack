@@ -15,17 +15,17 @@ const dashboardController = { getSummary: ok, getPerformance: ok };
 
 vi.mock("../../infra/Ticket.ts", () => ({ TicketModel: ticketModelMock }));
 vi.mock("../../infra/Ticket", () => ({ TicketModel: ticketModelMock }));
-vi.mock("../../../../platform/db/prisma.ts", () => ({ db: () => prismaMock }));
+// Resolver público de tenant (dbUnscoped): a senha "existe" quando o findById simulado devolve algo; pertence à empresa 1 (ativa).
+const unscopedMock = {
+  ticket: { findUnique: async () => ((await ticketModelMock.findById()) ? { empresaOperadoraId: 1, empresaOperadora: { isActive: true } } : null) },
+};
+vi.mock("../../../../platform/db/prisma.ts", () => ({ db: () => prismaMock, dbUnscoped: () => unscopedMock }));
 vi.mock("../../infra/realtime/websocket.ts", () => ({ broadcastUpdate: vi.fn(), isOperatorConnected: vi.fn() }));
 vi.mock("../../infra/realtime/websocket", () => ({ broadcastUpdate: vi.fn(), isOperatorConnected: vi.fn() }));
 vi.mock("../controllers/WorkflowController.ts", () => ({ WorkflowController: workflowController }));
 vi.mock("../controllers/DashboardController.ts", () => ({ DashboardController: dashboardController }));
-vi.mock("../../../../platform/auth/authMiddleware.ts", () => ({
-  default: async (c: any, next: any) => {
-    c.set("user", { id: 1 });
-    c.set("authToken", `h.${Buffer.from(JSON.stringify({ groups_ids: [3] })).toString("base64url")}.s`);
-    await next();
-  },
+vi.mock("../../../../platform/auth/authMiddleware.ts", async () => ({
+  default: (await import("../../../../test/fakeAuth.ts")).barramentoLinksAuthMiddleware,
 }));
 
 const workflows = (await import("./workflows.ts")).default;

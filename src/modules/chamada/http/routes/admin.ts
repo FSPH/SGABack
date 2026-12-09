@@ -9,7 +9,7 @@ import { TotemModel } from "../../infra/Totem.ts";
 import { db } from "../../../../platform/db/prisma.ts";
 import { broadcastUpdate } from "../../infra/realtime/websocket.ts";
 import authMiddleware from "../../../../platform/auth/authMiddleware.ts";
-import { requireAdminUnlessPublicRead } from "../../../../platform/auth/requireAdmin.ts";
+import { PERM as P, requireReferenceRead as ref, requirePermission as perm } from "../middleware/guards.ts";
 import { requireNumericId } from "../../../../platform/http/params.ts";
 import { SettingsService } from "../../application/SettingsService.ts";
 import { SettingsController } from "../controllers/SettingsController.ts";
@@ -19,7 +19,9 @@ import { SCHEDULED_PRIORITY_CODE } from "../../domain/types.ts";
 import { bodyLimit } from "hono/body-limit";
 import { prismaCode } from "../../../../platform/db/prismaErrors.ts";
 import { uniqueIds } from "../../domain/ids.ts";
+import { assertTenantRefs, requireInTenant } from "../../infra/tenantRefs.ts";
 import { MEDIA_TYPES } from "../../domain/domains.ts";
+import { currentEmpresaId } from "../../../../platform/tenant/tenantContext.ts";
 
 /**
  * Exclusão barrada pelas FKs RESTRICT (histórico de senhas, serviços, etapas de workflow, agendas de captação):
@@ -40,31 +42,17 @@ async function deleteOrConflict(remove: () => Promise<unknown>, message: string)
 const admin = new Hono<{ Bindings: { DATABASE_URL: string } }>();
 
 admin.use(authMiddleware);
-/**
- * Allowlist de leituras mínimas consumidas por telas não-admin (fail-closed: tudo o que não
- * estiver aqui, e toda mutação, exige administrador). Exige apenas acesso à aplicação.
- * Consumidores: Operator (units/services/rooms), Totem (totems/:id, priority-types, units),
- * TotemSelection (totems, units, services), DisplayPanelsList (display-panels).
- */
-export const PUBLIC_READ_ROUTES: readonly RegExp[] = [
-  /^\/api\/admin\/units\/?$/,
-  /^\/api\/admin\/services\/?$/,
-  /^\/api\/admin\/rooms\/?$/,
-  /^\/api\/admin\/totems\/?$/,
-  /^\/api\/admin\/totems\/\d+\/?$/,
-  /^\/api\/admin\/priority-types\/?$/,
-  /^\/api\/admin\/display-panels\/?$/,
-];
-
-// RBAC: administrador por padrão; só as leituras da allowlist exigem apenas acesso à aplicação
-admin.use(requireAdminUnlessPublicRead(PUBLIC_READ_ROUTES));
+// RBAC por permissão (modules/chamada/domain/permissions.ts), verificada em CADA rota abaixo. Leituras de referência (units, services,
+// rooms, totems/:id, priority-types, display-panels) aceitam também app.acessar + admin.referencias.ler (telas de operação); o resto exige a
+// permissão específica. O default fail-closed é app.acessar; o teste admin.permissions.test.ts garante que toda rota tem sua permissão.
+admin.use(perm(P.APP_ACESSAR));
 
 // ── Settings ──────────────────────────────────────────────────────────────────
-admin.get("/settings", SettingsController.get);
-admin.put("/settings", SettingsController.update);
+admin.get("/settings", perm(P.SISTEMA_CONFIGURACOES_LER), SettingsController.get);
+admin.put("/settings", perm(P.SISTEMA_CONFIGURACOES_ESCREVER), SettingsController.update);
 
 // ── Units ─────────────────────────────────────────────────────────────────────
-admin.get("/units", AdminController.listUnits);
+admin.get("/units", ref(P.CADASTROS_UNIDADES_LER), AdminController.listUnits);
 
 /** Logo da unidade: vazia, endereço http(s) ou imagem embutida (PNG/JPEG em base64, até ~150 KB). Nunca `javascript:` nem SVG. */
 export function logoUrlError(value: unknown): string | null {
@@ -78,7 +66,7 @@ export function logoUrlError(value: unknown): string | null {
   } catch { return "logo_url inválida"; }
 }
 
-admin.post("/units", async (c) => {
+admin.post("/units", perm(P.CADASTROS_UNIDADES_ESCREVER), async (c) => {
   const data = await c.req.json();
   const logoError = logoUrlError(data.logo_url);
   if (logoError) return c.json({ error: logoError, code: "VALIDATION_ERROR" }, 400);
@@ -94,7 +82,7 @@ admin.post("/units", async (c) => {
   return c.json(unit);
 });
 
-admin.put("/units/:id", async (c) => {
+admin.put("/units/:id", perm(P.CADASTROS_UNIDADES_ESCREVER), async (c) => {
   const id = Number(c.req.param("id"));
   const data = await c.req.json();
   const logoError = logoUrlError(data.logo_url);
@@ -111,7 +99,7 @@ admin.put("/units/:id", async (c) => {
   return c.json({ success: true });
 });
 
-admin.delete("/units/:id", requireNumericId, async (c) => {
+admin.delete("/units/:id", perm(P.CADASTROS_UNIDADES_ESCREVER), requireNumericId, async (c) => {
   const id = Number(c.req.param("id"));
   const conflict = await deleteOrConflict(
     () => UnitModel.delete(id),
@@ -122,7 +110,7 @@ admin.delete("/units/:id", requireNumericId, async (c) => {
   return c.json({ success: true });
 });
 
-admin.post("/units/:id/toggle", async (c) => {
+admin.post("/units/:id/toggle", perm(P.CADASTROS_UNIDADES_ESCREVER), async (c) => {
   const id = Number(c.req.param("id"));
   await UnitModel.toggleActive(id);
   await broadcastUpdate(null, { type: "units_updated" });
@@ -130,9 +118,9 @@ admin.post("/units/:id/toggle", async (c) => {
 });
 
 // ── Services ──────────────────────────────────────────────────────────────────
-admin.get("/services", AdminController.listServices);
+admin.get("/services", ref(P.CADASTROS_SERVICOS_LER), AdminController.listServices);
 
-admin.post("/services", async (c) => {
+admin.post("/services", perm(P.CADASTROS_SERVICOS_ESCREVER), async (c) => {
   const data = await c.req.json();
   const service = await ServiceModel.create({
     name: data.name,
@@ -147,7 +135,7 @@ admin.post("/services", async (c) => {
   return c.json(service);
 });
 
-admin.put("/services/:id", async (c) => {
+admin.put("/services/:id", perm(P.CADASTROS_SERVICOS_ESCREVER), async (c) => {
   const id = Number(c.req.param("id"));
   const data = await c.req.json();
   await ServiceModel.update(id, {
@@ -163,15 +151,16 @@ admin.put("/services/:id", async (c) => {
   return c.json({ success: true });
 });
 
-admin.post("/services/:id/toggle", async (c) => {
+admin.post("/services/:id/toggle", perm(P.CADASTROS_SERVICOS_ESCREVER), async (c) => {
   const id = Number(c.req.param("id"));
   const updated = await ServiceModel.toggleActive(id);
   await broadcastUpdate(null, { type: "services_updated" });
   return c.json({ success: true, id, is_active: updated.isActive ? 1 : 0 });
 });
 
-admin.get("/services/:id/rooms", async (c) => {
+admin.get("/services/:id/rooms", perm(P.CADASTROS_SERVICOS_LER), async (c) => {
   const serviceId = Number(c.req.param("id"));
+  await requireInTenant("service", serviceId);
   const serviceRooms = await ServiceModel.getRooms(serviceId);
   const defaultMax = (await SettingsService.getAll()).default_max_operators;
   return c.json(serviceRooms.map((sr) => {
@@ -188,10 +177,11 @@ admin.get("/services/:id/rooms", async (c) => {
   }));
 });
 
-admin.post("/services/:id/rooms", requireNumericId, async (c) => {
+admin.post("/services/:id/rooms", perm(P.CADASTROS_SERVICOS_ESCREVER), requireNumericId, async (c) => {
   const serviceId = Number(c.req.param("id"));
   const { room_ids } = await c.req.json();
   if (!Array.isArray(room_ids)) return c.json({ success: false, error: "room_ids deve ser uma lista" }, 400);
+  await requireInTenant("service", serviceId);
   await ServiceModel.setRooms(serviceId, uniqueIds(room_ids));
   await broadcastUpdate(null, { type: "services_updated" });
   return c.json({ success: true });
@@ -200,7 +190,7 @@ admin.post("/services/:id/rooms", requireNumericId, async (c) => {
 // ── Diagrama de um fluxo (Fluxos > Visualizar) ───────────────────────────────
 const DIAGRAM_ALIASES: Record<string, DiagramPeriod> = { hoje: "today", today: "today", semana: "week", week: "week", mes: "month", month: "month" };
 
-admin.get("/workflows/:id/diagram", requireNumericId, async (c) => {
+admin.get("/workflows/:id/diagram", perm(P.CADASTROS_FLUXOS_LER), requireNumericId, async (c) => {
   const period = DIAGRAM_ALIASES[c.req.query("period") ?? "today"];
   if (!period) return c.json({ success: false, code: "VALIDATION_ERROR", error: "period deve ser today, week ou month" }, 400);
   const result = await WorkflowDiagramService.get(Number(c.req.param("id")), period);
@@ -213,14 +203,15 @@ admin.get("/workflows/:id/diagram", requireNumericId, async (c) => {
 const MAX_SERVICE_REASONS = 30;
 const MAX_REASON_LENGTH = 100;
 
-admin.get("/services/:id/cancel-reasons", requireNumericId, async (c) => {
+admin.get("/services/:id/cancel-reasons", perm(P.CADASTROS_SERVICOS_LER), requireNumericId, async (c) => {
   const serviceId = Number(c.req.param("id"));
+  await requireInTenant("service", serviceId);
   const reasons = await db().serviceCancelReason.findMany({ where: { serviceId }, orderBy: [{ sortOrder: "asc" }, { id: "asc" }] });
   return c.json(reasons.map((r) => ({ id: r.id, label: r.label, is_active: r.isActive ? 1 : 0, sort_order: r.sortOrder })));
 });
 
 /** Substitui a lista de motivos do serviço (a ordem enviada vira a ordem de exibição). Motivo existente mantém o id; os que saíram são apagados. */
-admin.put("/services/:id/cancel-reasons", requireNumericId, async (c) => {
+admin.put("/services/:id/cancel-reasons", perm(P.CADASTROS_SERVICOS_ESCREVER), requireNumericId, async (c) => {
   const serviceId = Number(c.req.param("id"));
   const body = await c.req.json().catch(() => null);
   const input = body && Array.isArray(body.reasons) ? body.reasons : null;
@@ -252,7 +243,7 @@ admin.put("/services/:id/cancel-reasons", requireNumericId, async (c) => {
   return c.json(saved.map((r) => ({ id: r.id, label: r.label, is_active: 1, sort_order: r.sortOrder })));
 });
 
-admin.delete("/services/:id", requireNumericId, async (c) => {
+admin.delete("/services/:id", perm(P.CADASTROS_SERVICOS_ESCREVER), requireNumericId, async (c) => {
   const id = Number(c.req.param("id"));
   const conflict = await deleteOrConflict(
     () => ServiceModel.delete(id),
@@ -264,26 +255,27 @@ admin.delete("/services/:id", requireNumericId, async (c) => {
 });
 
 // ── Rooms ─────────────────────────────────────────────────────────────────────
-admin.get("/rooms", AdminController.listRooms);
+admin.get("/rooms", ref(P.CADASTROS_SALAS_LER), AdminController.listRooms);
 
-admin.post("/rooms", AdminController.createRoom);
+admin.post("/rooms", perm(P.CADASTROS_SALAS_ESCREVER), AdminController.createRoom);
 
-admin.put("/rooms/:id", requireNumericId, AdminController.updateRoom);
+admin.put("/rooms/:id", perm(P.CADASTROS_SALAS_ESCREVER), requireNumericId, AdminController.updateRoom);
 
-admin.post("/rooms/:id/toggle", requireNumericId, AdminController.toggleRoom);
+admin.post("/rooms/:id/toggle", perm(P.CADASTROS_SALAS_ESCREVER), requireNumericId, AdminController.toggleRoom);
 
-admin.delete("/rooms/:id", requireNumericId, async (c) => {
+admin.delete("/rooms/:id", perm(P.CADASTROS_SALAS_ESCREVER), requireNumericId, async (c) => {
   const id = Number(c.req.param("id"));
   await RoomModel.delete(id);
   await broadcastUpdate(null, { type: "rooms_updated" });
   return c.json({ success: true });
 });
 
-admin.post("/rooms/:id/release-occupant", requireNumericId, AdminController.releaseOccupant);
+admin.post("/rooms/:id/release-occupant", perm(P.CADASTROS_SALAS_LIBERAR), requireNumericId, AdminController.releaseOccupant);
 
 // Listar serviços vinculados a uma sala
-admin.get("/rooms/:id/services", requireNumericId, async (c) => {
+admin.get("/rooms/:id/services", perm(P.CADASTROS_SALAS_LER), requireNumericId, async (c) => {
   const roomId = Number(c.req.param("id"));
+  await requireInTenant("room", roomId);
   const serviceRooms = await db().serviceRoom.findMany({
     where: { roomId },
     include: { service: true },
@@ -299,11 +291,14 @@ admin.get("/rooms/:id/services", requireNumericId, async (c) => {
 });
 
 // Salvar serviços vinculados a uma sala (operação atômica por sala)
-admin.post("/rooms/:id/services", requireNumericId, async (c) => {
+admin.post("/rooms/:id/services", perm(P.CADASTROS_SALAS_ESCREVER), requireNumericId, async (c) => {
   const roomId = Number(c.req.param("id"));
   const body = await c.req.json();
   if (!Array.isArray(body?.service_ids)) return c.json({ success: false, error: "service_ids deve ser uma lista" }, 400);
   const serviceIds = uniqueIds(body.service_ids);
+  // A sala do caminho e os serviços do corpo precisam ser desta empresa (as FKs do banco não distinguem empresas).
+  await requireInTenant("room", roomId);
+  await assertTenantRefs({ service: serviceIds });
 
   // Diff dos vínculos numa transação (UNIQUE (service_id, room_id) no banco: skipDuplicates cobre corrida)
   await db().$transaction(async (tx) => {
@@ -324,8 +319,9 @@ admin.post("/rooms/:id/services", requireNumericId, async (c) => {
 });
 
 // ── Motivos de Cancelamento por Sala ─────────────────────────────────────────
-admin.get("/rooms/:id/cancel-reasons", requireNumericId, async (c) => {
+admin.get("/rooms/:id/cancel-reasons", perm(P.CADASTROS_SALAS_LER), requireNumericId, async (c) => {
   const roomId = Number(c.req.param("id"));
+  await requireInTenant("room", roomId);
   const reasons = await db().roomCancelReason.findMany({
     where: { roomId },
     orderBy: { sortOrder: "asc" },
@@ -339,17 +335,18 @@ admin.get("/rooms/:id/cancel-reasons", requireNumericId, async (c) => {
   })));
 });
 
-admin.post("/rooms/:id/cancel-reasons", requireNumericId, async (c) => {
+admin.post("/rooms/:id/cancel-reasons", perm(P.CADASTROS_SALAS_ESCREVER), requireNumericId, async (c) => {
   const roomId = Number(c.req.param("id"));
   const { label, sort_order } = await c.req.json();
   if (!label?.trim()) return c.json({ error: "label is required" }, 400);
+  await requireInTenant("room", roomId);
   const reason = await db().roomCancelReason.create({
     data: { roomId, label: label.trim(), sortOrder: sort_order || 0 }
   });
   return c.json({ id: reason.id, label: reason.label, sort_order: reason.sortOrder });
 });
 
-admin.put("/rooms/cancel-reasons/:id", async (c) => {
+admin.put("/rooms/cancel-reasons/:id", perm(P.CADASTROS_SALAS_ESCREVER), async (c) => {
   const id = Number(c.req.param("id"));
   const { label, sort_order, is_active } = await c.req.json();
   try {
@@ -370,7 +367,7 @@ admin.put("/rooms/cancel-reasons/:id", async (c) => {
   }
 });
 
-admin.delete("/rooms/cancel-reasons/:id", async (c) => {
+admin.delete("/rooms/cancel-reasons/:id", perm(P.CADASTROS_SALAS_ESCREVER), async (c) => {
   const id = Number(c.req.param("id"));
   try {
     await db().roomCancelReason.delete({ where: { id } });
@@ -384,9 +381,9 @@ admin.delete("/rooms/cancel-reasons/:id", async (c) => {
 });
 
 // ── Totems ─────────────────────────────────────────────────────────────────────
-admin.get("/totems", AdminController.listTotems);
+admin.get("/totems", ref(P.DISPOSITIVOS_TOTENS_LER), AdminController.listTotems);
 
-admin.get("/totems/:id", async (c) => {
+admin.get("/totems/:id", ref(P.DISPOSITIVOS_TOTENS_LER), async (c) => {
   const id = Number(c.req.param("id"));
   const totem = await TotemModel.findById(id);
   if (!totem) return c.json({ error: "Totem not found" }, 404);
@@ -398,16 +395,19 @@ admin.get("/totems/:id", async (c) => {
   });
 });
 
-admin.post("/totems/:id/services", async (c) => {
+admin.post("/totems/:id/services", perm(P.DISPOSITIVOS_TOTENS_ESCREVER), async (c) => {
   const id = Number(c.req.param("id"));
   const { service_ids } = await c.req.json();
-  await TotemModel.setServices(id, service_ids || []);
+  await requireInTenant("totem", id);
+  await TotemModel.setServices(id, Array.isArray(service_ids) ? service_ids : []);
   await broadcastUpdate(null, { type: "totems_updated" });
   return c.json({ success: true });
 });
 
-admin.post("/totems", async (c) => {
+admin.post("/totems", perm(P.DISPOSITIVOS_TOTENS_ESCREVER), async (c) => {
   const { unit_id, name, service_ids } = await c.req.json();
+  // Valida unidade e serviços ANTES de criar o totem (nunca deixa totem órfão de serviços por referência inválida).
+  await assertTenantRefs({ unit: [unit_id], service: Array.isArray(service_ids) ? service_ids : [] });
   const totem = await TotemModel.create({ unitId: unit_id, name });
   if (Array.isArray(service_ids) && service_ids.length > 0) {
     await TotemModel.setServices(totem.id, service_ids);
@@ -416,7 +416,7 @@ admin.post("/totems", async (c) => {
   return c.json(totem);
 });
 
-admin.put("/totems/:id", async (c) => {
+admin.put("/totems/:id", perm(P.DISPOSITIVOS_TOTENS_ESCREVER), async (c) => {
   const id = Number(c.req.param("id"));
   const data = await c.req.json();
   await TotemModel.update(id, {
@@ -427,7 +427,7 @@ admin.put("/totems/:id", async (c) => {
   return c.json({ success: true });
 });
 
-admin.post("/totems/:id/toggle", requireNumericId, async (c) => {
+admin.post("/totems/:id/toggle", perm(P.DISPOSITIVOS_TOTENS_ESCREVER), requireNumericId, async (c) => {
   const id = Number(c.req.param("id"));
   const totem = await TotemModel.findById(id);
   if (!totem) return c.json({ error: "Totem not found" }, 404);
@@ -436,7 +436,7 @@ admin.post("/totems/:id/toggle", requireNumericId, async (c) => {
   return c.json({ success: true, is_active: totem.isActive ? 0 : 1 });
 });
 
-admin.delete("/totems/:id", async (c) => {
+admin.delete("/totems/:id", perm(P.DISPOSITIVOS_TOTENS_ESCREVER), async (c) => {
   const id = Number(c.req.param("id"));
   await TotemModel.delete(id);
   await broadcastUpdate(null, { type: "totems_updated" });
@@ -445,18 +445,18 @@ admin.delete("/totems/:id", async (c) => {
 
 
 // ── Ticket History & Search ──────────────────────────────────────────────────
-admin.get("/tickets", AdminController.getTickets);
-admin.get("/tickets/:id/timeline", AdminController.getTicketTimeline);
+admin.get("/tickets", perm(P.ACOMPANHAMENTO_HISTORICO_LER), AdminController.getTickets);
+admin.get("/tickets/:id/timeline", perm(P.ACOMPANHAMENTO_HISTORICO_LER), AdminController.getTicketTimeline);
 // Movimentação de etapa pelo admin (fora da allowlist => admin obrigatório)
-admin.get("/tickets/active", AdminTicketFlowController.listActive);
-admin.post("/tickets/:id/move", bodyLimit({
+admin.get("/tickets/active", perm(P.ACOMPANHAMENTO_FLUXO_LER), AdminTicketFlowController.listActive);
+admin.post("/tickets/:id/move", perm(P.ACOMPANHAMENTO_FLUXO_MOVER), bodyLimit({
   maxSize: 2 * 1024,
   onError: (c) => c.json({ error: "Corpo da requisição grande demais", code: "BODY_TOO_LARGE" }, 413),
 }), AdminTicketFlowController.move);
 
 
 // ── Priority Types ───────────────────────────────────────────────────────────
-admin.get("/priority-types", async (c) => {
+admin.get("/priority-types", ref(P.CADASTROS_PRIORIDADES_LER), async (c) => {
   const types = await db().priorityType.findMany({ orderBy: { displayOrder: "asc" } });
   return c.json(types.map(t => ({
     ...t,
@@ -487,12 +487,12 @@ export function parsePriorityExtras(data: Record<string, unknown>): { ok: true; 
 const SCHEDULED_CODE_TAKEN = { error: `O código "${SCHEDULED_PRIORITY_CODE}" é reservado ao tipo Agendado do sistema`, code: "PRIORITY_CODE_RESERVED" };
 const nonEmptyString = (v: unknown) => typeof v === "string" && v.trim().length > 0;
 
-admin.post("/priority-types", async (c) => {
+admin.post("/priority-types", perm(P.CADASTROS_PRIORIDADES_ESCREVER), async (c) => {
   const data = await c.req.json().catch(() => null);
   if (!data || typeof data !== "object" || !nonEmptyString(data.name) || !nonEmptyString(data.code)) {
     return c.json({ error: "name e code são obrigatórios" }, 400);
   }
-  if (data.code === SCHEDULED_PRIORITY_CODE && (await db().priorityType.findUnique({ where: { code: data.code }, select: { id: true } }))) {
+  if (data.code === SCHEDULED_PRIORITY_CODE && (await db().priorityType.findUnique({ where: { empresaOperadoraId_code: { empresaOperadoraId: currentEmpresaId(), code: data.code } }, select: { id: true } }))) {
     return c.json(SCHEDULED_CODE_TAKEN, 409);
   }
   const extras = parsePriorityExtras(data);
@@ -518,7 +518,7 @@ const SCHEDULED_PROTECTED = { error: `O tipo de prioridade "${SCHEDULED_PRIORITY
 const isScheduledType = async (id: number) =>
   (await db().priorityType.findUnique({ where: { id }, select: { code: true } }))?.code === SCHEDULED_PRIORITY_CODE;
 
-admin.put("/priority-types/:id", async (c) => {
+admin.put("/priority-types/:id", perm(P.CADASTROS_PRIORIDADES_ESCREVER), async (c) => {
   const id = Number(c.req.param("id"));
   const data = await c.req.json();
   const isScheduled = await isScheduledType(id);
@@ -542,7 +542,7 @@ admin.put("/priority-types/:id", async (c) => {
   return c.json({ success: true });
 });
 
-admin.delete("/priority-types/:id", async (c) => {
+admin.delete("/priority-types/:id", perm(P.CADASTROS_PRIORIDADES_ESCREVER), async (c) => {
   const id = Number(c.req.param("id"));
   if (await isScheduledType(id)) return c.json(SCHEDULED_PROTECTED, 409);
   const conflict = await deleteOrConflict(
@@ -554,7 +554,7 @@ admin.delete("/priority-types/:id", async (c) => {
   return c.json({ success: true });
 });
 
-admin.post("/priority-types/:id/toggle", async (c) => {
+admin.post("/priority-types/:id/toggle", perm(P.CADASTROS_PRIORIDADES_ESCREVER), async (c) => {
   const id = Number(c.req.param("id"));
   const current = await db().priorityType.findUnique({ where: { id }, select: { isActive: true, code: true } });
   if (!current) return c.json({ error: "Priority not found" }, 404);
@@ -565,7 +565,7 @@ admin.post("/priority-types/:id/toggle", async (c) => {
 });
 
 // ── Display Panels ───────────────────────────────────────────────────────────
-admin.get("/display-panels", async (c) => {
+admin.get("/display-panels", ref(P.DISPOSITIVOS_PAINEIS_LER), async (c) => {
   const panels = await db().displaySettings.findMany({
     orderBy: { createdAt: "desc" },
     include: {
@@ -625,7 +625,7 @@ function parsePanelLinks(data: any): { serviceIds: number[]; roomIds: number[]; 
   return { serviceIds, roomIds, unitId };
 }
 
-admin.post("/display-panels", async (c) => {
+admin.post("/display-panels", perm(P.DISPOSITIVOS_PAINEIS_ESCREVER), async (c) => {
   const data = await c.req.json();
   const prisma = db();
   const links = parsePanelLinks(data);
@@ -633,7 +633,8 @@ admin.post("/display-panels", async (c) => {
   if (data.media_type && !(MEDIA_TYPES as readonly string[]).includes(data.media_type)) {
     return c.json({ error: `Tipo de mídia inválido. Use: ${MEDIA_TYPES.join(", ")}`, code: "INVALID_MEDIA_TYPE" }, 400);
   }
-  
+  await assertTenantRefs({ service: [data.service_id || null, ...links.serviceIds], unit: [links.unitId], room: links.roomIds });
+
   const panel = await prisma.$transaction(async (tx) => {
   const panel = await tx.displaySettings.create({
     data: {
@@ -663,7 +664,7 @@ admin.post("/display-panels", async (c) => {
   return c.json({ id: panel.id, success: true });
 });
 
-admin.put("/display-panels/:id", async (c) => {
+admin.put("/display-panels/:id", perm(P.DISPOSITIVOS_PAINEIS_ESCREVER), async (c) => {
   const id = Number(c.req.param("id"));
   if (!Number.isInteger(id) || id <= 0) return c.json({ error: "Painel inválido" }, 400);
   const data = await c.req.json();
@@ -673,6 +674,7 @@ admin.put("/display-panels/:id", async (c) => {
   if (data.media_type && !(MEDIA_TYPES as readonly string[]).includes(data.media_type)) {
     return c.json({ error: `Tipo de mídia inválido. Use: ${MEDIA_TYPES.join(", ")}`, code: "INVALID_MEDIA_TYPE" }, 400);
   }
+  await assertTenantRefs({ service: [data.service_id || null, ...links.serviceIds], unit: [links.unitId], room: links.roomIds });
 
   await prisma.$transaction(async (tx) => {
   await tx.displaySettings.update({
@@ -706,7 +708,7 @@ admin.put("/display-panels/:id", async (c) => {
   return c.json({ success: true });
 });
 
-admin.post("/display-panels/:id/toggle", requireNumericId, async (c) => {
+admin.post("/display-panels/:id/toggle", perm(P.DISPOSITIVOS_PAINEIS_ESCREVER), requireNumericId, async (c) => {
   const id = Number(c.req.param("id"));
   const panel = await db().displaySettings.findUnique({ where: { id }, select: { isActive: true } });
   if (!panel) return c.json({ error: "Painel não encontrado" }, 404);
@@ -715,52 +717,53 @@ admin.post("/display-panels/:id/toggle", requireNumericId, async (c) => {
   return c.json({ success: true, is_active: panel.isActive ? 0 : 1 });
 });
 
-admin.delete("/display-panels/:id", async (c) => {
+admin.delete("/display-panels/:id", perm(P.DISPOSITIVOS_PAINEIS_ESCREVER), async (c) => {
   const id = Number(c.req.param("id"));
   await db().displaySettings.delete({ where: { id } });
   await broadcastUpdate(null, { type: "display_panels_updated" });
   return c.json({ success: true });
 });
 
-admin.get("/display-panels/videos/list", async (c) => {
+/**
+ * Vídeos locais: cada painel grava em `videos/Painel_<id>/`. Só enxerga/apaga a pasta de um painel DESTA empresa (as pastas de painéis de
+ * outras empresas e os arquivos soltos legados não aparecem nem são apagáveis por aqui). O namespace por empresa do servidor estático
+ * (/videos/*, público) é da fatia 6.
+ */
+const PANEL_FOLDER_RE = /^Painel_(\d+)$/;
+const VIDEO_FILE_RE = /\.(mp4|webm|ogg|mov)$/i;
+
+admin.get("/display-panels/videos/list", perm(P.DISPOSITIVOS_PAINEIS_LER), async (c) => {
   const videosDir = path.join(process.cwd(), "videos");
   const videoFiles: { url: string, name: string }[] = [];
 
   if (fs.existsSync(videosDir)) {
-    const folders = fs.readdirSync(videosDir);
-    for (const folder of folders) {
+    const ownPanels = new Set((await db().displaySettings.findMany({ select: { id: true } })).map((p) => p.id));
+    for (const folder of fs.readdirSync(videosDir)) {
+      const match = PANEL_FOLDER_RE.exec(folder);
+      if (!match || !ownPanels.has(Number(match[1]))) continue;
       const folderPath = path.join(videosDir, folder);
-      if (fs.statSync(folderPath).isDirectory()) {
-        const files = fs.readdirSync(folderPath);
-        for (const file of files) {
-          if (file.match(/\.(mp4|webm|ogg|mov)$/i)) {
-            videoFiles.push({
-              url: `/videos/${folder}/${file}`,
-              name: `${folder} - ${file}`
-            });
-          }
-        }
-      } else {
-        if (folder.match(/\.(mp4|webm|ogg|mov)$/i)) {
-          videoFiles.push({
-            url: `/videos/${folder}`,
-            name: folder
-          });
-        }
+      if (!fs.statSync(folderPath).isDirectory()) continue;
+      for (const file of fs.readdirSync(folderPath)) {
+        if (VIDEO_FILE_RE.test(file)) videoFiles.push({ url: `/videos/${folder}/${file}`, name: `${folder} - ${file}` });
       }
     }
   }
   return c.json(videoFiles);
 });
 
-// DELETE: Apagar um vídeo da galeria (seguro contra path traversal)
-admin.delete("/display-panels/videos/delete", async (c) => {
+// DELETE: Apagar um vídeo da galeria (seguro contra path traversal; só de painel da própria empresa)
+admin.delete("/display-panels/videos/delete", perm(P.DISPOSITIVOS_PAINEIS_ESCREVER), async (c) => {
   try {
     const { path: videoPath } = await c.req.json() as { path: string };
 
-    // Validação de segurança: aceita apenas paths dentro de /videos/
-    if (!videoPath || !videoPath.startsWith("/videos/") || videoPath.includes("..")) {
+    // Validação de segurança: aceita apenas /videos/Painel_<id>/<arquivo> (sem ..)
+    const match = typeof videoPath === "string" ? /^\/videos\/Painel_(\d+)\/[^/]+$/.exec(videoPath) : null;
+    if (!match || videoPath.includes("..")) {
       return c.json({ error: "Caminho de vídeo inválido ou não permitido." }, 400);
+    }
+    // Painel de outra empresa = inexistente (sem revelar que o arquivo existe)
+    if (!(await db().displaySettings.findUnique({ where: { id: Number(match[1]) }, select: { id: true } }))) {
+      return c.json({ error: "Arquivo não encontrado." }, 404);
     }
 
     const absolutePath = path.join(process.cwd(), videoPath);
@@ -784,7 +787,7 @@ admin.delete("/display-panels/videos/delete", async (c) => {
   }
 });
 
-admin.post("/display-panels/:id/upload-video", bodyLimit({
+admin.post("/display-panels/:id/upload-video", perm(P.DISPOSITIVOS_PAINEIS_ESCREVER), bodyLimit({
   maxSize: 500 * 1024 * 1024,
   onError: (c) => {
     return c.json({ error: "Video file is too large" }, 413);

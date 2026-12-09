@@ -1,4 +1,5 @@
 import { db } from "../../../platform/db/prisma.ts";
+import { assertTenantRefs } from "./tenantRefs.ts";
 
 export class TotemModel {
   static async findAll(unitId?: number) {
@@ -26,10 +27,12 @@ export class TotemModel {
   }
 
   static async create(data: any) {
+    await assertTenantRefs({ unit: [data.unitId] });
     return db().totem.create({ data });
   }
 
   static async update(id: number, data: any) {
+    await assertTenantRefs({ unit: [data.unitId] });
     return db().totem.update({ where: { id }, data });
   }
 
@@ -38,6 +41,7 @@ export class TotemModel {
   }
 
   static async setServices(totemId: number, serviceIds: number[]) {
+    await assertTenantRefs({ totem: [totemId], service: serviceIds });
     // Apaga os existentes e recria
     await db().totemService.deleteMany({
       where: { totemId }

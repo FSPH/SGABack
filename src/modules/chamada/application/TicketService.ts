@@ -4,6 +4,7 @@ import { getStartOfToday } from "../domain/dateUtils";
 import { broadcastUpdate } from "../infra/realtime/websocket";
 import { TicketModel } from "../infra/Ticket";
 import { TicketEventRecorder } from "./TicketEventRecorder.ts";
+import { SCHEDULED_PRIORITY_CODE } from "../domain/types.ts";
 
 export type Tx = Prisma.TransactionClient;
 
@@ -26,6 +27,18 @@ export class TicketServiceNotFoundError extends Error {
 const MS_PER_DAY = 86_400_000;
 
 /**
+ * Tipo de sistema "Agendado" (senha do check-in da Captação) é por empresa e a FK (empresa, code) de tickets exige que exista.
+ * A Padrão o recebe na migration; empresas novas o ganham aqui, na 1ª senha agendada (INSERT ... ON CONFLICT DO NOTHING:
+ * idempotente e sem abortar a transação em corrida).
+ */
+async function ensureScheduledPriorityType(tx: Tx) {
+  await tx.priorityType.createMany({
+    data: [{ name: "Agendado", description: "Doador com agendamento (check-in da captação)", emoji: "📅", code: SCHEDULED_PRIORITY_CODE, displayOrder: 100 }],
+    skipDuplicates: true,
+  });
+}
+
+/**
  * Cria a senha de forma atômica: o número (prefixo + contagem do dia + 1) é calculado sob
  * `pg_advisory_xact_lock(serviço, dia)`, liberado no commit/rollback da transação. Sem isso duas criações
  * simultâneas leem o mesmo count e geram números repetidos. O "dia" é o mesmo de `countByServiceToday`
@@ -40,10 +53,13 @@ export async function createTicket(input: CreateTicketInput, tx?: Tx) {
   const service = await tx.service.findUnique({ where: { id: input.serviceId }, select: { prefix: true, name: true } });
   if (!service) throw new TicketServiceNotFoundError();
 
+  if (input.priorityType === SCHEDULED_PRIORITY_CODE) await ensureScheduledPriorityType(tx);
+
   const workflow = await tx.workflow.findFirst({ where: { serviceId: input.serviceId, isActive: true }, select: { id: true } });
 
   const dayKey = Math.floor(getStartOfToday().getTime() / MS_PER_DAY);
-  await tx.$executeRaw`SELECT pg_advisory_xact_lock(${input.serviceId}::int, ${dayKey}::int)`;
+  // O id do serviço é único entre empresas (PK serial): o lock (serviço, dia) já é por empresa.
+  await tx.$executeRaw`/* tenant-ok: advisory lock (serviço, dia), sem tabela */ SELECT pg_advisory_xact_lock(${input.serviceId}::int, ${dayKey}::int)`;
 
   const count = await TicketModel.countByServiceToday(input.serviceId, tx);
   const suffix = input.isPriority ? "P" : "";

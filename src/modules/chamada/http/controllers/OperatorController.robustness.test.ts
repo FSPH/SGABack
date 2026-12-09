@@ -43,16 +43,8 @@ vi.mock("../../application/TicketEventRecorder.ts", () => ({ TicketEventRecorder
 vi.mock("../../infra/Workflow.ts", () => ({ WorkflowModel: workflowMock }));
 vi.mock("../../../../platform/db/prisma.ts", () => ({ db: () => prismaMock }));
 vi.mock("../../application/SettingsService.ts", () => ({ SettingsService: settingsMock }));
-vi.mock("../../../../platform/auth/authMiddleware.ts", () => ({
-  default: async (c: any, next: any) => {
-    const raw = c.req.header("x-user");
-    if (raw) c.set("user", JSON.parse(raw));
-    await next();
-  },
-}));
-vi.mock("../../../../platform/auth/requireAdmin.ts", () => ({
-  requireAppAccess: (_c: any, next: any) => next(),
-  default: async (_c: any, next: any) => next(),
+vi.mock("../../../../platform/auth/authMiddleware.ts", async () => ({
+  default: (await import("../../../../test/fakeAuth.ts")).fakeAuthMiddleware,
 }));
 
 const operatorRoutes = (await import("../routes/operator.ts")).default;

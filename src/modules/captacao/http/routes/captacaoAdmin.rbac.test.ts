@@ -329,9 +329,9 @@ describe("/api/admin/captacao: dois níveis (gestão x atendimento)", () => {
     }
     expect(prismaMock.captacaoAgenda.findMany).not.toHaveBeenCalled();
     expect(prismaMock.captacaoAgendamento.findUnique).not.toHaveBeenCalled();
-    // Resultado real: trailing slash na rota permitida também dá 403 para atendimento (o router não casa a
-    // rota com "/" e cai na cadeia requireAdmin de /api/admin); nunca 200.
-    expect((await call("GET", "/captacao/agendamentos/")).status).toBe(403);
+    // Trailing slash na rota permitida: o router não a casa; antes caía na cadeia requireAdmin (403), agora na cadeia por permissão
+    // de /api/admin (app.acessar passa, rota inexistente => 404). Nunca 200 e nunca dado de gestão.
+    expect([403, 404]).toContain((await call("GET", "/captacao/agendamentos/")).status);
   });
 });
 
