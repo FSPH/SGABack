@@ -5,8 +5,11 @@
 const TOKEN_PATH_RE = /(\/api\/public\/captacao\/(?:agendamentos|convite-curto)\/)[^/?#\s]+/g;
 const INVITE_QUERY_RE = /(\/api\/public\/captacao\/[^\s?#]*\?(?:[^\s#]*&)?c=)[^&#\s]*/g;
 
+/** `?busca=` (listagens administrativas: pode ser nome/e-mail de usuário ou doador digitado na tela). */
+const BUSCA_QUERY_RE = /([?&]busca=)[^&#\s]*/g;
+
 export function redactSensitive(text: string): string {
-  return text.replace(TOKEN_PATH_RE, "$1[redacted]").replace(INVITE_QUERY_RE, "$1[redacted]");
+  return text.replace(TOKEN_PATH_RE, "$1[redacted]").replace(INVITE_QUERY_RE, "$1[redacted]").replace(BUSCA_QUERY_RE, "$1[redacted]");
 }
 
 /** Função de impressão para o `logger()` do Hono com redação aplicada. */

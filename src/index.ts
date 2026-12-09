@@ -12,6 +12,7 @@ import { serve } from "@hono/node-server";
 import { createApp } from "./app.ts";
 import * as chamada from "./modules/chamada/index.ts";
 import * as captacao from "./modules/captacao/index.ts";
+import * as identidade from "./modules/identidade/index.ts";
 import { assertProxyConfig } from "./platform/http/rateLimit.ts";
 
 // IP do cliente atrás de proxy (rate limit / teto por rede da Captação): em produção sem TRUST_PROXY_HOPS
@@ -21,6 +22,8 @@ assertProxyConfig();
 // global (só loga CRITICAL em produção, não derruba). A Chamada não tem verificação de boot.
 chamada.bootChecks();
 captacao.bootChecks();
+// Identidade: com AUTH_MODE=local exige AUTH_JWT_SECRET (>= 32 bytes; sem ele o processo não sobe) e sincroniza o catálogo de permissões.
+await identidade.bootChecks();
 
 const app = createApp();
 

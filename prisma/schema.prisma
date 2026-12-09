@@ -1315,6 +1315,7 @@ model User {
   lastLoginAt        DateTime? @map("last_login_at") @db.Timestamptz(3)
   failedAttempts     Int       @default(0) @map("failed_attempts")
   /// Incrementada a cada mudança que afeta o acesso (papéis, overrides, teto, desativação, senha): o claim `ver` do access token tem de bater.
+  permissionsVersion Int       @default(0) @map("permissions_version")
   lockedUntil        DateTime? @map("locked_until") @db.Timestamptz(3)
   createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt          DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)

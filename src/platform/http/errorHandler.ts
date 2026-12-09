@@ -1,8 +1,13 @@
 import type { Context } from "hono";
 import { redactSensitive } from "./logRedact.ts";
+import { ClientError } from "./clientError.ts";
+import { prismaCode } from "../db/prismaErrors.ts";
 
-/** Rotas com dado pessoal do doador: nem o log nem a resposta trazem a mensagem crua do erro. */
-const SENSITIVE_PATH_RE = /^\/api\/(public|admin)\/captacao(\/|$)/;
+/**
+ * Rotas com dado pessoal do doador ou credenciais (identidade: hash de senha, e-mail): nem o log nem a resposta trazem a mensagem
+ * crua do erro (as do Prisma carregam os argumentos da query).
+ */
+const SENSITIVE_PATH_RE = /^\/api\/(?:(?:public|admin)\/captacao|auth|platform|admin\/(?:usuarios|roles|permissoes|auditoria))(\/|$)/;
 
 /**
  * Em rotas sensíveis loga só nome (+ código Prisma): mensagens do Prisma carregam os argumentos da query
@@ -15,6 +20,10 @@ function describeSensitive(err: Error): string {
 
 /** Handler global de erros: em produção não vaza a mensagem interna (só é logada). */
 export function errorHandler(err: Error, c: Context) {
+  // Erros do cliente (referência inválida/outra empresa, não encontrado): 4xx com código, sem vazar detalhe interno.
+  if (err instanceof ClientError) return c.json({ success: false, error: err.message, code: err.code }, err.status);
+  // Prisma P2025 (update/delete de registro inexistente — inclusive o que pertence a OUTRA empresa e o filtro de tenant escondeu): 404.
+  if (prismaCode(err) === "P2025") return c.json({ success: false, error: "Registro não encontrado", code: "NOT_FOUND" }, 404);
   if (SENSITIVE_PATH_RE.test(c.req.path)) {
     console.error(`❌ [API Error] ${c.req.method} ${redactSensitive(c.req.path)}: ${describeSensitive(err)}`);
     return c.json({ success: false, error: "Erro interno do servidor", code: "INTERNAL_ERROR" }, 500);

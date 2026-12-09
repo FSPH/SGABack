@@ -13,6 +13,7 @@ import { redactedPrint } from "./platform/http/logRedact.ts";
 
 import * as chamada from "./modules/chamada/index.ts";
 import * as captacao from "./modules/captacao/index.ts";
+import * as identidade from "./modules/identidade/index.ts";
 
 export function createApp() {
   const app = new Hono();
@@ -35,6 +36,8 @@ export function createApp() {
   app.use("/api/admin/*", csrfOriginGuard);
   app.use("/api/operator/*", csrfOriginGuard);
   app.use("/api/analytics/*", csrfOriginGuard);
+  app.use("/api/auth/*", csrfOriginGuard);
+  app.use("/api/platform/*", csrfOriginGuard);
 
   // Servir arquivos estáticos (vídeos de painéis)
   app.use("/videos/*", serveStatic({ root: "./" }));
@@ -60,8 +63,15 @@ export function createApp() {
   app.route("/api/display", chamada.routers.display);
   app.route("/api/workflows", chamada.routers.workflows);
   // Captação ANTES de /api/admin: a cadeia de auth dela (authMiddleware + requireCaptacao: link
-  // /captacao ou /admin) responde primeiro e não herda o requireAdminUnlessPublicRead/allowlist do router admin.
+  // /captacao ou /admin) responde primeiro e não herda os guards por permissão do router admin.
   app.route("/api/admin/captacao", captacao.routers.admin);
+  // Identidade (só respondem com AUTH_MODE=local): auth, plataforma (super-admin) e administração da empresa. Também ANTES de /api/admin.
+  app.route("/api/auth", identidade.routers.auth);
+  app.route("/api/platform", identidade.routers.platform);
+  app.route("/api/admin/usuarios", identidade.routers.adminUsuarios);
+  app.route("/api/admin/roles", identidade.routers.adminRoles);
+  app.route("/api/admin/permissoes", identidade.routers.adminPermissoes);
+  app.route("/api/admin/auditoria", identidade.routers.adminAuditoria);
   app.route("/api/admin", chamada.routers.admin);
   app.route("/api/dashboard", chamada.routers.dashboard);
   app.route("/api/analytics", chamada.routers.analytics);

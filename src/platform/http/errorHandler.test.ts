@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { Hono } from "hono";
 import { errorHandler } from "./errorHandler.ts";
 import { redactSensitive, redactedPrint, safeErrorCode } from "./logRedact.ts";
+import { ClientError, NotFoundError } from "./clientError.ts";
 
 const TOKEN = "A".repeat(43);
 let errorSpy: ReturnType<typeof vi.spyOn>;
@@ -32,6 +33,24 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+describe("errorHandler: erros do cliente (multi-tenant)", () => {
+  it("ClientError vira 4xx com code; NotFoundError é 404 NOT_FOUND", async () => {
+    const ref = await appThrowing(new ClientError("Unidade não encontrada", 422, "INVALID_REFERENCE")).request("/api/admin/rooms", { method: "POST" });
+    expect(ref.status).toBe(422);
+    expect(await ref.json()).toEqual({ success: false, error: "Unidade não encontrada", code: "INVALID_REFERENCE" });
+    const nf = await appThrowing(new NotFoundError()).request("/api/admin/units/9", { method: "DELETE" });
+    expect(nf.status).toBe(404);
+    expect(await nf.json()).toEqual({ success: false, error: "Registro não encontrado", code: "NOT_FOUND" });
+  });
+
+  it("Prisma P2025 (registro inexistente ou de outra empresa) vira 404, sem vazar a mensagem do Prisma", async () => {
+    const err = Object.assign(new Error("Invalid `prisma.unit.update()` invocation: empresaOperadoraId 2"), { code: "P2025" });
+    const res = await appThrowing(err).request("/api/admin/units/9", { method: "PUT" });
+    expect(res.status).toBe(404);
+    expect(await res.json()).toEqual({ success: false, error: "Registro não encontrado", code: "NOT_FOUND" });
+  });
+});
+
 describe("errorHandler", () => {
   it("rotas da captação: resposta genérica e log só com nome/código Prisma e path redigido", async () => {
     const res = await appThrowing(prismaError()).request(`/api/public/captacao/agendamentos/${TOKEN}/cancelar?x=1`, { method: "POST" });
@@ -49,6 +68,24 @@ describe("errorHandler", () => {
     const logged = errorSpy.mock.calls.flat().join(" ");
     expect(logged).toContain("TypeError");
     expect(logged).not.toContain("123.456.789-09");
+  });
+
+  it("rotas de identidade (credenciais): erro do Prisma não vaza hash/e-mail no log nem na resposta", async () => {
+    const err = Object.assign(new Error("Invalid `prisma.user.create()`: passwordHash: \"$argon2id$v=19$segredo\" email: \"ana@acme.com\""), { name: "PrismaClientKnownRequestError", code: "P2002" });
+    for (const path of ["/api/auth/login", "/api/auth/trocar-senha", "/api/platform/empresas", "/api/platform/auth/login", "/api/admin/usuarios", "/api/admin/usuarios/3/redefinir-senha", "/api/admin/roles/2", "/api/admin/permissoes", "/api/admin/auditoria"]) {
+      errorSpy.mockClear();
+      const res = await appThrowing(err).request(path, { method: "POST" });
+      expect(res.status).toBe(500);
+      expect(await res.json()).toEqual({ success: false, error: "Erro interno do servidor", code: "INTERNAL_ERROR" });
+      const logged = errorSpy.mock.calls.flat().join(" ");
+      expect(logged).toContain("PrismaClientKnownRequestError P2002");
+      expect(logged).not.toMatch(/argon2|segredo|ana@acme.com/);
+    }
+    // outras rotas /api/admin e prefixos parecidos continuam no comportamento padrão
+    process.env.NODE_ENV = "development";
+    for (const path of ["/api/admin/units", "/api/authx/login", "/api/admin/usuariosX"]) {
+      expect((await (await appThrowing(new Error("boom")).request(path)).json()).error).toBe("boom");
+    }
   });
 
   it("demais rotas mantêm o comportamento: mensagem fora de produção, genérica em produção", async () => {
