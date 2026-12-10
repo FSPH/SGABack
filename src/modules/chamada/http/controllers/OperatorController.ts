@@ -11,11 +11,14 @@ import { broadcastUpdate } from "../../infra/realtime/websocket.ts";
 import { RoomEvents } from "../../application/RoomEvents.ts";
 import { SettingsService } from "../../application/SettingsService.ts";
 import { getTombstone, setTombstone } from "../../application/OccupancyTombstones.ts";
-import { isAdminUser } from "../../../../platform/auth/requireAdmin.ts";
+import { hasPermission } from "../../../../platform/auth/requirePermission.ts";
+import { currentEmpresaId } from "../../../../platform/tenant/tenantContext.ts";
+import { CHAMADA_PERMISSION } from "../../domain/permissions.ts";
 import { getStartOfToday } from "../../domain/dateUtils.ts";
 import { TicketEventRecorder } from "../../application/TicketEventRecorder.ts";
 import { authenticatedOperatorName, firstName } from "../../domain/operatorName.ts";
 import { loadPriorityCatalog, resolvePriorityInfo } from "../../domain/priorityInfo.ts";
+import { outOfOrderLabel } from "../../domain/outOfOrder.ts";
 
 /** Busca o nome do operador pelo ID para registrar nas observações. */
 async function getOperatorName(operatorId: number): Promise<string> {
@@ -151,17 +154,12 @@ function claimErrorResponse(c: Context, result: Exclude<ClaimResult, { status: "
   return c.json({ error: "Essa sala já está com o número máximo de operadores", code: "ROOM_FULL" }, 409);
 }
 
-/** Admin pelo barramento. Fail-closed: sem token, barramento indisponível ou erro => não-admin (log sem PII). */
-async function isAdminForRoomOverride(c: Context): Promise<boolean> {
-  const token = c.get("authToken") as string | undefined;
-  if (!token) return false;
-  try {
-    const check = await isAdminUser(token, c.get("user"), c.req.header("user-agent") || undefined);
-    return check.admin;
-  } catch (e) {
-    console.error(`[claimRoom] verificação de admin indisponível: ${e instanceof Error ? e.message : String(e)}`);
-    return false;
-  }
+/**
+ * Quem pode entrar como ocupante EXTRA numa sala lotada: tem `cadastros.salas.liberar` (no modo barramento, só o administrador).
+ * Fail-closed: sem contexto de autenticação ou fonte de permissões indisponível => false (log sem PII, dentro de hasPermission).
+ */
+function canOverrideRoomLimit(c: Context): Promise<boolean> {
+  return hasPermission(c, CHAMADA_PERMISSION.CADASTROS_SALAS_LIBERAR);
 }
 
 /** Chamar senha exige ocupação válida da sala (nunca ocupa implicitamente). */
@@ -169,6 +167,37 @@ async function requireOccupancy(c: Context, roomId: number, operatorId: number) 
   const deny = await assertRoomOccupant({ roomId }, operatorId, "Você precisa ocupar a sala para chamar senhas");
   if (!deny) return null;
   return c.json({ error: deny, code: "NOT_OCCUPANT" }, 409);
+}
+
+/**
+ * Quantas prioridades seguidas a sala chama antes de 1 normal. A regra é da ETAPA do fluxo em que a sala atende (a primeira
+ * etapa com valor definido, de fluxo ativo); sem etapa com regra própria vale o valor antigo gravado na sala.
+ */
+async function alternationCountFor(roomId: number, room: { priorityAlternationCount: number }): Promise<number> {
+  const link = await db().workflowStepRoom.findFirst({
+    where: { roomId, workflowStep: { priorityAlternationCount: { not: null }, workflow: { isActive: true } } },
+    orderBy: { workflowStepId: "asc" },
+    select: { workflowStep: { select: { priorityAlternationCount: true } } },
+  });
+  return link?.workflowStep.priorityAlternationCount ?? room.priorityAlternationCount;
+}
+
+/** Nível de fila de cada senha prioritária (catálogo; senha sem tipo catalogado = nível 1). Maior nível é chamado primeiro. */
+async function levelOfFn(): Promise<(t: { priorityType?: string | null }) => number> {
+  const catalog = await loadPriorityCatalog();
+  return (t) => catalog.get(t.priorityType ?? "")?.level ?? 1;
+}
+
+/** Configuração de alternância de prioridade da sala (últimas chamadas do dia), ou undefined se desligada. */
+async function alternationFor(roomId: number, room: { priorityAlternationCount: number }, startOfDay: Date) {
+  const count = await alternationCountFor(roomId, room);
+  if (!(count > 0)) return undefined;
+  const recentCalls = await db().ticket.findMany({
+    where: { roomId, createdAt: { gte: startOfDay }, calledAt: { not: null } },
+    orderBy: { calledAt: "desc" },
+    take: count,
+  });
+  return { maxPriorityInRow: count, recentCalls };
 }
 
 export class OperatorController {
@@ -183,9 +212,9 @@ export class OperatorController {
     const operatorName = resolveOperatorName(c, body?.operator_name);
 
     let claimed = await RoomModel.claim(id, operatorId, operatorName);
-    // Sala lotada: administrador (decidido SÓ pelo barramento, só quando necessário) entra como ocupante extra.
+    // Sala lotada: quem tem cadastros.salas.liberar (administrador; decidido só quando necessário) entra como ocupante extra.
     // O novo claim reavalia tudo sob o lock da sala/operador (sem corrida).
-    if (claimed.status === "full" && (await isAdminForRoomOverride(c))) {
+    if (claimed.status === "full" && (await canOverrideRoomLimit(c))) {
       claimed = await RoomModel.claim(id, operatorId, operatorName, { allowOverMax: true });
       if (claimed.status === "ok") console.log(`[claimRoom] admin override room=${id} operatorId=${operatorId}`);
     }
@@ -367,10 +396,12 @@ export class OperatorController {
         AND status IN ('finished', 'unfit') 
         AND finished_at >= $2
         AND started_at IS NOT NULL
+        AND empresa_operadora_id = $3
     `;
+    const empresaId = currentEmpresaId();
     const avgResult = operatorId
-      ? await prisma.$queryRawUnsafe<{ avg_seconds: number }[]>(avgQueryBase + ` AND operator_id = $3`, roomId, startOfDay, operatorId)
-      : await prisma.$queryRawUnsafe<{ avg_seconds: number }[]>(avgQueryBase, roomId, startOfDay);
+      ? await prisma.$queryRawUnsafe<{ avg_seconds: number }[]>(avgQueryBase + ` AND operator_id = $4`, roomId, startOfDay, empresaId, operatorId)
+      : await prisma.$queryRawUnsafe<{ avg_seconds: number }[]>(avgQueryBase, roomId, startOfDay, empresaId);
 
     // Fila da sala = só senhas dos serviços vinculados a ela (sem vínculo => fila vazia)
     const roomServiceIds = await getRoomServiceIds(roomId);
@@ -396,8 +427,24 @@ export class OperatorController {
 
     const priorityCatalog = await loadPriorityCatalog();
 
+    // Próxima senha pela MESMA regra do "Chamar próximo" (prioridade + alternância): a tela marca as demais como "fora da ordem".
+    const nextTicket = getNextTicket(queueTickets, await alternationFor(roomId, room, startOfDay), await levelOfFn());
+
+    // Motivo catalogado do encerramento (cancelada/inapta) para o histórico; nunca texto livre.
+    const closedIds = history.filter((t: any) => ["cancelled", "unfit"].includes(t.status)).map((t: any) => t.id);
+    const closeEvents = closedIds.length
+      ? await prisma.ticketEvent.findMany({
+          where: { ticketId: { in: closedIds }, eventType: { in: ["cancelled", "finished"] }, reason: { not: null } },
+          orderBy: { occurredAt: "desc" },
+          select: { ticketId: true, reason: true },
+        })
+      : [];
+    const closeReason = new Map<number, string>();
+    for (const e of closeEvents) if (!closeReason.has(e.ticketId) && e.reason) closeReason.set(e.ticketId, e.reason);
+
     return c.json({
       server_time: new Date().toISOString(),
+      next_ticket_id: nextTicket?.id ?? null,
       currentTickets: activeTickets.map((t: any) => ({
         ...t,
         ticket_number: t.ticketNumber,
@@ -431,6 +478,7 @@ export class OperatorController {
         customer_name: t.customerName,
         // Garante que o status exibido no front é coerente: waiting após este operador = step_done
         _display_status: t.status === "waiting" ? "step_done" : t.status,
+        finish_reason: closeReason.get(t.id) ?? null,
       })),
       stats: {
         total: participationsCount || 0,
@@ -485,18 +533,8 @@ export class OperatorController {
       return c.json({ error: "Sala sem serviços vinculados" }, 404);
     }
 
-    let alternationConfig = undefined;
-    if (room.priorityAlternationCount > 0) {
-      const recentCalls = await prisma.ticket.findMany({
-        where: { roomId, createdAt: { gte: startOfDay }, calledAt: { not: null } },
-        orderBy: { calledAt: 'desc' },
-        take: room.priorityAlternationCount
-      });
-      alternationConfig = {
-        maxPriorityInRow: room.priorityAlternationCount,
-        recentCalls
-      };
-    }
+    const alternationConfig = await alternationFor(roomId, room, startOfDay);
+    const levelOf = await levelOfFn();
 
     // Reivindicação atômica: outro operador pode pegar a mesma senha entre a leitura e a escrita.
     // O updateMany condicional (status = waiting) garante um único vencedor; o perdedor tenta a próxima.
@@ -514,7 +552,7 @@ export class OperatorController {
         take: 100,
       });
 
-      const nextTicket = getNextTicket(waitingTickets, alternationConfig);
+      const nextTicket = getNextTicket(waitingTickets, alternationConfig, levelOf);
       if (!nextTicket) return c.json({ error: "Nenhuma senha na fila" }, 404);
 
       const claimed = await prisma.ticket.updateMany({
@@ -640,7 +678,7 @@ export class OperatorController {
   static async callTicket(c: Context) {
     const prisma = db();
     const id = Number(c.req.param("id"));
-    const { room_id } = await c.req.json().catch(() => ({}));
+    const { room_id, out_of_order_reason } = await c.req.json().catch(() => ({}));
     const roomId = parseRoomId(room_id);
     const operatorId = getOperatorId(c);
 
@@ -648,6 +686,13 @@ export class OperatorController {
       return c.json({ error: NOT_IDENTIFIED }, 401);
     }
     if (roomId === null) return invalidRoomIdResponse(c);
+
+    // Chamada fora da ordem: o motivo é obrigatório quando informado e precisa ser catalogado.
+    let outOfOrderReason: string | null = null;
+    if (out_of_order_reason !== undefined && out_of_order_reason !== null) {
+      outOfOrderReason = outOfOrderLabel(out_of_order_reason);
+      if (!outOfOrderReason) return c.json({ error: "Motivo de chamada fora da ordem inválido" }, 400);
+    }
 
     const room = await RoomModel.findById(roomId);
     if (!room) return c.json({ error: "Sala não encontrada" }, 404);
@@ -695,6 +740,7 @@ export class OperatorController {
     await TicketEventRecorder.record({
       ticketId: id, eventType: "called", roomId, operatorId,
       fromStatus: existing.status, toStatus: "called", step: updated.currentStep,
+      reason: outOfOrderReason,
     });
     await broadcastUpdate(null, { type: "ticket_called", ticket: toBroadcastTicket(formatted), operatorId });
     return c.json({ success: true, ticket: formatted });
@@ -943,9 +989,10 @@ export class OperatorController {
       if (!Number.isInteger(reasonId) || reasonId <= 0) {
         return c.json({ error: "Motivo de cancelamento inválido" }, 400);
       }
-      // O motivo precisa ser desta sala e estar ativo
-      const reason = await db().roomCancelReason.findFirst({ where: { id: reasonId, roomId: ticket.roomId as number, isActive: true } });
-      if (!reason) return c.json({ error: "Motivo de cancelamento inválido para esta sala" }, 400);
+      // O motivo precisa ser do serviço da senha (catálogo atual) ou, por compatibilidade, da sala; e estar ativo
+      const reason = (ticket.serviceId ? await db().serviceCancelReason.findFirst({ where: { id: reasonId, serviceId: ticket.serviceId as number, isActive: true } }) : null)
+        ?? await db().roomCancelReason.findFirst({ where: { id: reasonId, roomId: ticket.roomId as number, isActive: true } });
+      if (!reason) return c.json({ error: "Motivo de cancelamento inválido para este atendimento" }, 400);
       cancelLabel = reason.label;
       catalogReasonLabel = reason.label;
     }
@@ -1020,8 +1067,26 @@ ${noteEntry}` : noteEntry;
     return c.json({ success: true });
   }
 
+  /**
+   * Motivos de finalização para o operador. Com `?ticketId=` (senha desta sala) ou `?serviceId=` vêm os do serviço da senha
+   * atendida; se o serviço não tem nenhum cadastrado (ou nada foi informado), vêm os motivos antigos da sala.
+   */
   static async getRoomCancelReasons(c: Context) {
     const roomId = Number(c.req.param("id"));
+    let serviceId = Number(c.req.query("serviceId"));
+    const ticketId = Number(c.req.query("ticketId"));
+    if (Number.isInteger(ticketId) && ticketId > 0) {
+      const ticket = await db().ticket.findFirst({ where: { id: ticketId, roomId }, select: { serviceId: true } });
+      serviceId = Number(ticket?.serviceId);
+    }
+    if (Number.isInteger(serviceId) && serviceId > 0) {
+      const byService = await db().serviceCancelReason.findMany({
+        where: { serviceId, isActive: true },
+        orderBy: [{ sortOrder: "asc" }, { id: "asc" }],
+        select: { id: true, label: true, sortOrder: true },
+      });
+      if (byService.length > 0) return c.json(byService);
+    }
     const reasons = await db().roomCancelReason.findMany({
       where: { roomId, isActive: true },
       orderBy: { sortOrder: "asc" },

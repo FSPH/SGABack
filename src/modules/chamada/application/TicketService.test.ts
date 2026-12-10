@@ -16,6 +16,7 @@ function fakeDb() {
     const tx: any = {
       service: { findUnique: vi.fn(async () => ({ prefix: "D", name: "Doação" })) },
       workflow: { findFirst: vi.fn(async () => null) },
+      priorityType: { createMany: vi.fn(async () => ({ count: 0 })) },
       $executeRaw: vi.fn(async (strings: TemplateStringsArray, ...values: unknown[]) => {
         const key = values.join(":");
         while (held.has(key)) await held.get(key);

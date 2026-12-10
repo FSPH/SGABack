@@ -65,7 +65,7 @@ import {
   type DeliveryPolicy,
   type DonorEmailMode,
 } from "../domain/captacaoDelivery.ts";
-import type { CaptacaoLevel } from "../http/captacaoAuth.ts";
+import type { CaptacaoLevel } from "../domain/permissions.ts";
 import { audit } from "./captacaoAudit.ts";
 import { eraseProfile, eraseProfileOfAppointment, findProfileMeta } from "./captacaoDonor.ts";
 import { chamada, type Tx } from "../../chamada/public/index.ts";

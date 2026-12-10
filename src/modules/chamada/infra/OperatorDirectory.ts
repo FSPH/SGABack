@@ -1,4 +1,5 @@
 import { db } from "../../../platform/db/prisma.ts";
+import { currentEmpresaId } from "../../../platform/tenant/tenantContext.ts";
 
 /**
  * Diretório id -> nome dos operadores (o cadastro de usuários vive no barramento externo).
@@ -21,7 +22,7 @@ export class OperatorDirectoryModel {
   /** Nome conhecido do operador (best-effort: falha ou ausência => null; nunca lança). */
   static async findName(operatorId: number): Promise<string | null> {
     try {
-      const row = await db().operatorDirectory.findUnique({ where: { operatorId }, select: { name: true } });
+      const row = await db().operatorDirectory.findUnique({ where: { empresaOperadoraId_operatorId: { empresaOperadoraId: currentEmpresaId(), operatorId } }, select: { name: true } });
       return row?.name ?? null;
     } catch {
       return null;
@@ -54,8 +55,8 @@ export class OperatorDirectoryModel {
     if (!n) return false;
     try {
       await db().operatorDirectory.upsert({
-        where: { operatorId },
-        create: { operatorId, name: n },
+        where: { empresaOperadoraId_operatorId: { empresaOperadoraId: currentEmpresaId(), operatorId } },
+        create: { empresaOperadoraId: currentEmpresaId(), operatorId, name: n },
         update: { name: n },
       });
       return true;

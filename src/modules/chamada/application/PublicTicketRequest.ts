@@ -1,12 +1,13 @@
 import { db } from "../../../platform/db/prisma.ts";
 import { SCHEDULED_PRIORITY_CODE } from "../domain/types.ts";
 import type { CreateTicketInput } from "./TicketService.ts";
+import { currentEmpresaId } from "../../../platform/tenant/tenantContext.ts";
 
-/** Erro de validação do POST público /api/tickets (vira 400/404 com mensagem fixa, nunca vaza detalhe interno). */
+/** Erro de validação do POST público /api/tickets (vira 400/403/404 com mensagem fixa, nunca vaza detalhe interno). */
 export class PublicTicketRequestError extends Error {
   constructor(
     message: string,
-    readonly status: 400 | 404 = 400,
+    readonly status: 400 | 403 | 404 = 400,
   ) {
     super(message);
     this.name = "PublicTicketRequestError";
@@ -67,8 +68,18 @@ export async function parsePublicTicketRequest(body: unknown): Promise<CreateTic
   if (!service.isActive) throw new PublicTicketRequestError("Serviço inativo");
   if (service.unitId != null && service.unitId !== unitId) throw new PublicTicketRequestError("unit_id não corresponde ao serviço");
 
+  // A unidade também precisa ser desta empresa (o serviço global, sem unidade, aceitaria qualquer unit_id).
+  if (!(await db().unit.findUnique({ where: { id: unitId }, select: { isActive: true } }))) throw new PublicTicketRequestError("Unit not found", 404);
+
+  // Totem desativado: o link público dele fica fora do ar (não emite senha). Totem inexistente também é recusado.
+  if (totemId !== null) {
+    const totem = await db().totem.findUnique({ where: { id: totemId }, select: { isActive: true, unitId: true } });
+    if (!totem) throw new PublicTicketRequestError("Totem não encontrado", 404);
+    if (!totem.isActive) throw new PublicTicketRequestError("Totem desativado", 403);
+  }
+
   if (priorityType !== null) {
-    const type = await db().priorityType.findUnique({ where: { code: priorityType }, select: { isActive: true } });
+    const type = await db().priorityType.findUnique({ where: { empresaOperadoraId_code: { empresaOperadoraId: currentEmpresaId(), code: priorityType } }, select: { isActive: true } });
     if (!type?.isActive) throw new PublicTicketRequestError("priority_type inválido");
   }
 

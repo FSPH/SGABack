@@ -3,17 +3,45 @@
 Decisões do controlador (instituição) que definem o comportamento do módulo. Variáveis de ambiente
 estão em `.env.example`.
 
-## Perfis e guard: gestão e atendimento
+## Multiempresa (escopo por empresa operadora)
 
-O acesso vem dos links da aplicação (id 9) cadastrados no barramento, via `authMiddleware` +
-`requireCaptacaoByLevel` (`src/modules/captacao/http/captacaoAuth.ts`, `src/modules/captacao/http/routes/captacaoAdmin.ts`). O guard grava o nível
-em `c.get("captacaoLevel")` (`"gestao"` | `"atendimento"`). Igualdade exata de rota, fail-closed (dúvida ou
-barramento fora do ar: 403/503).
+Tudo da Captação pertence a UMA empresa operadora (`empresa_operadora_id`, `db()` escopado). Agendas, campanhas, agendamentos, doadores,
+parceiros, tipos de ação, página de agendamento, consentimento global, outbox de e-mail e auditoria são por empresa; id de outra empresa
+responde 404 e referência de outra empresa no corpo (unidade, serviço, tipo de ação...) responde erro de validação. O slug da agenda e da
+campanha é único DENTRO da empresa. Consentimento, página, tipos de ação e parceiros nascem sob demanda com defaults para cada empresa nova.
+Caches em memória (disponibilidade, consentimento) são chaveados pela empresa. Jobs (outbox de e-mail, retenção/anonimização/expiração)
+rodam uma empresa por vez (`forEachEmpresa`); a falha de uma não afeta as outras. Scripts `captacao:consent-seed` e `captacao:consent-report`
+aceitam `--empresa <slug>` (padrão `padrao`): o seed do consentimento é uma vez por empresa.
 
-| Nível | Rotas do barramento a cadastrar | O que pode |
-|---|---|---|
-| Gestão | `/captacao` (alias `/capitacao`), `/admin`, `/administrador` | Tudo no módulo (e também o check-in) |
-| Atendimento | `/captacao/atendimento` (alias `/capitacao/atendimento`) | SOMENTE: `GET /agendamentos`, `POST /agendamentos/dia/busca`, `PATCH /agendamentos/:id/status` |
+### URLs públicas (mudança de contrato)
+
+A empresa vem do recurso, nunca de um id numérico do cliente. Tudo sob `/api/public/captacao/e/:empresa/...` (slug da empresa):
+`agendas`, `agendas/:slug`, `agendas/:slug/disponibilidade`, `POST agendas/:slug/agendamentos`, `pagina`, `filtros`, `convite/:slug`,
+`doadores/codigo|verificar|excluir`. As URLs antigas sem empresa para esses recursos respondem 404. Links JÁ EMITIDOS continuam valendo sem
+a empresa: `/agendamentos/:token/...` e `/convite-curto/:code` resolvem a empresa pelo próprio registro (também aceitos sob `/e/:empresa/`).
+`GET /convite-curto/:code` agora devolve `{ empresa, slug, token }` (o site monta as demais URLs com `empresa`).
+Empresa inexistente, inativa ou recurso inexistente: 404 sem distinguir os casos; slug de uma empresa com token/código de outra: 422 `TENANT_MISMATCH`.
+O token do agendamento continua redigido nos logs também sob `/e/:empresa/`.
+
+## Perfis e permissões: gestão e atendimento
+
+O acesso vem das permissões do catálogo (`src/modules/captacao/domain/permissions.ts`) no `AuthContext` (barramento: links da aplicação
+mapeados para permissões; local: concedidas na empresa), via `authMiddleware` + `requirePermission`/`requireAnyPermission`
+(`src/modules/captacao/http/middleware/guards.ts` e `http/routes/captacaoAdmin.ts`). O nível `c.get("captacaoLevel")` (`"gestao"` | `"atendimento"`)
+é derivado das permissões. Fail-closed (sem contexto 401, sem permissão 403, fonte de permissões fora 503). A matriz rota x permissão
+(`captacaoAdmin.permissions.test.ts`) falha se uma rota não tiver permissão mapeada.
+
+| Permissão | O que alcança |
+|---|---|
+| `captacao.atendimento` | SOMENTE: `GET /agendamentos`, `POST /agendamentos/dia/busca`, `PATCH /agendamentos/:id/status` |
+| `captacao.agendas.gerir` | agendas, regras, bloqueios, questionário, preview |
+| `captacao.agendamentos.ler` / `.gerir` | listas e calendário / detalhe, cancelar, anonimizar, busca por titular, reenviar e-mail |
+| `captacao.doadores.gerir` | busca e exclusão do cadastro de doador |
+| `captacao.campanhas.gerir`, `.parceiros.gerir`, `.tiposacao.gerir`, `.pagina.gerir` | o respectivo recurso |
+| `sistema.consentimento.gerir` | SOMENTE `consent-config` (administrador) |
+
+Qualquer `.gerir` implica `captacao.atendimento`; `agendamentos.gerir` implica `.ler`. Modo barramento: `/captacao` (alias `/capitacao`),
+`/admin`, `/administrador` mapeiam para gestão; `/captacao/atendimento` para o atendimento.
 
 O atendimento nunca alcança agendas, regras, bloqueios, questionário, preview, `GET /agendas/:id/agendamentos`,
 detalhe `GET /agendamentos/:id`, busca por titular `POST /agendamentos/busca`, cancelar, cancelar-mesmo-ip,
@@ -659,3 +687,48 @@ e `nominatim.openstreetmap.org`; `frame-src` para `www.openstreetmap.org` (ver `
 3. **Reversão** (manual): apagar as linhas de auditoria das 5 ações novas, recolocar a CHECK de ações anterior (migration `20261108000001`),
    `ALTER TABLE captacao_agendas DROP COLUMN campanha_id` (as agendas deixam de ser limitadas), `DROP TABLE captacao_campanhas` e
    `DROP FUNCTION captacao_urls_all_https(text[])`.
+
+### Convite da campanha fechada (`audienceKind = FECHADO_PARCEIRO`)
+
+- **Admin (só gestão)**: `GET /campanhas/:id/convite` (`{enabled,url,shortUrl,shortCode,rotatedAt,partnerName,partnerEmailAvailable}`; aberta => `enabled:false`),
+  `POST /campanhas/:id/convite/novo` (novo link; o anterior para de valer) e `POST /campanhas/:id/convite/enviar-email` (202 `{queued:true}`; 400 `fields.partnerEmail`
+  sem e-mail do coordenador; 409 `CAMPAIGN_NOT_CLOSED`; 429/503 por teto de e-mail/SMTP/origem pública). Auditoria `ROTATE_CAMPAIGN_INVITE` / `SEND_CAMPAIGN_INVITE` só com ids.
+- **Token nunca armazenado**: `HMAC-SHA256(CAPTACAO_PEPPER, "invite:<id>:<invite_rotated_at ms>")` em base64url (256 bits), recomputado a cada GET; o banco guarda só o
+  sha256 (`invite_token_hash`) e o código curto (`invite_short_code`, 8 chars sem I/O/0/1). Trocar o pepper invalida os links (o próximo GET do admin regrava o hash).
+  Mudar o público da campanha (aberto <-> fechado) zera o convite.
+- **Origem dos links**: a de `CAPTACAO_PUBLIC_BASE_URL` (`<origem>/convite/<slug>?c=<token>`, `<origem>/c/<código>`); sem ela `url`/`shortUrl` vêm nulos.
+- **Público**: `GET /api/public/captacao/convite/:slug?c=<token>` -> `{state:"OK",campaign,agendas}` | `{state:"REPLACED"}` | `{state:"CLOSED"}` (sempre 200; token errado, slug
+  inexistente ou campanha aberta => REPLACED idêntico); `GET /convite-curto/:code` -> `{slug,token}` ou 404. Agenda de campanha fechada some da vitrine/filtros e só abre
+  (`GET /agendas/:slug?c=`, `/disponibilidade?...&c=`, `POST /agendas/:slug/agendamentos` com `inviteToken` no corpo) com o token vigente; sem ele, 404 genérico.
+
+### LGPD das metas e do convite (migration `20261209000001_captacao_lgpd_agregados`)
+
+Achados das revisões de LGPD/segurança dos commits `5b44618`, `f9cc29d` e `9698902`.
+
+- **Consentimento de saúde nas perguntas de campanha.** Pergunta de meta/situação coleta dado sensível (tipo sanguíneo, situação de saúde). O GET público da agenda
+  devolve `requiresHealthConsent: true` e `healthConsentText` quando há questionário **ou** `campaignQuestions`; o POST exige `healthConsent: true` (400 `fields.healthConsent`)
+  e grava `healthConsentAt` + `healthConsentSha256` (prova da versão vigente) mesmo sem questionário. Fail-closed: se o texto de saúde global for removido, a pergunta de
+  campanha deixa de ser servida. No admin, `perguntar: true` em meta/situação só é salvo com texto de saúde vigente (400 por campo `customGoals.metas.<i>.perguntar` /
+  `customGoals.situacoes.<j>.perguntar`; ordem de lock head -> campanha). Meta `obrigatoria: true` continua permitida (decisão de produto); o front deve oferecer
+  "Prefiro não informar" nas não obrigatórias (a resposta é opcional por padrão).
+- **Texto global de saúde.** As versões são imutáveis e o texto é aprovado pelo jurídico: o código não o altera. Para ligar perguntas de campanha, publicar versão nova
+  (Admin > Configurações, `ifVersion` da vigente) citando "perguntas da campanha (ex.: situação e tipo sanguíneo), usadas apenas em contagem agregada, sem identificar você"
+  (cláusula sugerida: `HEALTH_CONSENT_CAMPAIGN_CLAUSE`). O `captacao:consent-seed` devolve `healthCoversCampaignQuestions` e avisa quando o texto não cita as perguntas.
+- **Anonimização real das respostas de meta.** `captacao_agendamento_metas` liga a resposta ao agendamento (não é anônima enquanto ele existe). Na retenção automática,
+  agendamento COMPARECEU tem a resposta somada em `captacao_campanha_meta_contagem` (contador por campanha e opção/situação) e a linha é apagada num só comando
+  (`DELETE ... RETURNING` + `UPSERT`, atômico e sem contagem em dobro). Cancelamento, exclusão pelo titular (`/excluir`), anonimização pelo admin a pedido e pendente
+  EXPIRADO descartam **sem** agregar (`keepAggregate: false`). `created_at` da resposta é só o dia. O realizado = linhas vivas COMPARECEU + contadores; opção/meta/situação
+  com resposta viva **ou** contador > 0 não pode ser removida (409 `CUSTOM_GOALS_IN_USE`), nem a campanha excluída (409 `HAS_GOAL_ANSWERS`).
+- **k-anonimato do realizado (`K_ANONYMITY = 5`).** `goalsProgress`: com menos de 5 comparecidos na campanha, ou célula com contagem de 1 a 4, `realizado` e `pct` vêm `null`
+  e `suppressed: true` (front mostra "<5"). Vale para opção, situação, `semMeta` (`suppressed`) e `semResposta` (`null`). Zero não é suprimido; o alvo (`meta`) nunca é.
+  Limite conhecido: sem supressão complementar (a diferença com o total ainda permitiria deduzir uma célula quando todas as outras aparecem).
+- **Convite no outbox.** `captacao_email_outbox.campanha_id` liga o `CAMPAIGN_INVITE` à campanha. Ao trocar o link (`ROTATE`) ou mudar o público, o que não saiu é limpo
+  (PENDING vira FAILED `INVITE_REPLACED`/`AUDIENCE_CHANGED`; FAILED/SKIPPED perdem destinatário, assunto e corpo). Varredura de TTL de 48 h (`CAMPAIGN_INVITE_TTL_HOURS`,
+  junto da varredura de pendentes) apaga o resto (FAILED/EXPIRED). O e-mail ganhou o aviso do canal de correção/eliminação (controlador/encarregado). Excluir o parceiro
+  não apaga e-mail já enviado ao coordenador (cópia na caixa dele fora do nosso controle); o convite pendente cai pelo TTL.
+- **Auditoria.** `CREATE_CAMPAIGN_INVITE` (convite criado no 1º GET, só ids). `UPDATE_CAMPAIGN_GOALS` ganhou `questionChanges`: sha256 (hex) de/para dos textos de pergunta
+  alterados, nunca o texto.
+- **Pepper e link curto.** A validação pública do token recalcula `HMAC(pepper atual, campanha, instante)` e compara em tempo constante (`inviteTokenValid`); o hash do banco não
+  decide mais. Trocar o pepper invalida o token antigo (página, disponibilidade, POST) e o link curto (`/convite-curto/<code>` -> 404, pois o hash gravado é do pepper antigo)
+  até o gestor reabrir o convite (regrava o hash). O código curto não expira por data própria: vale enquanto o convite vale (a página responde CLOSED fora do período/janela).
+  O log HTTP redige `/convite-curto/<code>` e `?c=<token>`.

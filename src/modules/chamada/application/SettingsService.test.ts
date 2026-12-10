@@ -148,3 +148,36 @@ describe("SettingsService.update", () => {
     expect(upsertMany).not.toHaveBeenCalled();
   });
 });
+
+describe("SettingsService: cache e valores por empresa", () => {
+  it("cada empresa tem o próprio cache: a leitura de A não serve B, e update em A não invalida B", async () => {
+    const { runWithTenant, currentEmpresaId } = await import("../../../platform/tenant/tenantContext.ts");
+    // valor por empresa: empresa 7 => 8, empresa 9 => 10
+    findAll.mockImplementation(async () => [{ key: "default_max_operators", value: currentEmpresaId() + 1, updatedAt: new Date("2026-01-01") }]);
+    SettingsService.invalidateAll();
+
+    const a1 = await runWithTenant(7, () => SettingsService.getAll());
+    const b1 = await runWithTenant(9, () => SettingsService.getAll());
+    expect([a1.default_max_operators, b1.default_max_operators]).toEqual([8, 10]);
+    expect(findAll).toHaveBeenCalledTimes(2);
+
+    // dentro do TTL: cada uma serve do próprio cache
+    await runWithTenant(7, () => SettingsService.getAll());
+    await runWithTenant(9, () => SettingsService.getAll());
+    expect(findAll).toHaveBeenCalledTimes(2);
+
+    // invalidar A não toca B
+    runWithTenant(7, () => SettingsService.invalidate());
+    await runWithTenant(7, () => SettingsService.getAll());
+    await runWithTenant(9, () => SettingsService.getAll());
+    expect(findAll).toHaveBeenCalledTimes(3);
+  });
+
+  it("empresa sem linhas (recém-criada) usa os defaults do código, sem depender de seed", async () => {
+    const { runWithTenant } = await import("../../../platform/tenant/tenantContext.ts");
+    findAll.mockResolvedValue([]);
+    SettingsService.invalidateAll();
+    const s = await runWithTenant(42, () => SettingsService.getAll());
+    expect(s).toMatchObject({ default_max_operators: 1, occupancy_timeout_s: 90, updated_at: null });
+  });
+});

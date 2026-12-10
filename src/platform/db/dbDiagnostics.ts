@@ -5,7 +5,7 @@
  * só contagens, nomes de objetos e valores de domínio (status, tipos).
  */
 
-import { EXPECTED_PARTIAL_INDEXES, EXPECTED_TRIGGERS } from "./expectedDbObjects.ts";
+import { EXPECTED_COBRANCA_PARTIAL_INDEXES, EXPECTED_PARTIAL_INDEXES, EXPECTED_TRIGGERS } from "./expectedDbObjects.ts";
 
 export type DiagnosticCheck = { label: string; sql: string };
 
@@ -15,7 +15,7 @@ export const DIAGNOSTIC_CHECKS: readonly DiagnosticCheck[] = [
   { label: "Histórico de migrations do Prisma", sql: `SELECT migration_name, (finished_at IS NOT NULL) AS ok, (rolled_back_at IS NOT NULL) AS rolled_back FROM _prisma_migrations ORDER BY started_at` },
   {
     label: "Índices parciais esperados: presentes?",
-    sql: `SELECT e.name, (i.indexname IS NOT NULL) AS presente FROM unnest(ARRAY[${list(EXPECTED_PARTIAL_INDEXES)}]) AS e(name)
+    sql: `SELECT e.name, (i.indexname IS NOT NULL) AS presente FROM unnest(ARRAY[${list([...EXPECTED_PARTIAL_INDEXES, ...EXPECTED_COBRANCA_PARTIAL_INDEXES])}]) AS e(name)
           LEFT JOIN pg_indexes i ON i.schemaname = 'public' AND i.indexname = e.name ORDER BY 1`,
   },
   {

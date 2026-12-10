@@ -143,6 +143,21 @@ export function appointmentBody(overrides: Record<string, unknown> = {}) {
   };
 }
 
+/** Linha de captacao_tipos_acao como o Prisma devolve (com _count): o seed "Mutirão" (id 2), ativo. */
+export function tipoAcaoRow(overrides: Record<string, unknown> = {}) {
+  return {
+    id: 2,
+    nome: "Mutirão",
+    nomeKey: "mutirao",
+    descricao: "Esforço concentrado em poucos dias, com mais vagas e equipe reforçada." as string | null,
+    ativo: true,
+    createdAt: NOW,
+    updatedAt: NOW,
+    _count: { campanhas: 0 },
+    ...overrides,
+  };
+}
+
 /** Linha de captacao_campanhas como o Prisma devolve (datas @db.Date em meia-noite UTC; Decimal como número). Período: 01/11..30/11/2026. */
 export function campanhaRow(overrides: Record<string, unknown> = {}) {
   return {
@@ -151,6 +166,8 @@ export function campanhaRow(overrides: Record<string, unknown> = {}) {
     slug: "novembro-vermelho",
     campaignCode: "NV-2026",
     actionType: "MUTIRAO",
+    actionTypeId: 2,
+    tipoAcao: { id: 2, nome: "Mutirão", descricao: "Esforço concentrado em poucos dias, com mais vagas e equipe reforçada." },
     status: "DRAFT",
     description: "Mutirão de doação",
     publicText: "Doe sangue, salve vidas",
@@ -185,6 +202,9 @@ export function campanhaRow(overrides: Record<string, unknown> = {}) {
     preDonationGuidance: "Hidrate-se",
     responsibleUserId: null as number | null,
     partnerId: null as number | null,
+    inviteTokenHash: null as string | null,
+    inviteShortCode: null as string | null,
+    inviteRotatedAt: null as Date | null,
     utmSource: null as string | null,
     utmMedium: null as string | null,
     utmCampaign: null as string | null,
@@ -193,6 +213,31 @@ export function campanhaRow(overrides: Record<string, unknown> = {}) {
     budgetPlanned: 1500.5 as number | null,
     budgetActual: null as number | null,
     createdBy: 42 as number | null,
+    createdAt: NOW,
+    updatedAt: NOW,
+    ...overrides,
+  };
+}
+
+export function parceiroRow(overrides: Record<string, unknown> = {}) {
+  return {
+    id: 5,
+    empresaOperadoraId: 1,
+    name: "Hospital São Lucas",
+    nameKey: "hospital-sao-lucas",
+    logoUrl: "https://cdn.example/logo.png" as string | null,
+    cnpj: null as string | null,
+    coordinatorName: "Ana Silva" as string | null,
+    coordinatorEmail: "ana@example.com" as string | null,
+    coordinatorPhone: null as string | null,
+    addressLine: null as string | null,
+    addressNumber: null as string | null,
+    addressComplement: null as string | null,
+    district: null as string | null,
+    city: null as string | null,
+    state: null as string | null,
+    zip: null as string | null,
+    active: true,
     createdAt: NOW,
     updatedAt: NOW,
     ...overrides,

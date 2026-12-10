@@ -1,6 +1,6 @@
 /**
  * Helpers compartilhados de comunicação com o barramento de autenticação (SSO).
- * Usados pelo authMiddleware (HTTP), pelo requireAdmin e pela autenticação do WebSocket.
+ * Usados pelo authMiddleware (HTTP), pelo requirePermission e pela autenticação do WebSocket.
  */
 
 /** Extrai o `auth_token` de um header Cookie. */

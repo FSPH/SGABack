@@ -3,9 +3,19 @@ import { db } from "../../../platform/db/prisma.ts";
 import type { CampaignListQuery } from "../domain/captacaoCampanha.ts";
 import type { Client } from "./CaptacaoAgenda.ts";
 import { holdingWhere } from "./CaptacaoAgendamento.ts";
+import { currentEmpresaId } from "../../../platform/tenant/tenantContext.ts";
 
-/** Parceiro vinculado (referência mínima), carregado junto da campanha: sem N+1 na listagem. */
-const withPartner = { partner: { select: { id: true, name: true, active: true } } } satisfies Prisma.CaptacaoCampanhaInclude;
+/** Parceiro vinculado e tipo de ação (referências mínimas), carregados junto da campanha: sem N+1 na listagem. */
+const withPartner = {
+  partner: { select: { id: true, name: true, active: true } },
+  tipoAcao: { select: { id: true, nome: true, descricao: true } },
+} satisfies Prisma.CaptacaoCampanhaInclude;
+
+/** Convite público: parceiro (nome e logo; sem coordenador) e nome do tipo de ação. */
+const withInvitePublic = {
+  partner: { select: { name: true, logoUrl: true } },
+  tipoAcao: { select: { nome: true } },
+} satisfies Prisma.CaptacaoCampanhaInclude;
 
 export type CampanhaRow = Prisma.CaptacaoCampanhaGetPayload<{ include: typeof withPartner }>;
 
@@ -19,6 +29,24 @@ export type CampaignConflicts = { slug: boolean; campaignCode: boolean };
 export class CaptacaoCampanhaModel {
   static findById(id: number, client: Client = db()) {
     return client.captacaoCampanha.findUnique({ where: { id }, include: withPartner });
+  }
+
+  /** Convite: pelo slug público (a página do convite) ou pelo código curto (/c/<código>). Só o que o convite precisa. */
+  static findForInviteBySlug(slug: string, client: Client = db()) {
+    return client.captacaoCampanha.findUnique({ where: { empresaOperadoraId_slug: { empresaOperadoraId: currentEmpresaId(), slug } }, include: withInvitePublic });
+  }
+
+  static findForInviteByShortCode(code: string, client: Client = db()) {
+    return client.captacaoCampanha.findUnique({ where: { inviteShortCode: code }, include: withInvitePublic });
+  }
+
+  /** Grava o convite (hash do token, código curto e, na troca, o novo instante). Chamar com a campanha travada. */
+  static setInvite(
+    id: number,
+    data: { inviteTokenHash: string; inviteShortCode?: string; inviteRotatedAt?: Date },
+    client: Client = db(),
+  ) {
+    return client.captacaoCampanha.update({ where: { id }, data, include: withPartner });
   }
 
   /** Slug ou código já usados por outra campanha (mensagem por campo antes do INSERT; o UNIQUE do banco segue como rede). */
@@ -48,6 +76,7 @@ export class CaptacaoCampanhaModel {
     const where: Prisma.CaptacaoCampanhaWhereInput = {
       ...(query.status ? { status: query.status } : {}),
       ...(query.actionType ? { actionType: query.actionType } : {}),
+      ...(query.actionTypeId ? { actionTypeId: query.actionTypeId } : {}),
       ...(query.unitId ? { unitId: query.unitId } : {}),
       ...(query.serviceId ? { serviceId: query.serviceId } : {}),
       ...(q
@@ -90,7 +119,7 @@ export class CaptacaoCampanhaModel {
    * consentimento global (FOR SHARE) -> campanha -> agenda. Retorna false se a campanha não existe.
    */
   static async lockForUpdate(tx: Client, id: number): Promise<boolean> {
-    const rows = await tx.$queryRaw<{ id: number }[]>`SELECT id FROM "captacao_campanhas" WHERE id = ${id} FOR UPDATE`;
+    const rows = await tx.$queryRaw<{ id: number }[]>`SELECT id FROM "captacao_campanhas" WHERE id = ${id} AND "empresa_operadora_id" = ${currentEmpresaId()} FOR UPDATE`;
     return Array.isArray(rows) && rows.length > 0;
   }
 
@@ -99,7 +128,7 @@ export class CaptacaoCampanhaModel {
    * uma mudança de período (que pede FOR UPDATE) espera os agendamentos em andamento e nenhum cai fora da nova janela.
    */
   static async lockShared(tx: Client, id: number): Promise<boolean> {
-    const rows = await tx.$queryRaw<{ id: number }[]>`SELECT id FROM "captacao_campanhas" WHERE id = ${id} FOR SHARE`;
+    const rows = await tx.$queryRaw<{ id: number }[]>`SELECT id FROM "captacao_campanhas" WHERE id = ${id} AND "empresa_operadora_id" = ${currentEmpresaId()} FOR SHARE`;
     return Array.isArray(rows) && rows.length > 0;
   }
 

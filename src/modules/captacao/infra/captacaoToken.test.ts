@@ -7,6 +7,12 @@ import {
   captacaoHasherFromEnv,
   CaptacaoPepperError,
   CaptacaoIdentityError,
+  SHORT_CODE_ALPHABET,
+  generateShortCode,
+  inviteTokenMatches,
+  inviteTokenValid,
+  isWellFormedShortCode,
+  sameHash,
 } from "./captacaoToken.ts";
 
 const PEPPER = "p".repeat(32);
@@ -146,5 +152,86 @@ describe("requireCaptacaoHasher (fluxos HTTP)", () => {
     expect(err).toMatchObject({ status: 503, code: "SERVICE_UNAVAILABLE" });
     expect(errorSpy.mock.calls.flat().join(" ")).not.toContain("segredoXYZ");
     errorSpy.mockRestore();
+  });
+});
+
+describe("captacaoToken - convite da campanha fechada", () => {
+  const hasher = createCaptacaoHasher(PEPPER);
+
+  it("inviteToken: determinístico, 256 bits em base64url (passa em isWellFormedToken), muda com campanha, instante e pepper", () => {
+    const t = hasher.inviteToken(1, 0);
+    expect(t).toBe(hasher.inviteToken(1, 0));
+    expect(isWellFormedToken(t)).toBe(true);
+    expect(Buffer.from(t, "base64url")).toHaveLength(32);
+    expect(new Set([t, hasher.inviteToken(2, 0), hasher.inviteToken(1, 1), createCaptacaoHasher("q".repeat(32)).inviteToken(1, 0)]).size).toBe(4);
+  });
+
+  it("inviteToken não colide com os outros HMACs do pepper (prefixo próprio)", () => {
+    expect(hasher.inviteToken(1, 0)).not.toBe(hasher.personKey({ phone: "1" }));
+  });
+
+  it("inviteTokenMatches: só o token cujo sha256 está guardado; nulo/malformado/ausente => false", () => {
+    const t = hasher.inviteToken(1, 5);
+    const stored = hashToken(t);
+    expect(inviteTokenMatches(t, stored)).toBe(true);
+    expect(inviteTokenMatches(hasher.inviteToken(1, 6), stored)).toBe(false);
+    expect(inviteTokenMatches(t, null)).toBe(false);
+    expect(inviteTokenMatches(t, undefined)).toBe(false);
+    expect(inviteTokenMatches(t, "")).toBe(false);
+    expect(inviteTokenMatches(null, stored)).toBe(false);
+    expect(inviteTokenMatches(123, stored)).toBe(false);
+    expect(inviteTokenMatches("", hashToken(""))).toBe(false);
+    expect(inviteTokenMatches(t.slice(1), stored)).toBe(false);
+  });
+
+  it("inviteTokenValid: RECALCULA o esperado (campanha + instante da troca + pepper atual); o hash guardado só marca 'convite criado'", () => {
+    const campaign = { id: 1, inviteRotatedAt: new Date(5), inviteTokenHash: "a".repeat(64) }; // hash guardado NÃO bate com o token: irrelevante
+    const t = hasher.inviteToken(1, 5);
+    expect(inviteTokenValid(hasher, t, campaign)).toBe(true);
+    // instante de troca diferente => outro token esperado
+    expect(inviteTokenValid(hasher, t, { ...campaign, inviteRotatedAt: new Date(6) })).toBe(false);
+    expect(inviteTokenValid(hasher, t, { ...campaign, id: 2 })).toBe(false);
+    // link original (nunca trocado) = instante 0
+    expect(inviteTokenValid(hasher, hasher.inviteToken(1, 0), { ...campaign, inviteRotatedAt: null })).toBe(true);
+    // convite ainda não criado (sem hash), campanha ausente, token ausente/malformado/de outro tipo
+    expect(inviteTokenValid(hasher, t, { ...campaign, inviteTokenHash: null })).toBe(false);
+    expect(inviteTokenValid(hasher, t, null)).toBe(false);
+    expect(inviteTokenValid(hasher, t, undefined)).toBe(false);
+    for (const bad of [null, undefined, "", 123, {}, t.slice(1), `${t}x`]) expect(inviteTokenValid(hasher, bad, campaign)).toBe(false);
+    // um hash que bate com o token forjado NÃO autoriza: a fonte de verdade é a derivação
+    const forged = "B".repeat(43);
+    expect(inviteTokenValid(hasher, forged, { ...campaign, inviteTokenHash: hashToken(forged) })).toBe(false);
+  });
+
+  it("pepper trocado invalida o token antigo (validação recalcula) e o link curto deixa de bater no hash guardado", () => {
+    const campaign = { id: 1, inviteRotatedAt: new Date(5), inviteTokenHash: hashToken(hasher.inviteToken(1, 5)) };
+    const old = hasher.inviteToken(1, 5);
+    const rotated = createCaptacaoHasher("q".repeat(32));
+    expect(inviteTokenValid(hasher, old, campaign)).toBe(true);
+    expect(inviteTokenValid(rotated, old, campaign)).toBe(false);
+    // link curto: token derivado com o pepper NOVO contra o hash gravado com o antigo => não bate (404 até regravar)
+    expect(inviteTokenMatches(rotated.inviteToken(1, 5), campaign.inviteTokenHash)).toBe(false);
+    // depois de regravar o hash com o pepper novo, tudo volta a bater
+    const regrouped = { ...campaign, inviteTokenHash: hashToken(rotated.inviteToken(1, 5)) };
+    expect(inviteTokenValid(rotated, rotated.inviteToken(1, 5), regrouped)).toBe(true);
+    expect(inviteTokenMatches(rotated.inviteToken(1, 5), regrouped.inviteTokenHash)).toBe(true);
+  });
+
+  it("sameHash: tempo constante, tamanhos diferentes => false", () => {
+    expect(sameHash("abc", "abc")).toBe(true);
+    expect(sameHash("abc", "abd")).toBe(false);
+    expect(sameHash("abc", "abcd")).toBe(false);
+  });
+
+  it("código curto: 8 símbolos do alfabeto sem I/O/0/1; validação estrita", () => {
+    expect(SHORT_CODE_ALPHABET).toHaveLength(32);
+    expect(SHORT_CODE_ALPHABET).not.toMatch(/[IO01]/);
+    const codes = new Set(Array.from({ length: 200 }, () => generateShortCode()));
+    expect(codes.size).toBeGreaterThan(190);
+    for (const c of codes) {
+      expect(c).toMatch(/^[A-HJ-NP-Z2-9]{8}$/);
+      expect(isWellFormedShortCode(c)).toBe(true);
+    }
+    for (const bad of ["abcdefgh", "ABCDEFG", "ABCDEFGHJ", "0O1IABCD", "ABCD-EFG", null, 12345678]) expect(isWellFormedShortCode(bad)).toBe(false);
   });
 });

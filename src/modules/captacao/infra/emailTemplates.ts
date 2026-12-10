@@ -137,6 +137,9 @@ function layout(title: string, paragraphs: string[]): string {
 }
 
 const FOOTER = "Esta é uma mensagem automática; não responda a este e-mail.";
+/** LGPD: o endereço do coordenador foi tratado só para enviar este convite; canal para corrigir ou eliminar o dado. */
+const INVITE_DATA_NOTICE =
+  "Seu e-mail de contato foi usado apenas para enviar este convite. Para corrigir ou pedir a eliminação desse dado, fale com o controlador de dados da instituição ou com o encarregado (DPO) indicado no aviso de privacidade do agendamento.";
 const IGNORE_NOTICE = "Se você não fez este pedido, ignore esta mensagem: sem a confirmação, o horário é liberado.";
 const LINK_UNAVAILABLE = "(link indisponível; procure a unidade)";
 const MANAGE_LINK_LABEL = "Para consultar ou cancelar o agendamento, acesse:";
@@ -384,4 +387,36 @@ export function renderDonorRecoveryCode(data: DonorRecoveryCodeEmailData): Email
   ]);
 
   return { subject: "Seu código de verificação", text, html };
+}
+
+export type CampaignInviteEmailData = {
+  campaignName: string;
+  /** Link de convite (montado pelo sistema com a origem pública; nunca texto livre). */
+  inviteUrl: string;
+  /** Versão curta do mesmo link, quando existe. */
+  shortUrl?: string | null;
+};
+
+/**
+ * Convite da campanha fechada ao coordenador do parceiro: nome da campanha e o link. Sem nome de pessoa nem dado de doador.
+ * O link é de uso restrito: quem tem o link agenda; vale só com a campanha ativa e dentro da janela de inscrição.
+ */
+export function renderCampaignInvite(data: CampaignInviteEmailData): EmailContent {
+  const intro = `Você recebeu o convite para a campanha "${data.campaignName}". Compartilhe o link abaixo apenas com as pessoas que devem agendar:`;
+  const validity = "O link só funciona enquanto a campanha estiver ativa e dentro do período de inscrição.";
+  const replaced = "Se um novo link for gerado, este deixa de funcionar.";
+  const short = data.shortUrl ? `Versão curta: ${data.shortUrl}` : null;
+
+  const text = [intro, data.inviteUrl, ...(short ? ["", short] : []), "", validity, replaced, "", INVITE_DATA_NOTICE, "", FOOTER].join("\n");
+  const link = (url: string) => `<a href="${escapeHtml(url)}">${escapeHtml(url)}</a>`;
+  const html = layout("Convite para campanha", [
+    escapeHtml(intro),
+    link(data.inviteUrl),
+    ...(data.shortUrl ? [`Versão curta: ${link(data.shortUrl)}`] : []),
+    escapeHtml(validity),
+    escapeHtml(replaced),
+    `<small>${escapeHtml(INVITE_DATA_NOTICE)}</small>`,
+    `<small>${escapeHtml(FOOTER)}</small>`,
+  ]);
+  return { subject: sanitizeHeader(`Convite - ${data.campaignName}`), text, html };
 }

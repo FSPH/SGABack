@@ -41,7 +41,7 @@ describe("TicketStepAdminService.move", () => {
     expect(dbMock.ticketEvent.create.mock.calls[0][0].data).toMatchObject({
       ticketId: 5, eventType: "admin_reverted", roomId: 3, operatorId: 99, fromStatus: "in_service", toStatus: "waiting", step: 2, reason: "cliente pediu",
     });
-    expect(dbMock.operatorDirectory.upsert).toHaveBeenCalledWith(expect.objectContaining({ where: { operatorId: 99 } }));
+    expect(dbMock.operatorDirectory.upsert).toHaveBeenCalledWith(expect.objectContaining({ where: { empresaOperadoraId_operatorId: { empresaOperadoraId: 1, operatorId: 99 } } }));
   });
 
   it("etapa de origem 1 também casa senhas legadas com currentStep NULL", async () => {

@@ -27,7 +27,7 @@ const valid = {
   name: "Campanha Junho Vermelho",
   slug: "junho-vermelho",
   campaignCode: "jv-2026",
-  actionType: "MUTIRAO",
+  actionTypeId: 2,
   startsOn: "2026-06-01",
   endsOn: "2026-06-30",
   unitId: 1,
@@ -185,7 +185,7 @@ describe("CampaignInputSchema (strict)", () => {
     }
   });
 
-  it("obrigatórios: name, slug, campaignCode, actionType, startsOn, endsOn, unitId, serviceId, locationType, goalDonors", () => {
+  it("obrigatórios: name, slug, campaignCode, actionTypeId, startsOn, endsOn, unitId, serviceId, locationType, goalDonors", () => {
     for (const key of Object.keys(valid)) {
       const rest = Object.fromEntries(Object.entries(valid).filter(([k]) => k !== key));
       expect(CampaignInputSchema.safeParse(rest).success, key).toBe(false);
@@ -211,7 +211,9 @@ describe("CampaignInputSchema (strict)", () => {
 
   it("domínios fechados, datas reais, fuso IANA e metas > 0", () => {
     const bad = (patch: Record<string, unknown>) => CampaignInputSchema.safeParse({ ...valid, ...patch }).success;
-    expect(bad({ actionType: "NOPE" })).toBe(false);
+    expect(bad({ actionTypeId: 0 })).toBe(false);
+    expect(bad({ actionTypeId: "2" })).toBe(false);
+    expect(bad({ actionType: "MUTIRAO" })).toBe(false); // o enum saiu da entrada (.strict)
     expect(bad({ locationType: "NOPE" })).toBe(false);
     expect(bad({ audienceKind: "NOPE" })).toBe(false);
     expect(bad({ startsOn: "2026-02-30" })).toBe(false);

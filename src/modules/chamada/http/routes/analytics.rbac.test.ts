@@ -11,10 +11,11 @@ const prismaMock: any = {
   unit: { findMany: vi.fn() },
 };
 
+import "../../../../test/registerChamadaPermissions.ts";
 vi.mock("../../../../platform/db/prisma.ts", () => ({ db: () => prismaMock }));
 
 const analytics = (await import("./analytics.ts")).default;
-const { clearAdminCache } = await import("../../../../platform/auth/requireAdmin.ts");
+const { clearAdminCache } = await import("../../../../platform/auth/providers/barramentoPermissions.ts");
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -90,7 +91,7 @@ describe("/api/analytics RBAC", () => {
     for (const [m, p] of ENDPOINTS) {
       const res = await call(m, p, { body: m === "PUT" ? {} : undefined });
       expect(res.status, `${m} ${p}`).toBe(403);
-      expect((await res.json()).error).toBe("Acesso restrito a administradores");
+      expect((await res.json()).error).toBe("Sem permissão para esta operação");
     }
     expect(prismaMock.$queryRaw).not.toHaveBeenCalled();
     expect(prismaMock.systemSetting.upsert).not.toHaveBeenCalled();
@@ -391,7 +392,7 @@ describe("/api/analytics/targets", () => {
       body: { defaultWaitMinutes: 25, timezone: "America/Manaus", overrides: [{ serviceId: 1, unitId: 1, priority: "priority", waitMinutes: 5 }] },
     });
     expect(res.status).toBe(200);
-    const keys = prismaMock.systemSetting.upsert.mock.calls.map((c: any) => c[0].where.key).sort();
+    const keys = prismaMock.systemSetting.upsert.mock.calls.map((c: any) => c[0].where.empresaOperadoraId_key.key).sort();
     expect(keys).toEqual(["analytics.defaultWaitMinutes", "analytics.slaOverrides", "analytics.timezone"]);
     expect(prismaMock.systemSetting.upsert.mock.calls[0][0].create.updatedBy).toBe(7);
   });
@@ -399,7 +400,7 @@ describe("/api/analytics/targets", () => {
   it("PUT defaultWaitMinutes:null limpa o padrão (JSON null)", async () => {
     await call("PUT", "/targets", { body: { defaultWaitMinutes: null } });
     expect(prismaMock.systemSetting.upsert).toHaveBeenCalledTimes(1);
-    expect(prismaMock.systemSetting.upsert.mock.calls[0][0].where.key).toBe("analytics.defaultWaitMinutes");
+    expect(prismaMock.systemSetting.upsert.mock.calls[0][0].where.empresaOperadoraId_key.key).toBe("analytics.defaultWaitMinutes");
   });
 
   it.each([

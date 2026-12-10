@@ -8,11 +8,13 @@
 // também limita: fora dela a oferta fecha. Metas são só indicador: nunca bloqueiam.
 import { z } from "zod";
 import { HIDDEN_CHARS_RE } from "./captacaoEmailTemplate.ts";
+import { CustomGoalsSchema, progressPct, type CampaignGoalsDto, type GoalsProgress } from "./captacaoMetas.ts";
 import { DateKeySchema, LIMITS, RequiredFieldsSchema, SLUG_RE, TimeZoneSchema, onlyDigits, queryId, queryInt, type RequiredFields } from "./captacao.ts";
 
 // ─── Domínios fechados ──────────────────────────────────────────────────────
 
 export const CAMPAIGN_STATUSES = ["DRAFT", "ACTIVE", "PAUSED", "ENDED", "CANCELLED"] as const;
+/** Códigos LEGADOS de captacao_campanhas.action_type (CHECK mantida por compat). O tipo de verdade é actionTypeId (captacao_tipos_acao). */
 export const CAMPAIGN_ACTION_TYPES = [
   "COLETA_EXTERNA_MOVEL",
   "MUTIRAO",
@@ -241,7 +243,8 @@ const campaignShape = {
     .min(C.code.min)
     .max(C.code.max)
     .regex(CAMPAIGN_CODE_RE, "Use letras, números e hífen (começando e terminando por letra ou número)"),
-  actionType: z.enum(CAMPAIGN_ACTION_TYPES),
+  /** Tipo de ação (captacao_tipos_acao). Existência e situação (ativo) são conferidas no service. */
+  actionTypeId: positiveInt,
   description: optText(C.description),
   publicText: publicTextSchema,
   startsOn: DateKeySchema,
@@ -278,6 +281,8 @@ const campaignShape = {
   internalNotes: optText(C.internalNotes),
   budgetPlanned: opt(BudgetSchema),
   budgetActual: opt(BudgetSchema),
+  /** Metas personalizadas e situações prioritárias: lista COMPLETA (replace-all por id; ver captacaoMetas). Ausente = não muda. */
+  customGoals: CustomGoalsSchema.optional(),
 };
 
 const invariantIssues = (c: CampaignInvariantState, ctx: z.RefinementCtx) => {
@@ -288,7 +293,7 @@ const invariantIssues = (c: CampaignInvariantState, ctx: z.RefinementCtx) => {
 
 /**
  * POST /campanhas. `.strict()`: campo desconhecido (inclusive `status`, `id`, `createdBy`) => 400. Nasce sempre DRAFT.
- * Obrigatórios: name, slug, campaignCode, actionType, startsOn, endsOn, unitId, serviceId, locationType, goalDonors;
+ * Obrigatórios: name, slug, campaignCode, actionTypeId, startsOn, endsOn, unitId, serviceId, locationType, goalDonors;
  * partnerId é obrigatório se locationType = PARCEIRO ou audienceKind = FECHADO_PARCEIRO.
  * Existência da unidade e do serviço (e que o serviço pertence à unidade) e do parceiro (existente e ativo) é conferida no service.
  */
@@ -317,7 +322,9 @@ export type CampaignStatusPatch = z.infer<typeof CampaignStatusPatchSchema>;
 export const CampaignListQuerySchema = z
   .object({
     status: z.enum(CAMPAIGN_STATUSES).optional(),
+    /** Filtro legado por código (compat). */
     actionType: z.enum(CAMPAIGN_ACTION_TYPES).optional(),
+    actionTypeId: queryId,
     unitId: queryId,
     serviceId: queryId,
     q: z.string().trim().min(2).max(100).optional(),
@@ -349,9 +356,7 @@ export type CampaignIndicators = {
   };
 };
 
-/** Porcentagem inteira arredondada (sem teto); null sem meta positiva. */
-export const progressPct = (value: number, goal: number | null | undefined): number | null =>
-  goal != null && goal > 0 ? Math.round((value / goal) * 100) : null;
+export { progressPct };
 
 /** Monta os indicadores a partir das contagens agregadas (pura). Metas são só indicador: nunca bloqueiam. */
 export function campaignIndicators(
@@ -385,7 +390,11 @@ export type CampaignDto = {
   name: string;
   slug: string;
   campaignCode: string;
+  /** LEGADO (compat com o front antigo): código derivado do tipo. Use actionTypeId/actionTypeName. */
   actionType: CampaignActionType;
+  actionTypeId: number;
+  actionTypeName: string;
+  actionTypeDescription: string | null;
   /** Status gravado. */
   status: CampaignStatus;
   /** Status efetivo: ACTIVE/PAUSED com endsOn passado (data local da campanha) aparece como ENDED. */
@@ -460,7 +469,14 @@ export type CampaignAgendaPrefill = {
 };
 
 /** GET /campanhas/:id. */
-export type CampaignDetail = CampaignListItem & { agendas: CampaignAgendaRef[]; agendaPrefill: CampaignAgendaPrefill };
+export type CampaignDetail = CampaignListItem & {
+  agendas: CampaignAgendaRef[];
+  agendaPrefill: CampaignAgendaPrefill;
+  /** Metas personalizadas e situações prioritárias (alvo e prioritária só aqui, na gestão). */
+  goals: CampaignGoalsDto;
+  /** Realizado (COMPARECEU) por opção e situação: só agregados, sem dado pessoal. */
+  goalsProgress: GoalsProgress;
+};
 
 export type CampaignListResponse = { items: CampaignListItem[]; total: number; page: number; limit: number };
 

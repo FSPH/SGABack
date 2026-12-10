@@ -4,6 +4,12 @@ const deleteStaleOccupancies = vi.fn();
 const released = vi.fn();
 const roomsUpdated = vi.fn();
 
+const empresasAtivas = vi.fn(async () => [{ id: 1 }]);
+vi.mock("../../../../platform/db/prisma.ts", () => ({
+  db: () => ({}),
+  dbUnscoped: () => ({ empresaOperadora: { findMany: empresasAtivas } }),
+}));
+
 vi.mock("../Room.ts", () => ({
   RoomModel: { deleteStaleOccupancies },
 }));
@@ -17,6 +23,7 @@ const { getTombstone, clearAllTombstones } = await import("../../application/Occ
 
 beforeEach(() => {
   vi.clearAllMocks();
+  empresasAtivas.mockResolvedValue([{ id: 1 }]);
   clearAllTombstones();
 });
 
@@ -80,6 +87,21 @@ describe("RoomOccupancySweeper.start", () => {
     expect(deleteStaleOccupancies).toHaveBeenCalledTimes(2);
 
     clearInterval(handle);
+  });
+
+  it("varre uma vez por empresa ativa, cada uma no próprio contexto de tenant; falha de uma não impede as demais", async () => {
+    const { currentEmpresaId } = await import("../../../../platform/tenant/tenantContext.ts");
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    empresasAtivas.mockResolvedValue([{ id: 7 }, { id: 8 }, { id: 9 }]);
+    const seen: number[] = [];
+    deleteStaleOccupancies.mockImplementation(async () => {
+      const id = currentEmpresaId();
+      seen.push(id);
+      if (id === 8) throw new Error("db down");
+      return [];
+    });
+    await RoomOccupancySweeper.sweepAllEmpresas();
+    expect(seen).toEqual([7, 8, 9]);
   });
 
   it("captura erros do sweep sem derrubar o agendamento", async () => {

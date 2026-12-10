@@ -18,8 +18,8 @@ describe("SystemSettingModel", () => {
     const result = await SystemSettingModel.upsertMany({ idle_timeout_s: 300, idle_warning_s: 30 }, 9);
     expect(dbMock.systemSetting.upsert).toHaveBeenCalledTimes(2);
     expect(result[0]).toEqual({
-      where: { key: "idle_timeout_s" },
-      create: { key: "idle_timeout_s", value: 300, updatedBy: 9 },
+      where: { empresaOperadoraId_key: { empresaOperadoraId: 1, key: "idle_timeout_s" } },
+      create: { empresaOperadoraId: 1, key: "idle_timeout_s", value: 300, updatedBy: 9 },
       update: { value: 300, updatedBy: 9 },
     });
   });

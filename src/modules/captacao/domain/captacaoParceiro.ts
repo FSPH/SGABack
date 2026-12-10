@@ -3,25 +3,15 @@
 // a campanha só aponta para ele (captacao_campanhas.partner_id). Os limites espelham os CHECKs da migration
 // 20261110000001_captacao_parceiros (LIMITS.partner em captacao.ts). O parceiro NUNCA aparece na rota pública.
 import { z } from "zod";
-import { EmailSchema, LIMITS, onlyDigits, queryInt } from "./captacao.ts";
+import { EmailSchema, LIMITS, normalizeNameKey, onlyDigits, queryInt } from "./captacao.ts";
 import { HttpsUrlSchema, addressShape, opt } from "./captacaoCampanha.ts";
 
 const P = LIMITS.partner;
 
 // ─── Normalização do nome e CNPJ ────────────────────────────────────────────
 
-/**
- * Chave de unicidade do nome (captacao_parceiros.name_key): sem acento, minúsculas, espaços colapsados e aparados.
- * "  Hospital  SÃO Lucas " e "hospital sao lucas" são o MESMO parceiro. Fonte única: o back grava e compara só por aqui.
- */
-export function normalizePartnerName(name: string): string {
-  return name
-    .normalize("NFD")
-    .replace(/\p{M}/gu, "")
-    .toLowerCase()
-    .replace(/\s+/g, " ")
-    .trim();
-}
+/** Chave de unicidade do nome do parceiro (captacao_parceiros.name_key): ver normalizeNameKey (fonte única, compartilhada com os tipos de ação). */
+export const normalizePartnerName = normalizeNameKey;
 
 const CNPJ_WEIGHTS_12 = [5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2];
 const CNPJ_WEIGHTS_13 = [6, 5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2];

@@ -6,7 +6,10 @@ import { NOW, PEPPER, agendaRow, appointmentBody, questionarioRow } from "../../
 // Fluxo real rota -> booking -> outbox -> worker (tentativa imediata), com SMTP falhando.
 // Regra: falha de e-mail NUNCA altera o agendamento; o 201 sai antes e o outbox fica PENDING/FAILED.
 let prismaMock: any = createPrismaMock();
-vi.mock("../../../../platform/db/prisma.ts", () => ({ db: () => prismaMock }));
+vi.mock("../../../../platform/db/prisma.ts", async () => ({
+  db: () => prismaMock,
+  dbUnscoped: (await import("../../../../test/publicTenantFake.ts")).dbUnscopedFake,
+}));
 
 const captacaoPublic = (await import("./captacaoPublic.ts")).default;
 const { resetPublicRateLimits } = await import("./captacaoPublic.ts");
@@ -14,12 +17,14 @@ const { errorHandler } = await import("../../../../platform/http/errorHandler.ts
 const { setTransport } = await import("../../../../platform/mail/mailer.ts");
 const { idleEmailWorker, MAX_ATTEMPTS } = await import("../../infra/emailWorker.ts");
 
-const BASE = "/api/public/captacao";
+const MOUNT = "/api/public/captacao";
+/** Rotas por empresa: slug da empresa no caminho (a empresa Padrão, id 1, no resolver de teste). */
+const BASE = `${MOUNT}/e/padrao`;
 let ipSeq = 0;
 
 function book() {
   const a = new Hono();
-  a.route(BASE, captacaoPublic);
+  a.route(MOUNT, captacaoPublic);
   a.onError(errorHandler);
   return a.request(`${BASE}/agendas/doacao-sangue/agendamentos`, {
     method: "POST",

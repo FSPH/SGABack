@@ -41,6 +41,8 @@ Este é o servidor de API do **SGA (Sistema de Gestão de Atendimento)**, constr
 | `WS_ALLOWED_ORIGINS` | CSV de origens aceitas no handshake do WebSocket (normalizadas: minúsculas, sem `/` final). Sem ela: em produção só Origin same-host; fora de produção libera. |
 | `WS_ALLOW_ANON_TOTEM_HEARTBEAT` | `true` permite `totem_heartbeat` vindo de socket sem login (por padrão só sockets autenticados). |
 | `CAPTACAO_*`, `SMTP_*` | Módulo Captação (agendamento público, e-mail, retenção LGPD): ver `.env.example`. Decisões do controlador (todo admin vê todas as unidades; confirmação por e-mail; idade e consentimentos; resposta uniforme para duplicidade; limites anti-abuso) em `docs/captacao.md`. |
+| `AUTH_MODE`, `AUTH_JWT_SECRET`, `AUTH_*` | Identidade (multi-empresa). `AUTH_MODE=barramento` (padrão) mantém o SSO; `local` ativa login por empresa + e-mail + senha (JWT em cookie httpOnly). **Com `local` o servidor não sobe sem `AUTH_JWT_SECRET` (>= 32 bytes).** TTLs, lockout e seed do super-admin: `.env.example` e `docs/identidade.md`. |
+| `COBRANCA_ENABLED`, `BILLING_TIMEZONE`, `STRIPE_*` | Cobrança por empresa (`false` por padrão; na fatia 1 nada bloqueia ninguém). Ver `.env.example` e `docs/cobranca.md`. |
 | `TRUST_PROXY_HOPS` | Nº de proxies confiáveis na frente do app (Railway = 1; Railway + Cloudflare = 2). **Em `NODE_ENV=production` (padrão do Dockerfile) o servidor não sobe sem ela (>= 1)**, a menos que `CAPTACAO_ALLOW_NO_PROXY=true`. |
 | `ROOM_OCCUPANCY_TIMEOUT_MS` | Fallback do timeout de ocupação de sala (configurável também em `/api/admin/settings`). |
 
@@ -56,6 +58,8 @@ src/
     chamada/              # senhas, salas, workflows, painéis, totens, analytics, websocket
       public/index.ts     # porta pública da Chamada (a única coisa que outros módulos podem importar)
     captacao/             # agendas, campanhas, parceiros, agendamentos, consentimento LGPD, e-mails
+    identidade/           # auth local (login, refresh, cookies), usuários, papéis por empresa, empresas (super-admin); só importa platform
+    cobranca/             # cobrança Stripe por empresa (catálogo de módulos, preços, régua; super-admin); só importa platform; docs/cobranca.md
 ```
 
 Cada módulo segue `domain/` (regras puras), `application/` (casos de uso), `infra/` (repositórios Prisma, jobs) e

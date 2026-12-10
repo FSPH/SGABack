@@ -9,7 +9,7 @@ vi.mock("../../../../platform/db/prisma.ts", () => ({ db: () => prismaMock }));
 vi.mock("../../../chamada/infra/realtime/websocket.ts", () => ({ broadcastUpdate: vi.fn(), isOperatorConnected: vi.fn() }));
 
 const { createApp } = await import("../../../../app.ts");
-const { clearAdminCache } = await import("../../../../platform/auth/requireAdmin.ts");
+const { clearAdminCache } = await import("../../../../platform/auth/providers/barramentoPermissions.ts");
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -50,6 +50,9 @@ const ROUTES: Array<[string, string]> = [
   ["POST", "/campanhas/1/agenda"],
   ["PUT", "/campanhas/1/agendas/5"],
   ["DELETE", "/campanhas/1/agendas/5"],
+  ["GET", "/campanhas/1/convite"],
+  ["POST", "/campanhas/1/convite/novo"],
+  ["POST", "/campanhas/1/convite/enviar-email"],
 ];
 
 const noCampaignWrites = () => {
@@ -89,6 +92,17 @@ describe("/api/admin/captacao/campanhas: RBAC", () => {
   it("atendimento: 403 em TODAS as rotas de campanha, sem tocar no banco", async () => {
     stubBarramento(atendimentoLinks);
     for (const [m, p] of ROUTES) expect((await call(m, p)).status, `${m} ${p}`).toBe(403);
+    noCampaignWrites();
+  });
+
+  it("customGoals (metas/situações) só pela gestão: atendimento recebe 403 e nenhuma meta é lida ou gravada", async () => {
+    stubBarramento(atendimentoLinks);
+    const body = { customGoals: { metas: [], situacoes: [{ nome: "Gestante" }] } };
+    expect((await call("PUT", "/campanhas/1", { body })).status).toBe(403);
+    expect((await call("POST", "/campanhas", { body: { ...body, name: "X" } })).status).toBe(403);
+    for (const model of ["captacaoCampanhaMeta", "captacaoCampanhaMetaOpcao", "captacaoCampanhaSituacao", "captacaoAgendamentoMeta"]) {
+      for (const fn of Object.values(prismaMock[model]) as any[]) expect(fn).not.toHaveBeenCalled();
+    }
     noCampaignWrites();
   });
 

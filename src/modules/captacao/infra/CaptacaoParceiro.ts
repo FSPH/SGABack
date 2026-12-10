@@ -2,6 +2,7 @@ import type { Prisma } from "@prisma/client";
 import { db } from "../../../platform/db/prisma.ts";
 import { normalizePartnerName, type PartnerListQuery } from "../domain/captacaoParceiro.ts";
 import type { Client } from "./CaptacaoAgenda.ts";
+import { currentEmpresaId } from "../../../platform/tenant/tenantContext.ts";
 
 /** Sempre com a contagem de campanhas (uma só consulta, sem N+1). */
 const withCount = { _count: { select: { campanhas: true } } } satisfies Prisma.CaptacaoParceiroInclude;
@@ -15,11 +16,11 @@ export class CaptacaoParceiroModel {
   }
 
   static findByNameKey(nameKey: string, client: Client = db()) {
-    return client.captacaoParceiro.findUnique({ where: { nameKey }, include: withCount });
+    return client.captacaoParceiro.findUnique({ where: { empresaOperadoraId_nameKey: { empresaOperadoraId: currentEmpresaId(), nameKey } }, include: withCount });
   }
 
   static findByCnpj(cnpj: string, client: Client = db()) {
-    return client.captacaoParceiro.findUnique({ where: { cnpj }, include: withCount });
+    return client.captacaoParceiro.findUnique({ where: { empresaOperadoraId_cnpj: { empresaOperadoraId: currentEmpresaId(), cnpj } }, include: withCount });
   }
 
   /** Escapa os curingas do LIKE (`\`, `%`, `_`) para o `q` casar literalmente. */

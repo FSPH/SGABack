@@ -9,15 +9,20 @@
  *   Agendamentos já feitos nunca são apagados nem reescritos (pausar/cancelar/encerrar só fecha a oferta de novas vagas).
  * - Parceiro: local PARCEIRO ou público FECHADO_PARCEIRO exigem `partnerId` (invariante do estado final); com público ABERTO e local
  *   diferente de PARCEIRO o vínculo é zerado aqui. Vincular exige parceiro existente e ATIVO (o já vinculado é aceito inativo).
- * - Auditoria (só ids, mesma transação, fail-closed): CREATE/UPDATE/DELETE_CAMPAIGN, SET_CAMPAIGN_STATUS,
+ * - Metas personalizadas (`customGoals`, lista completa, replace-all na mesma transação): ver captacaoCampanhaMetas.ts.
+ * - Auditoria (só ids, mesma transação, fail-closed): CREATE/UPDATE/DELETE_CAMPAIGN, UPDATE_CAMPAIGN_GOALS, SET_CAMPAIGN_STATUS,
  *   GENERATE_CAMPAIGN_AGENDA. `UPDATE_CAMPAIGN` registra só os NOMES dos campos enviados, nunca valores.
- * - Depois do commit de mudança de período/status, o cache de disponibilidade das agendas vinculadas é invalidado.
+ * - Convite da campanha fechada: ver captacaoConvite.ts (mudar o público zera o convite aqui).
+ * - Depois do commit de mudança de período/status/público, o cache de disponibilidade das agendas vinculadas é invalidado.
  */
 import { Prisma, type CaptacaoCampanha } from "@prisma/client";
 import { db } from "../../../platform/db/prisma.ts";
 import { CaptacaoAgendaModel, dateKeyToDb } from "../infra/CaptacaoAgenda.ts";
 import { CaptacaoCampanhaModel, type CampaignCounts, type CampanhaRow } from "../infra/CaptacaoCampanha.ts";
+import { CaptacaoEmailOutboxModel } from "../infra/CaptacaoEmailOutbox.ts";
 import { CaptacaoParceiroModel } from "../infra/CaptacaoParceiro.ts";
+import { CaptacaoTipoAcaoModel } from "../infra/CaptacaoTipoAcao.ts";
+import { legacyActionTypeCode } from "../domain/captacaoTipoAcao.ts";
 import {
   AgendaInputSchema,
   AgendaRegrasPutSchema,
@@ -50,7 +55,10 @@ import {
   type CampaignStatus,
   type CampaignUpdate,
 } from "../domain/captacaoCampanha.ts";
+import { nextInviteRotation } from "../domain/captacaoConvite.ts";
 import { audit } from "./captacaoAudit.ts";
+import { CaptacaoCampanhaMetaModel } from "../infra/CaptacaoCampanhaMeta.ts";
+import { applyCustomGoals, goalsAskQuestions, loadGoalsView } from "./captacaoCampanhaMetas.ts";
 import { invalidateAvailability } from "./captacaoAvailabilityCache.ts";
 import {
   SLUG_TAKEN,
@@ -73,8 +81,8 @@ const CAMPAIGN_NOT_FOUND = "Campanha não encontrada";
 const money = (v: unknown): number | null => (v == null ? null : Number(v));
 const iso = (d: Date | null): string | null => (d ? d.toISOString() : null);
 
-/** Linha da campanha; `partner` vem do include do model (ausente = sem parceiro carregado). */
-type CampaignSource = CaptacaoCampanha & { partner?: CampaignPartnerRef | null };
+/** Linha da campanha; `partner` e `tipoAcao` vêm do include do model (partner ausente = sem parceiro carregado). */
+type CampaignSource = CaptacaoCampanha & { partner?: CampaignPartnerRef | null; tipoAcao: { nome: string; descricao: string | null } };
 
 /** JSON gravado -> RequiredFields; nulo ou lixo (fora do schema) vira null (= padrão da agenda), nunca quebra a leitura. */
 function parseRequiredFields(raw: unknown): RequiredFields | null {
@@ -96,6 +104,9 @@ export function toCampaignDto(c: CampaignSource, now: Date): CampaignDto {
     slug: c.slug,
     campaignCode: c.campaignCode,
     actionType: c.actionType as CampaignActionType,
+    actionTypeId: c.actionTypeId,
+    actionTypeName: c.tipoAcao.nome,
+    actionTypeDescription: c.tipoAcao.descricao,
     status: c.status as CampaignStatus,
     effectiveStatus: effectiveCampaignStatus(c.status, c.endsOn, toLocal(now, c.timezone).date),
     description: c.description,
@@ -202,6 +213,17 @@ async function assertPartnerUsable(tx: Prisma.TransactionClient, partnerId: numb
   if (!partner.active) throw validationError({ partnerId: "Parceiro inativo" });
 }
 
+/**
+ * O tipo de ação a escolher existe e está ATIVO (422/400 por campo senão). Devolve o código LEGADO a gravar em action_type (compat).
+ * Só é chamado quando o tipo MUDA: o já usado pela campanha fica como está (mesmo inativo).
+ */
+async function usableActionTypeCode(tx: Prisma.TransactionClient, actionTypeId: number) {
+  const type = await CaptacaoTipoAcaoModel.findById(actionTypeId, tx);
+  if (!type) throw validationError({ actionTypeId: "Tipo de ação não encontrado" });
+  if (!type.ativo) throw validationError({ actionTypeId: "Tipo de ação inativo" });
+  return legacyActionTypeCode(type.nomeKey);
+}
+
 const CAMPAIGN_CONFLICT = (fields: Record<string, string>) =>
   new CaptacaoError(409, "CAMPAIGN_CONFLICT", "Já existe uma campanha com este endereço ou código", fields);
 
@@ -216,7 +238,12 @@ async function assertUnique(tx: Prisma.TransactionClient, slug: string | undefin
 
 /** Corrida pega pelo UNIQUE (alvo slug ou código, quando o driver informa) ou pela FK do parceiro (apagado no meio). */
 function mapWriteError(err: unknown): never {
-  if (prismaCode(err) === "P2003") throw PARTNER_NOT_FOUND();
+  if (prismaCode(err) === "P2003") {
+    // FK violada por corrida (parceiro ou tipo de ação apagado entre a conferência e o INSERT/UPDATE).
+    const text = `${(err as Error)?.message ?? ""} ${JSON.stringify((err as { meta?: unknown })?.meta ?? {})}`;
+    if (/action_type_id|actionTypeId/.test(text)) throw validationError({ actionTypeId: "Tipo de ação não encontrado" });
+    throw PARTNER_NOT_FOUND();
+  }
   if (prismaCode(err) === "P2002") {
     const text = `${(err as Error)?.message ?? ""} ${JSON.stringify((err as { meta?: unknown })?.meta ?? {})}`;
     const code = /campaign_code|campaignCode/.test(text);
@@ -228,12 +255,14 @@ function mapWriteError(err: unknown): never {
 
 /** Corpo validado -> colunas. Só as chaves presentes viram dado (update parcial); null limpa os opcionais. */
 function toPersistedData(input: CampaignUpdate): Prisma.CaptacaoCampanhaUncheckedUpdateInput {
-  const { startsOn, endsOn, goalByBloodType, requiredFields, ...rest } = input;
+  const { startsOn, endsOn, goalByBloodType, requiredFields, customGoals: _customGoals, ...rest } = input;
   const data: Record<string, unknown> = { ...rest };
   if (startsOn !== undefined) data.startsOn = dateKeyToDb(startsOn);
   if (endsOn !== undefined) data.endsOn = dateKeyToDb(endsOn);
-  if (goalByBloodType !== undefined) data.goalByBloodType = goalByBloodType === null ? Prisma.JsonNull : goalByBloodType;
-  if (requiredFields !== undefined) data.requiredFields = requiredFields === null ? Prisma.JsonNull : requiredFields;
+  // null limpa a coluna (SQL NULL = Prisma.DbNull). NÃO usar Prisma.JsonNull: grava o JSON `null`, que as CHECKs
+  // (`... IS NULL OR jsonb_typeof(...) = 'object'`) recusam => 500 (P2039).
+  if (goalByBloodType !== undefined) data.goalByBloodType = goalByBloodType === null ? Prisma.DbNull : goalByBloodType;
+  if (requiredFields !== undefined) data.requiredFields = requiredFields === null ? Prisma.DbNull : requiredFields;
   return data as Prisma.CaptacaoCampanhaUncheckedUpdateInput;
 }
 
@@ -264,7 +293,8 @@ async function invalidateCampaignAgendas(campanhaId: number) {
 
 async function buildDetail(c: CampaignSource, now: Date): Promise<CampaignDetail> {
   const [counts, agendas] = await Promise.all([CaptacaoCampanhaModel.counts([c.id]), CaptacaoCampanhaModel.agendas(c.id)]);
-  return { ...toListItem(c, counts.get(c.id), now), agendas, agendaPrefill: toAgendaPrefill(c) };
+  const goals = await loadGoalsView(c.id, counts.get(c.id)?.byStatus.COMPARECEU ?? 0);
+  return { ...toListItem(c, counts.get(c.id), now), agendas, agendaPrefill: toAgendaPrefill(c), ...goals };
 }
 
 // ─── Casos de uso ───────────────────────────────────────────────────────────
@@ -288,10 +318,13 @@ export async function createCampaign(body: unknown, actor: Actor): Promise<Campa
   await assertServiceBelongsToUnit(input.unitId, input.serviceId);
   try {
     const created = await db().$transaction(async (tx) => {
+      // Pergunta de campanha coleta dado de saúde: precisa do consentimento global vigente. Ordem de lock: head -> campanha.
+      const consent = goalsAskQuestions(input.customGoals) ? await lockGlobalConsent(tx) : null;
       await assertUnique(tx, input.slug, input.campaignCode, null);
       const partnerId = campaignKeepsPartner(input) ? (input.partnerId ?? null) : null;
       if (partnerId != null) await assertPartnerUsable(tx, partnerId, null);
-      const data = toPersistedData(input) as Prisma.CaptacaoCampanhaUncheckedCreateInput;
+      const actionType = await usableActionTypeCode(tx, input.actionTypeId);
+      const data = { ...toPersistedData(input), actionType } as Prisma.CaptacaoCampanhaUncheckedCreateInput;
       // Dados pedidos ao doador gravados já com a regra de idade (política de idade => birthDate REQUIRED).
       if (input.requiredFields) {
         data.requiredFields = effectiveRequiredFields(input.requiredFields, agePolicy({ minAge: input.minAge ?? null, maxAge: input.maxAge ?? null, acceptsMinors: input.acceptsMinors }));
@@ -301,6 +334,7 @@ export async function createCampaign(body: unknown, actor: Actor): Promise<Campa
         tx,
       );
       await audit("CREATE_CAMPAIGN", actor.userId, actor.now, [{ details: { campaignId: row.id } }], tx);
+      if (input.customGoals) await applyCustomGoals(tx, row.id, input.customGoals, actor.userId, actor.now, consent);
       return row;
     });
     return buildDetail(created, actor.now);
@@ -350,6 +384,7 @@ export async function updateCampaign(id: number, body: unknown, actor: Actor): P
   if (Object.keys(patch).length === 0) return buildDetail(current, actor.now);
   try {
     const { saved, periodChanged } = await db().$transaction(async (tx) => {
+      const consent = goalsAskQuestions(patch.customGoals) ? await lockGlobalConsent(tx) : null;
       const locked = await lockCampaign(tx, id);
       const final = finalState(locked, patch);
       const errors = campaignInvariantErrors(final);
@@ -367,6 +402,9 @@ export async function updateCampaign(id: number, body: unknown, actor: Actor): P
         if (outside > 0) throw APPOINTMENTS_OUTSIDE_PERIOD(outside);
       }
       const data = toPersistedData(patch);
+      if (patch.actionTypeId !== undefined && patch.actionTypeId !== locked.actionTypeId) {
+        data.actionType = await usableActionTypeCode(tx, patch.actionTypeId);
+      }
       // Estado final dos dados pedidos ao doador: reaplica a regra de idade quando ele ou a política de idade mudam.
       // Não invalida disponibilidade: é só prefill e não afeta agendas existentes.
       const finalRequired = patch.requiredFields !== undefined ? patch.requiredFields : parseRequiredFields(locked.requiredFields);
@@ -380,9 +418,20 @@ export async function updateCampaign(id: number, body: unknown, actor: Actor): P
       } else if (final.partnerId != null) {
         await assertPartnerUsable(tx, final.partnerId, locked.partnerId);
       }
+      // Mudar o público (aberto <-> fechado) zera o convite e avança o instante de troca: um link antigo nunca ressuscita
+      // quando a campanha volta a ser fechada (o próximo GET do convite gera hash, código curto e token novos).
+      const audienceChanged = final.audienceKind !== locked.audienceKind;
+      if (audienceChanged) {
+        data.inviteTokenHash = null;
+        data.inviteShortCode = null;
+        data.inviteRotatedAt = nextInviteRotation(actor.now, locked.inviteRotatedAt);
+        // E-mails de convite ainda não enviados levam o token do link que acabou de morrer: saem do outbox.
+        await CaptacaoEmailOutboxModel.clearInvites(tx, id, actor.now, "AUDIENCE_CHANGED");
+      }
       const row = await CaptacaoCampanhaModel.update(id, data, tx);
       await audit("UPDATE_CAMPAIGN", actor.userId, actor.now, [{ details: { campaignId: id, fields: Object.keys(patch).sort() } }], tx);
-      return { saved: row, periodChanged: periodChanged || windowChanged };
+      if (patch.customGoals) await applyCustomGoals(tx, id, patch.customGoals, actor.userId, actor.now, consent);
+      return { saved: row, periodChanged: periodChanged || windowChanged || audienceChanged };
     });
     if (periodChanged) await invalidateCampaignAgendas(id);
     return buildDetail(saved, actor.now);
@@ -422,6 +471,9 @@ export async function changeCampaignStatus(id: number, body: unknown, actor: Act
 const HAS_AGENDAS = (count?: number) =>
   new CaptacaoError(409, "HAS_AGENDAS", "A campanha tem agendas vinculadas; não pode ser excluída", undefined, count == null ? undefined : { agendas: count });
 
+const HAS_GOAL_ANSWERS = () =>
+  new CaptacaoError(409, "HAS_GOAL_ANSWERS", "Há respostas de agendamentos às metas da campanha; ela não pode ser excluída");
+
 export async function deleteCampaign(id: number, actor: Actor): Promise<void> {
   assertManagement(actor);
   await requireCampaign(id);
@@ -430,6 +482,8 @@ export async function deleteCampaign(id: number, actor: Actor): Promise<void> {
       await lockCampaign(tx, id);
       const agendas = await CaptacaoCampanhaModel.countAgendas(id, tx);
       if (agendas > 0) throw HAS_AGENDAS(agendas);
+      // Agenda desvinculada pode ter deixado respostas às metas: o histórico (FK RESTRICT) barra a exclusão.
+      if (await CaptacaoCampanhaMetaModel.hasAnswers(id, tx)) throw HAS_GOAL_ANSWERS();
       await CaptacaoCampanhaModel.delete(id, tx);
       await audit("DELETE_CAMPAIGN", actor.userId, actor.now, [{ details: { campaignId: id } }], tx);
     });

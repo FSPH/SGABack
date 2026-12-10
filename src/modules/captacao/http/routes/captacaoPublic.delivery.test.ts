@@ -7,7 +7,10 @@ import { CPF_REQUIRED, NOW, PEPPER, POLICY, SLOT, agendaRow, appointmentBody, ap
 // rota -> controller -> booking -> outbox. A resposta uniforme do EMAIL_CONFIRM também é coberta em
 // captacaoPublic.test.ts / captacaoPublic.pentest.test.ts (inalterados).
 let prismaMock: any = createPrismaMock();
-vi.mock("../../../../platform/db/prisma.ts", () => ({ db: () => prismaMock }));
+vi.mock("../../../../platform/db/prisma.ts", async () => ({
+  db: () => prismaMock,
+  dbUnscoped: (await import("../../../../test/publicTenantFake.ts")).dbUnscopedFake,
+}));
 const notifyEmailQueued = vi.fn();
 vi.mock("../../infra/emailWorker.ts", () => ({ notifyEmailQueued: (id: unknown) => notifyEmailQueued(id) }));
 
@@ -18,14 +21,16 @@ const { createCaptacaoHasher, generateToken, hashToken } = await import("../../i
 const { setTransport } = await import("../../../../platform/mail/mailer.ts");
 const { resetCaptchaWarning } = await import("../../infra/captacaoCaptcha.ts");
 
-const BASE = "/api/public/captacao";
+const MOUNT = "/api/public/captacao";
+/** Rotas por empresa: slug da empresa no caminho (a empresa Padrão, id 1, no resolver de teste). */
+const BASE = `${MOUNT}/e/padrao`;
 const hasher = createCaptacaoHasher(PEPPER);
 let ipSeq = 0;
 let ip = "";
 
 function app() {
   const a = new Hono();
-  a.route(BASE, captacaoPublic);
+  a.route(MOUNT, captacaoPublic);
   a.onError(errorHandler);
   return a;
 }

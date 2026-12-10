@@ -27,46 +27,54 @@ services:
 
   api:
     build: .
-    image: alltechsistemas/sga-back:latest
 
     container_name: sga-api
 
     restart: unless-stopped
 
     ports:
-      - "3001:3001"
+      - "3002:3002"
 
     volumes:
       - ./videos:/app/videos
 
     environment:
+      SERVER_PORT: 3002
       DATABASE_URL: postgresql://sga_user:sga_password@postgres:5432/sga_db?schema=public
-      URL_AUTH_BARRAMENTO: ${URL_AUTH_BARRAMENTO}
-      # Origens (front) autorizadas a chamar a API diretamente (cross-origin, ex.: Vite dev em :5173).
-      # Same-host (via nginx/proxy) já é aceito sem listar. CSV; sobrescreva no .env se o front mudar.
+      NODE_ENV: ${NODE_ENV:-development}
+      URL_AUTH_BARRAMENTO: ${URL_AUTH_BARRAMENTO:-}
       CORS_ORIGINS: ${CORS_ORIGINS:-http://172.23.84.102:5173,http://localhost:5173}
-      # Captação: em produção o boot exige declarar quantos proxies confiáveis ficam na frente (veja .env.example).
-      # Sem padrão de propósito: valor maior que o real deixa o cliente forjar o IP (rate limit/ipHash).
-      # Origens do front que chamam /api/public/captacao (CSV). Em produção, sem isto nenhuma origem é aceita (CORS bloqueia).
+      TRUST_PROXY_HOPS: ${TRUST_PROXY_HOPS:-}
+      # Auth local
+      AUTH_MODE: ${AUTH_MODE:-local}
+      AUTH_JWT_SECRET: ${AUTH_JWT_SECRET}
+      AUTH_ACCESS_TTL_MINUTES: ${AUTH_ACCESS_TTL_MINUTES:-15}
+      AUTH_REFRESH_TTL_DAYS: ${AUTH_REFRESH_TTL_DAYS:-7}
+      AUTH_REFRESH_GRACE_SECONDS: ${AUTH_REFRESH_GRACE_SECONDS:-10}
+      AUTH_LOCKOUT_MAX_FAILURES: ${AUTH_LOCKOUT_MAX_FAILURES:-5}
+      AUTH_LOCKOUT_MINUTES: ${AUTH_LOCKOUT_MINUTES:-15}
+      AUTH_LOCKOUT_MAX_MINUTES: ${AUTH_LOCKOUT_MAX_MINUTES:-60}
+      # Cobrança (desligada por padrão; ligue com COBRANCA_ENABLED=true no .env)
+      COBRANCA_ENABLED: ${COBRANCA_ENABLED:-false}
+      BILLING_TIMEZONE: ${BILLING_TIMEZONE:-America/Sao_Paulo}
+      STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
+      STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
+      BILLING_PUBLIC_BASE_URL: ${BILLING_PUBLIC_BASE_URL:-}
+      # Captação
       CAPTACAO_PUBLIC_ORIGINS: ${CAPTACAO_PUBLIC_ORIGINS:-http://172.23.84.102:5173,http://localhost:5173}
-      # Página pública: base dos links dos e-mails (aceita {token}; ex.: http://host:5173/#/agendar/agendamento/{token}).
       CAPTACAO_PUBLIC_BASE_URL: ${CAPTACAO_PUBLIC_BASE_URL:-}
       CAPTACAO_PUBLIC_CONFIRM_URL: ${CAPTACAO_PUBLIC_CONFIRM_URL:-}
-      # CAPTCHA (Turnstile) dos modos sem confirmação por e-mail; sem o segredo esses agendamentos respondem 503.
       CAPTACAO_CAPTCHA_SECRET: ${CAPTACAO_CAPTCHA_SECRET:-}
-      # E-mail (SMTP): sem SMTP_HOST o envio fica desabilitado.
+      CAPTACAO_PEPPER: ${CAPTACAO_PEPPER:-}
+      CAPTACAO_DONOR_KEY: ${CAPTACAO_DONOR_KEY:-}
+      CAPTACAO_ALLOW_NO_PROXY: ${CAPTACAO_ALLOW_NO_PROXY:-}
+      # E-mail
       SMTP_HOST: ${SMTP_HOST:-}
       SMTP_PORT: ${SMTP_PORT:-}
       SMTP_SECURE: ${SMTP_SECURE:-}
       SMTP_USER: ${SMTP_USER:-}
       SMTP_PASS: ${SMTP_PASS:-}
       SMTP_FROM: ${SMTP_FROM:-}
-      TRUST_PROXY_HOPS: ${TRUST_PROXY_HOPS:-}
-      CAPTACAO_ALLOW_NO_PROXY: ${CAPTACAO_ALLOW_NO_PROXY:-}
-      # Segredo (>= 32 chars) do HMAC de personKey/ipHash; sem ele a busca por CPF/e-mail devolve 503.
-      CAPTACAO_PEPPER: ${CAPTACAO_PEPPER:-}
-      # Chave (>= 32 chars) que cifra CPF/telefone/nascimento do cadastro de doador; sem ela o recurso fica desligado.
-      CAPTACAO_DONOR_KEY: ${CAPTACAO_DONOR_KEY:-}
 
     depends_on:
       postgres:

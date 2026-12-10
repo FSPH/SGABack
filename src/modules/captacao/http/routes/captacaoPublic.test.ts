@@ -15,7 +15,10 @@ import {
 } from "../../../../test/captacaoFixtures.ts";
 
 let prismaMock: any = createPrismaMock();
-vi.mock("../../../../platform/db/prisma.ts", () => ({ db: () => prismaMock }));
+vi.mock("../../../../platform/db/prisma.ts", async () => ({
+  db: () => prismaMock,
+  dbUnscoped: (await import("../../../../test/publicTenantFake.ts")).dbUnscopedFake,
+}));
 // A tentativa imediata de envio é do worker (testado em services/emailWorker.test.ts); aqui só o disparo.
 const notifyEmailQueued = vi.fn();
 vi.mock("../../infra/emailWorker.ts", () => ({ notifyEmailQueued: (id: unknown) => notifyEmailQueued(id) }));
@@ -28,13 +31,15 @@ const { noticeSha256 } = await import("../../application/captacaoConsent.ts");
 const { setTransport } = await import("../../../../platform/mail/mailer.ts");
 const fakeTransport = { send: vi.fn(async () => {}) };
 
-const BASE = "/api/public/captacao";
+const MOUNT = "/api/public/captacao";
+/** Rotas por empresa: slug da empresa no caminho (a empresa Padrão, id 1, no resolver de teste). */
+const BASE = `${MOUNT}/e/padrao`;
 let ipSeq = 0;
 let ip = "";
 
 function app() {
   const a = new Hono();
-  a.route(BASE, captacaoPublic);
+  a.route(MOUNT, captacaoPublic);
   a.onError(errorHandler);
   return a;
 }
@@ -108,6 +113,7 @@ describe("GET /agendas e /agendas/:slug", () => {
           slug: "doacao-sangue",
           name: "Doação de sangue",
           description: null,
+          category: { name: "Atendimento regular", description: "Agendas permanentes das unidades, o ano todo.", campaign: false },
           unit: { id: 1, name: "Hemocentro" },
           service: { id: 2, name: "Doação" },
         },
@@ -131,7 +137,8 @@ describe("GET /agendas e /agendas/:slug", () => {
   it("não vaza campos além da whitelist (nem ids de agenda, capacidade, regras, políticas)", async () => {
     const body = await (await get("/agendas")).json();
     expect(Object.keys(body).sort()).toEqual(["agendas", "nextCursor"]);
-    expect(Object.keys(body.agendas[0]).sort()).toEqual(["description", "name", "service", "slug", "unit"]);
+    expect(Object.keys(body.agendas[0]).sort()).toEqual(["category", "description", "name", "service", "slug", "unit"]);
+    expect(Object.keys(body.agendas[0].category).sort()).toEqual(["campaign", "description", "name"]);
     expect(Object.keys(body.agendas[0].unit).sort()).toEqual(["id", "name"]);
     expect(Object.keys(body.agendas[0].service).sort()).toEqual(["id", "name"]);
     const json = JSON.stringify(body);

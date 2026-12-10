@@ -6,21 +6,8 @@ import { NOW, agendaRow, questionarioRow } from "../../../../test/captacaoFixtur
 // Comportamento das rotas admin (auth/RBAC simulados aqui; integração real em captacaoAdmin.rbac.test.ts).
 let prismaMock: any = createPrismaMock();
 vi.mock("../../../../platform/db/prisma.ts", () => ({ db: () => prismaMock }));
-vi.mock("../../../../platform/auth/authMiddleware.ts", () => ({
-  default: async (c: any, next: any) => {
-    c.set("user", { id: 42 });
-    await next();
-  },
-}));
-vi.mock("../../../../platform/auth/requireAdmin.ts", () => ({
-  default: async (_c: any, next: any) => next(),
-}));
-vi.mock("../captacaoAuth.ts", () => ({
-  requireCaptacao: async (_c: any, next: any) => next(),
-  requireCaptacaoByLevel: () => async (c: any, next: any) => {
-    c.set("captacaoLevel", "gestao");
-    await next();
-  },
+vi.mock("../../../../platform/auth/authMiddleware.ts", async () => ({
+  default: (await import("../../../../test/fakeAuth.ts")).fakeUserAuth(42, () => undefined),
 }));
 
 const notifyEmailQueued = vi.fn();
@@ -551,7 +538,7 @@ describe("agendamentos", () => {
       },
     ]);
     expect(prismaMock.captacaoAuditLog.createMany).toHaveBeenCalledWith({
-      data: [{ userId: 42, action: "CANCEL_APPOINTMENT", agendaId: null, agendamentoId: 5, at: NOW }],
+      data: [{ empresaOperadoraId: 1, userId: 42, action: "CANCEL_APPOINTMENT", agendaId: null, agendamentoId: 5, at: NOW }],
     });
 
     prismaMock.captacaoAgendamento.updateMany.mockResolvedValueOnce({ count: 0 });
@@ -628,7 +615,7 @@ describe("agendamentos", () => {
     });
     // Gestão corrige qualquer data (listRow é de 03/11, hoje é 02/11) e a auditoria leva o agendaId
     expect(prismaMock.captacaoAuditLog.createMany.mock.calls.at(-1)![0].data).toEqual([
-      { userId: 42, action: "SET_ATTENDANCE", agendaId: 1, agendamentoId: 5, details: { ticketId: 77 }, at: NOW },
+      { empresaOperadoraId: 1, userId: 42, action: "SET_ATTENDANCE", agendaId: 1, agendamentoId: 5, details: { ticketId: 77 }, at: NOW },
     ]);
 
     prismaMock.captacaoAgendamento.findUnique.mockResolvedValueOnce({ ...listRow, status: "CANCELADO" });

@@ -12,6 +12,7 @@ const serviceModel = { findAll: vi.fn() };
 const totemModel = { findAll: vi.fn(), findById: vi.fn() };
 const roomModel = { formatWithOccupants: vi.fn(), update: vi.fn(), findById: vi.fn(), forceRelease: vi.fn() };
 
+import "../../../../test/registerChamadaPermissions.ts";
 vi.mock("../../../../platform/db/prisma.ts", () => ({ db: () => prismaMock }));
 vi.mock("../../infra/realtime/websocket.ts", () => ({ broadcastUpdate: vi.fn(), isOperatorConnected: vi.fn() }));
 vi.mock("../../infra/Unit.ts", () => ({ UnitModel: unitModel }));
@@ -23,7 +24,7 @@ vi.mock("../controllers/SettingsController.ts", () => ({
 }));
 
 const admin = (await import("./admin.ts")).default;
-const { clearAdminCache } = await import("../../../../platform/auth/requireAdmin.ts");
+const { clearAdminCache } = await import("../../../../platform/auth/providers/barramentoPermissions.ts");
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -93,11 +94,8 @@ describe("/api/admin RBAC (allowlist fail-closed)", () => {
       ["POST", "/tickets/1/move"],
       ["GET", "/display-panels/videos/list"],
       ["GET", "/rooms/1/cancel-reasons"],
-      ["GET", "/rooms/cancel-reasons/1"],
       ["GET", "/rooms/1/services"],
       ["GET", "/services/1/rooms"],
-      ["GET", "/totems/1/extra"],
-      ["GET", "/units/1"],
       ["POST", "/units"],
       ["PUT", "/rooms/1"],
       ["DELETE", "/rooms/1"],
@@ -109,22 +107,31 @@ describe("/api/admin RBAC (allowlist fail-closed)", () => {
       const res = await call(m, p);
       expect(res.status, `${m} ${p}`).toBe(403);
       const body = await res.json();
-      expect(body.error).toBe("Acesso restrito a administradores");
+      expect(body.error).toBe("Sem permissão para esta operação");
       expect(body.message).toBe(body.error);
     }
+  });
+
+  it("rota inexistente parecida com uma protegida: 404 sem expor dado (não há mais allowlist por regex)", async () => {
+    stubBarramento(operatorLinks);
+    expect((await call("GET", "/rooms/cancel-reasons/1")).status).toBe(404);
+    expect((await call("GET", "/totems/1/extra")).status).toBe(404);
+    expect((await call("GET", "/units/1")).status).toBe(404);
   });
 
   it("mutação em path da allowlist (POST /units, /rooms) continua exigindo admin", async () => {
     stubBarramento(operatorLinks);
     expect((await call("POST", "/rooms")).status).toBe(403);
     expect((await call("DELETE", "/totems/1")).status).toBe(403);
+    expect((await call("POST", "/totems/1/toggle")).status).toBe(403);
+    expect((await call("GET", "/workflows/1/diagram")).status).toBe(403);
   });
 
   it("usuário sem nenhum link da aplicação: 403 até na allowlist", async () => {
     stubBarramento([{ id_application: 1, path: "/outra" }]);
     const res = await call("GET", "/units");
     expect(res.status).toBe(403);
-    expect((await res.json()).error).toBe("Sem acesso a esta aplicação");
+    expect((await res.json()).error).toBe("Sem permissão para esta operação");
   });
 
   it("administrador: leitura sensível e allowlist 200", async () => {

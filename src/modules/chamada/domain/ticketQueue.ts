@@ -14,12 +14,12 @@ export function calculateWaitingTime(createdAt: Date): string {
 }
 
 /**
- * Seleciona a próxima senha da fila, priorizando as de prioridade legal.
+ * Seleciona a próxima senha da fila, priorizando as de prioridade legal (maior nível primeiro; empate = ordem de chegada).
  * 
  * @param tickets Lista de senhas em espera
  * @returns A próxima senha a ser chamada ou null
  */
-export function getNextTicket(tickets: any[], alternationConfig?: { maxPriorityInRow: number, recentCalls: any[] }) {
+export function getNextTicket(tickets: any[], alternationConfig?: { maxPriorityInRow: number, recentCalls: any[] }, levelOf: (ticket: any) => number = () => 1) {
   if (!tickets || tickets.length === 0) return null;
   
   if (alternationConfig && alternationConfig.maxPriorityInRow > 0) {
@@ -44,7 +44,8 @@ export function getNextTicket(tickets: any[], alternationConfig?: { maxPriorityI
   // Primeiramente, prioridades legais
   const priorityTickets = tickets.filter(t => t.isPriority);
   if (priorityTickets.length > 0) {
-    return priorityTickets[0]; // Os tickets já devem vir ordenados por createdAt do banco
+    // Maior nível primeiro; no mesmo nível vale a ordem de chegada (os tickets já vêm ordenados por createdAt do banco).
+    return priorityTickets.reduce((best, t) => (levelOf(t) > levelOf(best) ? t : best));
   }
   
   // Depois, ordem normal de chegada

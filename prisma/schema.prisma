@@ -11,32 +11,40 @@ datasource db {
 }
 
 model Unit {
-  id          Int     @id @default(autoincrement())
-  name        String
-  cnpj        String?
-  address     String?
-  phone       String?
-  description String?
-  logoUrl     String? @map("logo_url")
-  isActive    Boolean @default(true) @map("is_active")
+  id                 Int              @id @default(autoincrement())
+  empresaOperadoraId Int              @map("empresa_operadora_id")
+  /// Tenant (empresa operadora). Sem DEFAULT: toda escrita informa a empresa explicitamente (fail-closed).
+  empresaOperadora   EmpresaOperadora @relation(fields: [empresaOperadoraId], references: [id], onDelete: Restrict)
+  name               String
+  cnpj               String?
+  address            String?
+  phone              String?
+  description        String?
+  logoUrl            String?          @map("logo_url")
+  isActive           Boolean          @default(true) @map("is_active")
 
   rooms             Room[]
   tickets           Ticket[]
   totems            Totem[]
+  displayPanels     DisplaySettings[]
   services          Service[]
   captacaoAgendas   CaptacaoAgenda[]
   captacaoCampanhas CaptacaoCampanha[]
   createdAt         DateTime           @default(now())
   updatedAt         DateTime           @updatedAt
 
+  @@index([empresaOperadoraId])
   @@map("units")
 }
 
 model Totem {
-  id       Int     @id @default(autoincrement())
-  name     String
-  unitId   Int     @map("unit_id")
-  isActive Boolean @default(true) @map("is_active")
+  id                 Int              @id @default(autoincrement())
+  empresaOperadoraId Int              @map("empresa_operadora_id")
+  /// Tenant (empresa operadora). Sem DEFAULT: toda escrita informa a empresa explicitamente (fail-closed).
+  empresaOperadora   EmpresaOperadora @relation(fields: [empresaOperadoraId], references: [id], onDelete: Restrict)
+  name               String
+  unitId             Int              @map("unit_id")
+  isActive           Boolean          @default(true) @map("is_active")
 
   unit          Unit           @relation(fields: [unitId], references: [id], onDelete: Cascade)
   tickets       Ticket[]
@@ -46,19 +54,23 @@ model Totem {
   updatedAt DateTime @updatedAt
 
   @@index([unitId])
+  @@index([empresaOperadoraId])
   @@map("totems")
 }
 
 model Service {
-  id               Int     @id @default(autoincrement())
-  name             String
-  prefix           String
-  color            String?
-  slaMinutes       Int?    @map("sla_minutes")
-  priorityCriteria String? @map("priority_criteria")
-  unitId           Int?    @map("unit_id")
-  allowNormal      Boolean @default(true) @map("allow_normal")
-  isActive         Boolean @default(true) @map("is_active")
+  id                 Int              @id @default(autoincrement())
+  empresaOperadoraId Int              @map("empresa_operadora_id")
+  /// Tenant (empresa operadora). Sem DEFAULT: toda escrita informa a empresa explicitamente (fail-closed).
+  empresaOperadora   EmpresaOperadora @relation(fields: [empresaOperadoraId], references: [id], onDelete: Restrict)
+  name               String
+  prefix             String
+  color              String?
+  slaMinutes         Int?             @map("sla_minutes")
+  priorityCriteria   String?          @map("priority_criteria")
+  unitId             Int?             @map("unit_id")
+  allowNormal        Boolean          @default(true) @map("allow_normal")
+  isActive           Boolean          @default(true) @map("is_active")
 
   tickets              Ticket[]
   displaySettings      DisplaySettings[]
@@ -69,6 +81,7 @@ model Service {
   displayPanelServices DisplayPanelService[]
   captacaoAgendas      CaptacaoAgenda[]
   captacaoCampanhas    CaptacaoCampanha[]
+  cancelReasons        ServiceCancelReason[]
   /// null = serviço global (todas as unidades). RESTRICT: unidade com serviço não é excluída.
   unit                 Unit?                 @relation(fields: [unitId], references: [id], onDelete: Restrict)
 
@@ -76,20 +89,24 @@ model Service {
   updatedAt DateTime @updatedAt
 
   @@index([unitId])
+  @@index([empresaOperadoraId])
   @@map("services")
 }
 
 model Room {
-  id                       Int     @id @default(autoincrement())
-  unitId                   Int     @map("unit_id")
+  id                       Int              @id @default(autoincrement())
+  empresaOperadoraId       Int              @map("empresa_operadora_id")
+  /// Tenant (empresa operadora). Sem DEFAULT: toda escrita informa a empresa explicitamente (fail-closed).
+  empresaOperadora         EmpresaOperadora @relation(fields: [empresaOperadoraId], references: [id], onDelete: Restrict)
+  unitId                   Int              @map("unit_id")
   name                     String
-  roomType                 String  @map("room_type")
-  maxCapacity              Int     @default(1) @map("max_capacity")
+  roomType                 String           @map("room_type")
+  maxCapacity              Int              @default(1) @map("max_capacity")
   // null = usa o padrão global (SystemSetting default_max_operators)
-  maxOperators             Int?    @map("max_operators")
-  isActive                 Boolean @default(true) @map("is_active")
-  canFinalize              Boolean @default(false) @map("can_finalize")
-  priorityAlternationCount Int     @default(0) @map("priority_alternation_count")
+  maxOperators             Int?             @map("max_operators")
+  isActive                 Boolean          @default(true) @map("is_active")
+  canFinalize              Boolean          @default(false) @map("can_finalize")
+  priorityAlternationCount Int              @default(0) @map("priority_alternation_count")
 
   unit              Unit               @relation(fields: [unitId], references: [id], onDelete: Cascade)
   tickets           Ticket[]
@@ -103,6 +120,7 @@ model Room {
   updatedAt DateTime @updatedAt
 
   @@index([unitId])
+  @@index([empresaOperadoraId])
   @@map("rooms")
 }
 
@@ -125,6 +143,23 @@ model RoomOccupancy {
   @@map("room_occupancies")
 }
 
+/// Motivos de finalização do operador, definidos por serviço (o operador vê os do serviço da senha que atende).
+model ServiceCancelReason {
+  id        Int     @id @default(autoincrement())
+  serviceId Int     @map("service_id")
+  label     String
+  isActive  Boolean @default(true) @map("is_active")
+  sortOrder Int     @default(0) @map("sort_order")
+
+  service Service @relation(fields: [serviceId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @default(now()) @updatedAt
+
+  @@index([serviceId])
+  @@map("service_cancel_reasons")
+}
+
 model RoomCancelReason {
   id        Int     @id @default(autoincrement())
   roomId    Int     @map("room_id")
@@ -142,15 +177,18 @@ model RoomCancelReason {
 }
 
 model Ticket {
-  id              Int           @id @default(autoincrement())
-  ticketNumber    String        @map("ticket_number")
-  serviceId       Int           @map("service_id")
-  unitId          Int           @map("unit_id")
-  isPriority      Boolean       @default(false) @map("is_priority")
-  priorityType    String?       @map("priority_type")
-  /// FK lógica para priority_types.code (NOT VALID no banco: histórico com código órfão é tolerado).
-  priorityTypeRef PriorityType? @relation(fields: [priorityType], references: [code], onDelete: Restrict, onUpdate: Cascade)
-  status          String        @default("waiting")
+  id                 Int              @id @default(autoincrement())
+  empresaOperadoraId Int              @map("empresa_operadora_id")
+  /// Tenant (empresa operadora). Sem DEFAULT: toda escrita informa a empresa explicitamente (fail-closed).
+  empresaOperadora   EmpresaOperadora @relation(fields: [empresaOperadoraId], references: [id], onDelete: Restrict)
+  ticketNumber       String           @map("ticket_number")
+  serviceId          Int              @map("service_id")
+  unitId             Int              @map("unit_id")
+  isPriority         Boolean          @default(false) @map("is_priority")
+  priorityType       String?          @map("priority_type")
+  /// FK lógica para priority_types (empresa, code) (NOT VALID no banco: histórico com código órfão é tolerado).
+  priorityTypeRef    PriorityType?    @relation(fields: [empresaOperadoraId, priorityType], references: [empresaOperadoraId, code], onDelete: Restrict, onUpdate: Cascade)
+  status             String           @default("waiting")
 
   calledAt   DateTime? @map("called_at")
   startedAt  DateTime? @map("started_at")
@@ -194,35 +232,43 @@ model Ticket {
   @@index([finishedAt], map: "tickets_finished_at_idx")
   @@index([calledAt], map: "tickets_called_at_idx")
   @@index([operatorId], map: "tickets_operator_id_idx")
+  @@index([empresaOperadoraId])
   @@map("tickets")
 }
 
 /// Linha do tempo de um ticket (analytics). Nunca guarda PII (sem nome do cliente/notas).
 model TicketEvent {
-  id         BigInt   @id @default(autoincrement())
-  ticketId   Int      @map("ticket_id")
-  eventType  String   @map("event_type") // created|called|recalled|started|paused|resumed|finished|absent|cancelled|forwarded|lost|admin_skipped|admin_reverted
-  occurredAt DateTime @default(now()) @map("occurred_at") @db.Timestamptz(3)
-  roomId     Int?     @map("room_id")
-  operatorId Int?     @map("operator_id")
-  fromStatus String?  @map("from_status")
-  toStatus   String?  @map("to_status")
-  step       Int?
-  reason     String?
+  id                 BigInt           @id @default(autoincrement())
+  empresaOperadoraId Int              @map("empresa_operadora_id")
+  /// Tenant (empresa operadora). Sem DEFAULT: toda escrita informa a empresa explicitamente (fail-closed).
+  empresaOperadora   EmpresaOperadora @relation(fields: [empresaOperadoraId], references: [id], onDelete: Restrict)
+  ticketId           Int              @map("ticket_id")
+  eventType          String           @map("event_type") // created|called|recalled|started|paused|resumed|finished|absent|cancelled|forwarded|lost|admin_skipped|admin_reverted
+  occurredAt         DateTime         @default(now()) @map("occurred_at") @db.Timestamptz(3)
+  roomId             Int?             @map("room_id")
+  operatorId         Int?             @map("operator_id")
+  fromStatus         String?          @map("from_status")
+  toStatus           String?          @map("to_status")
+  step               Int?
+  reason             String?
 
   ticket Ticket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
 
   @@index([ticketId, occurredAt], map: "ticket_events_ticket_id_occurred_at_idx")
   @@index([eventType, occurredAt], map: "ticket_events_event_type_occurred_at_idx")
+  @@index([empresaOperadoraId])
   @@map("ticket_events")
 }
 
 model Workflow {
-  id          Int     @id @default(autoincrement())
-  name        String
-  description String?
-  serviceId   Int?    @map("service_id")
-  isActive    Boolean @default(true) @map("is_active")
+  id                 Int              @id @default(autoincrement())
+  empresaOperadoraId Int              @map("empresa_operadora_id")
+  /// Tenant (empresa operadora). Sem DEFAULT: toda escrita informa a empresa explicitamente (fail-closed).
+  empresaOperadora   EmpresaOperadora @relation(fields: [empresaOperadoraId], references: [id], onDelete: Restrict)
+  name               String
+  description        String?
+  serviceId          Int?             @map("service_id")
+  isActive           Boolean          @default(true) @map("is_active")
 
   service Service?       @relation(fields: [serviceId], references: [id], onDelete: SetNull)
   steps   WorkflowStep[]
@@ -232,16 +278,20 @@ model Workflow {
   updatedAt DateTime @updatedAt
 
   @@index([serviceId])
+  @@index([empresaOperadoraId])
   @@map("workflows")
 }
 
 model WorkflowStep {
-  id         Int     @id @default(autoincrement())
-  workflowId Int     @map("workflow_id")
-  serviceId  Int     @map("service_id")
-  stepOrder  Int     @map("step_order")
-  name       String?
-  isOptional Boolean @default(false) @map("is_optional")
+  id                       Int     @id @default(autoincrement())
+  workflowId               Int     @map("workflow_id")
+  serviceId                Int     @map("service_id")
+  stepOrder                Int     @map("step_order")
+  name                     String?
+  isOptional               Boolean @default(false) @map("is_optional")
+  /// Quantas senhas prioritárias são chamadas seguidas antes de 1 normal nesta etapa (0 = desligada).
+  /// null = etapa antiga, sem regra própria: vale a alternância gravada na sala (rooms.priority_alternation_count).
+  priorityAlternationCount Int?    @map("priority_alternation_count")
 
   workflow          Workflow           @relation(fields: [workflowId], references: [id], onDelete: Cascade)
   /// RESTRICT: serviço usado em etapa de workflow não é excluído (antes apagava a etapa e quebrava o fluxo).
@@ -272,16 +322,25 @@ model WorkflowStepRoom {
 }
 
 model DisplaySettings {
-  id             Int     @id @default(autoincrement())
-  name           String  @default("Painel")
-  serviceId      Int?    @map("service_id")
-  logoUrl        String? @map("logo_url")
-  mediaType      String  @default("youtube") @map("media_type")
-  mediaUrl       String? @map("media_url") // Exclusivo para YouTube embed URL
-  videoPlaylist  String? @map("video_playlist") // JSON Array com URLs de vídeos locais em ordem
-  youtubeLoop    Boolean @default(true) @map("youtube_loop") // Loop no YouTube
-  playMediaAudio Boolean @default(false) @map("play_media_audio")
+  id                 Int              @id @default(autoincrement())
+  empresaOperadoraId Int              @map("empresa_operadora_id")
+  /// Tenant (empresa operadora). Sem DEFAULT: toda escrita informa a empresa explicitamente (fail-closed).
+  empresaOperadora   EmpresaOperadora @relation(fields: [empresaOperadoraId], references: [id], onDelete: Restrict)
+  name               String           @default("Painel")
+  serviceId          Int?             @map("service_id")
+  logoUrl            String?          @map("logo_url")
+  mediaType          String           @default("youtube") @map("media_type")
+  mediaUrl           String?          @map("media_url") // Exclusivo para YouTube embed URL
+  videoPlaylist      String?          @map("video_playlist") // JSON Array com URLs de vídeos locais em ordem
+  youtubeLoop        Boolean          @default(true) @map("youtube_loop") // Loop no YouTube
+  playMediaAudio     Boolean          @default(false) @map("play_media_audio")
+  /// false = painel desativado: o link público dele fica fora do ar (a configuração é mantida).
+  isActive           Boolean          @default(true) @map("is_active")
+  /// Unidade do painel. Sem serviços e sem salas escolhidos, o painel chama TODOS os serviços ativos desta unidade
+  /// (serviço novo entra sozinho). SetNull: a unidade excluída não apaga o painel.
+  unitId             Int?             @map("unit_id")
 
+  unit          Unit?                 @relation(fields: [unitId], references: [id], onDelete: SetNull)
   service       Service?              @relation(fields: [serviceId], references: [id], onDelete: SetNull)
   panelServices DisplayPanelService[]
   panelRooms    DisplayPanelRoom[]
@@ -290,6 +349,8 @@ model DisplaySettings {
   updatedAt DateTime @updatedAt
 
   @@index([serviceId])
+  @@index([unitId])
+  @@index([empresaOperadoraId])
   @@map("display_settings")
 }
 
@@ -318,18 +379,27 @@ model DisplayPanelRoom {
 }
 
 model PriorityType {
-  id           Int      @id @default(autoincrement())
-  name         String
-  description  String
-  emoji        String
-  code         String   @unique
-  isActive     Boolean  @default(true) @map("is_active")
-  displayOrder Int      @default(0) @map("display_order")
-  tickets      Ticket[]
+  id                 Int              @id @default(autoincrement())
+  empresaOperadoraId Int              @map("empresa_operadora_id")
+  /// Tenant (empresa operadora). Sem DEFAULT: toda escrita informa a empresa explicitamente (fail-closed).
+  empresaOperadora   EmpresaOperadora @relation(fields: [empresaOperadoraId], references: [id], onDelete: Restrict)
+  name               String
+  description        String
+  emoji              String
+  code               String
+  isActive           Boolean          @default(true) @map("is_active")
+  displayOrder       Int              @default(0) @map("display_order")
+  /// Posição na fila: maior nível é chamado primeiro; no mesmo nível vale a ordem de chegada (0 = atendimento normal, não é tipo).
+  priorityLevel      Int              @default(1) @map("priority_level")
+  /// Nome do ícone da biblioteca Lucide mostrado no totem (null = usa o emoji).
+  icon               String?
+  tickets            Ticket[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
+  @@unique([empresaOperadoraId, code])
+  @@index([empresaOperadoraId])
   @@map("priority_types")
 }
 
@@ -364,21 +434,28 @@ model TotemService {
   @@map("totem_services")
 }
 
+/// Configuração por empresa: PK composta (empresa, key). empresa_operadora_id sem DEFAULT (ver EmpresaOperadora).
 model SystemSetting {
-  key       String   @id
-  value     Json
-  updatedAt DateTime @updatedAt @map("updated_at")
-  updatedBy Int?     @map("updated_by")
+  empresaOperadoraId Int              @map("empresa_operadora_id")
+  empresaOperadora   EmpresaOperadora @relation(fields: [empresaOperadoraId], references: [id], onDelete: Restrict)
+  key                String
+  value              Json
+  updatedAt          DateTime         @updatedAt @map("updated_at")
+  updatedBy          Int?             @map("updated_by")
 
+  @@id([empresaOperadoraId, key])
   @@map("system_settings")
 }
 
 /// Nome do operador por id (o cadastro de usuários vive no barramento externo). Só nome: sem outros dados pessoais.
 model OperatorDirectory {
-  operatorId Int      @id @map("operator_id")
-  name       String
-  updatedAt  DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+  empresaOperadoraId Int              @map("empresa_operadora_id")
+  empresaOperadora   EmpresaOperadora @relation(fields: [empresaOperadoraId], references: [id], onDelete: Restrict)
+  operatorId         Int              @map("operator_id")
+  name               String
+  updatedAt          DateTime         @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
+  @@id([empresaOperadoraId, operatorId])
   @@map("operator_directory")
 }
 
@@ -395,44 +472,47 @@ model OperatorDirectory {
 
 /// Agenda de captação. status: DRAFT | ACTIVE | INACTIVE.
 model CaptacaoAgenda {
-  id                       Int     @id @default(autoincrement())
-  slug                     String  @unique
+  id                       Int              @id @default(autoincrement())
+  empresaOperadoraId       Int              @map("empresa_operadora_id")
+  /// Tenant (empresa operadora). Sem DEFAULT: toda escrita informa a empresa explicitamente (fail-closed).
+  empresaOperadora         EmpresaOperadora @relation(fields: [empresaOperadoraId], references: [id], onDelete: Restrict)
+  slug                     String
   name                     String
   description              String?
-  unitId                   Int     @map("unit_id")
-  serviceId                Int     @map("service_id")
-  status                   String  @default("DRAFT")
+  unitId                   Int              @map("unit_id")
+  serviceId                Int              @map("service_id")
+  status                   String           @default("DRAFT")
   /// IANA (ex.: America/Sao_Paulo). Todas as regras são horário de parede neste fuso.
-  timezone                 String  @default("America/Sao_Paulo")
+  timezone                 String           @default("America/Sao_Paulo")
   /// Vagas por bloco.
-  slotCapacity             Int     @map("slot_capacity")
+  slotCapacity             Int              @map("slot_capacity")
   /// Vagas por dia (null = só o limite por bloco).
-  dailyCapacity            Int?    @map("daily_capacity")
+  dailyCapacity            Int?             @map("daily_capacity")
   /// Antecedência mínima (minutos) entre agora e o início do bloco.
-  minAdvanceMinutes        Int     @default(0) @map("min_advance_minutes")
+  minAdvanceMinutes        Int              @default(0) @map("min_advance_minutes")
   /// Janela máxima em dias corridos a partir de hoje (no fuso da agenda).
-  maxAdvanceDays           Int     @default(30) @map("max_advance_days")
+  maxAdvanceDays           Int              @default(30) @map("max_advance_days")
   instructions             String?
   /// Campos do doador pedidos por esta agenda: { campo: "REQUIRED" | "OPTIONAL" } (ver shared/captacao.ts).
-  requiredFields           Json    @default("{}") @map("required_fields")
-  publishedQuestionnaireId Int?    @map("published_questionnaire_id")
+  requiredFields           Json             @default("{}") @map("required_fields")
+  publishedQuestionnaireId Int?             @map("published_questionnaire_id")
   /// Faixa etária aceita (anos completos no dia do horário, fuso da agenda). null = sem limite.
-  minAge                   Int?    @map("min_age")
-  maxAge                   Int?    @map("max_age")
+  minAge                   Int?             @map("min_age")
+  maxAge                   Int?             @map("max_age")
   /// Aceita menores de 18 (com autorização do responsável). minAge < 18 também implica aceitar.
-  acceptsMinors            Boolean @default(false) @map("accepts_minors")
+  acceptsMinors            Boolean          @default(false) @map("accepts_minors")
   /// Política de e-mail do doador (shared/captacaoDelivery.ts): REQUIRED | OPTIONAL | OFF. CHECKs na migration 20261105000001.
-  donorEmailMode           String  @default("REQUIRED") @map("donor_email_mode")
+  donorEmailMode           String           @default("REQUIRED") @map("donor_email_mode")
   /// EMAIL_CONFIRM (double opt-in; exige donorEmailMode REQUIRED) | NOTIFY_ONLY (nasce AGENDADO; e-mail só avisa).
-  confirmationMode         String  @default("EMAIL_CONFIRM") @map("confirmation_mode")
+  confirmationMode         String           @default("EMAIL_CONFIRM") @map("confirmation_mode")
   /// Textos de e-mail personalizados por agenda (shared/captacaoEmailTemplate.ts). null = texto padrão. CHECKs na migration 20261107000001.
-  confirmRequestSubject    String? @map("confirm_request_subject")
-  confirmRequestBody       String? @map("confirm_request_body")
-  confirmedSubject         String? @map("confirmed_subject")
-  confirmedBody            String? @map("confirmed_body")
+  confirmRequestSubject    String?          @map("confirm_request_subject")
+  confirmRequestBody       String?          @map("confirm_request_body")
+  confirmedSubject         String?          @map("confirmed_subject")
+  confirmedBody            String?          @map("confirmed_body")
   /// Campanha de origem (1:N: uma campanha gera várias agendas). Sem ela a agenda segue as regras de sempre. Só é definida
   /// pela geração de agenda da campanha; FK RESTRICT (campanha com agenda não é excluída). Migration 20261109000001.
-  campanhaId               Int?    @map("campanha_id")
+  campanhaId               Int?             @map("campanha_id")
 
   campanha               CaptacaoCampanha?        @relation(fields: [campanhaId], references: [id], onDelete: Restrict)
   /// RESTRICT: unidade/serviço com agenda de captação não é excluído.
@@ -448,10 +528,13 @@ model CaptacaoAgenda {
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
+  /// Slug único por empresa (a URL pública leva o slug da empresa).
+  @@unique([empresaOperadoraId, slug])
   @@index([status])
   @@index([unitId])
   @@index([serviceId])
   @@index([campanhaId])
+  @@index([empresaOperadoraId])
   @@map("captacao_agendas")
 }
 
@@ -483,108 +566,158 @@ model CaptacaoAgendaRegra {
 /// agenda vinculada. O período e o status LIMITAM as agendas vinculadas (shared/captacaoCampanha.ts). unitId/serviceId com FK
 /// RESTRICT (como na agenda). CHECKs e domínios: migration 20261201000001_restaura_integridade.
 model CaptacaoCampanha {
-  id                  Int       @id @default(autoincrement())
+  id                  Int              @id @default(autoincrement())
+  empresaOperadoraId  Int              @map("empresa_operadora_id")
+  /// Tenant (empresa operadora). Sem DEFAULT: toda escrita informa a empresa explicitamente (fail-closed).
+  empresaOperadora    EmpresaOperadora @relation(fields: [empresaOperadoraId], references: [id], onDelete: Restrict)
   name                String
-  slug                String    @unique
-  campaignCode        String    @unique @map("campaign_code")
-  /// COLETA_EXTERNA_MOVEL | MUTIRAO | CAMPANHA_ONLINE | FIXA_NO_HEMOCENTRO | ESTOQUE_CRITICO | DATA_COMEMORATIVA | OUTRO
-  actionType          String    @map("action_type")
+  slug                String
+  campaignCode        String           @map("campaign_code")
+  /// LEGADO (compat): COLETA_EXTERNA_MOVEL | MUTIRAO | CAMPANHA_ONLINE | FIXA_NO_HEMOCENTRO | ESTOQUE_CRITICO | DATA_COMEMORATIVA | OUTRO.
+  /// Continua gravado a partir do tipo (código legado nos 7 semeados; OUTRO nos criados). A fonte de verdade é actionTypeId.
+  actionType          String           @map("action_type")
+  /// Tipo de ação (captacao_tipos_acao, editável pela gestão). FK RESTRICT: tipo com campanha não é excluído.
+  actionTypeId        Int              @map("action_type_id")
   /// DRAFT | ACTIVE | PAUSED | ENDED | CANCELLED (ENDED também é derivado de endsOn passado).
-  status              String    @default("DRAFT")
+  status              String           @default("DRAFT")
   description         String?
-  publicText          String?   @map("public_text")
-  startsOn            DateTime  @map("starts_on") @db.Date
-  endsOn              DateTime  @map("ends_on") @db.Date
-  timezone            String    @default("America/Sao_Paulo")
+  publicText          String?          @map("public_text")
+  startsOn            DateTime         @map("starts_on") @db.Date
+  endsOn              DateTime         @map("ends_on") @db.Date
+  timezone            String           @default("America/Sao_Paulo")
   /// Janela de inscrição: fora dela (em instante) a oferta das agendas vinculadas fecha.
-  bookingOpensAt      DateTime? @map("booking_opens_at") @db.Timestamptz(3)
-  bookingClosesAt     DateTime? @map("booking_closes_at") @db.Timestamptz(3)
-  unitId              Int       @map("unit_id")
-  serviceId           Int       @map("service_id")
+  bookingOpensAt      DateTime?        @map("booking_opens_at") @db.Timestamptz(3)
+  bookingClosesAt     DateTime?        @map("booking_closes_at") @db.Timestamptz(3)
+  unitId              Int              @map("unit_id")
+  serviceId           Int              @map("service_id")
   /// UNIDADE_FIXA | UNIDADE_MOVEL | PARCEIRO
-  locationType        String    @map("location_type")
-  addressLine         String?   @map("address_line")
-  addressNumber       String?   @map("address_number")
-  addressComplement   String?   @map("address_complement")
+  locationType        String           @map("location_type")
+  addressLine         String?          @map("address_line")
+  addressNumber       String?          @map("address_number")
+  addressComplement   String?          @map("address_complement")
   district            String?
   city                String?
   state               String?
   zip                 String?
-  locationNotes       String?   @map("location_notes")
+  locationNotes       String?          @map("location_notes")
   /// Metas: só indicador, nunca bloqueiam agendamento.
-  goalDonors          Int       @map("goal_donors")
-  goalBags            Int?      @map("goal_bags")
-  goalAppointments    Int?      @map("goal_appointments")
-  goalFirstTimePct    Int?      @map("goal_first_time_pct")
+  goalDonors          Int              @map("goal_donors")
+  goalBags            Int?             @map("goal_bags")
+  goalAppointments    Int?             @map("goal_appointments")
+  goalFirstTimePct    Int?             @map("goal_first_time_pct")
   /// Mapa tipo sanguíneo -> inteiro (orientação).
-  goalByBloodType     Json?     @map("goal_by_blood_type")
+  goalByBloodType     Json?            @map("goal_by_blood_type")
   /// Valor inicial (prefill) dos "Dados pedidos ao doador" das agendas geradas: { phone?, cpf?, birthDate? } -> REQUIRED|OPTIONAL|OFF. null = padrão da agenda. NÃO restringe a agenda.
-  requiredFields      Json?     @map("required_fields")
-  minAge              Int?      @map("min_age")
-  maxAge              Int?      @map("max_age")
-  acceptsMinors       Boolean   @default(false) @map("accepts_minors")
-  minWeightKg         Int?      @map("min_weight_kg")
-  priorityBloodTypes  String[]  @default([]) @map("priority_blood_types")
+  requiredFields      Json?            @map("required_fields")
+  minAge              Int?             @map("min_age")
+  maxAge              Int?             @map("max_age")
+  acceptsMinors       Boolean          @default(false) @map("accepts_minors")
+  minWeightKg         Int?             @map("min_weight_kg")
+  priorityBloodTypes  String[]         @default([]) @map("priority_blood_types")
   /// ABERTO | FECHADO_PARCEIRO
-  audienceKind        String    @default("ABERTO") @map("audience_kind")
-  preDonationGuidance String?   @map("pre_donation_guidance")
-  responsibleUserId   Int?      @map("responsible_user_id")
+  audienceKind        String           @default("ABERTO") @map("audience_kind")
+  preDonationGuidance String?          @map("pre_donation_guidance")
+  responsibleUserId   Int?             @map("responsible_user_id")
   /// Parceiro (obrigatório pela regra de negócio com local PARCEIRO ou público FECHADO_PARCEIRO; sem CHECK: campanhas legadas).
-  partnerId           Int?      @map("partner_id")
-  utmSource           String?   @map("utm_source")
-  utmMedium           String?   @map("utm_medium")
-  utmCampaign         String?   @map("utm_campaign")
-  materialUrls        String[]  @default([]) @map("material_urls")
-  internalNotes       String?   @map("internal_notes")
-  budgetPlanned       Decimal?  @map("budget_planned") @db.Decimal(12, 2)
-  budgetActual        Decimal?  @map("budget_actual") @db.Decimal(12, 2)
-  createdBy           Int?      @map("created_by")
+  partnerId           Int?             @map("partner_id")
+  /// Convite da campanha FECHADA: sha256 (hex) do token. O token NUNCA é gravado: é derivado por HMAC (captacaoToken.inviteToken) de id + inviteRotatedAt.
+  inviteTokenHash     String?          @map("invite_token_hash")
+  /// Código curto (8 chars, alfabeto sem ambíguos) do link encurtado /c/<código>. UNIQUE.
+  inviteShortCode     String?          @unique @map("invite_short_code")
+  /// Quando o convite foi trocado pela última vez (null = link original, nunca trocado).
+  inviteRotatedAt     DateTime?        @map("invite_rotated_at") @db.Timestamptz(3)
+  utmSource           String?          @map("utm_source")
+  utmMedium           String?          @map("utm_medium")
+  utmCampaign         String?          @map("utm_campaign")
+  materialUrls        String[]         @default([]) @map("material_urls")
+  internalNotes       String?          @map("internal_notes")
+  budgetPlanned       Decimal?         @map("budget_planned") @db.Decimal(12, 2)
+  budgetActual        Decimal?         @map("budget_actual") @db.Decimal(12, 2)
+  createdBy           Int?             @map("created_by")
 
-  agendas CaptacaoAgenda[]
-  partner CaptacaoParceiro? @relation(fields: [partnerId], references: [id], onDelete: Restrict)
+  agendas   CaptacaoAgenda[]
+  metas     CaptacaoCampanhaMeta[]
+  situacoes CaptacaoCampanhaSituacao[]
+  contagens CaptacaoCampanhaMetaContagem[]
+  emails    CaptacaoEmailOutbox[]
+  partner   CaptacaoParceiro?              @relation(fields: [partnerId], references: [id], onDelete: Restrict)
+  tipoAcao  CaptacaoTipoAcao               @relation(fields: [actionTypeId], references: [id], onDelete: Restrict)
   /// RESTRICT: unidade/serviço com campanha não é excluído.
-  unit    Unit              @relation(fields: [unitId], references: [id], onDelete: Restrict)
-  service Service           @relation(fields: [serviceId], references: [id], onDelete: Restrict)
+  unit      Unit                           @relation(fields: [unitId], references: [id], onDelete: Restrict)
+  service   Service                        @relation(fields: [serviceId], references: [id], onDelete: Restrict)
 
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
+  @@unique([empresaOperadoraId, slug])
+  @@unique([empresaOperadoraId, campaignCode])
   @@index([status])
   @@index([unitId])
   @@index([serviceId])
   @@index([startsOn, endsOn])
   @@index([partnerId])
+  @@index([actionTypeId])
+  @@index([empresaOperadoraId])
   @@map("captacao_campanhas")
 }
 
-/// Parceiro da captação (empresa/instituição que recebe ou apoia ações). INTERNO: nunca aparece na rota pública. Concentra
-/// logo, CNPJ (só dígitos), coordenador e endereço. nameKey = normalizePartnerName (shared/captacaoParceiro.ts), UNIQUE.
-/// FK das campanhas RESTRICT: parceiro com campanha só é inativado. CHECKs: migration 20261110000001_captacao_parceiros.
-model CaptacaoParceiro {
-  id                Int     @id @default(autoincrement())
-  name              String
-  nameKey           String  @unique @map("name_key")
-  logoUrl           String? @map("logo_url")
-  cnpj              String? @unique
-  coordinatorName   String? @map("coordinator_name")
-  coordinatorEmail  String? @map("coordinator_email")
-  coordinatorPhone  String? @map("coordinator_phone")
-  addressLine       String? @map("address_line")
-  addressNumber     String? @map("address_number")
-  addressComplement String? @map("address_complement")
-  district          String?
-  city              String?
-  state             String?
-  zip               String?
-  active            Boolean @default(true)
-  createdBy         Int?    @map("created_by")
+/// Tipo de ação das campanhas (cadastro editável pela gestão; os 7 legados são semeados pela migration 20261206000001).
+/// nameKey = chave normalizada do nome (normalizeNameKey): UNIQUE. Inativo não pode ser escolhido em campanha nova.
+model CaptacaoTipoAcao {
+  id                 Int              @id @default(autoincrement())
+  empresaOperadoraId Int              @map("empresa_operadora_id")
+  /// Tenant (empresa operadora). Sem DEFAULT: toda escrita informa a empresa explicitamente (fail-closed).
+  empresaOperadora   EmpresaOperadora @relation(fields: [empresaOperadoraId], references: [id], onDelete: Restrict)
+  nome               String
+  nomeKey            String           @map("nome_key")
+  descricao          String?
+  ativo              Boolean          @default(true)
 
   campanhas CaptacaoCampanha[]
 
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
+  @@unique([empresaOperadoraId, nomeKey])
+  @@index([ativo])
+  @@index([empresaOperadoraId])
+  @@map("captacao_tipos_acao")
+}
+
+/// Parceiro da captação (empresa/instituição que recebe ou apoia ações). INTERNO: nunca aparece na rota pública. Concentra
+/// logo, CNPJ (só dígitos), coordenador e endereço. nameKey = normalizePartnerName (shared/captacaoParceiro.ts), UNIQUE.
+/// FK das campanhas RESTRICT: parceiro com campanha só é inativado. CHECKs: migration 20261110000001_captacao_parceiros.
+model CaptacaoParceiro {
+  id                 Int              @id @default(autoincrement())
+  empresaOperadoraId Int              @map("empresa_operadora_id")
+  /// Tenant (empresa operadora). Sem DEFAULT: toda escrita informa a empresa explicitamente (fail-closed).
+  empresaOperadora   EmpresaOperadora @relation(fields: [empresaOperadoraId], references: [id], onDelete: Restrict)
+  name               String
+  nameKey            String           @map("name_key")
+  logoUrl            String?          @map("logo_url")
+  cnpj               String?
+  coordinatorName    String?          @map("coordinator_name")
+  coordinatorEmail   String?          @map("coordinator_email")
+  coordinatorPhone   String?          @map("coordinator_phone")
+  addressLine        String?          @map("address_line")
+  addressNumber      String?          @map("address_number")
+  addressComplement  String?          @map("address_complement")
+  district           String?
+  city               String?
+  state              String?
+  zip                String?
+  active             Boolean          @default(true)
+  createdBy          Int?             @map("created_by")
+
+  campanhas CaptacaoCampanha[]
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@unique([empresaOperadoraId, nameKey])
+  @@unique([empresaOperadoraId, cnpj])
   @@index([active])
+  @@index([empresaOperadoraId])
   @@map("captacao_parceiros")
 }
 
@@ -604,6 +737,117 @@ model CaptacaoBloqueio {
 
   @@index([agendaId, date])
   @@map("captacao_bloqueios")
+}
+
+/// Meta personalizada da campanha (generaliza goalByBloodType/priorityBloodTypes). tipoResposta: LISTA | SIM_NAO
+/// (SIM_NAO força exatamente as opções Sim/Não). perguntar = a pergunta aparece no agendamento público das agendas da campanha.
+model CaptacaoCampanhaMeta {
+  id            Int     @id @default(autoincrement())
+  campanhaId    Int     @map("campanha_id")
+  nome          String
+  tipoResposta  String  @map("tipo_resposta")
+  perguntar     Boolean @default(false)
+  perguntaTexto String? @map("pergunta_texto")
+  obrigatoria   Boolean @default(false)
+  ordem         Int     @default(0)
+
+  campanha CaptacaoCampanha            @relation(fields: [campanhaId], references: [id], onDelete: Cascade)
+  opcoes   CaptacaoCampanhaMetaOpcao[]
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@index([campanhaId, ordem])
+  @@map("captacao_campanha_metas")
+}
+
+/// Opção de uma meta personalizada. `meta` = alvo numérico (null = sem meta); `prioritaria` = situação prioritária. NUNCA vai ao JSON público.
+model CaptacaoCampanhaMetaOpcao {
+  id          Int     @id @default(autoincrement())
+  metaId      Int     @map("meta_id")
+  nome        String
+  meta        Int?
+  prioritaria Boolean @default(false)
+  ordem       Int     @default(0)
+
+  parent    CaptacaoCampanhaMeta           @relation(fields: [metaId], references: [id], onDelete: Cascade)
+  respostas CaptacaoAgendamentoMeta[]
+  contagens CaptacaoCampanhaMetaContagem[]
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@unique([metaId, nome])
+  @@unique([id, metaId])
+  @@map("captacao_campanha_meta_opcoes")
+}
+
+/// Situação prioritária da campanha (resposta sempre Sim/Não). Resposta Sim = linha em captacao_agendamento_metas.
+model CaptacaoCampanhaSituacao {
+  id            Int     @id @default(autoincrement())
+  campanhaId    Int     @map("campanha_id")
+  nome          String
+  meta          Int?
+  perguntar     Boolean @default(false)
+  perguntaTexto String? @map("pergunta_texto")
+  ordem         Int     @default(0)
+
+  campanha  CaptacaoCampanha               @relation(fields: [campanhaId], references: [id], onDelete: Cascade)
+  respostas CaptacaoAgendamentoMeta[]
+  contagens CaptacaoCampanhaMetaContagem[]
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@index([campanhaId, ordem])
+  @@map("captacao_campanha_situacoes")
+}
+
+/// Resposta do doador às perguntas de meta/situação da campanha. Uma linha = opção escolhida (metaId + metaOpcaoId) OU
+/// situação marcada "Sim" (situacaoId); "Não" = ausência de linha. FK RESTRICT: opção/situação com resposta não é apagada.
+/// NÃO é anônima enquanto o agendamento existe (liga a resposta ao agendamento, que tem dado pessoal). Ao anonimizar um agendamento
+/// COMPARECEU na retenção automática a resposta é somada em CaptacaoCampanhaMetaContagem e a linha é APAGADA; no cancelamento, na
+/// exclusão pelo titular, na anonimização a pedido e no pendente EXPIRADO a linha é apagada sem somar. created_at é só o DIA (UTC).
+model CaptacaoAgendamentoMeta {
+  id            Int  @id @default(autoincrement())
+  agendamentoId Int  @map("agendamento_id")
+  metaId        Int? @map("meta_id")
+  metaOpcaoId   Int? @map("meta_opcao_id")
+  situacaoId    Int? @map("situacao_id")
+
+  agendamento CaptacaoAgendamento        @relation(fields: [agendamentoId], references: [id], onDelete: Cascade)
+  opcao       CaptacaoCampanhaMetaOpcao? @relation(fields: [metaOpcaoId, metaId], references: [id, metaId], onDelete: Restrict)
+  situacao    CaptacaoCampanhaSituacao?  @relation(fields: [situacaoId], references: [id], onDelete: Restrict)
+
+  /// Só o dia (o instante exato da resposta seria quase-identificador): o default do banco trunca ao dia; o Prisma não grava.
+  createdAt DateTime @default(dbgenerated("(date_trunc('day'::text, (now() AT TIME ZONE 'UTC'::text)) AT TIME ZONE 'UTC'::text)")) @map("created_at") @db.Timestamptz(3)
+
+  @@unique([agendamentoId, metaId], map: "captacao_agendamento_metas_meta_key", where: raw("meta_id IS NOT NULL"))
+  @@unique([agendamentoId, situacaoId], map: "captacao_agendamento_metas_situacao_key", where: raw("situacao_id IS NOT NULL"))
+  @@index([metaOpcaoId])
+  @@index([situacaoId])
+  @@map("captacao_agendamento_metas")
+}
+
+/// Contador AGREGADO das respostas às metas/situações (anonimização real): uma linha por campanha e alvo (opção de meta OU situação),
+/// com a quantidade de agendamentos COMPARECEU já anonimizados. Sem vínculo com agendamento/pessoa e sem instante. FK NO ACTION:
+/// opção/situação com contador > 0 não é apagada diretamente (sai junto com a campanha/meta, em cascata). CHECK no banco: um alvo só.
+model CaptacaoCampanhaMetaContagem {
+  id          Int  @id @default(autoincrement())
+  campanhaId  Int  @map("campanha_id")
+  metaOpcaoId Int? @map("meta_opcao_id")
+  situacaoId  Int? @map("situacao_id")
+  qtd         Int  @default(0)
+
+  campanha CaptacaoCampanha           @relation(fields: [campanhaId], references: [id], onDelete: Cascade)
+  opcao    CaptacaoCampanhaMetaOpcao? @relation(fields: [metaOpcaoId], references: [id], onDelete: NoAction)
+  situacao CaptacaoCampanhaSituacao?  @relation(fields: [situacaoId], references: [id], onDelete: NoAction)
+
+  @@unique([campanhaId, metaOpcaoId], map: "captacao_campanha_meta_contagem_opcao_key", where: raw("meta_opcao_id IS NOT NULL"))
+  @@unique([campanhaId, situacaoId], map: "captacao_campanha_meta_contagem_situacao_key", where: raw("situacao_id IS NOT NULL"))
+  @@index([metaOpcaoId])
+  @@index([situacaoId])
+  @@map("captacao_campanha_meta_contagem")
 }
 
 /// Questionário versionado. status: DRAFT | PUBLISHED | ARCHIVED (publicado é imutável).
@@ -693,51 +937,55 @@ model CaptacaoRegraInelegibilidade {
 /// PENDENTE_CONFIRMACAO segura a vaga até confirmExpiresAt (double opt-in por e-mail); vencido => EXPIRADO + anonimizado.
 /// Só guarda os campos que a agenda pede; tokenHash = sha256 do token; personKey = HMAC (CAPTACAO_PEPPER).
 model CaptacaoAgendamento {
-  id                     Int       @id @default(autoincrement())
-  agendaId               Int       @map("agenda_id")
-  questionarioId         Int?      @map("questionario_id")
-  slotStart              DateTime  @map("slot_start") @db.Timestamptz(3)
-  slotDate               DateTime  @map("slot_date") @db.Date
-  status                 String    @default("AGENDADO")
-  tokenHash              String    @unique @map("token_hash")
-  personKey              String    @map("person_key")
-  donorName              String?   @map("donor_name")
-  donorEmail             String?   @map("donor_email")
-  donorPhone             String?   @map("donor_phone")
-  donorCpf               String?   @map("donor_cpf")
-  donorBirthDate         DateTime? @map("donor_birth_date") @db.Date
+  id                     Int              @id @default(autoincrement())
+  empresaOperadoraId     Int              @map("empresa_operadora_id")
+  /// Tenant (empresa operadora). Sem DEFAULT: toda escrita informa a empresa explicitamente (fail-closed).
+  empresaOperadora       EmpresaOperadora @relation(fields: [empresaOperadoraId], references: [id], onDelete: Restrict)
+  agendaId               Int              @map("agenda_id")
+  questionarioId         Int?             @map("questionario_id")
+  slotStart              DateTime         @map("slot_start") @db.Timestamptz(3)
+  slotDate               DateTime         @map("slot_date") @db.Date
+  status                 String           @default("AGENDADO")
+  tokenHash              String           @unique @map("token_hash")
+  personKey              String           @map("person_key")
+  donorName              String?          @map("donor_name")
+  donorEmail             String?          @map("donor_email")
+  donorPhone             String?          @map("donor_phone")
+  donorCpf               String?          @map("donor_cpf")
+  donorBirthDate         DateTime?        @map("donor_birth_date") @db.Date
   /// Versão do aviso aceito: "G-<n>" (global) quando consentSource = GLOBAL; versão por agenda no legado.
-  consentVersion         String    @map("consent_version")
+  consentVersion         String           @map("consent_version")
   /// AGENDA (legado) | GLOBAL (padrão; todo agendamento novo). GLOBAL => consentGlobalVersionId aponta a linha PRIVACY da versão global aceita.
-  consentSource          String    @default("GLOBAL") @map("consent_source")
-  consentGlobalVersionId Int?      @map("consent_global_version_id")
+  consentSource          String           @default("GLOBAL") @map("consent_source")
+  consentGlobalVersionId Int?             @map("consent_global_version_id")
   /// sha256 (hex) do texto do aviso de privacidade aceito (prova; o texto fica em captacao_global_consent_versions
   /// ou, no legado, em captacao_consent_versions). Em GLOBAL vem da coluna notice_sha256 da versão (não é recalculado).
-  consentNoticeSha256    String?   @map("consent_notice_sha256")
-  consentAt              DateTime  @map("consent_at") @db.Timestamptz(3)
-  ipHash                 String?   @map("ip_hash")
-  confirmExpiresAt       DateTime? @map("confirm_expires_at") @db.Timestamptz(3)
-  confirmedAt            DateTime? @map("confirmed_at") @db.Timestamptz(3)
+  consentNoticeSha256    String?          @map("consent_notice_sha256")
+  consentAt              DateTime         @map("consent_at") @db.Timestamptz(3)
+  ipHash                 String?          @map("ip_hash")
+  confirmExpiresAt       DateTime?        @map("confirm_expires_at") @db.Timestamptz(3)
+  confirmedAt            DateTime?        @map("confirmed_at") @db.Timestamptz(3)
   /// Consentimento específico de dados de saúde (questionário) e sha256 do texto aceito.
-  healthConsentAt        DateTime? @map("health_consent_at") @db.Timestamptz(3)
-  healthConsentSha256    String?   @map("health_consent_sha256")
+  healthConsentAt        DateTime?        @map("health_consent_at") @db.Timestamptz(3)
+  healthConsentSha256    String?          @map("health_consent_sha256")
   /// Autorização do responsável legal (doador menor de 18) e sha256 do texto aceito.
-  guardianConsentAt      DateTime? @map("guardian_consent_at") @db.Timestamptz(3)
-  guardianConsentSha256  String?   @map("guardian_consent_sha256")
-  cancelledAt            DateTime? @map("cancelled_at") @db.Timestamptz(3)
-  anonymizedAt           DateTime? @map("anonymized_at") @db.Timestamptz(3)
+  guardianConsentAt      DateTime?        @map("guardian_consent_at") @db.Timestamptz(3)
+  guardianConsentSha256  String?          @map("guardian_consent_sha256")
+  cancelledAt            DateTime?        @map("cancelled_at") @db.Timestamptz(3)
+  anonymizedAt           DateTime?        @map("anonymized_at") @db.Timestamptz(3)
   /// Senha gerada no check-in (COMPARECEU). Sem FK rígida (índice único parcial na migration 20261106000001).
-  ticketId               Int?      @map("ticket_id")
+  ticketId               Int?             @map("ticket_id")
   /// Intenção de guardar o cadastro de doador (efetiva: caixa marcada + CPF + e-mail + adulto + recurso ligado);
   /// gravada no cadastro só na confirmação (EMAIL_CONFIRM) ou na criação (NOTIFY_ONLY/OFF, sem sobrescrever).
-  saveProfile            Boolean   @default(false) @map("save_profile")
+  saveProfile            Boolean          @default(false) @map("save_profile")
   /// sha256 do texto aceito no consentimento do cadastro (prova).
-  profileConsentSha256   String?   @map("profile_consent_sha256")
+  profileConsentSha256   String?          @map("profile_consent_sha256")
 
   agenda               CaptacaoAgenda                @relation(fields: [agendaId], references: [id], onDelete: Restrict)
   questionario         CaptacaoQuestionario?         @relation(fields: [questionarioId], references: [id], onDelete: Restrict)
   consentGlobalVersion CaptacaoGlobalConsentVersion? @relation(fields: [consentGlobalVersionId], references: [id], onDelete: Restrict)
   respostas            CaptacaoResposta[]
+  metaRespostas        CaptacaoAgendamentoMeta[]
   emails               CaptacaoEmailOutbox[]
 
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
@@ -759,6 +1007,7 @@ model CaptacaoAgendamento {
   @@index([consentGlobalVersionId])
   @@index([slotStart], map: "captacao_agendamentos_retention_idx", where: raw("anonymized_at IS NULL"))
   @@index([confirmExpiresAt], map: "captacao_agendamentos_pending_expiry_idx", where: raw("status = 'PENDENTE_CONFIRMACAO'"))
+  @@index([empresaOperadoraId])
   @@map("captacao_agendamentos")
 }
 
@@ -786,46 +1035,58 @@ model CaptacaoConsentVersion {
 /// os tipos de uma mesma alteração compartilham a version ("G-<n>", gerada pelo servidor). UPDATE e DELETE
 /// bloqueados por trigger (migration 20261030000002). Tipo vazio na versão = sem linha.
 model CaptacaoGlobalConsentVersion {
-  id              Int      @id @default(autoincrement())
-  kind            String
-  version         String
-  noticeText      String   @map("notice_text")
-  noticeSha256    String   @map("notice_sha256")
-  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
-  createdByUserId Int?     @map("created_by_user_id")
+  id                 Int              @id @default(autoincrement())
+  empresaOperadoraId Int              @map("empresa_operadora_id")
+  /// Tenant (empresa operadora). Sem DEFAULT: toda escrita informa a empresa explicitamente (fail-closed).
+  empresaOperadora   EmpresaOperadora @relation(fields: [empresaOperadoraId], references: [id], onDelete: Restrict)
+  kind               String
+  version            String
+  noticeText         String           @map("notice_text")
+  noticeSha256       String           @map("notice_sha256")
+  createdAt          DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+  createdByUserId    Int?             @map("created_by_user_id")
 
   agendamentos CaptacaoAgendamento[]
 
-  @@unique([kind, version])
+  @@unique([empresaOperadoraId, kind, version])
+  @@index([empresaOperadoraId])
   @@map("captacao_global_consent_versions")
 }
 
-/// Ponteiro da versão global vigente: linha única (id = 1, CHECK) e alvo de lock (PUT global FOR UPDATE;
+/// Ponteiro da versão global vigente: uma linha POR EMPRESA (UNIQUE empresa_operadora_id; a empresa Padrão mantém id = 1) e alvo de lock (PUT global FOR UPDATE;
 /// POST de agendamento FOR SHARE). currentVersion null = global vazio (nenhuma agenda é oferecida).
 model CaptacaoGlobalConsentHead {
-  id             Int      @id @default(1)
-  currentVersion String?  @map("current_version")
-  updatedAt      DateTime @default(now()) @map("updated_at") @db.Timestamptz(3)
-  updatedBy      Int?     @map("updated_by")
+  id                 Int              @id @default(autoincrement())
+  empresaOperadoraId Int              @map("empresa_operadora_id")
+  /// Tenant (empresa operadora). Sem DEFAULT: toda escrita informa a empresa explicitamente (fail-closed).
+  empresaOperadora   EmpresaOperadora @relation(fields: [empresaOperadoraId], references: [id], onDelete: Restrict)
+  currentVersion     String?          @map("current_version")
+  updatedAt          DateTime         @default(now()) @map("updated_at") @db.Timestamptz(3)
+  updatedBy          Int?             @map("updated_by")
 
+  @@unique([empresaOperadoraId])
   @@map("captacao_global_consent_head")
 }
 
 /// Auditoria de acesso/ação sobre agendamentos (admin e exclusão pelo titular). SEM dado pessoal: só ids
 /// e a ação. Sem FK (sobrevive à anonimização). Retenção própria: CAPTACAO_AUDIT_RETENTION_DAYS.
 model CaptacaoAuditLog {
-  id            Int                 @id @default(autoincrement())
-  userId        Int?                @map("user_id")
-  action        String
-  actionRef     CaptacaoAuditAction @relation(fields: [action], references: [code], onDelete: Restrict, onUpdate: Restrict)
-  agendaId      Int?                @map("agenda_id")
-  agendamentoId Int?                @map("agendamento_id")
+  id                 Int                 @id @default(autoincrement())
+  empresaOperadoraId Int                 @map("empresa_operadora_id")
+  /// Tenant (empresa operadora). Sem DEFAULT: toda escrita informa a empresa explicitamente (fail-closed).
+  empresaOperadora   EmpresaOperadora    @relation(fields: [empresaOperadoraId], references: [id], onDelete: Restrict)
+  userId             Int?                @map("user_id")
+  action             String
+  actionRef          CaptacaoAuditAction @relation(fields: [action], references: [code], onDelete: Restrict, onUpdate: Restrict)
+  agendaId           Int?                @map("agenda_id")
+  agendamentoId      Int?                @map("agendamento_id")
   /// Metadados da ação (UPDATE_GLOBAL_CONSENT: tipos, versões, sha256). Nunca texto nem dado pessoal.
-  details       Json?
-  at            DateTime            @default(now()) @db.Timestamptz(3)
+  details            Json?
+  at                 DateTime            @default(now()) @db.Timestamptz(3)
 
   @@index([at])
   @@index([agendamentoId])
+  @@index([empresaOperadoraId])
   @@map("captacao_audit_log")
 }
 
@@ -856,29 +1117,37 @@ model CaptacaoResposta {
 /// Outbox de e-mail. kind: CONFIRMATION_REQUEST (só o link de confirmação) | CONFIRMATION | CANCELLATION | DUPLICATE_ATTEMPT (aviso de nova tentativa, sem token). status: PENDING | SENDING | SENT | FAILED | SKIPPED.
 /// Corpo (com o link do token) só até SENT ou até a retenção; SKIPPED = mailer desabilitado, sem corpo.
 model CaptacaoEmailOutbox {
-  id            Int       @id @default(autoincrement())
-  agendamentoId Int?      @map("agendamento_id")
-  kind          String
-  status        String    @default("PENDING")
-  toEmail       String?   @map("to_email")
-  subject       String?
-  htmlBody      String?   @map("html_body")
-  textBody      String?   @map("text_body")
-  attempts      Int       @default(0)
-  nextAttemptAt DateTime  @default(now()) @map("next_attempt_at") @db.Timestamptz(3)
-  lastError     String?   @map("last_error")
-  sentAt        DateTime? @map("sent_at") @db.Timestamptz(3)
+  id                 Int              @id @default(autoincrement())
+  empresaOperadoraId Int              @map("empresa_operadora_id")
+  /// Tenant (empresa operadora). Sem DEFAULT: toda escrita informa a empresa explicitamente (fail-closed).
+  empresaOperadora   EmpresaOperadora @relation(fields: [empresaOperadoraId], references: [id], onDelete: Restrict)
+  agendamentoId      Int?             @map("agendamento_id")
+  /// Só CAMPAIGN_INVITE: campanha do convite (limpar o corpo com o token ao trocar o link/mudar o público). SET NULL ao excluir.
+  campanhaId         Int?             @map("campanha_id")
+  kind               String
+  status             String           @default("PENDING")
+  toEmail            String?          @map("to_email")
+  subject            String?
+  htmlBody           String?          @map("html_body")
+  textBody           String?          @map("text_body")
+  attempts           Int              @default(0)
+  nextAttemptAt      DateTime         @default(now()) @map("next_attempt_at") @db.Timestamptz(3)
+  lastError          String?          @map("last_error")
+  sentAt             DateTime?        @map("sent_at") @db.Timestamptz(3)
 
   agendamento CaptacaoAgendamento? @relation(fields: [agendamentoId], references: [id], onDelete: SetNull)
+  campanha    CaptacaoCampanha?    @relation(fields: [campanhaId], references: [id], onDelete: SetNull)
 
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   @@index([status, nextAttemptAt])
   @@index([agendamentoId])
+  @@index([campanhaId])
   @@index([toEmail, createdAt])
   @@index([sentAt], map: "captacao_email_outbox_sent_at_idx", where: raw("status = 'SENT'"))
   @@index([createdAt], map: "captacao_email_outbox_pending_created_at_idx", where: raw("status = 'PENDING'"))
+  @@index([empresaOperadoraId])
   @@map("captacao_email_outbox")
 }
 
@@ -886,14 +1155,18 @@ model CaptacaoEmailOutbox {
 /// Só HMACs (recipientHash do e-mail canônico, ipHash da rede /64), SEM vínculo com o agendamento: sobrevive
 /// à anonimização (o teto por destinatário não zera) e é apagado após 48 h pela retenção.
 model CaptacaoEmailQuota {
-  id            Int      @id @default(autoincrement())
-  recipientHash String   @map("recipient_hash")
-  ipHash        String?  @map("ip_hash")
-  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  id                 Int              @id @default(autoincrement())
+  empresaOperadoraId Int              @map("empresa_operadora_id")
+  /// Tenant (empresa operadora). Sem DEFAULT: toda escrita informa a empresa explicitamente (fail-closed).
+  empresaOperadora   EmpresaOperadora @relation(fields: [empresaOperadoraId], references: [id], onDelete: Restrict)
+  recipientHash      String           @map("recipient_hash")
+  ipHash             String?          @map("ip_hash")
+  createdAt          DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
 
   @@index([recipientHash, createdAt])
   @@index([ipHash, createdAt])
   @@index([createdAt])
+  @@index([empresaOperadoraId])
   @@map("captacao_email_quota")
 }
 
@@ -901,35 +1174,43 @@ model CaptacaoEmailQuota {
 /// "donor:"+cpf+":"+emailCanônico). cpf/telefone/nascimento cifrados (AES-256-GCM, CAPTACAO_DONOR_KEY).
 /// Sem prazo de retenção: apagado a pedido do titular ou do admin. Nunca guarda saúde, respostas nem dados de responsável.
 model CaptacaoDoador {
-  id                   Int       @id @default(autoincrement())
-  lookupKey            String    @unique @map("lookup_key")
+  id                   Int              @id @default(autoincrement())
+  empresaOperadoraId   Int              @map("empresa_operadora_id")
+  /// Tenant (empresa operadora). Sem DEFAULT: toda escrita informa a empresa explicitamente (fail-closed).
+  empresaOperadora     EmpresaOperadora @relation(fields: [empresaOperadoraId], references: [id], onDelete: Restrict)
+  lookupKey            String           @map("lookup_key")
   name                 String
   email                String
-  cpfEnc               String    @map("cpf_enc")
-  phoneEnc             String?   @map("phone_enc")
-  birthDateEnc         String?   @map("birth_date_enc")
-  profileConsentAt     DateTime  @map("profile_consent_at") @db.Timestamptz(3)
-  profileConsentSha256 String    @map("profile_consent_sha256")
-  lastUsedAt           DateTime? @map("last_used_at") @db.Timestamptz(3)
+  cpfEnc               String           @map("cpf_enc")
+  phoneEnc             String?          @map("phone_enc")
+  birthDateEnc         String?          @map("birth_date_enc")
+  profileConsentAt     DateTime         @map("profile_consent_at") @db.Timestamptz(3)
+  profileConsentSha256 String           @map("profile_consent_sha256")
+  lastUsedAt           DateTime?        @map("last_used_at") @db.Timestamptz(3)
 
   codigos CaptacaoDoadorCodigo[]
 
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
+  @@unique([empresaOperadoraId, lookupKey])
+  @@index([empresaOperadoraId])
   @@map("captacao_doadores")
 }
 
 /// Código de 6 dígitos (HMAC) enviado ao e-mail do cadastro. purpose: PREFILL | ERASE. Validade 10 min, máx. 5 tentativas, uso único.
 model CaptacaoDoadorCodigo {
-  id        Int       @id @default(autoincrement())
-  donorId   Int       @map("donor_id")
-  codeHash  String    @map("code_hash")
-  purpose   String
-  expiresAt DateTime  @map("expires_at") @db.Timestamptz(3)
-  attempts  Int       @default(0)
-  usedAt    DateTime? @map("used_at") @db.Timestamptz(3)
-  ipHash    String?   @map("ip_hash")
+  id                 Int              @id @default(autoincrement())
+  empresaOperadoraId Int              @map("empresa_operadora_id")
+  /// Tenant (empresa operadora). Sem DEFAULT: toda escrita informa a empresa explicitamente (fail-closed).
+  empresaOperadora   EmpresaOperadora @relation(fields: [empresaOperadoraId], references: [id], onDelete: Restrict)
+  donorId            Int              @map("donor_id")
+  codeHash           String           @map("code_hash")
+  purpose            String
+  expiresAt          DateTime         @map("expires_at") @db.Timestamptz(3)
+  attempts           Int              @default(0)
+  usedAt             DateTime?        @map("used_at") @db.Timestamptz(3)
+  ipHash             String?          @map("ip_hash")
 
   donor CaptacaoDoador @relation(fields: [donorId], references: [id], onDelete: Cascade)
 
@@ -937,5 +1218,471 @@ model CaptacaoDoadorCodigo {
 
   @@index([donorId, purpose])
   @@index([expiresAt])
+  @@index([empresaOperadoraId])
   @@map("captacao_doador_codigos")
+}
+
+/// Página de agendamento (configuração única, id = 1): aparência, serviços exibidos, regras da vitrine pública, textos e
+/// sites autorizados a incorporar. published = false tira a página do ar.
+model CaptacaoPaginaAgendamento {
+  id                 Int              @id @default(autoincrement())
+  empresaOperadoraId Int              @map("empresa_operadora_id")
+  /// Tenant (empresa operadora). Sem DEFAULT: toda escrita informa a empresa explicitamente (fail-closed).
+  empresaOperadora   EmpresaOperadora @relation(fields: [empresaOperadoraId], references: [id], onDelete: Restrict)
+  published          Boolean          @default(true)
+  title              String           @default("Agende seu atendimento")
+  subtitle           String           @default("Escolha o serviço, depois a agenda, o dia e o horário que ficam melhor para você.")
+  headerName         String           @default("") @map("header_name")
+  logoUrl            String?          @map("logo_url")
+  servicesMode       String           @default("all") @map("services_mode")
+  serviceIds         Int[]            @default([]) @map("service_ids")
+  allowSaveData      Boolean          @default(true) @map("allow_save_data")
+  allowRecover       Boolean          @default(true) @map("allow_recover")
+  allowCancel        Boolean          @default(true) @map("allow_cancel")
+  emptyMessage       String           @default("Novos horários são publicados com frequência. Volte em breve.") @map("empty_message")
+  receiptMessage     String           @default("") @map("receipt_message")
+  embedDomains       String[]         @default([]) @map("embed_domains")
+  embedEvents        Boolean          @default(true) @map("embed_events")
+  updatedAt          DateTime         @default(now()) @map("updated_at") @db.Timestamptz(3)
+  updatedBy          Int?             @map("updated_by")
+
+  @@unique([empresaOperadoraId])
+  @@map("captacao_pagina_agendamento")
+}
+
+// ----------------------------- Multi-tenant: Empresa Operadora + Identidade -----------------------------
+// Tabelas criadas pela migration 20261214000001 (sem runtime até a fatia 3). Regras de integridade (CHECKs, índices parciais,
+// FKs compostas anti cross-tenant) vivem nas migrations 20261214000001..3 e são espelhadas aqui.
+
+/// Tenant. slug único (login `slug + e-mail`; vai na URL pública). permissoesTeto = teto de permissões que a empresa pode
+/// conceder (chaves do catálogo; vazio = nada, fail-closed; o super-admin define). A empresa 'Padrão' (id 1, slug 'padrao') recebe
+/// todo o legado no backfill (20261214000002) e é o fallback do modo barramento. Nunca é excluída (RESTRICT em todas as FKs): só desativada.
+model EmpresaOperadora {
+  id             Int      @id @default(autoincrement())
+  nome           String
+  slug           String   @unique
+  cnpj           String?  @unique
+  isActive       Boolean  @default(true) @map("is_active")
+  permissoesTeto String[] @default([]) @map("permissoes_teto")
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  units                         Unit[]
+  totems                        Totem[]
+  services                      Service[]
+  rooms                         Room[]
+  workflows                     Workflow[]
+  tickets                       Ticket[]
+  ticketEvents                  TicketEvent[]
+  displaySettings               DisplaySettings[]
+  priorityTypes                 PriorityType[]
+  systemSettings                SystemSetting[]
+  operatorDirectory             OperatorDirectory[]
+  captacaoAgendas               CaptacaoAgenda[]
+  captacaoCampanhas             CaptacaoCampanha[]
+  captacaoTiposAcao             CaptacaoTipoAcao[]
+  captacaoParceiros             CaptacaoParceiro[]
+  captacaoAgendamentos          CaptacaoAgendamento[]
+  captacaoGlobalConsentVersions CaptacaoGlobalConsentVersion[]
+  captacaoGlobalConsentHeads    CaptacaoGlobalConsentHead[]
+  captacaoAuditLogs             CaptacaoAuditLog[]
+  captacaoEmailOutbox           CaptacaoEmailOutbox[]
+  captacaoEmailQuota            CaptacaoEmailQuota[]
+  captacaoDoadores              CaptacaoDoador[]
+  captacaoDoadorCodigos         CaptacaoDoadorCodigo[]
+  captacaoPaginasAgendamento    CaptacaoPaginaAgendamento[]
+  users                         User[]
+  roles                         Role[]
+  authAuditLogs                 AuthAuditLog[]
+  billingConta                  BillingConta?
+  billingRegua                  BillingRegua?
+  billingAuditLogs              BillingAuditLog[]
+
+  @@map("empresas_operadoras")
+}
+
+/// Usuário da autenticação própria. empresaOperadoraId NULL SÓ para super-admin (CHECK users_tenant_check). E-mail guardado em
+/// minúsculas (CHECK) e GLOBALMENTE único (login unificado): UNIQUE INDEX users_email_lower_key ON users (lower(email)) — criado só em SQL
+/// (migration 20261217000001; o Prisma não modela índice funcional). Os únicos por empresa / super-admin abaixo ficam como redundância. passwordHash = argon2id (nunca em claro).
+model User {
+  id                 Int       @id @default(autoincrement())
+  empresaOperadoraId Int?      @map("empresa_operadora_id")
+  nome               String
+  email              String
+  passwordHash       String    @map("password_hash")
+  isActive           Boolean   @default(true) @map("is_active")
+  isSuperAdmin       Boolean   @default(false) @map("is_super_admin")
+  /// Administrador da empresa: gerencia usuários/papéis DENTRO da empresa, mas só concede o que o teto da empresa e os papéis permitem (sem lista fixa).
+  isEmpresaAdmin     Boolean   @default(false) @map("is_empresa_admin")
+  /// Troca de senha obrigatória no primeiro acesso.
+  mustChangePassword Boolean   @default(true) @map("must_change_password")
+  lastLoginAt        DateTime? @map("last_login_at") @db.Timestamptz(3)
+  failedAttempts     Int       @default(0) @map("failed_attempts")
+  /// Incrementada a cada mudança que afeta o acesso (papéis, overrides, teto, desativação, senha): o claim `ver` do access token tem de bater.
+  permissionsVersion Int       @default(0) @map("permissions_version")
+  lockedUntil        DateTime? @map("locked_until") @db.Timestamptz(3)
+  createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt          DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  empresaOperadora EmpresaOperadora?        @relation(fields: [empresaOperadoraId], references: [id], onDelete: Restrict)
+  roles            UserRole[]
+  overrides        UserPermissionOverride[]
+  refreshTokens    RefreshToken[]
+
+  /// Redundante com users_email_lower_key (índice funcional, só em SQL), mantido para não reescrever o histórico.
+  @@unique([empresaOperadoraId, email])
+  /// Alvo das FKs compostas (user_roles): o usuário e o papel têm de ser da MESMA empresa.
+  @@unique([id, empresaOperadoraId], map: "users_id_empresa_key")
+  @@unique([email], map: "users_super_admin_email_key", where: raw("empresa_operadora_id IS NULL"))
+  @@index([empresaOperadoraId])
+  @@map("users")
+}
+
+/// Catálogo GLOBAL de permissões (chave `modulo.recurso.acao`). Sincronizado em runtime a partir do código (não é semeado em SQL).
+/// platformOnly = só super-admin pode ter (ex.: plataforma.empresas.gerir).
+model Permission {
+  key          String   @id
+  modulo       String
+  descricao    String?
+  platformOnly Boolean  @default(false) @map("platform_only")
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  rolePermissions RolePermission[]
+  overrides       UserPermissionOverride[]
+
+  @@index([modulo])
+  @@map("permissions")
+}
+
+/// Papel (grupo de autorização) POR EMPRESA, criado por tela pelo super-admin com qualquer combinação de permissões do catálogo.
+/// NÃO existem papéis semente: nenhuma migration insere linhas aqui (o SuperAdmin é o flag users.is_super_admin, não um papel).
+model Role {
+  id                 Int      @id @default(autoincrement())
+  empresaOperadoraId Int      @map("empresa_operadora_id")
+  nome               String
+  descricao          String?
+  createdAt          DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt          DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  empresaOperadora EmpresaOperadora @relation(fields: [empresaOperadoraId], references: [id], onDelete: Restrict)
+  permissions      RolePermission[]
+  users            UserRole[]
+
+  @@unique([empresaOperadoraId, nome])
+  @@unique([id, empresaOperadoraId], map: "roles_id_empresa_key")
+  @@map("roles")
+}
+
+model RolePermission {
+  roleId        Int    @map("role_id")
+  permissionKey String @map("permission_key")
+
+  role       Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission Permission @relation(fields: [permissionKey], references: [key], onDelete: Cascade)
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@id([roleId, permissionKey])
+  @@index([permissionKey])
+  @@map("role_permissions")
+}
+
+/// Vínculo usuário-papel. A coluna empresa_operadora_id + FKs COMPOSTAS (user + empresa, role + empresa) impedem no banco
+/// atribuir papel de outra empresa (escalonamento/cross-tenant).
+model UserRole {
+  userId             Int      @map("user_id")
+  roleId             Int      @map("role_id")
+  empresaOperadoraId Int      @map("empresa_operadora_id")
+  assignedBy         Int?     @map("assigned_by")
+  createdAt          DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  user User @relation(fields: [userId, empresaOperadoraId], references: [id, empresaOperadoraId], onDelete: Cascade)
+  role Role @relation(fields: [roleId, empresaOperadoraId], references: [id, empresaOperadoraId], onDelete: Cascade)
+
+  @@id([userId, roleId])
+  @@index([roleId])
+  @@map("user_roles")
+}
+
+/// Exceção por usuário sobre os papéis: effect GRANT concede, DENY nega (DENY vence). Efetivas = (papéis ∪ GRANT) − DENY ∩ teto da empresa.
+model UserPermissionOverride {
+  userId        Int      @map("user_id")
+  permissionKey String   @map("permission_key")
+  effect        String
+  createdBy     Int?     @map("created_by")
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  user       User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  permission Permission @relation(fields: [permissionKey], references: [key], onDelete: Cascade)
+
+  @@id([userId, permissionKey])
+  @@index([permissionKey])
+  @@map("user_permission_overrides")
+}
+
+/// Sessão (refresh token opaco ROTATIVO). Só o hash SHA-256 (nunca o token). Rotação: cada refresh revoga o token e cria o
+/// seguinte na mesma família (familyId); reuso de token já revogado revoga a família inteira.
+model RefreshToken {
+  id           Int       @id @default(autoincrement())
+  userId       Int       @map("user_id")
+  tokenHash    String    @unique @map("token_hash")
+  familyId     String    @map("family_id") @db.Uuid
+  expiresAt    DateTime  @map("expires_at") @db.Timestamptz(3)
+  revokedAt    DateTime? @map("revoked_at") @db.Timestamptz(3)
+  replacedById Int?      @map("replaced_by_id")
+  lastUsedAt   DateTime? @map("last_used_at") @db.Timestamptz(3)
+  /// HMAC do IP e user-agent truncado: só para o usuário reconhecer a sessão; nunca o IP em claro.
+  ipHash       String?   @map("ip_hash")
+  userAgent    String?   @map("user_agent")
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  user       User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  replacedBy RefreshToken?  @relation("RefreshTokenRotation", fields: [replacedById], references: [id], onDelete: SetNull)
+  replaces   RefreshToken[] @relation("RefreshTokenRotation")
+
+  @@index([userId])
+  @@index([familyId])
+  @@index([expiresAt])
+  @@map("refresh_tokens")
+}
+
+/// Auditoria de autenticação/autorização (login, lockout, troca de senha/permissão, acesso a doador...). SEM senha, token nem PII
+/// além de ids e HMAC do IP. actorUserId/targetUserId sem FK: sobrevivem à exclusão do usuário. empresaOperadoraId NULL = evento de plataforma.
+model AuthAuditLog {
+  id                 BigInt   @id @default(autoincrement())
+  empresaOperadoraId Int?     @map("empresa_operadora_id")
+  event              String
+  actorUserId        Int?     @map("actor_user_id")
+  targetUserId       Int?     @map("target_user_id")
+  ipHash             String?  @map("ip_hash")
+  details            Json?
+  at                 DateTime @default(now()) @db.Timestamptz(3)
+
+  empresaOperadora EmpresaOperadora? @relation(fields: [empresaOperadoraId], references: [id], onDelete: Restrict)
+
+  @@index([empresaOperadoraId, at])
+  @@index([actorUserId, at])
+  @@index([event, at])
+  @@map("auth_audit_log")
+}
+
+// ─── Cobrança (módulo cobranca): Stripe Billing recorrente mensal em BRL ─────────────────────────────────────────
+// Tabelas GLOBAIS da plataforma (TENANT_SCOPE: globalScope): a empresa aparece como `empresaId` (NÃO `empresaOperadoraId`) e é sempre
+// explícita no repositório (dbUnscoped em modules/cobranca/infra), nunca injetada pela extensão de tenant. Dinheiro = centavos inteiros.
+
+/// Módulo comercial editável pelo super-admin. `permissionModules` = CHAVES do catálogo de permissões que o módulo libera (o Núcleo —
+/// identidade e cobrança — nunca entra: é sempre livre). Semente em SQL (chamada, captacao, analytics).
+model BillingModule {
+  id                Int      @id @default(autoincrement())
+  code              String   @unique
+  nome              String
+  descricao         String?
+  permissionModules String[] @default([]) @map("permission_modules")
+  ativo             Boolean  @default(true)
+  ordem             Int      @default(0)
+  stripeProductId   String?  @unique @map("stripe_product_id")
+  stripeSyncError   String?  @map("stripe_sync_error")
+  createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt         DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  prices            BillingModulePrice[]
+  subscriptionItems BillingSubscriptionItem[]
+
+  @@map("billing_modules")
+}
+
+/// Preço VERSIONADO e IMUTÁVEL: mudou o preço = linha nova (a anterior só perde `isCurrent`). Uma única `isCurrent` por módulo (índice parcial).
+model BillingModulePrice {
+  id              Int      @id @default(autoincrement())
+  moduleId        Int      @map("module_id")
+  amountCents     Int      @map("amount_cents")
+  currency        String   @default("brl")
+  interval        String   @default("month")
+  isCurrent       Boolean  @default(true) @map("is_current")
+  motivo          String?
+  createdBy       Int?     @map("created_by")
+  stripePriceId   String?  @unique @map("stripe_price_id")
+  stripeSyncError String?  @map("stripe_sync_error")
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  module BillingModule             @relation(fields: [moduleId], references: [id], onDelete: Restrict)
+  items  BillingSubscriptionItem[]
+
+  @@unique([moduleId], map: "billing_module_prices_current_key", where: raw("is_current"))
+  @@index([moduleId, createdAt])
+  @@map("billing_module_prices")
+}
+
+/// Conta de cobrança 1:1 com a empresa. exempt <=> accessState = ISENTA (CHECK). Backfill: toda empresa existente isenta ('legado'; Padrão = 'padrao').
+model BillingConta {
+  id                  Int       @id @default(autoincrement())
+  empresaId           Int       @unique @map("empresa_id")
+  exempt              Boolean   @default(false)
+  exemptReason        String?   @map("exempt_reason")
+  exemptBy            Int?      @map("exempt_by")
+  stripeCustomerId    String?   @unique @map("stripe_customer_id")
+  trialEndsAt         DateTime? @map("trial_ends_at") @db.Timestamptz(3)
+  accessState         String    @default("TRIAL") @map("access_state")
+  accessStateSince    DateTime  @default(now()) @map("access_state_since") @db.Timestamptz(3)
+  nextReviewAt        DateTime? @map("next_review_at") @db.Timestamptz(3)
+  factsVerifiedAt     DateTime? @map("facts_verified_at") @db.Timestamptz(3)
+  entitlementsVersion Int       @default(0) @map("entitlements_version")
+  livemode            Boolean   @default(false)
+  createdAt           DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt           DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  empresa       EmpresaOperadora      @relation(fields: [empresaId], references: [id], onDelete: Restrict)
+  subscriptions BillingSubscription[]
+  invoices      BillingInvoice[]
+  stateHistory  BillingStateHistory[]
+
+  @@index([accessState, nextReviewAt])
+  @@map("billing_contas")
+}
+
+model BillingSubscription {
+  id                   Int       @id @default(autoincrement())
+  contaId              Int       @map("conta_id")
+  stripeSubscriptionId String?   @unique @map("stripe_subscription_id")
+  status               String
+  currentPeriodStart   DateTime? @map("current_period_start") @db.Timestamptz(3)
+  currentPeriodEnd     DateTime? @map("current_period_end") @db.Timestamptz(3)
+  trialEnd             DateTime? @map("trial_end") @db.Timestamptz(3)
+  cancelAtPeriodEnd    Boolean   @default(false) @map("cancel_at_period_end")
+  canceledAt           DateTime? @map("canceled_at") @db.Timestamptz(3)
+  collectionMethod     String?   @map("collection_method")
+  stripeUpdatedAt      DateTime? @map("stripe_updated_at") @db.Timestamptz(3)
+  livemode             Boolean   @default(false)
+  createdAt            DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt            DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  conta    BillingConta              @relation(fields: [contaId], references: [id], onDelete: Restrict)
+  items    BillingSubscriptionItem[]
+  invoices BillingInvoice[]
+
+  @@index([contaId])
+  @@map("billing_subscriptions")
+}
+
+/// Módulo contratado, com a VERSÃO de preço contratada (`priceId`): mudar o preço do catálogo não reescreve o item.
+model BillingSubscriptionItem {
+  id                       Int       @id @default(autoincrement())
+  subscriptionId           Int       @map("subscription_id")
+  moduleId                 Int       @map("module_id")
+  priceId                  Int       @map("price_id")
+  stripeSubscriptionItemId String?   @unique @map("stripe_subscription_item_id")
+  stripePriceId            String?   @map("stripe_price_id")
+  quantity                 Int       @default(1)
+  pendingRemovalAt         DateTime? @map("pending_removal_at") @db.Timestamptz(3)
+  createdAt                DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt                DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  subscription BillingSubscription @relation(fields: [subscriptionId], references: [id], onDelete: Restrict)
+  module       BillingModule       @relation(fields: [moduleId], references: [id], onDelete: Restrict)
+  price        BillingModulePrice  @relation(fields: [priceId], references: [id], onDelete: Restrict)
+
+  @@unique([subscriptionId, moduleId])
+  @@index([moduleId])
+  @@index([priceId])
+  @@map("billing_subscription_items")
+}
+
+model BillingInvoice {
+  id               Int       @id @default(autoincrement())
+  contaId          Int       @map("conta_id")
+  subscriptionId   Int?      @map("subscription_id")
+  stripeInvoiceId  String    @unique @map("stripe_invoice_id")
+  status           String
+  amountDueCents   Int       @map("amount_due_cents")
+  amountPaidCents  Int       @default(0) @map("amount_paid_cents")
+  currency         String    @default("brl")
+  dueDate          DateTime? @map("due_date") @db.Timestamptz(3)
+  paidAt           DateTime? @map("paid_at") @db.Timestamptz(3)
+  periodStart      DateTime? @map("period_start") @db.Timestamptz(3)
+  periodEnd        DateTime? @map("period_end") @db.Timestamptz(3)
+  hostedInvoiceUrl String?   @map("hosted_invoice_url")
+  stripeUpdatedAt  DateTime? @map("stripe_updated_at") @db.Timestamptz(3)
+  livemode         Boolean   @default(false)
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  conta        BillingConta         @relation(fields: [contaId], references: [id], onDelete: Restrict)
+  subscription BillingSubscription? @relation(fields: [subscriptionId], references: [id], onDelete: Restrict)
+
+  @@index([contaId, dueDate])
+  @@index([subscriptionId])
+  @@map("billing_invoices")
+}
+
+/// Inbox idempotente dos webhooks do Stripe (stripe_event_id único).
+model BillingStripeEvent {
+  id            BigInt    @id @default(autoincrement())
+  stripeEventId String    @unique @map("stripe_event_id")
+  type          String
+  /// RECEIVED | PROCESSED | FAILED | IGNORED (CHECK no banco)
+  status        String    @default("RECEIVED")
+  livemode      Boolean   @default(false)
+  payload       Json
+  receivedAt    DateTime  @default(now()) @map("received_at") @db.Timestamptz(3)
+  processedAt   DateTime? @map("processed_at") @db.Timestamptz(3)
+  attempts      Int       @default(0)
+  lastError     String?   @map("last_error")
+
+  @@index([processedAt, receivedAt])
+  @@map("billing_stripe_events")
+}
+
+/// Régua de inadimplência. empresaId NULL = GLOBAL (uma só: índice parcial billing_regua_global_key, criado só em SQL — o Prisma não modela
+/// índice de expressão); preenchido = override campo a campo (null herda do global). Dias após o vencimento, estritamente crescentes.
+model BillingRegua {
+  id           Int      @id @default(autoincrement())
+  empresaId    Int?     @unique @map("empresa_id")
+  trialDays    Int?     @map("trial_days")
+  diasAviso    Int?     @map("dias_aviso")
+  diasRestrita Int?     @map("dias_restrita")
+  diasSuspensa Int?     @map("dias_suspensa")
+  diasCortada  Int?     @map("dias_cortada")
+  staleHours   Int?     @map("stale_hours")
+  updatedBy    Int?     @map("updated_by")
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  empresa EmpresaOperadora? @relation(fields: [empresaId], references: [id], onDelete: Restrict)
+
+  @@map("billing_regua")
+}
+
+model BillingStateHistory {
+  id          BigInt   @id @default(autoincrement())
+  contaId     Int      @map("conta_id")
+  fromState   String?  @map("from_state")
+  toState     String   @map("to_state")
+  reason      String
+  source      String
+  actorUserId Int?     @map("actor_user_id")
+  details     Json?
+  at          DateTime @default(now()) @db.Timestamptz(3)
+
+  conta BillingConta @relation(fields: [contaId], references: [id], onDelete: Restrict)
+
+  @@index([contaId, at])
+  @@map("billing_state_history")
+}
+
+/// Auditoria administrativa da cobrança (ator, ação, motivo). empresaId NULL = ação global (catálogo/régua).
+model BillingAuditLog {
+  id          BigInt   @id @default(autoincrement())
+  empresaId   Int?     @map("empresa_id")
+  actorUserId Int?     @map("actor_user_id")
+  action      String
+  motivo      String?
+  details     Json?
+  at          DateTime @default(now()) @db.Timestamptz(3)
+
+  empresa EmpresaOperadora? @relation(fields: [empresaId], references: [id], onDelete: Restrict)
+
+  @@index([empresaId, at])
+  @@index([action, at])
+  @@map("billing_audit_log")
 }

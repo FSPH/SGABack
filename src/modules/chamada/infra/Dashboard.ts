@@ -1,5 +1,6 @@
 import { db } from "../../../platform/db/prisma.ts";
 import { getBusinessDayStart } from "../domain/dateUtils.ts";
+import { currentEmpresaId } from "../../../platform/tenant/tenantContext.ts";
 
 export class DashboardModel {
   static async getSummaryStats(filters: { from?: string; to?: string; unitId?: number }) {
@@ -41,21 +42,22 @@ export class DashboardModel {
       }),
     ]);
 
+    const empresaId = currentEmpresaId();
     const avgResult = await prisma.$queryRawUnsafe<{ avg_minutes: number }[]>(`
       SELECT AVG((EXTRACT(EPOCH FROM called_at - "createdAt") / 60)) as avg_minutes
       FROM "tickets"
       WHERE called_at IS NOT NULL 
-      AND "createdAt" >= $1 AND "createdAt" <= $2
-      ${filters.unitId ? 'AND unit_id = $3' : ''}
-    `, startDate, endDate, ...(filters.unitId ? [filters.unitId] : []));
+      AND "createdAt" >= $1 AND "createdAt" <= $2 AND empresa_operadora_id = $3
+      ${filters.unitId ? 'AND unit_id = $4' : ''}
+    `, startDate, endDate, empresaId, ...(filters.unitId ? [filters.unitId] : []));
 
     const avgServiceResult = await prisma.$queryRawUnsafe<{ avg_minutes: number }[]>(`
       SELECT AVG((EXTRACT(EPOCH FROM finished_at - started_at) / 60)) as avg_minutes
       FROM "tickets"
       WHERE finished_at IS NOT NULL AND started_at IS NOT NULL 
-      AND "createdAt" >= $1 AND "createdAt" <= $2
-      ${filters.unitId ? 'AND unit_id = $3' : ''}
-    `, startDate, endDate, ...(filters.unitId ? [filters.unitId] : []));
+      AND "createdAt" >= $1 AND "createdAt" <= $2 AND empresa_operadora_id = $3
+      ${filters.unitId ? 'AND unit_id = $4' : ''}
+    `, startDate, endDate, empresaId, ...(filters.unitId ? [filters.unitId] : []));
 
     return {
       total_tickets: totalTickets,
@@ -81,6 +83,7 @@ export class DashboardModel {
     const diffDays = Math.ceil((endDate.getTime() - startDate.getTime()) / (1000 * 60 * 60 * 24));
     const groupBy = diffDays > 60 ? 'month' : 'day';
 
+    const empresaId = currentEmpresaId();
     const results = await prisma.$queryRawUnsafe<any[]>(`
       SELECT 
         DATE_TRUNC('${groupBy}', "createdAt") as period,
@@ -88,11 +91,11 @@ export class DashboardModel {
         COUNT(CASE WHEN status = 'finished' THEN 1 END) as finished,
         COUNT(CASE WHEN status IN ('perdida', 'perdido') THEN 1 END) as lost
       FROM "tickets"
-      WHERE "createdAt" >= $1 AND "createdAt" <= $2
-      ${filters.unitId ? 'AND unit_id = $3' : ''}
+      WHERE "createdAt" >= $1 AND "createdAt" <= $2 AND empresa_operadora_id = $3
+      ${filters.unitId ? 'AND unit_id = $4' : ''}
       GROUP BY period
       ORDER BY period ASC
-    `, startDate, endDate, ...(filters.unitId ? [filters.unitId] : []));
+    `, startDate, endDate, empresaId, ...(filters.unitId ? [filters.unitId] : []));
 
     return results.map(r => ({
       label: r.period.toLocaleDateString('pt-BR', { timeZone: 'UTC' }),

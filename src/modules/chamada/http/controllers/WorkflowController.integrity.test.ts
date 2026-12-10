@@ -1,11 +1,12 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { Hono } from "hono";
 
-const prismaMock: any = { workflow: { create: vi.fn(), update: vi.fn() } };
+const countAll = { count: async ({ where }: any) => (Array.isArray(where.id?.in) ? where.id.in.length : 1) };
+const prismaMock: any = { workflow: { create: vi.fn(), update: vi.fn() }, service: { ...countAll }, room: { ...countAll } };
 vi.mock("../../../../platform/db/prisma.ts", () => ({ db: () => prismaMock }));
 vi.mock("../../infra/realtime/websocket", () => ({ broadcastUpdate: vi.fn() }));
 
-const { WorkflowController, hasDuplicateStepOrder } = await import("./WorkflowController.ts");
+const { WorkflowController, hasDuplicateStepOrder, alternationOf } = await import("./WorkflowController.ts");
 const app = new Hono();
 app.post("/workflows", WorkflowController.createWorkflow);
 app.put("/workflows/:id", WorkflowController.updateWorkflow);
@@ -94,5 +95,21 @@ describe("WorkflowController.updateStep (edição granular de uma etapa)", () =>
     expect((await patch("/workflows/1/steps/7", { room_ids: [99] })).status).toBe(400);
     expect((await patch("/workflows/abc/steps/7", { name: "A" })).status).toBe(400);
     expect(prismaMock.$transaction).not.toHaveBeenCalled();
+  });
+});
+
+describe("alternância por etapa", () => {
+  it("alternationOf: inteiro de 0 a 100; resto = sem regra própria (null)", () => {
+    expect(alternationOf(0)).toBe(0);
+    expect(alternationOf("3")).toBe(3);
+    expect(alternationOf(100)).toBe(100);
+    for (const bad of [101, -1, 1.5, "", "x", null, undefined, NaN]) expect(alternationOf(bad)).toBeNull();
+  });
+
+  it("criação grava a alternância de cada etapa", async () => {
+    const res = await send("POST", "/workflows", { name: "W", service_id: 2, steps: [{ step_order: 1, room_ids: [5], priority_alternation_count: 3 }, { step_order: 2, room_ids: [6] }] });
+    expect(res.status).toBe(200);
+    const steps = prismaMock.workflow.create.mock.calls.at(-1)[0].data.steps.create;
+    expect(steps.map((s: any) => s.priorityAlternationCount)).toEqual([3, null]);
   });
 });

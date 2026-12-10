@@ -69,6 +69,7 @@ export function createPrismaMock() {
       updateMany: vi.fn(),
     },
     workflow: { findFirst: vi.fn(async () => null) },
+    priorityType: { createMany: vi.fn(async () => ({ count: 0 })) },
     workflowStep: { findMany: vi.fn() },
     ticketEvent: {
       create: vi.fn(),
@@ -89,6 +90,9 @@ export function createPrismaMock() {
     captacaoAgenda: crud(),
     captacaoCampanha: crud(),
     captacaoParceiro: crud(),
+    captacaoTipoAcao: crud(),
+    // Página de agendamento: padrões do banco (publicada, todos os serviços, regras ligadas).
+    captacaoPaginaAgendamento: { ...crud(), upsert: vi.fn(async () => ({ id: 1, published: true, title: "Agende seu atendimento", subtitle: "", headerName: "", logoUrl: null, servicesMode: "all", serviceIds: [], allowSaveData: true, allowRecover: true, allowCancel: true, emptyMessage: "", receiptMessage: "", embedDomains: [], embedEvents: true, updatedAt: new Date(0) })) },
     captacaoAgendaRegra: crud(),
     captacaoBloqueio: crud(),
     captacaoQuestionario: crud(),
@@ -97,6 +101,19 @@ export function createPrismaMock() {
     captacaoRegraInelegibilidade: crud(),
     captacaoAgendamento: { ...crud(), findMany: vi.fn(async () => []) },
     captacaoResposta: crud(),
+    // Metas personalizadas: sem metas/respostas por padrão (listas vazias; deleteMany como o Prisma devolve).
+    captacaoCampanhaMeta: { ...crud(), findMany: vi.fn(async () => []), deleteMany: vi.fn(async () => ({ count: 0 })) },
+    captacaoCampanhaMetaOpcao: { ...crud(), deleteMany: vi.fn(async () => ({ count: 0 })) },
+    captacaoCampanhaSituacao: { ...crud(), findMany: vi.fn(async () => []), deleteMany: vi.fn(async () => ({ count: 0 })) },
+    captacaoAgendamentoMeta: {
+      ...crud(),
+      findMany: vi.fn(async () => []),
+      findFirst: vi.fn(async () => null),
+      groupBy: vi.fn(async () => []),
+      deleteMany: vi.fn(async () => ({ count: 0 })),
+    },
+    // Contadores agregados das respostas anonimizadas: sem linha por padrão.
+    captacaoCampanhaMetaContagem: { ...crud(), findMany: vi.fn(async () => []), findFirst: vi.fn(async () => null) },
     captacaoEmailOutbox: crud(),
     // deleteMany como o Prisma devolve ({ count }): a varredura de pendentes limpa o orçamento a cada rodada
     captacaoEmailQuota: { ...crud(), deleteMany: vi.fn(async () => ({ count: 0 })) },

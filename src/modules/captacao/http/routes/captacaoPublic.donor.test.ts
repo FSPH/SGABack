@@ -6,7 +6,10 @@ import { NOW, PEPPER, SLOT, agendaRow, appointmentBody, appointmentBodyNoEmail, 
 // Cadastro de doador reutilizável: rotas /doadores, saveProfile no agendamento, gravação na confirmação,
 // exclusão ligada ao agendamento e payload público.
 let prismaMock: any = createPrismaMock();
-vi.mock("../../../../platform/db/prisma.ts", () => ({ db: () => prismaMock }));
+vi.mock("../../../../platform/db/prisma.ts", async () => ({
+  db: () => prismaMock,
+  dbUnscoped: (await import("../../../../test/publicTenantFake.ts")).dbUnscopedFake,
+}));
 vi.mock("../../infra/emailWorker.ts", () => ({ notifyEmailQueued: vi.fn() }));
 
 const captacaoPublic = (await import("./captacaoPublic.ts")).default;
@@ -15,7 +18,9 @@ const { errorHandler } = await import("../../../../platform/http/errorHandler.ts
 const { generateToken, createCaptacaoHasher } = await import("../../infra/captacaoToken.ts");
 const { setTransport } = await import("../../../../platform/mail/mailer.ts");
 
-const BASE = "/api/public/captacao";
+const MOUNT = "/api/public/captacao";
+/** Rotas por empresa: slug da empresa no caminho (a empresa Padrão, id 1, no resolver de teste). */
+const BASE = `${MOUNT}/e/padrao`;
 const CPF = "52998224725";
 const EMAIL = "maria@example.com";
 const KEY = "k".repeat(40);
@@ -25,7 +30,7 @@ let ip = "";
 
 function request(method: string, path: string, body?: unknown) {
   const a = new Hono();
-  a.route(BASE, captacaoPublic);
+  a.route(MOUNT, captacaoPublic);
   a.onError(errorHandler);
   return a.request(`${BASE}${path}`, {
     method,

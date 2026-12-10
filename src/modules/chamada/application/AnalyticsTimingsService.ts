@@ -3,6 +3,8 @@ import { AnalyticsService, type Prepared } from "./AnalyticsService.ts";
 import {
   buildTimeline, operatorTimings, stepWaits, SINGLE_STEP_NAME, type TimelineEvent,
 } from "../domain/analytics/workflowTimings.ts";
+import { operatorActivity } from "../domain/analytics/operatorActivity.ts";
+
 
 /**
  * Tempos por etapa e por operador (aba Estatísticas > SLA), calculados a partir de ticket_events.
@@ -50,19 +52,42 @@ export class AnalyticsTimingsService {
     };
   }
 
-  /** GET /sla/operators: resposta e atendimento por operador. O filtro operatorId NÃO se aplica (ver model). */
+  /** GET /sla/operators: tempos e atividade por operador. O filtro operatorId NÃO se aplica (ver model). */
   static async operators(p: Prepared) {
     const l = await load(p);
-    const r = operatorTimings(buildTimeline(l.events));
-    const names = await AnalyticsModel.fetchOperatorNames(r.items.map((i) => i.operatorId));
+    const timelines = buildTimeline(l.events);
+    const r = operatorTimings(timelines);
+    const activity = new Map(operatorActivity(timelines).map((a) => [a.operatorId, a]));
+    const timings = new Map(r.items.map((i) => [i.operatorId, i]));
+    // O ranking continua só com quem tem tempos válidos; a atividade (chamadas, ausências, salas, pausas) enriquece cada linha.
+    const ids = [...timings.keys()];
+    const serviceIds = [...new Set(ids.flatMap((id) => [...(activity.get(id)?.byService.keys() ?? [])]))];
+    const roomIds = [...new Set(ids.flatMap((id) => [...(activity.get(id)?.byRoom.keys() ?? [])]))];
+    const [names, catalog] = await Promise.all([
+      AnalyticsModel.fetchOperatorNames(ids),
+      AnalyticsModel.fetchServiceAndRoomNames(serviceIds, roomIds),
+    ]);
+    const counted = (m: Map<number, number>, label: Map<number, string>, fallback: string) =>
+      [...m.entries()].sort((x, y) => y[1] - x[1]).map(([id, count]) => ({ id, name: label.get(id) ?? `${fallback} #${id}`, count }));
     return {
       meta: await meta(p, l),
-      operators: r.items.map((i) => ({
-        operatorId: i.operatorId,
-        name: names.get(i.operatorId) ?? `Operador #${i.operatorId}`,
-        response: i.response,
-        service: i.service,
-      })),
+      operators: ids.map((id) => {
+        const t = timings.get(id);
+        const a = activity.get(id);
+        return {
+          operatorId: id,
+          name: names.get(id) ?? `Operador #${id}`,
+          response: t!.response,
+          service: t!.service,
+          calls: a?.calls ?? 0,
+          absent: a?.absent ?? 0,
+          cancelled: a?.cancelled ?? 0,
+          pauses: a?.pauses ?? 0,
+          pausedMinutes: Math.round(a?.pausedMinutes ?? 0),
+          byService: a ? counted(a.byService, catalog.services, "Serviço") : [],
+          byRoom: a ? counted(a.byRoom, catalog.rooms, "Sala") : [],
+        };
+      }),
       incompleteTickets: r.incompleteTickets,
       discarded: r.discarded,
     };

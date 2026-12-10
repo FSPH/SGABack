@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { readFileSync, readdirSync } from "fs";
+import { existsSync, readFileSync, readdirSync } from "fs";
 import { join } from "path";
 import {
   EXPECTED_PARTIAL_INDEX_DEFS,
@@ -7,7 +7,12 @@ import {
   EXPECTED_TRIGGER_DEFS,
   EXPECTED_TRIGGERS,
 } from "./expectedDbObjects.ts";
-import { AUDIT_ACTIONS } from "../../modules/captacao/application/captacaoAudit.ts";
+import { ACTION_TYPE_AUDIT_ACTIONS, AUDIT_ACTIONS as ALL_AUDIT_ACTIONS, CUSTOM_GOALS_AUDIT_ACTIONS, CAMPAIGN_INVITE_AUDIT_ACTIONS, CAMPAIGN_INVITE_CREATE_AUDIT_ACTIONS, BOOKING_PAGE_AUDIT_ACTIONS } from "../../modules/captacao/application/captacaoAudit.ts";
+import { SHORT_CODE_ALPHABET, SHORT_CODE_LENGTH } from "../../modules/captacao/infra/captacaoToken.ts";
+import { normalizeNameKey } from "../../modules/captacao/domain/captacao.ts";
+import { BLOOD_TYPES, CAMPAIGN_ACTION_TYPES } from "../../modules/captacao/domain/captacaoCampanha.ts";
+import { GOAL_LIMITS } from "../../modules/captacao/domain/captacaoMetas.ts";
+import { legacyActionTypeCode } from "../../modules/captacao/domain/captacaoTipoAcao.ts";
 import { MEDIA_TYPES, ROOM_TYPES, TICKET_STATUSES } from "../../modules/chamada/domain/domains.ts";
 
 /**
@@ -15,6 +20,18 @@ import { MEDIA_TYPES, ROOM_TYPES, TICKET_STATUSES } from "../../modules/chamada/
  */
 const DIR = join(process.cwd(), "prisma", "migrations");
 const read = (name: string) => readFileSync(join(DIR, name, "migration.sql"), "utf8");
+/** Ações presentes até a migration 20261205 (as de tipo de ação entram em 20261206000001, as de metas em 20261207000001 e as do convite em 20261208000001, testadas abaixo). */
+const AUDIT_ACTIONS = ALL_AUDIT_ACTIONS.filter((a) => !([...ACTION_TYPE_AUDIT_ACTIONS, ...CUSTOM_GOALS_AUDIT_ACTIONS, ...CAMPAIGN_INVITE_AUDIT_ACTIONS, ...CAMPAIGN_INVITE_CREATE_AUDIT_ACTIONS, ...BOOKING_PAGE_AUDIT_ACTIONS] as readonly string[]).includes(a));
+/** Código legado -> nome do tipo semeado (o backfill da migration 20261206000001). */
+const LEGACY_TO_NAME: Record<string, string> = {
+  COLETA_EXTERNA_MOVEL: "Ação externa / móvel",
+  MUTIRAO: "Mutirão",
+  CAMPANHA_ONLINE: "Campanha online",
+  FIXA_NO_HEMOCENTRO: "Fixa na unidade",
+  ESTOQUE_CRITICO: "Estoque crítico",
+  DATA_COMEMORATIVA: "Data comemorativa",
+  OUTRO: "Outro",
+};
 const INTEGRIDADE = "20261201000001_restaura_integridade";
 
 describe("prisma/migrations", () => {
@@ -224,5 +241,446 @@ describe("20261205000001_normalizacao_dominios", () => {
     expect(sql).toMatch(/^BEGIN;\nSET LOCAL lock_timeout = '15s';/m);
     expect(sql.trimEnd().endsWith("COMMIT;")).toBe(true);
     expect(sql).toMatch(/CREATE TABLE IF NOT EXISTS "captacao_audit_actions"/);
+  });
+});
+
+describe("20261206000001_captacao_tipos_acao", () => {
+  const sql = read("20261206000001_captacao_tipos_acao");
+  const code = sql.replace(/--.*$/gm, "");
+
+  it("transacional, com lock_timeout, aditiva (nada é dropado) e idempotente", () => {
+    expect(sql).toMatch(/^BEGIN;\nSET LOCAL lock_timeout = '15s';/m);
+    expect(sql.trimEnd().endsWith("COMMIT;")).toBe(true);
+    expect(code).not.toMatch(/DROP\s+(TABLE|COLUMN)|DELETE\s+FROM|TRUNCATE/i);
+    expect(code).toContain('CREATE TABLE IF NOT EXISTS "captacao_tipos_acao"');
+    expect(code).toContain('ADD COLUMN IF NOT EXISTS "action_type_id" INTEGER');
+    expect(code).toMatch(/CREATE UNIQUE INDEX IF NOT EXISTS "captacao_tipos_acao_nome_key_key" ON "captacao_tipos_acao"\("nome_key"\)/);
+    expect(code).toMatch(/CREATE INDEX IF NOT EXISTS "captacao_campanhas_action_type_id_idx"/);
+    for (const m of code.matchAll(/ADD CONSTRAINT "([^"]+)"/g)) expect(code).toContain(`DROP CONSTRAINT IF EXISTS "${m[1]}"`);
+  });
+
+  it("seed dos 7 tipos legados (nome_key já normalizada, ON CONFLICT DO NOTHING)", () => {
+    const seed = /INSERT INTO "captacao_tipos_acao"[\s\S]*?ON CONFLICT \("nome_key"\) DO NOTHING;/.exec(code)![0];
+    const rows = [...seed.matchAll(/\('([^']+)', '([^']+)', '([^']+)'\)/g)];
+    expect(rows.map((r) => r[1])).toEqual(["Ação externa / móvel", "Mutirão", "Campanha online", "Fixa na unidade", "Estoque crítico", "Data comemorativa", "Outro"]);
+    for (const r of rows) expect(r[2]).toBe(normalizeNameKey(r[1]));
+  });
+
+  it("backfill action_type -> action_type_id cobre os 7 códigos (desconhecido = outro) ANTES do SET NOT NULL; a coluna antiga fica", () => {
+    const backfill = code.slice(code.indexOf('UPDATE "captacao_campanhas"'), code.indexOf("SET NOT NULL"));
+    expect(backfill).toContain('c."action_type_id" IS NULL');
+    for (const [codigo, nome] of Object.entries(LEGACY_TO_NAME).filter(([c]) => c !== "OUTRO")) expect(backfill).toContain(`WHEN '${codigo}' THEN '${normalizeNameKey(nome)}'`);
+    expect(backfill).toContain("ELSE 'outro'");
+    expect(code).toContain('ALTER COLUMN "action_type_id" SET NOT NULL');
+    expect(code).not.toMatch(/DROP COLUMN "action_type"/);
+    expect(code).toMatch(/FOREIGN KEY \("action_type_id"\) REFERENCES "captacao_tipos_acao"\("id"\) ON DELETE RESTRICT/);
+  });
+
+  it("o mapa código -> nome do backfill é o mesmo que o back usa ao gravar o código legado", () => {
+    for (const [codigo, nome] of Object.entries(LEGACY_TO_NAME)) expect(legacyActionTypeCode(normalizeNameKey(nome))).toBe(codigo);
+    expect(CAMPAIGN_ACTION_TYPES.every((c) => c in LEGACY_TO_NAME)).toBe(true);
+  });
+
+  it("ações de auditoria novas no lookup == ACTION_TYPE_AUDIT_ACTIONS", () => {
+    const block = /INSERT INTO "captacao_audit_actions" \("code"\) VALUES([\s\S]*?)ON CONFLICT/.exec(sql)!;
+    const actions = [...block[1].matchAll(/\('([A-Z_]+)'\)/g)].map((m) => m[1]);
+    expect([...actions].sort()).toEqual([...ACTION_TYPE_AUDIT_ACTIONS].sort());
+    expect([...ALL_AUDIT_ACTIONS]).toEqual(expect.arrayContaining(actions));
+  });
+
+  it("schema.prisma casa: model, FK RESTRICT, único e índice", () => {
+    const schema = readFileSync(join(process.cwd(), "prisma", "schema.prisma"), "utf8");
+    expect(schema).toMatch(/model CaptacaoTipoAcao \{[\s\S]*nomeKey\s+String\s+@map\("nome_key"\)[\s\S]*@@unique\(\[empresaOperadoraId, nomeKey\]\)[\s\S]*@@map\("captacao_tipos_acao"\)/);
+    expect(schema).toMatch(/actionTypeId\s+Int\s+@map\("action_type_id"\)/);
+    expect(schema).toMatch(/tipoAcao\s+CaptacaoTipoAcao\s+@relation\(fields: \[actionTypeId\], references: \[id\], onDelete: Restrict\)/);
+    expect(schema).toContain("@@index([actionTypeId])");
+  });
+});
+
+describe("20261207000001_captacao_metas_personalizadas", () => {
+  const sql = read("20261207000001_captacao_metas_personalizadas");
+  const code = sql.replace(/--.*$/gm, "");
+  const check = (name: string) => new RegExp(String.raw`ADD CONSTRAINT "${name}"\s+CHECK \(([\s\S]*?)\);`).exec(code)![1];
+
+  it("transacional, com lock_timeout, aditiva (nada é dropado) e idempotente; colunas legadas ficam", () => {
+    expect(sql).toMatch(/^BEGIN;\nSET LOCAL lock_timeout = '15s';/m);
+    expect(sql.trimEnd().endsWith("COMMIT;")).toBe(true);
+    expect(code).not.toMatch(/DROP\s+(TABLE|COLUMN)|DELETE\s+FROM|TRUNCATE|ALTER TABLE "captacao_campanhas"/i);
+    expect(code).not.toMatch(/CREATE TABLE (?!IF NOT EXISTS)|CREATE (UNIQUE )?INDEX (?!IF NOT EXISTS)/);
+    for (const t of ["captacao_campanha_metas", "captacao_campanha_meta_opcoes", "captacao_campanha_situacoes", "captacao_agendamento_metas"]) {
+      expect(code).toContain(`CREATE TABLE IF NOT EXISTS "${t}"`);
+    }
+    for (const m of code.matchAll(/ADD CONSTRAINT "([^"]+)"/g)) expect(code).toContain(`DROP CONSTRAINT IF EXISTS "${m[1]}"`);
+  });
+
+  it("CHECKs espelham os limites do domínio (GOAL_LIMITS) e o tipo de resposta", () => {
+    const metas = check("captacao_campanha_metas_check");
+    expect(metas).toContain(`BETWEEN 1 AND ${GOAL_LIMITS.metaNome}`);
+    expect(metas).toContain(`BETWEEN 1 AND ${GOAL_LIMITS.perguntaTexto}`);
+    expect(metas).toContain(`IN ('LISTA', 'SIM_NAO')`);
+    expect(metas).toContain(`"perguntar" = false OR "pergunta_texto" IS NOT NULL`);
+    expect(metas).toContain(`"obrigatoria" = false OR "perguntar" = true`);
+    const opcoes = check("captacao_campanha_meta_opcoes_check");
+    expect(opcoes).toContain(`BETWEEN 1 AND ${GOAL_LIMITS.opcaoNome}`);
+    expect(opcoes).toContain(`"meta" BETWEEN 1 AND ${GOAL_LIMITS.alvoMax}`);
+    const situacoes = check("captacao_campanha_situacoes_check");
+    expect(situacoes).toContain(`BETWEEN 1 AND ${GOAL_LIMITS.situacaoNome}`);
+    expect(situacoes).toContain(`"meta" BETWEEN 1 AND ${GOAL_LIMITS.alvoMax}`);
+    expect(situacoes).toContain(`BETWEEN 1 AND ${GOAL_LIMITS.perguntaTexto}`);
+  });
+
+  it("opção única por meta e nome; FKs: CASCADE nas definições, RESTRICT nas respostas (histórico preservado)", () => {
+    expect(code).toMatch(/CREATE UNIQUE INDEX IF NOT EXISTS "captacao_campanha_meta_opcoes_meta_id_nome_key" ON "captacao_campanha_meta_opcoes"\("meta_id", "nome"\)/);
+    expect(code).toMatch(/"captacao_campanha_metas_campanha_id_fkey"\s+FOREIGN KEY \("campanha_id"\) REFERENCES "captacao_campanhas"\("id"\) ON DELETE CASCADE/);
+    expect(code).toMatch(/"captacao_campanha_meta_opcoes_meta_id_fkey"\s+FOREIGN KEY \("meta_id"\) REFERENCES "captacao_campanha_metas"\("id"\) ON DELETE CASCADE/);
+    expect(code).toMatch(/"captacao_campanha_situacoes_campanha_id_fkey"\s+FOREIGN KEY \("campanha_id"\) REFERENCES "captacao_campanhas"\("id"\) ON DELETE CASCADE/);
+    expect(code).toMatch(/"captacao_agendamento_metas_agendamento_id_fkey"\s+FOREIGN KEY \("agendamento_id"\) REFERENCES "captacao_agendamentos"\("id"\) ON DELETE CASCADE/);
+    expect(code).toMatch(/FOREIGN KEY \("meta_opcao_id", "meta_id"\) REFERENCES "captacao_campanha_meta_opcoes"\("id", "meta_id"\) ON DELETE RESTRICT/);
+    expect(code).toMatch(/FOREIGN KEY \("situacao_id"\) REFERENCES "captacao_campanha_situacoes"\("id"\) ON DELETE RESTRICT/);
+  });
+
+  it("resposta é OU opção de meta OU situação; uma opção por meta e uma marcação por situação, por agendamento", () => {
+    const c = check("captacao_agendamento_metas_check");
+    expect(c).toContain(`"meta_id" IS NOT NULL AND "meta_opcao_id" IS NOT NULL AND "situacao_id" IS NULL`);
+    expect(c).toContain(`"meta_id" IS NULL AND "meta_opcao_id" IS NULL AND "situacao_id" IS NOT NULL`);
+    expect(code).toMatch(/UNIQUE INDEX IF NOT EXISTS "captacao_agendamento_metas_meta_key" ON "captacao_agendamento_metas"\("agendamento_id", "meta_id"\) WHERE meta_id IS NOT NULL/);
+    expect(code).toMatch(/UNIQUE INDEX IF NOT EXISTS "captacao_agendamento_metas_situacao_key" ON "captacao_agendamento_metas"\("agendamento_id", "situacao_id"\) WHERE situacao_id IS NOT NULL/);
+  });
+
+  it("backfill: meta 'Tipo sanguíneo' só p/ campanha com JSON ou prioridade não vazios, 8 tipos na ordem, idempotente (NOT EXISTS + ON CONFLICT)", () => {
+    const metaInsert = /INSERT INTO "captacao_campanha_metas"[\s\S]*?;\n/.exec(code)![0];
+    expect(metaInsert).toContain("'Tipo sanguíneo', 'LISTA', false, false");
+    expect(metaInsert).toContain(`"goal_by_blood_type" IS NOT NULL AND c."goal_by_blood_type" <> '{}'::jsonb`);
+    expect(metaInsert).toContain(`cardinality(c."priority_blood_types") > 0`);
+    expect(metaInsert).toMatch(/NOT EXISTS \(SELECT 1 FROM "captacao_campanha_metas" m WHERE m\."campanha_id" = c\."id" AND m\."nome" = 'Tipo sanguíneo'\)/);
+    const opcaoInsert = /INSERT INTO "captacao_campanha_meta_opcoes"[\s\S]*?;\n/.exec(code)![0];
+    const values = [...opcaoInsert.matchAll(/\('([A-Z+-]+)', (\d)\)/g)].map((m) => [m[1], Number(m[2])]);
+    expect(values).toEqual(BLOOD_TYPES.map((t, i) => [t, i]));
+    expect(opcaoInsert).toContain(`t."nome" = ANY (c."priority_blood_types")`);
+    expect(opcaoInsert).toContain(`LEAST((c."goal_by_blood_type" ->> t."nome")::bigint, ${GOAL_LIMITS.alvoMax})`);
+    expect(opcaoInsert).toMatch(/NOT EXISTS \(SELECT 1 FROM "captacao_campanha_meta_opcoes" o WHERE o\."meta_id" = m\."id"\)/);
+    expect(opcaoInsert).toContain('ON CONFLICT ("meta_id", "nome") DO NOTHING');
+    // tabelas e CHECKs existem ANTES do backfill
+    expect(code.indexOf("captacao_campanha_meta_opcoes_check")).toBeLessThan(code.indexOf("INSERT INTO \"captacao_campanha_metas\""));
+  });
+
+  it("ação de auditoria nova no lookup == CUSTOM_GOALS_AUDIT_ACTIONS", () => {
+    const block = /INSERT INTO "captacao_audit_actions" \("code"\) VALUES([\s\S]*?)ON CONFLICT/.exec(sql)!;
+    const actions = [...block[1].matchAll(/\('([A-Z_]+)'\)/g)].map((m) => m[1]);
+    expect([...actions].sort()).toEqual([...CUSTOM_GOALS_AUDIT_ACTIONS].sort());
+    expect([...ALL_AUDIT_ACTIONS]).toEqual(expect.arrayContaining(actions));
+  });
+
+  it("schema.prisma casa: models, FK composta da resposta e únicos parciais", () => {
+    const schema = readFileSync(join(process.cwd(), "prisma", "schema.prisma"), "utf8");
+    for (const m of [
+      /@@map\("captacao_campanha_metas"\)/,
+      /@@map\("captacao_campanha_meta_opcoes"\)/,
+      /@@map\("captacao_campanha_situacoes"\)/,
+      /@@map\("captacao_agendamento_metas"\)/,
+      /@@unique\(\[metaId, nome\]\)/,
+      /fields: \[metaOpcaoId, metaId\], references: \[id, metaId\], onDelete: Restrict/,
+      /@@unique\(\[agendamentoId, metaId\], map: "captacao_agendamento_metas_meta_key", where: raw\("meta_id IS NOT NULL"\)\)/,
+      /@@unique\(\[agendamentoId, situacaoId\], map: "captacao_agendamento_metas_situacao_key", where: raw\("situacao_id IS NOT NULL"\)\)/,
+    ]) {
+      expect(schema).toMatch(m);
+    }
+  });
+});
+
+describe("20261208000001_captacao_convite_campanha", () => {
+  const sql = read("20261208000001_captacao_convite_campanha");
+  const code = sql.replace(/--.*$/gm, "");
+
+  it("transacional, com lock_timeout, aditiva (nada dropado nem reescrito) e idempotente", () => {
+    expect(sql).toMatch(/^BEGIN;\nSET LOCAL lock_timeout = '15s';/m);
+    expect(sql.trimEnd().endsWith("COMMIT;")).toBe(true);
+    expect(code).not.toMatch(/DROP\s+(TABLE|COLUMN)|DELETE\s+FROM|TRUNCATE|UPDATE\s+"/i);
+    expect(code).not.toMatch(/ADD COLUMN (?!IF NOT EXISTS)|CREATE (UNIQUE )?INDEX (?!IF NOT EXISTS)/);
+    for (const m of code.matchAll(/ADD CONSTRAINT "([^"]+)"/g)) expect(code).toContain(`DROP CONSTRAINT IF EXISTS "${m[1]}"`);
+    expect(code).toContain('ADD COLUMN IF NOT EXISTS "invite_token_hash" TEXT;');
+    expect(code).toContain('ADD COLUMN IF NOT EXISTS "invite_short_code" TEXT;');
+    expect(code).toContain('ADD COLUMN IF NOT EXISTS "invite_rotated_at" TIMESTAMPTZ(3);');
+  });
+
+  it("sem coluna de token em claro; código curto UNIQUE; CHECKs espelham o alfabeto e o tamanho do código", () => {
+    expect(code).not.toMatch(/"invite_token"/);
+    expect(code).toMatch(/CREATE UNIQUE INDEX IF NOT EXISTS "captacao_campanhas_invite_short_code_key" ON "captacao_campanhas"\("invite_short_code"\)/);
+    expect(code).toContain(`"invite_token_hash" ~ '^[0-9a-f]{64}$'`);
+    const klass = /"invite_short_code" ~ '\^\[([^\]]+)\]\{(\d+)\}\$'/.exec(code)!;
+    const expanded = [...klass[1].matchAll(/(.)-(.)/g)].flatMap((m) =>
+      Array.from({ length: m[2].charCodeAt(0) - m[1].charCodeAt(0) + 1 }, (_, i) => String.fromCharCode(m[1].charCodeAt(0) + i)),
+    );
+    expect(expanded.join("")).toBe(SHORT_CODE_ALPHABET);
+    expect(Number(klass[2])).toBe(SHORT_CODE_LENGTH);
+  });
+
+  it("ações de auditoria novas no lookup == CAMPAIGN_INVITE_AUDIT_ACTIONS (e fazem parte de AUDIT_ACTIONS)", () => {
+    const block = /INSERT INTO "captacao_audit_actions" \("code"\) VALUES([\s\S]*?)ON CONFLICT/.exec(sql)!;
+    const actions = [...block[1].matchAll(/\('([A-Z_]+)'\)/g)].map((m) => m[1]);
+    expect([...actions].sort()).toEqual([...CAMPAIGN_INVITE_AUDIT_ACTIONS].sort());
+    expect([...ALL_AUDIT_ACTIONS]).toEqual(expect.arrayContaining(actions));
+  });
+
+  it("schema.prisma casa: colunas mapeadas e código curto @unique", () => {
+    const schema = readFileSync(join(process.cwd(), "prisma", "schema.prisma"), "utf8");
+    expect(schema).toMatch(/inviteTokenHash\s+String\?\s+@map\("invite_token_hash"\)/);
+    expect(schema).toMatch(/inviteShortCode\s+String\?\s+@unique @map\("invite_short_code"\)/);
+    expect(schema).toMatch(/inviteRotatedAt\s+DateTime\?\s+@map\("invite_rotated_at"\) @db\.Timestamptz\(3\)/);
+  });
+});
+
+describe("20261209000001_captacao_lgpd_agregados", () => {
+  const sql = read("20261209000001_captacao_lgpd_agregados");
+  const code = sql.replace(/--.*$/gm, "");
+  const check = (name: string) => new RegExp(String.raw`ADD CONSTRAINT "${name}"\s+CHECK \(([\s\S]*?)\);`).exec(code)![1];
+
+  it("existe, é transacional, com lock_timeout, aditiva (nada dropado nem apagado) e idempotente", () => {
+    const names = readdirSync(DIR, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name).sort();
+    expect(names).toContain("20261209000001_captacao_lgpd_agregados");
+    expect(sql).toMatch(/^BEGIN;\nSET LOCAL lock_timeout = '15s';/m);
+    expect(sql.trimEnd().endsWith("COMMIT;")).toBe(true);
+    expect(code).not.toMatch(/DROP\s+(TABLE|COLUMN)|DELETE\s+FROM|TRUNCATE/i);
+    expect(code).not.toMatch(/CREATE TABLE (?!IF NOT EXISTS)|ADD COLUMN (?!IF NOT EXISTS)|CREATE (UNIQUE )?INDEX (?!IF NOT EXISTS)/);
+    for (const m of code.matchAll(/ADD CONSTRAINT "([^"]+)"/g)) expect(code).toContain(`DROP CONSTRAINT IF EXISTS "${m[1]}"`);
+    // único UPDATE: truncar ao dia o instante das respostas existentes (re-executar não muda nada: WHERE só pega quem ainda tem hora)
+    expect([...code.matchAll(/UPDATE\s+"([a-z_]+)"/g)].map((m) => m[1])).toEqual(["captacao_agendamento_metas"]);
+    expect(code).toMatch(/WHERE "created_at" <> date_trunc\('day', "created_at" AT TIME ZONE 'UTC'\) AT TIME ZONE 'UTC'/);
+  });
+
+  it("contadores agregados: um alvo só (opção OU situação), qtd >= 0, UNIQUE parcial por alvo (UPSERT atômico), sem dado pessoal nem instante", () => {
+    expect(code).toContain('CREATE TABLE IF NOT EXISTS "captacao_campanha_meta_contagem"');
+    const table = /CREATE TABLE IF NOT EXISTS "captacao_campanha_meta_contagem" \(([\s\S]*?)\n\);/.exec(code)![1];
+    for (const col of ["campanha_id", "meta_opcao_id", "situacao_id", "qtd"]) expect(table).toContain(`"${col}"`);
+    expect(table).not.toMatch(/agendamento|created_at|updated_at|donor|person/i);
+    const c = check("captacao_campanha_meta_contagem_check");
+    expect(c).toContain(`"meta_opcao_id" IS NOT NULL AND "situacao_id" IS NULL`);
+    expect(c).toContain(`"meta_opcao_id" IS NULL AND "situacao_id" IS NOT NULL`);
+    expect(c).toContain('"qtd" >= 0');
+    expect(code).toMatch(/UNIQUE INDEX IF NOT EXISTS "captacao_campanha_meta_contagem_opcao_key" ON "captacao_campanha_meta_contagem"\("campanha_id", "meta_opcao_id"\) WHERE meta_opcao_id IS NOT NULL/);
+    expect(code).toMatch(/UNIQUE INDEX IF NOT EXISTS "captacao_campanha_meta_contagem_situacao_key" ON "captacao_campanha_meta_contagem"\("campanha_id", "situacao_id"\) WHERE situacao_id IS NOT NULL/);
+  });
+
+  it("FKs: campanha CASCADE; opção e situação NO ACTION (contador > 0 barra a remoção direta, sai em cascata com a campanha/meta)", () => {
+    expect(code).toMatch(/"captacao_campanha_meta_contagem_campanha_id_fkey"\s+FOREIGN KEY \("campanha_id"\) REFERENCES "captacao_campanhas"\("id"\) ON DELETE CASCADE/);
+    expect(code).toMatch(/"captacao_campanha_meta_contagem_meta_opcao_id_fkey"\s+FOREIGN KEY \("meta_opcao_id"\) REFERENCES "captacao_campanha_meta_opcoes"\("id"\) ON DELETE NO ACTION/);
+    expect(code).toMatch(/"captacao_campanha_meta_contagem_situacao_id_fkey"\s+FOREIGN KEY \("situacao_id"\) REFERENCES "captacao_campanha_situacoes"\("id"\) ON DELETE NO ACTION/);
+  });
+
+  it("resposta sem o instante exato: default do banco vira o DIA (UTC); outbox ganha campanha_id (FK SET NULL, índice)", () => {
+    expect(code).toMatch(/ALTER TABLE "captacao_agendamento_metas" ALTER COLUMN "created_at" SET DEFAULT \(date_trunc\('day'::text, \(now\(\) AT TIME ZONE 'UTC'::text\)\) AT TIME ZONE 'UTC'::text\)/);
+    expect(code).toContain('ALTER TABLE "captacao_email_outbox" ADD COLUMN IF NOT EXISTS "campanha_id" INTEGER;');
+    expect(code).toMatch(/"captacao_email_outbox_campanha_id_fkey"\s+FOREIGN KEY \("campanha_id"\) REFERENCES "captacao_campanhas"\("id"\) ON DELETE SET NULL/);
+    expect(code).toContain('CREATE INDEX IF NOT EXISTS "captacao_email_outbox_campanha_id_idx" ON "captacao_email_outbox"("campanha_id")');
+  });
+
+  it("ação de auditoria nova no lookup == CAMPAIGN_INVITE_CREATE_AUDIT_ACTIONS (e faz parte de AUDIT_ACTIONS)", () => {
+    const block = /INSERT INTO "captacao_audit_actions" \("code"\) VALUES([\s\S]*?)ON CONFLICT/.exec(sql)!;
+    const actions = [...block[1].matchAll(/\('([A-Z_]+)'\)/g)].map((m) => m[1]);
+    expect([...actions].sort()).toEqual([...CAMPAIGN_INVITE_CREATE_AUDIT_ACTIONS].sort());
+    expect([...ALL_AUDIT_ACTIONS]).toEqual(expect.arrayContaining(actions));
+  });
+
+  it("schema.prisma casa: model do contador, created_at sem now() do Prisma, outbox.campanhaId", () => {
+    const schema = readFileSync(join(process.cwd(), "prisma", "schema.prisma"), "utf8");
+    for (const m of [
+      /@@map\("captacao_campanha_meta_contagem"\)/,
+      /@@unique\(\[campanhaId, metaOpcaoId\], map: "captacao_campanha_meta_contagem_opcao_key", where: raw\("meta_opcao_id IS NOT NULL"\)\)/,
+      /@@unique\(\[campanhaId, situacaoId\], map: "captacao_campanha_meta_contagem_situacao_key", where: raw\("situacao_id IS NOT NULL"\)\)/,
+      /fields: \[metaOpcaoId\], references: \[id\], onDelete: NoAction/,
+      /createdAt DateTime @default\(dbgenerated\("\(date_trunc\('day'::text, \(now\(\) AT TIME ZONE 'UTC'::text\)\) AT TIME ZONE 'UTC'::text\)"\)\) @map\("created_at"\) @db\.Timestamptz\(3\)/,
+      /campanhaId\s+Int\?\s+@map\("campanha_id"\)/,
+    ]) {
+      expect(schema).toMatch(m);
+    }
+  });
+});
+
+describe("multi-tenant (20261214000001..3)", () => {
+  const M1 = "20261214000001_multitenant_tabelas_colunas";
+  const M2 = "20261214000002_multitenant_backfill_padrao";
+  const M3 = "20261214000003_multitenant_constraints";
+  const schema = readFileSync(join(process.cwd(), "prisma", "schema.prisma"), "utf8");
+  const strip = (s: string) => s.replace(/--.*$/gm, "");
+  /** Tabelas com coluna direta do tenant (as demais herdam via FK). */
+  const TENANT_TABLES = [
+    "units", "totems", "services", "rooms", "tickets", "ticket_events", "workflows", "display_settings", "priority_types",
+    "system_settings", "operator_directory", "captacao_agendas", "captacao_campanhas", "captacao_tipos_acao", "captacao_parceiros",
+    "captacao_agendamentos", "captacao_global_consent_versions", "captacao_global_consent_head", "captacao_audit_log",
+    "captacao_email_outbox", "captacao_email_quota", "captacao_doadores", "captacao_doador_codigos", "captacao_pagina_agendamento",
+  ];
+
+  it("sequenciais, depois da última migration antiga, transacionais e com lock_timeout", () => {
+    const names = readdirSync(DIR, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name).sort();
+    const i = names.indexOf(M1);
+    expect(i).toBeGreaterThan(names.indexOf("20261213000001_captacao_pagina_agendamento"));
+    expect(names.slice(i, i + 3)).toEqual([M1, M2, M3]);
+    for (const m of [M1, M2, M3]) {
+      const sql = read(m);
+      expect(sql).toMatch(/^BEGIN;\nSET LOCAL lock_timeout = '15s';/m);
+      expect(sql.trimEnd().endsWith("COMMIT;")).toBe(true);
+      expect(sql).toMatch(/Rollback/i);
+    }
+  });
+
+  it("passo 1: só aditivo e idempotente; colunas do tenant NULLABLE e sem FK/índice/default", () => {
+    const code = strip(read(M1));
+    expect(code).not.toMatch(/DROP\s+(TABLE|COLUMN)|DELETE\s+FROM|TRUNCATE|UPDATE\s+"/i);
+    expect(code).not.toMatch(/CREATE TABLE (?!IF NOT EXISTS)|ADD COLUMN (?!IF NOT EXISTS)|CREATE (UNIQUE )?INDEX (?!IF NOT EXISTS)/);
+    for (const m of code.matchAll(/ADD CONSTRAINT "([^"]+)"/g)) expect(code).toContain(`DROP CONSTRAINT IF EXISTS "${m[1]}"`);
+    for (const t of TENANT_TABLES) expect(code).toContain(`ALTER TABLE "${t}" ADD COLUMN IF NOT EXISTS "empresa_operadora_id" INTEGER;`);
+    for (const t of ["empresas_operadoras", "users", "permissions", "roles", "role_permissions", "user_roles", "user_permission_overrides", "refresh_tokens", "auth_audit_log"]) {
+      expect(code).toContain(`CREATE TABLE IF NOT EXISTS "${t}"`);
+    }
+  });
+
+  it("sem papéis/permissões/usuários semeados em SQL e sem senha fixa (papéis nascem por tela; catálogo é sincronizado em runtime)", () => {
+    for (const m of [M1, M2, M3]) {
+      const code = strip(read(m));
+      expect(code, m).not.toMatch(/INSERT INTO "(roles|permissions|role_permissions|user_roles|user_permission_overrides|users|refresh_tokens)"/i);
+      expect(code, m).not.toMatch(/crypt\(|argon|password\s*(=|')/i);
+    }
+    expect(strip(read(M1))).not.toContain("is_system");
+    expect(schema).not.toMatch(/isSystem|is_system/);
+  });
+
+  it("modelo de identidade: papel por empresa (NOT NULL, único por nome), papel->permissão, grant/deny por usuário, super-admin sem empresa", () => {
+    const code = strip(read(M1));
+    expect(code).toMatch(/CREATE TABLE IF NOT EXISTS "roles" \([\s\S]*?"empresa_operadora_id" INTEGER NOT NULL,/);
+    expect(code).toContain('CREATE UNIQUE INDEX IF NOT EXISTS "roles_empresa_operadora_id_nome_key" ON "roles"("empresa_operadora_id", "nome")');
+    expect(code).toMatch(/"role_permissions_permission_key_fkey" FOREIGN KEY \("permission_key"\) REFERENCES "permissions"\("key"\)/);
+    expect(code).toContain(`CHECK ("effect" IN ('GRANT', 'DENY'))`);
+    expect(code).toContain('CREATE UNIQUE INDEX IF NOT EXISTS "users_super_admin_email_key" ON "users"("email") WHERE empresa_operadora_id IS NULL');
+    expect(code).toMatch(/users_tenant_check"\s+CHECK \(\("is_super_admin" AND "empresa_operadora_id" IS NULL\) OR \(NOT "is_super_admin" AND "empresa_operadora_id" IS NOT NULL\)\)/);
+    // FKs compostas: papel e usuário do vínculo são da MESMA empresa
+    expect(code).toMatch(/FOREIGN KEY \("user_id", "empresa_operadora_id"\) REFERENCES "users"\("id", "empresa_operadora_id"\)/);
+    expect(code).toMatch(/FOREIGN KEY \("role_id", "empresa_operadora_id"\) REFERENCES "roles"\("id", "empresa_operadora_id"\)/);
+    expect(code).toContain("\"token_hash\" ~ '^[0-9a-f]{64}$'");
+  });
+
+  it("passo 2: empresa Padrão (id 1, slug padrao), preenche todas as tabelas e é idempotente", () => {
+    const code = strip(read(M2));
+    expect(code).toContain(`INSERT INTO "empresas_operadoras" ("id", "nome", "slug") VALUES (1, 'Padrão', 'padrao') ON CONFLICT DO NOTHING`);
+    for (const t of TENANT_TABLES) expect(code).toContain(`UPDATE "${t}" SET "empresa_operadora_id" = 1 WHERE "empresa_operadora_id" IS NULL;`);
+    expect(code).not.toMatch(/DROP\s+(TABLE|COLUMN)|DELETE\s+FROM|TRUNCATE/i);
+    // triggers de imutabilidade do consentimento: fora só durante o backfill e reabilitados na mesma transação
+    for (const trg of ["captacao_global_consent_versions_immutable", "captacao_global_consent_head_check_update"]) {
+      expect(code.indexOf(`DISABLE TRIGGER "${trg}"`)).toBeGreaterThan(-1);
+      expect(code.indexOf(`ENABLE TRIGGER "${trg}"`)).toBeGreaterThan(code.indexOf(`DISABLE TRIGGER "${trg}"`));
+    }
+  });
+
+  it("passo 3: NOT NULL, FK RESTRICT e índice por tenant em todas as tabelas; uniques globais viram compostos", () => {
+    const code = strip(read(M3));
+    for (const t of TENANT_TABLES) {
+      expect(code).toContain(`ALTER TABLE "${t}" ALTER COLUMN "empresa_operadora_id" SET NOT NULL`);
+      expect(code).toContain(`"${t}_empresa_operadora_id_fkey" FOREIGN KEY ("empresa_operadora_id") REFERENCES "empresas_operadoras"("id") ON DELETE RESTRICT`);
+    }
+    // PKs compostas: trocadas num DO guardado por pg_constraint (idempotência própria)
+    for (const m of code.matchAll(/ADD CONSTRAINT "([^"]+)"/g)) if (!m[1].endsWith("_pkey")) expect(code).toContain(`DROP CONSTRAINT IF EXISTS "${m[1]}"`);
+    expect(code).not.toMatch(/CREATE (UNIQUE )?INDEX (?!IF NOT EXISTS)/);
+    for (const idx of ["priority_types_code_key", "captacao_agendas_slug_key", "captacao_campanhas_slug_key", "captacao_campanhas_campaign_code_key",
+      "captacao_tipos_acao_nome_key_key", "captacao_parceiros_name_key_key", "captacao_parceiros_cnpj_key", "captacao_doadores_lookup_key_key",
+      "captacao_global_consent_versions_kind_version_key"]) {
+      expect(code).toContain(`DROP INDEX IF EXISTS "${idx}"`);
+    }
+    // os compostos são criados antes de dropar os globais
+    expect(code.indexOf('"captacao_agendas_empresa_operadora_id_slug_key" ON')).toBeLessThan(code.indexOf('DROP INDEX IF EXISTS "captacao_agendas_slug_key"'));
+    expect(code).toContain('PRIMARY KEY ("empresa_operadora_id", "key")');
+    expect(code).toContain('PRIMARY KEY ("empresa_operadora_id", "operator_id")');
+    // FK da prioridade: composta e continua NOT VALID (histórico órfão tolerado)
+    expect(code).toMatch(/FOREIGN KEY \("empresa_operadora_id", "priority_type"\) REFERENCES "priority_types"\("empresa_operadora_id", "code"\)[^;]*NOT VALID;/);
+    // singletons por empresa: sem CHECK id = 1; UNIQUE por empresa
+    expect(code).toContain('DROP CONSTRAINT IF EXISTS "captacao_pagina_agendamento_single_check"');
+    expect(code).toContain('DROP CONSTRAINT IF EXISTS "captacao_global_consent_head_single_row_check"');
+    expect(code).toContain('"captacao_pagina_agendamento_empresa_operadora_id_key" ON "captacao_pagina_agendamento"("empresa_operadora_id")');
+    expect(code).toContain('"captacao_global_consent_head_empresa_operadora_id_key" ON "captacao_global_consent_head"("empresa_operadora_id")');
+  });
+
+  it("passo 3: funções dos triggers do consentimento escopadas por empresa (triggers e defs inalterados)", () => {
+    const code = strip(read(M3));
+    expect(code).toMatch(/captacao_global_consent_versions_check_insert\(\)[\s\S]*?v\."empresa_operadora_id" = NEW\."empresa_operadora_id" AND v\."kind" = NEW\."kind"/);
+    expect(code).toMatch(/h\."empresa_operadora_id" = NEW\."empresa_operadora_id"/);
+    expect(code).toMatch(/captacao_global_consent_head_check_update\(\)[\s\S]*?não muda de empresa/);
+    expect(code).not.toMatch(/CREATE TRIGGER|DROP TRIGGER/);
+    expect(EXPECTED_TRIGGERS).toContain("captacao_global_consent_head_check_update");
+  });
+
+  it("schema.prisma casa: tenant em todas as tabelas, uniques compostos e modelos de identidade sem papel semente", () => {
+    for (const t of TENANT_TABLES) {
+      const body = schema.split(/^model /m).find((b) => b.includes(`@@map("${t}")`));
+      expect(body, t).toBeDefined();
+      expect(body, t).toContain('@map("empresa_operadora_id")');
+    }
+    for (const u of [
+      /@@unique\(\[empresaOperadoraId, slug\]\)/, /@@unique\(\[empresaOperadoraId, code\]\)/, /@@unique\(\[empresaOperadoraId, nomeKey\]\)/,
+      /@@unique\(\[empresaOperadoraId, nameKey\]\)/, /@@unique\(\[empresaOperadoraId, lookupKey\]\)/, /@@unique\(\[empresaOperadoraId, nome\]\)/,
+      /@@id\(\[empresaOperadoraId, key\]\)/, /@@id\(\[empresaOperadoraId, operatorId\]\)/,
+    ]) expect(schema).toMatch(u);
+    expect(schema).toMatch(/model Role \{[\s\S]*?empresaOperadoraId\s+Int\s+@map\("empresa_operadora_id"\)[\s\S]*?@@map\("roles"\)/);
+    expect(schema).toMatch(/permissoesTeto\s+String\[\]\s+@default\(\[\]\) @map\("permissoes_teto"\)/);
+  });
+});
+
+describe("identidade (20261215000001): permissions_version", () => {
+  const M = "20261215000001_identidade_permissions_version";
+  const schema = readFileSync(join(process.cwd(), "prisma", "schema.prisma"), "utf8");
+  const strip = (s: string) => s.replace(/--.*$/gm, "");
+
+  it("migration NOVA e idempotente (não reescreve as já aplicadas): coluna com IF NOT EXISTS e DEFAULT 0", () => {
+    const code = strip(read(M));
+    expect(code).toMatch(/ALTER TABLE "users" ADD COLUMN IF NOT EXISTS "permissions_version" INTEGER NOT NULL DEFAULT 0/);
+    expect(code).not.toMatch(/DROP |TRUNCATE|DELETE /i);
+  });
+
+  it("schema.prisma casa com a coluna", () => {
+    expect(schema).toMatch(/permissionsVersion\s+Int\s+@default\(0\) @map\("permissions_version"\)/);
+  });
+});
+
+describe("identidade (20261217000001): e-mail globalmente único", () => {
+  const M = "20261217000001_identidade_email_unico_global";
+  const schema = readFileSync(join(process.cwd(), "prisma", "schema.prisma"), "utf8");
+
+  it("migration NOVA, transacional, com lock_timeout, idempotente, aborta em duplicados (sem apagar dados) e com rollback comentado", () => {
+    const names = readdirSync(DIR, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name).sort();
+    expect(names.indexOf(M)).toBeGreaterThan(names.indexOf("20261216000001_multitenant_remove_default"));
+    const sql = read(M);
+    expect(sql).toMatch(/^BEGIN;\r?\nSET LOCAL lock_timeout = '15s';/m);
+    expect(sql.trimEnd()).toMatch(/COMMIT;$/);
+    const code = sql.replace(/--.*$/gm, "");
+    expect(code).toMatch(/GROUP BY lower\(email\) HAVING count\(\*\) > 1/);
+    expect(code).toMatch(/RAISE EXCEPTION/);
+    expect(code).toContain('CREATE UNIQUE INDEX IF NOT EXISTS "users_email_lower_key" ON "users" (lower("email"));');
+    expect(code).not.toMatch(/DROP |TRUNCATE|DELETE |UPDATE /i);
+    expect(sql).toMatch(/-- Rollback \(manual\): DROP INDEX IF EXISTS "users_email_lower_key";/);
+  });
+
+  it("schema.prisma documenta a unicidade global (índice funcional só em SQL)", () => {
+    expect(schema).toMatch(/GLOBALMENTE único/);
+    expect(schema).toContain("users_email_lower_key");
+  });
+});
+
+describe("multi-tenant (20261216000001): remove o DEFAULT transitório do tenant", () => {
+  const M = "20261216000001_multitenant_remove_default";
+  const schema = readFileSync(join(process.cwd(), "prisma", "schema.prisma"), "utf8");
+
+  it("migration NOVA, transacional, com lock_timeout, idempotente (só colunas que ainda têm default) e com rollback comentado", () => {
+    const names = readdirSync(DIR, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name).sort();
+    expect(names.indexOf(M)).toBeGreaterThan(names.indexOf("20261215000001_identidade_permissions_version"));
+    const sql = read(M);
+    expect(sql).toMatch(/^BEGIN;\nSET LOCAL lock_timeout = '15s';/m);
+    expect(sql.trimEnd()).toMatch(/COMMIT;$/);
+    const code = sql.replace(/--.*$/gm, "");
+    expect(code).toMatch(/column_name = 'empresa_operadora_id'\s+AND column_default IS NOT NULL/);
+    expect(code).toMatch(/ALTER COLUMN "empresa_operadora_id" DROP DEFAULT/);
+    expect(code).not.toMatch(/DROP TABLE|DROP COLUMN|TRUNCATE|DELETE |UPDATE /i);
+    expect(sql).toMatch(/-- Rollback/);
+  });
+
+  it("schema.prisma não tem mais @default em empresaOperadoraId (e não há mais defaultEmpresa.ts)", () => {
+    expect(schema).not.toMatch(/empresaOperadoraId\s+Int\s+@default/);
+    expect(existsSync(join(process.cwd(), "src", "platform", "tenant", "defaultEmpresa.ts"))).toBe(false);
   });
 });

@@ -1,11 +1,12 @@
 import { db } from "../../../platform/db/prisma.ts";
+import { currentEmpresaId } from "../../../platform/tenant/tenantContext.ts";
 import type { Client } from "./CaptacaoAgenda.ts";
 
 /** Texto de consentimento versionado: aviso de privacidade, dados de saúde, autorização do responsável. */
 export type ConsentKind = "PRIVACY" | "HEALTH" | "GUARDIAN";
 export const CONSENT_KINDS: readonly ConsentKind[] = ["PRIVACY", "HEALTH", "GUARDIAN"];
 
-/** Linha do ponteiro da versão vigente (id sempre 1). */
+/** Linha do ponteiro da versão vigente (uma por empresa). */
 export type GlobalConsentHead = {
   currentVersion: string | null;
   updatedAt: Date | null;
@@ -28,19 +29,22 @@ const toHead = (row: HeadRaw | undefined): GlobalConsentHead =>
     : { currentVersion: null, updatedAt: null, updatedBy: null };
 
 /**
- * Repositório do consentimento GLOBAL: ponteiro (head, linha única e alvo de lock) e versões imutáveis
+ * Repositório do consentimento GLOBAL DA EMPRESA do contexto: ponteiro (head, uma linha por empresa e alvo de lock) e versões imutáveis
  * (só INSERT e leitura; UPDATE e DELETE são barrados por trigger no banco).
  */
 export class CaptacaoGlobalConsentModel {
-  /** Garante a linha única do ponteiro (a migration já a cria; defensivo para bancos sem ela). */
+  /**
+   * Garante a linha do ponteiro DA EMPRESA (criada sob demanda: empresa nova nasce com o consentimento vazio, fail-closed; o
+   * UNIQUE(empresa_operadora_id) torna a criação idempotente e segura sob concorrência).
+   */
   static async ensureHead(tx: Client): Promise<void> {
-    await tx.$executeRaw`INSERT INTO "captacao_global_consent_head" ("id") VALUES (1) ON CONFLICT DO NOTHING`;
+    await tx.$executeRaw`INSERT INTO "captacao_global_consent_head" ("empresa_operadora_id") VALUES (${currentEmpresaId()}) ON CONFLICT ("empresa_operadora_id") DO NOTHING`;
   }
 
   /** Leitura sem lock do ponteiro (GETs públicos/admin). Sem linha => global vazio. */
   static async readHead(client: Client = db()): Promise<GlobalConsentHead> {
     const rows = await client.$queryRaw<HeadRaw[]>`
-      SELECT "current_version", "updated_at", "updated_by" FROM "captacao_global_consent_head" WHERE "id" = 1`;
+      SELECT "current_version", "updated_at", "updated_by" FROM "captacao_global_consent_head" WHERE "empresa_operadora_id" = ${currentEmpresaId()}`;
     return toHead(Array.isArray(rows) ? rows[0] : undefined);
   }
 
@@ -50,14 +54,14 @@ export class CaptacaoGlobalConsentModel {
    */
   static async lockShared(tx: Client): Promise<GlobalConsentHead> {
     const rows = await tx.$queryRaw<HeadRaw[]>`
-      SELECT "current_version", "updated_at", "updated_by" FROM "captacao_global_consent_head" WHERE "id" = 1 FOR SHARE`;
+      SELECT "current_version", "updated_at", "updated_by" FROM "captacao_global_consent_head" WHERE "empresa_operadora_id" = ${currentEmpresaId()} FOR SHARE`;
     return toHead(Array.isArray(rows) ? rows[0] : undefined);
   }
 
   /** `SELECT ... FOR UPDATE` no ponteiro: serializa os PUTs globais e espera os POSTs em andamento. */
   static async lockExclusive(tx: Client): Promise<GlobalConsentHead> {
     const rows = await tx.$queryRaw<HeadRaw[]>`
-      SELECT "current_version", "updated_at", "updated_by" FROM "captacao_global_consent_head" WHERE "id" = 1 FOR UPDATE`;
+      SELECT "current_version", "updated_at", "updated_by" FROM "captacao_global_consent_head" WHERE "empresa_operadora_id" = ${currentEmpresaId()} FOR UPDATE`;
     return toHead(Array.isArray(rows) ? rows[0] : undefined);
   }
 
@@ -78,13 +82,13 @@ export class CaptacaoGlobalConsentModel {
   ): Promise<void> {
     if (texts.length === 0) return;
     await tx.captacaoGlobalConsentVersion.createMany({
-      data: texts.map((t) => ({ version, kind: t.kind, noticeText: t.noticeText, noticeSha256: t.noticeSha256, createdByUserId })),
+      data: texts.map((t) => ({ empresaOperadoraId: currentEmpresaId(), version, kind: t.kind, noticeText: t.noticeText, noticeSha256: t.noticeSha256, createdByUserId })),
     });
   }
 
   static async moveHead(tx: Client, version: string, userId: number | null, now: Date): Promise<void> {
     await tx.captacaoGlobalConsentHead.update({
-      where: { id: 1 },
+      where: { empresaOperadoraId: currentEmpresaId() },
       data: { currentVersion: version, updatedBy: userId, updatedAt: now },
     });
   }

@@ -97,3 +97,10 @@ export const EXPECTED_TRIGGER_DEFS: readonly ExpectedTrigger[] = [
 
 export const EXPECTED_PARTIAL_INDEXES = EXPECTED_PARTIAL_INDEX_DEFS.map((i) => i.name);
 export const EXPECTED_TRIGGERS = EXPECTED_TRIGGER_DEFS.map((t) => t.name);
+
+/**
+ * Índices únicos parciais/de expressão da COBRANÇA (migrations 20261218000001 e 20261218000003): uma versão de preço corrente por módulo e uma
+ * régua global. Só os NOMES (sem `def`): entram no diagnóstico operacional (db:diagnostico); a cobrança não tem verificação de prontidão no boot
+ * (nada é bloqueado por ela na fatia 1) e não é comparada com o `indexdef` do Postgres.
+ */
+export const EXPECTED_COBRANCA_PARTIAL_INDEXES: readonly string[] = ["billing_module_prices_current_key", "billing_regua_global_key"];

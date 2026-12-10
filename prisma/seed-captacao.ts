@@ -16,6 +16,8 @@ import { updateConsentConfig, freshGlobalConsent } from "../src/modules/captacao
 import { createCaptacaoHasher, generateToken, hashToken } from "../src/modules/captacao/infra/captacaoToken.ts";
 import { toLocal, zonedTimeToUtc } from "../src/modules/captacao/application/captacaoSlots.ts";
 import { normalizePartnerName } from "../src/modules/captacao/domain/captacaoParceiro.ts";
+import type { CampaignActionType } from "../src/modules/captacao/domain/captacaoCampanha.ts";
+import { actionTypeKeyForLegacyCode } from "../src/modules/captacao/domain/captacaoTipoAcao.ts";
 
 dotenv.config();
 
@@ -65,7 +67,7 @@ const asDate = (key: string) => new Date(`${key}T00:00:00.000Z`);
  * Campanhas de exemplo (datas relativas a hoje). Cobrem os estados/tipos da tela: a ATIVA cobre hoje e recebe as duas agendas
  * do seed (1:N); a ENCERRADA está gravada como ACTIVE com fim no passado (o status efetivo derivado é ENDED).
  */
-function campaignSeeds(today: string, unitId: number, serviceId: number, partnerIds: { instituto: number; empresa: number }): Array<Prisma.CaptacaoCampanhaUncheckedCreateInput> {
+function campaignSeeds(today: string, unitId: number, serviceId: number, partnerIds: { instituto: number; empresa: number }): Array<Omit<Prisma.CaptacaoCampanhaUncheckedCreateInput, "actionTypeId"> & { actionType: CampaignActionType }> {
   const common = {
     timezone: TZ, unitId, serviceId, acceptsMinors: false, audienceKind: "ABERTO", priorityBloodTypes: [] as string[], materialUrls: [] as string[],
   };
@@ -237,7 +239,10 @@ async function main() {
   const campaignIds = new Map<string, number>();
   for (const c of campaigns) {
     const { slug, ...rest } = c;
-    const row = await prisma.captacaoCampanha.upsert({ where: { slug }, update: rest, create: c });
+    // O tipo vem da migration 20261206000001 (7 semeados): o código legado do exemplo aponta para o tipo equivalente.
+    const tipo = await prisma.captacaoTipoAcao.findUniqueOrThrow({ where: { nomeKey: actionTypeKeyForLegacyCode(c.actionType) } });
+    const data = { ...rest, actionTypeId: tipo.id };
+    const row = await prisma.captacaoCampanha.upsert({ where: { slug }, update: data, create: { slug, ...data } });
     campaignIds.set(slug, row.id);
   }
   const activeCampaignId = campaignIds.get(CAMPAIGN_SLUGS.active)!;

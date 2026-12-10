@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { readFileSync, readdirSync } from "fs";
 import { join } from "path";
-import { AUDIT_ACTIONS } from "../application/captacaoAudit.ts";
+import { ACTION_TYPE_AUDIT_ACTIONS, AUDIT_ACTIONS as ALL_AUDIT_ACTIONS, CUSTOM_GOALS_AUDIT_ACTIONS, CAMPAIGN_INVITE_AUDIT_ACTIONS, CAMPAIGN_INVITE_CREATE_AUDIT_ACTIONS, BOOKING_PAGE_AUDIT_ACTIONS } from "../application/captacaoAudit.ts";
 import { EMAIL_BODY_MAX, EMAIL_REQUEST_BODY_MAX, EMAIL_SUBJECT_MAX, LIMITS } from "../domain/captacao.ts";
 import {
   BLOOD_TYPES,
@@ -16,6 +16,8 @@ import {
  * garantias do banco que o código assume (backfill do intervalo, imutabilidade das versões globais, CHECK da
  * auditoria alinhado a AUDIT_ACTIONS, migration B só com DROP ... IF EXISTS).
  */
+/** Ações vigentes nestas migrations (arquivo): as de tipo de ação só entram em 20261206000001 (ver platform/db/migrations.test.ts). */
+const AUDIT_ACTIONS = ALL_AUDIT_ACTIONS.filter((a) => !([...ACTION_TYPE_AUDIT_ACTIONS, ...CUSTOM_GOALS_AUDIT_ACTIONS, ...CAMPAIGN_INVITE_AUDIT_ACTIONS, ...CAMPAIGN_INVITE_CREATE_AUDIT_ACTIONS, ...BOOKING_PAGE_AUDIT_ACTIONS] as readonly string[]).includes(a));
 const DIR = join(process.cwd(), "prisma", "migrations_archive");
 const sql = (name: string) => readFileSync(join(DIR, name, "migration.sql"), "utf8");
 const noComments = (text: string) => text.replace(/--.*$/gm, "");
@@ -389,8 +391,9 @@ describe("migration 20261109000001 (campanhas)", () => {
     expect(schema).toMatch(/campanhaId\s+Int\?\s+@map\("campanha_id"\)/);
     expect(code()).not.toMatch(/latitude|longitude|geo_check/);
     expect(model).not.toMatch(/latitude|longitude/);
-    expect(model).toMatch(/slug\s+String\s+@unique/);
-    expect(model).toMatch(/campaignCode\s+String\s+@unique @map\("campaign_code"\)/);
+    // multi-tenant (20261214000003): slug e código são únicos POR EMPRESA
+    expect(model).toMatch(/@@unique\(\[empresaOperadoraId, slug\]\)/);
+    expect(model).toMatch(/@@unique\(\[empresaOperadoraId, campaignCode\]\)/);
   });
 });
 
@@ -493,8 +496,9 @@ describe("migration 20261110000001 (parceiros)", () => {
     for (const col of columns) {
       expect(model.includes(`@map("${col}")`) || new RegExp(`^\\s+${col}\\s`, "m").test(model), col).toBe(true);
     }
-    expect(model).toMatch(/nameKey\s+String\s+@unique @map\("name_key"\)/);
-    expect(model).toMatch(/cnpj\s+String\?\s+@unique/);
+    // multi-tenant (20261214000003): nome normalizado e CNPJ são únicos POR EMPRESA
+    expect(model).toMatch(/@@unique\(\[empresaOperadoraId, nameKey\]\)/);
+    expect(model).toMatch(/@@unique\(\[empresaOperadoraId, cnpj\]\)/);
     const campaign = /model CaptacaoCampanha \{([\s\S]*?)\n\}/.exec(schema())![1];
     expect(campaign).toMatch(/partner\s+CaptacaoParceiro\?\s+@relation\(fields: \[partnerId\], references: \[id\], onDelete: Restrict\)/);
     expect(campaign).toMatch(/partnerId\s+Int\?\s+@map\("partner_id"\)/);

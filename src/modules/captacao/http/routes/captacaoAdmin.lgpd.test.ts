@@ -7,21 +7,8 @@ import { NOW, PEPPER, PRIVACY_NOTICE, agendaRow } from "../../../../test/captaca
 // busca por titular, cancelamento em lote por ipHash e bodyLimit.
 let prismaMock: any = createPrismaMock();
 vi.mock("../../../../platform/db/prisma.ts", () => ({ db: () => prismaMock }));
-vi.mock("../../../../platform/auth/authMiddleware.ts", () => ({
-  default: async (c: any, next: any) => {
-    c.set("user", { id: 42 });
-    await next();
-  },
-}));
-vi.mock("../../../../platform/auth/requireAdmin.ts", () => ({
-  default: async (_c: any, next: any) => next(),
-}));
-vi.mock("../captacaoAuth.ts", () => ({
-  requireCaptacao: async (_c: any, next: any) => next(),
-  requireCaptacaoByLevel: () => async (c: any, next: any) => {
-    c.set("captacaoLevel", "gestao");
-    await next();
-  },
+vi.mock("../../../../platform/auth/authMiddleware.ts", async () => ({
+  default: (await import("../../../../test/fakeAuth.ts")).fakeUserAuth(42, () => undefined),
 }));
 const notifyEmailQueued = vi.fn();
 vi.mock("../../infra/emailWorker.ts", () => ({ notifyEmailQueued: (id: unknown) => notifyEmailQueued(id) }));
@@ -189,8 +176,8 @@ describe("auditoria persistente (só ids, sem PII)", () => {
       id: { not: 5 },
     });
     expect(auditRows()).toEqual([
-      { userId: 42, action: "LIST_APPOINTMENTS", agendaId: 1, agendamentoId: null, at: NOW },
-      { userId: 42, action: "VIEW_APPOINTMENT", agendaId: 1, agendamentoId: 5, at: NOW },
+      { empresaOperadoraId: 1, userId: 42, action: "LIST_APPOINTMENTS", agendaId: 1, agendamentoId: null, at: NOW },
+      { empresaOperadoraId: 1, userId: 42, action: "VIEW_APPOINTMENT", agendaId: 1, agendamentoId: 5, at: NOW },
     ]);
     expect(JSON.stringify(auditRows())).not.toMatch(/Maria|maria@|12345678909/);
   });
@@ -250,7 +237,7 @@ describe("POST /agendamentos/busca (titular em todas as agendas)", () => {
     });
     expect(args.where).not.toHaveProperty("agendaId");
     expect(args.take).toBe(100);
-    expect(auditRows()).toEqual([{ userId: 42, action: "PERSON_SEARCH", agendaId: 1, agendamentoId: 5, at: NOW }]);
+    expect(auditRows()).toEqual([{ empresaOperadoraId: 1, userId: 42, action: "PERSON_SEARCH", agendaId: 1, agendamentoId: 5, at: NOW }]);
     expect(JSON.stringify(auditRows())).not.toContain("12345678909");
   });
 
@@ -262,7 +249,7 @@ describe("POST /agendamentos/busca (titular em todas as agendas)", () => {
       { personKey: { in: [hasher.personKey({ email: "maria@example.com" })] } },
       { donorEmail: "maria@example.com" },
     ]);
-    expect(auditRows()).toEqual([{ userId: 42, action: "PERSON_SEARCH", agendaId: null, agendamentoId: null, at: NOW }]);
+    expect(auditRows()).toEqual([{ empresaOperadoraId: 1, userId: 42, action: "PERSON_SEARCH", agendaId: null, agendamentoId: null, at: NOW }]);
   });
 
   it("400 sem termo / com os dois; 503 sem CAPTACAO_PEPPER; termo nunca vai na URL (POST)", async () => {
@@ -332,7 +319,7 @@ describe("cadastro de doador no admin", () => {
     prismaMock.captacaoDoador.findUnique.mockResolvedValue(meta);
     const body = await (await call("POST", "/agendamentos/busca", { cpf: "12345678909" })).json();
     expect(body.donorProfiles).toEqual([{ id: 3, profileConsentAt: NOW.toISOString(), lastUsedAt: null, createdAt: NOW.toISOString() }]);
-    expect(prismaMock.captacaoDoador.findUnique.mock.calls[0][0].where.lookupKey).toMatch(/^[a-f0-9]{64}$/);
+    expect(prismaMock.captacaoDoador.findUnique.mock.calls[0][0].where.empresaOperadoraId_lookupKey.lookupKey).toMatch(/^[a-f0-9]{64}$/);
     expect(JSON.stringify(auditRows())).not.toContain("12345678909");
   });
 

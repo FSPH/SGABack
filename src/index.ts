@@ -12,6 +12,8 @@ import { serve } from "@hono/node-server";
 import { createApp } from "./app.ts";
 import * as chamada from "./modules/chamada/index.ts";
 import * as captacao from "./modules/captacao/index.ts";
+import * as identidade from "./modules/identidade/index.ts";
+import * as cobranca from "./modules/cobranca/index.ts";
 import { assertProxyConfig } from "./platform/http/rateLimit.ts";
 
 // IP do cliente atrás de proxy (rate limit / teto por rede da Captação): em produção sem TRUST_PROXY_HOPS
@@ -21,6 +23,10 @@ assertProxyConfig();
 // global (só loga CRITICAL em produção, não derruba). A Chamada não tem verificação de boot.
 chamada.bootChecks();
 captacao.bootChecks();
+// Identidade: com AUTH_MODE=local exige AUTH_JWT_SECRET (>= 32 bytes; sem ele o processo não sobe) e sincroniza o catálogo de permissões.
+await identidade.bootChecks();
+// Cobrança: valida COBRANCA_ENABLED, BILLING_TIMEZONE e STRIPE_*/BILLING_PUBLIC_BASE_URL (aborta o boot se ligada sem chaves ou com sk_live_ fora de produção).
+cobranca.bootChecks();
 
 const app = createApp();
 
@@ -42,6 +48,10 @@ chamada.startJobs(server as any);
 // Captação: envio do outbox de e-mail (sem SMTP_HOST fica desligado) e retenção/LGPD diária
 const captacaoJobs = captacao.startJobs();
 
+// Cobrança: avaliação diária, reconciliação periódica e limpeza de eventos LGPD (só com COBRANCA_ENABLED=true)
+const cobrancaEnabled = (process.env.COBRANCA_ENABLED ?? "").trim().toLowerCase() === "true";
+const cobrancaJobs = cobrancaEnabled ? cobranca.startJobs() : [];
+
 let shuttingDown = false;
 async function shutdown(signal: string) {
   if (shuttingDown) return;
@@ -51,7 +61,7 @@ async function shutdown(signal: string) {
   const force = setTimeout(() => process.exit(1), 10_000);
   force.unref();
   server.close();
-  await Promise.allSettled(captacaoJobs.map((job) => job.stop()));
+  await Promise.allSettled([...captacaoJobs, ...cobrancaJobs].map((job) => job.stop()));
   process.exit(0);
 }
 process.once("SIGTERM", () => void shutdown("SIGTERM"));

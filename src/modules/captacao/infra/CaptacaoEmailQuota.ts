@@ -1,4 +1,5 @@
 import { db } from "../../../platform/db/prisma.ts";
+import { currentEmpresaId } from "../../../platform/tenant/tenantContext.ts";
 import type { Client } from "./CaptacaoAgenda.ts";
 
 /**
@@ -9,7 +10,7 @@ import type { Client } from "./CaptacaoAgenda.ts";
 export class CaptacaoEmailQuotaModel {
   static record(tx: Client, entry: { recipientHash: string; ipHash: string | null }, now: Date) {
     return tx.captacaoEmailQuota.create({
-      data: { recipientHash: entry.recipientHash, ipHash: entry.ipHash, createdAt: now },
+      data: { empresaOperadoraId: currentEmpresaId(), recipientHash: entry.recipientHash, ipHash: entry.ipHash, createdAt: now },
       select: { id: true },
     });
   }

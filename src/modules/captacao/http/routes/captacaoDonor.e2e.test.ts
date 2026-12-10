@@ -14,7 +14,10 @@ import { NOW, PEPPER, SLOT, agendaRow, appointmentBody, appointmentBodyNoEmail, 
  * exclusão pelo código e resposta uniforme do pedido (com e sem cadastro).
  */
 let prismaMock: any = createPrismaMock();
-vi.mock("../../../../platform/db/prisma.ts", () => ({ db: () => prismaMock }));
+vi.mock("../../../../platform/db/prisma.ts", async () => ({
+  db: () => prismaMock,
+  dbUnscoped: (await import("../../../../test/publicTenantFake.ts")).dbUnscopedFake,
+}));
 vi.mock("../../infra/emailWorker.ts", () => ({ notifyEmailQueued: vi.fn() }));
 
 const captacaoPublic = (await import("./captacaoPublic.ts")).default;
@@ -23,7 +26,9 @@ const { errorHandler } = await import("../../../../platform/http/errorHandler.ts
 const { generateToken, createCaptacaoHasher } = await import("../../infra/captacaoToken.ts");
 const { setTransport } = await import("../../../../platform/mail/mailer.ts");
 
-const BASE = "/api/public/captacao";
+const MOUNT = "/api/public/captacao";
+/** Rotas por empresa: slug da empresa no caminho (a empresa Padrão, id 1, no resolver de teste). */
+const BASE = `${MOUNT}/e/padrao`;
 const CPF = "52998224725";
 const EMAIL = "maria@example.com";
 const PHONE = "11999998888";
@@ -35,7 +40,7 @@ let ip = "";
 
 function request(method: string, path: string, body?: unknown) {
   const a = new Hono();
-  a.route(BASE, captacaoPublic);
+  a.route(MOUNT, captacaoPublic);
   a.onError(errorHandler);
   return a.request(`${BASE}${path}`, {
     method,
@@ -59,15 +64,16 @@ function installFakeDb() {
   appointments = [];
   seq = 100;
   const d = prismaMock.captacaoDoador;
-  d.findUnique.mockImplementation(async ({ where }: any) => donors.get(where.lookupKey) ?? null);
+  d.findUnique.mockImplementation(async ({ where }: any) => donors.get(where.empresaOperadoraId_lookupKey.lookupKey) ?? null);
   d.upsert.mockImplementation(async ({ where, create, update }: any) => {
-    const cur = donors.get(where.lookupKey);
+    const lookupKey = where.empresaOperadoraId_lookupKey.lookupKey;
+    const cur = donors.get(lookupKey);
     if (cur) {
       Object.assign(cur, update);
       return { id: cur.id };
     }
     const row = { id: ++seq, lastUsedAt: null, ...create };
-    donors.set(where.lookupKey, row);
+    donors.set(lookupKey, row);
     return { id: row.id };
   });
   d.update.mockImplementation(async ({ where, data }: any) => {
@@ -311,7 +317,7 @@ describe("minimização e privacidade do cadastro", () => {
     expect(wire).not.toContain("peso_acima_50");
     expect(wire).not.toMatch(/resposta|answer|health|saude/i);
     expect(Object.keys(donors.get(LK)).sort()).toEqual(
-      ["birthDateEnc", "cpfEnc", "email", "id", "lastUsedAt", "lookupKey", "name", "phoneEnc", "profileConsentAt", "profileConsentSha256"],
+      ["birthDateEnc", "cpfEnc", "email", "empresaOperadoraId", "id", "lastUsedAt", "lookupKey", "name", "phoneEnc", "profileConsentAt", "profileConsentSha256"],
     );
   });
 

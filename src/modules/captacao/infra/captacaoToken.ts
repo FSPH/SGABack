@@ -6,11 +6,16 @@
  * - recipientHash: HMAC do e-mail canônico, usado só no teto de e-mails por destinatário (captacao_email_quota);
  *   sobrevive à anonimização do agendamento, então apagar/anonimizar não zera o teto.
  * - donorLookupKey / donorCodeHash: chave do cadastro de doador (par CPF + e-mail) e HMAC do código de recuperação.
+ * - Convite de campanha fechada: token DERIVADO (inviteToken), nunca armazenado. A validação PÚBLICA recalcula o token esperado
+ *   com o pepper atual e compara em tempo constante (inviteTokenValid): o hash no banco NÃO é a fonte de verdade da validação
+ *   (trocar o pepper invalida os convites emitidos). O banco guarda o sha256 (hashToken), usado só no lookup do link curto, e o
+ *   código curto de 8 caracteres (generateShortCode).
  * - ipHash: HMAC da rede do cliente (IPv4 /32, IPv6 /64; platform/http/ipNetwork.ts). sha256 puro de IPv4 seria
  *   revertível por força bruta.
  */
-import { createHash, createHmac, randomBytes } from "crypto";
+import { createHash, createHmac, randomBytes, randomInt, timingSafeEqual } from "crypto";
 import { canonicalEmail, onlyDigits } from "../domain/captacao.ts";
+import { inviteRotationMs } from "../domain/captacaoConvite.ts";
 import { networkKey } from "../../../platform/http/ipNetwork.ts";
 import { CaptacaoError } from "../application/captacaoErrors.ts";
 
@@ -39,6 +44,60 @@ export function hashToken(token: string): string {
   return createHash("sha256").update(token, "utf8").digest("hex");
 }
 
+/** Comparação em tempo constante de dois hashes hex (tamanhos diferentes => false sem vazar nada além do tamanho). */
+export function sameHash(a: string, b: string): boolean {
+  const x = Buffer.from(a, "utf8");
+  const y = Buffer.from(b, "utf8");
+  return x.length === y.length && timingSafeEqual(x, y);
+}
+
+/** Hash de comparação quando não há nada guardado: o caminho "inexistente" faz o mesmo trabalho do "existente". */
+const NO_INVITE_HASH = "0".repeat(64);
+
+/**
+ * Link curto: o token derivado com o pepper ATUAL bate com o hash guardado? Comparação em tempo constante. Hash guardado com outro
+ * pepper (ou ausente) => false, então o link curto devolve 404 até o gestor abrir o convite de novo (que regrava o hash).
+ */
+export function inviteTokenMatches(presented: unknown, storedHash: string | null | undefined): boolean {
+  const wellFormed = isWellFormedToken(presented);
+  const computed = hashToken(wellFormed ? presented : "");
+  const matches = sameHash(computed, storedHash ?? NO_INVITE_HASH);
+  return wellFormed && Boolean(storedHash) && matches;
+}
+
+/** Campanha vista pela validação do convite (só o que entra na derivação e a marca de "convite criado"). */
+export type InviteCampaignRef = { id: number; inviteRotatedAt: Date | null; inviteTokenHash: string | null };
+
+/**
+ * O token apresentado é o convite vigente? RECALCULA o esperado (HMAC com o pepper atual sobre campanha + instante da última troca)
+ * e compara com o apresentado em tempo constante (sha256 dos dois: tamanho fixo). Formato inválido, token ausente, campanha
+ * inexistente ou sem convite criado => false, depois do MESMO cálculo (sem atalho que revele qual dos casos foi). Pepper trocado =>
+ * o token antigo deixa de bater.
+ */
+export function inviteTokenValid(hasher: CaptacaoHasher, presented: unknown, campaign: InviteCampaignRef | null | undefined): boolean {
+  const wellFormed = isWellFormedToken(presented);
+  const expected = hasher.inviteToken(campaign?.id ?? 0, inviteRotationMs(campaign));
+  const matches = sameHash(hashToken(wellFormed ? presented : ""), hashToken(expected));
+  return wellFormed && Boolean(campaign?.inviteTokenHash) && matches;
+}
+
+/** Alfabeto do código curto: 32 símbolos, sem I, O, 0 e 1 (ambíguos ao digitar/ler). */
+export const SHORT_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+export const SHORT_CODE_LENGTH = 8;
+const SHORT_CODE_RE = new RegExp(`^[${SHORT_CODE_ALPHABET}]{${SHORT_CODE_LENGTH}}$`);
+
+/** 8 símbolos de 5 bits = 40 bits, por CSPRNG (randomInt é uniforme, sem viés de módulo). */
+export function generateShortCode(): string {
+  let code = "";
+  for (let i = 0; i < SHORT_CODE_LENGTH; i++) code += SHORT_CODE_ALPHABET[randomInt(SHORT_CODE_ALPHABET.length)];
+  return code;
+}
+
+/** Formato válido de código curto (o chamador responde 404 genérico sem consultar o banco). */
+export function isWellFormedShortCode(code: unknown): code is string {
+  return typeof code === "string" && SHORT_CODE_RE.test(code);
+}
+
 /** Identidade do titular: CPF, e-mail ou telefone (o e-mail é opcional conforme a política da agenda). */
 export type PersonIdentity = { cpf?: string | null; email?: string | null; phone?: string | null };
 
@@ -59,6 +118,12 @@ export type CaptacaoHasher = {
   donorQuotaHashes(email: string, ipHash: string | null): { recipientHash: string; ipHash: string | null };
   /** HMAC do código de recuperação (6 dígitos), preso ao cadastro e à finalidade. */
   donorCodeHash(donorId: number, purpose: string, code: string): string;
+  /**
+   * Token do convite da campanha fechada: HMAC-SHA256(pepper, "invite:<campanha>:<rotatedAt em ms>") em base64url
+   * (256 bits, 43 caracteres: passa em isWellFormedToken). Determinístico e NÃO armazenado: o admin o recomputa para
+   * mostrar o link de novo; trocar `rotatedAtMs` invalida o anterior. Sem o pepper o token não se forja.
+   */
+  inviteToken(campaignId: number, rotatedAtMs: number): string;
 };
 
 /** Hasher com pepper injetado (DIP: testes e chamadores não dependem de process.env). */
@@ -92,6 +157,9 @@ export function createCaptacaoHasher(pepper: string | undefined): CaptacaoHasher
     },
     donorCodeHash(donorId, purpose, code) {
       return hmac(`donorcode:${donorId}:${purpose}:${code}`);
+    },
+    inviteToken(campaignId, rotatedAtMs) {
+      return createHmac("sha256", pepper).update(`invite:${campaignId}:${rotatedAtMs}`, "utf8").digest("base64url");
     },
   };
 }

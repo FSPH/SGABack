@@ -7,8 +7,9 @@ const prismaMock: any = {
 };
 vi.mock("../../../../platform/db/prisma.ts", () => ({ db: () => prismaMock }));
 vi.mock("../../infra/realtime/websocket.ts", () => ({ broadcastUpdate: vi.fn(), isOperatorConnected: vi.fn() }));
-vi.mock("../../../../platform/auth/authMiddleware.ts", () => ({ default: async (_c: any, next: any) => next() }));
-vi.mock("../../../../platform/auth/requireAdmin.ts", () => ({ requireAdminUnlessPublicRead: () => async (_c: any, next: any) => next() }));
+vi.mock("../../../../platform/auth/authMiddleware.ts", async () => ({
+  default: (await import("../../../../test/fakeAuth.ts")).fakeAuthMiddleware,
+}));
 
 const admin = (await import("./admin.ts")).default;
 const app = new Hono();
@@ -80,5 +81,35 @@ describe("tipo de prioridade 'scheduled' é do sistema", () => {
     expect((await call("DELETE", "/priority-types/1")).status).toBe(200);
     expect((await call("POST", "/priority-types/1/toggle")).status).toBe(200);
     expect((await call("PUT", "/priority-types/1", { name: "Idosos", description: "d", emoji: "👴", code: "elderly2" })).status).toBe(200);
+  });
+});
+
+describe("nível e ícone do tipo de prioridade", () => {
+  const body = { name: "Gestante", description: "", emoji: "🤰", code: "GESTANTE", display_order: 3 };
+
+  it("POST grava nível e ícone; nível fora de 1-99 ou ícone inválido => 400 sem gravar", async () => {
+    prismaMock.priorityType.findUnique.mockResolvedValue(null);
+    prismaMock.priorityType.create.mockResolvedValue({ id: 1 });
+    expect((await call("POST", "/priority-types", { ...body, priority_level: 0 })).status).toBe(400);
+    expect((await call("POST", "/priority-types", { ...body, icon: "Baby!" })).status).toBe(400);
+    expect(prismaMock.priorityType.create).not.toHaveBeenCalled();
+    expect((await call("POST", "/priority-types", { ...body, priority_level: 2, icon: "baby" })).status).toBe(200);
+    expect(prismaMock.priorityType.create.mock.calls[0][0].data).toMatchObject({ priorityLevel: 2, icon: "baby" });
+  });
+
+  it("PUT sem nível/ícone não os altera; com valores, atualiza", async () => {
+    prismaMock.priorityType.findUnique.mockResolvedValue(elderly);
+    await call("PUT", "/priority-types/4", { ...body });
+    expect(prismaMock.priorityType.update.mock.calls[0][0].data).not.toHaveProperty("priorityLevel");
+    expect(prismaMock.priorityType.update.mock.calls[0][0].data).not.toHaveProperty("icon");
+    await call("PUT", "/priority-types/4", { ...body, priority_level: 3, icon: "" });
+    expect(prismaMock.priorityType.update.mock.calls[1][0].data).toMatchObject({ priorityLevel: 3, icon: null });
+    expect((await call("PUT", "/priority-types/4", { ...body, priority_level: 150 })).status).toBe(400);
+  });
+
+  it("GET devolve priority_level e icon", async () => {
+    prismaMock.priorityType.findMany.mockResolvedValue([{ id: 1, name: "A", isActive: true, displayOrder: 1, priorityLevel: 3, icon: "baby", code: "A", emoji: "", description: "" }]);
+    const rows = await (await call("GET", "/priority-types")).json();
+    expect(rows[0]).toMatchObject({ priority_level: 3, icon: "baby", is_active: 1 });
   });
 });

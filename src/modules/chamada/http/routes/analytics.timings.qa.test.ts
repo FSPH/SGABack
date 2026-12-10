@@ -9,11 +9,13 @@ const prismaMock: any = {
   systemSetting: { findMany: vi.fn(), upsert: vi.fn() },
   service: { findMany: vi.fn() },
   unit: { findMany: vi.fn() },
+  room: { findMany: vi.fn() },
 };
+import "../../../../test/registerChamadaPermissions.ts";
 vi.mock("../../../../platform/db/prisma.ts", () => ({ db: () => prismaMock }));
 
 const analytics = (await import("./analytics.ts")).default;
-const { clearAdminCache } = await import("../../../../platform/auth/requireAdmin.ts");
+const { clearAdminCache } = await import("../../../../platform/auth/providers/barramentoPermissions.ts");
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -51,6 +53,7 @@ beforeEach(() => {
   prismaMock.systemSetting.findMany.mockResolvedValue([]);
   prismaMock.service.findMany.mockResolvedValue([{ id: 1, name: "Consulta", slaMinutes: 10 }]);
   prismaMock.unit.findMany.mockResolvedValue([{ id: 1 }]);
+  prismaMock.room.findMany.mockResolvedValue([]);
   prismaMock.$queryRaw.mockResolvedValue([]);
 });
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
@@ -123,6 +126,24 @@ describe("/sla/operators: diretório e ranking ponta a ponta", () => {
       return t(1, 7, 5);
     });
     expect((await call(`/sla/operators?${q}`)).status).toBeGreaterThanOrEqual(500);
+  });
+
+  it("enriquece cada operador com chamadas, ausentes, cancelados, pausas e atendimentos por serviço e sala", async () => {
+    prismaMock.service.findMany.mockResolvedValue([{ id: 1, name: "Consulta" }]);
+    prismaMock.room.findMany.mockResolvedValue([{ id: 30, name: "Triagem 2" }]);
+    const base = (id: number) => [ev(id * 10, id, "created", 0, { serviceId: 1 })];
+    prismaMock.$queryRaw.mockResolvedValue([
+      ...base(1),
+      ev(11, 1, "called", 0, { operatorId: 7, serviceId: 1, roomId: 30 }), ev(12, 1, "started", 1, { operatorId: 7, serviceId: 1, roomId: 30 }),
+      ev(13, 1, "paused", 3, { operatorId: 7 }), ev(14, 1, "resumed", 8, { operatorId: 7 }), ev(15, 1, "finished", 11, { operatorId: 7 }),
+      ...base(2),
+      ev(21, 2, "called", 0, { operatorId: 7, serviceId: 1, roomId: 30 }), ev(22, 2, "absent", 1, { operatorId: 7 }),
+    ]);
+    const body = await (await call(`/sla/operators?${q}`)).json();
+    const op = body.operators.find((o: any) => o.operatorId === 7);
+    expect(op).toMatchObject({ calls: 2, absent: 1, cancelled: 0, pauses: 1, pausedMinutes: 5 });
+    expect(op.byService).toEqual([{ id: 1, name: "Consulta", count: 1 }]);
+    expect(op.byRoom).toEqual([{ id: 30, name: "Triagem 2", count: 1 }]);
   });
 
   it("ticket com atendimento aberto vira incompleteTickets e não entra no ranking", async () => {

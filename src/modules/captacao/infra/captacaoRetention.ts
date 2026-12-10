@@ -5,6 +5,9 @@
  * - agendamento anonimizado (nome "Anonimizado"; e-mail, telefone, CPF, nascimento e ipHash nulos;
  *   personKey e tokenHash sem vínculo; instantes reduzidos ao dia; anonymizedAt preenchido);
  * - respostas do questionário apagadas;
+ * - respostas às metas/situações da campanha (captacao_agendamento_metas): de agendamento COMPARECEU, SOMADAS ao contador agregado da
+ *   campanha (captacao_campanha_meta_contagem) e APAGADAS na mesma transação (nenhum vínculo agendamento <-> resposta sobra); dos demais
+ *   (e em qualquer eliminação a pedido do titular, inclusive a anonimização pelo admin) apagadas SEM somar;
  * - outbox do agendamento sem destinatário nem corpo (o que não saiu vira FAILED/RETENTION);
  * - outbox criado antes do corte sem conteúdo; outbox SENT há mais de 30 dias apagado.
  * Prazos próprios, mais curtos/longos:
@@ -22,17 +25,23 @@
  * - códigos de recuperação do cadastro de doador (captacao_doador_codigos) vencidos são apagados na mesma varredura,
  *   e o e-mail DONOR_RECOVERY_CODE (corpo com o código) vencido perde o corpo. O CADASTRO de doador em si NÃO tem
  *   prazo (decisão do controlador): só sai a pedido do titular/admin (captacaoDonor).
+ * - e-mail CAMPAIGN_INVITE (corpo com o token do convite) que não saiu em CAMPAIGN_INVITE_TTL_HOURS (48 h) perde destinatário, assunto e
+ *   corpo (FAILED/EXPIRED), na mesma varredura; trocar o link/mudar o público já limpa antes (captacaoConvite/captacaoCampanhaAdmin).
  * Tudo idempotente: rodar de novo não muda nada nem conta de novo.
+ * POR EMPRESA: runRetention/runPendingExpiry atuam na empresa do contexto de tenant (db() escopado); os jobs periódicos as executam
+ * uma vez por empresa ativa (forEachEmpresa: a falha numa empresa não impede as demais). Prazos/políticas vêm do ambiente (iguais para todas).
  */
 import { db } from "../../../platform/db/prisma.ts";
 import type { Client } from "./CaptacaoAgenda.ts";
 import { CaptacaoAgendamentoModel } from "./CaptacaoAgendamento.ts";
+import { CaptacaoCampanhaMetaModel } from "./CaptacaoCampanhaMeta.ts";
 import { CaptacaoDoadorModel } from "./CaptacaoDoador.ts";
 import { chamada } from "../../chamada/public/index.ts";
 import { CaptacaoAuditLogModel } from "./CaptacaoAuditLog.ts";
 import { CaptacaoEmailOutboxModel } from "./CaptacaoEmailOutbox.ts";
 import { CaptacaoEmailQuotaModel } from "./CaptacaoEmailQuota.ts";
 import { safeErrorCode } from "../../../platform/http/logRedact.ts";
+import { forEachEmpresa } from "../../../platform/tenant/tenantContext.ts";
 import { invalidateAvailability } from "../application/captacaoAvailabilityCache.ts";
 import { CAPTACAO_ENV, captacaoSetting, intFromEnv } from "../application/captacaoConfig.ts";
 import { DONOR_CODE_TTL_MINUTES } from "../application/captacaoDonor.ts";
@@ -44,6 +53,8 @@ export const SENT_OUTBOX_RETENTION_DAYS = 30;
  * conta (24 h, teto por destinatário). Limpo na varredura de pendentes, então nunca passa de ~48 h + 5 min.
  */
 export const EMAIL_QUOTA_RETENTION_HOURS = 48;
+/** Convite da campanha fechada no outbox: corpo (com o token) e destinatário não ficam além disto (janela 24-72 h). */
+export const CAMPAIGN_INVITE_TTL_HOURS = 48;
 export const RETENTION_INTERVAL_MS = 24 * 60 * 60_000;
 /** Varredura dos pendentes vencidos: curta, para os dados de quem não confirmou não ficarem guardados. */
 export const PENDING_SWEEP_INTERVAL_MS = 5 * 60_000;
@@ -58,20 +69,28 @@ export function retentionDaysFromEnv(env: NodeJS.ProcessEnv = process.env): numb
   return intFromEnv(CAPTACAO_ENV.retentionDays, env);
 }
 
+/** Como tratar as respostas de meta/situação ao anonimizar (ver CaptacaoCampanhaMetaModel.discardAnswers). */
+export type AnonymizeOptions = {
+  /** true SÓ na retenção automática: respostas de COMPARECEU viram contador agregado antes de apagar. false = descarta sem somar. */
+  keepAggregate: boolean;
+};
+
 /**
  * Anonimiza `ids` dentro de uma transação existente. Limpeza (respostas e outbox) para TODOS os ids
  * (idempotente): cobre linha já anonimizada com resto pendente. Devolve quantos foram anonimizados agora.
+ * `keepAggregate` é obrigatório (decisão explícita de cada chamador): o caminho do titular e o do pendente EXPIRADO passam false.
  */
-export async function anonymizeInTx(tx: Client, ids: number[], now: Date) {
+export async function anonymizeInTx(tx: Client, ids: number[], now: Date, opts: AnonymizeOptions) {
   const anonymized = await CaptacaoAgendamentoModel.anonymize(tx, ids, now);
   const respostas = await CaptacaoAgendamentoModel.deleteRespostas(tx, ids);
+  await CaptacaoCampanhaMetaModel.discardAnswers(tx, ids, opts);
   const outbox = await CaptacaoEmailOutboxModel.clearForAppointments(tx, ids, now);
   // Nome do doador copiado para a senha do check-in: some junto (o vínculo ticket_id é mantido).
   await chamada.clearCustomerNames(await CaptacaoAgendamentoModel.ticketIdsOf(tx, ids), tx);
   return { anonymized: anonymized.length, respostas, outbox };
 }
 
-const anonymizeBatch = (ids: number[], now: Date) => db().$transaction((tx) => anonymizeInTx(tx, ids, now));
+const anonymizeBatch = (ids: number[], now: Date, opts: AnonymizeOptions) => db().$transaction((tx) => anonymizeInTx(tx, ids, now, opts));
 
 export type PendingExpiryResult = { expired: number; anonymized: number; quotaDeleted: number; donorCodesDeleted: number };
 
@@ -87,13 +106,15 @@ export async function runPendingExpiry(now: Date = new Date()): Promise<PendingE
   for (let i = 0; i < MAX_BATCHES_PER_RUN; i++) {
     const ids = await CaptacaoAgendamentoModel.expiredNotAnonymized(BATCH_SIZE);
     if (ids.length === 0) break;
-    result.anonymized += (await anonymizeBatch(ids, now)).anonymized;
+    // EXPIRADO: o titular nunca confirmou nem compareceu: nada a agregar.
+    result.anonymized += (await anonymizeBatch(ids, now, { keepAggregate: false })).anonymized;
     if (ids.length < BATCH_SIZE) break;
   }
   result.quotaDeleted = await CaptacaoEmailQuotaModel.deleteBefore(new Date(now.getTime() - EMAIL_QUOTA_RETENTION_HOURS * 60 * 60_000));
   // Códigos de recuperação do cadastro de doador: vencidos saem (e o e-mail com o código perde o corpo).
   result.donorCodesDeleted = await CaptacaoDoadorModel.deleteCodesExpiredBefore(now);
   await CaptacaoEmailOutboxModel.clearStaleRecoveryCodes(new Date(now.getTime() - DONOR_CODE_TTL_MINUTES * 60_000), now);
+  await CaptacaoEmailOutboxModel.clearStaleInvites(new Date(now.getTime() - CAMPAIGN_INVITE_TTL_HOURS * 60 * 60_000), now);
   return result;
 }
 
@@ -128,7 +149,7 @@ export async function runRetention(now: Date = new Date(), days?: number, policy
   for (let i = 0; i < MAX_BATCHES_PER_RUN; i++) {
     const ids = await CaptacaoAgendamentoModel.retentionCandidates(cutoff, BATCH_SIZE);
     if (ids.length === 0) break;
-    const batch = await anonymizeBatch(ids, now);
+    const batch = await anonymizeBatch(ids, now, { keepAggregate: true });
     result.anonymized += batch.anonymized;
     result.respostasDeleted += batch.respostas;
     result.outboxCleared += batch.outbox;
@@ -147,9 +168,12 @@ export async function runRetention(now: Date = new Date(), days?: number, policy
   return result;
 }
 
-/** Anonimização de um agendamento específico (admin). Mesma regra e mesma limpeza da retenção. */
+/**
+ * Anonimização de um agendamento específico (admin, a pedido do titular). Mesma limpeza da retenção, mas as respostas de meta/situação
+ * são DESCARTADAS sem agregar (o pedido do titular vale como eliminação, igual ao link /excluir).
+ */
 export async function anonymizeAppointmentNow(id: number, now: Date): Promise<{ anonymizedNow: boolean }> {
-  const batch = await anonymizeBatch([id], now);
+  const batch = await anonymizeBatch([id], now, { keepAggregate: false });
   return { anonymizedNow: batch.anonymized > 0 };
 }
 
@@ -168,10 +192,13 @@ export function startRetentionJob(
   let sweeping: Promise<unknown> | null = null;
   const sweep = () => {
     if (sweeping) return;
-    sweeping = runPendingExpiry()
-      .then((r) => {
-        if (r.expired || r.anonymized) console.info(`[captacaoRetention] pendentes expirados=${r.expired} anonimizados=${r.anonymized}`);
-      })
+    sweeping = forEachEmpresa(
+      async (empresaId) => {
+        const r = await runPendingExpiry();
+        if (r.expired || r.anonymized) console.info(`[captacaoRetention] empresa=${empresaId} pendentes expirados=${r.expired} anonimizados=${r.anonymized}`);
+      },
+      (empresaId, err) => console.error(`[captacaoRetention] falha na varredura de pendentes (empresa ${empresaId}): ${safeErrorCode(err)}`),
+    )
       .catch((err) => console.error(`[captacaoRetention] falha na varredura de pendentes: ${safeErrorCode(err)}`))
       .finally(() => {
         sweeping = null;
@@ -179,14 +206,17 @@ export function startRetentionJob(
   };
   const run = () => {
     if (current) return;
-    current = runRetention()
-      .then((r) => {
+    current = forEachEmpresa(
+      async (empresaId) => {
+        const r = await runRetention();
         if (r.anonymized || r.respostasDeleted || r.outboxCleared || r.outboxDeleted || r.auditDeleted || r.ticketNamesCleared) {
           console.info(
-            `[captacaoRetention] nomesDeSenhaLimpos=${r.ticketNamesCleared} anonimizados=${r.anonymized} respostas=${r.respostasDeleted} outboxLimpos=${r.outboxCleared} outboxApagados=${r.outboxDeleted} auditoriaApagada=${r.auditDeleted}`,
+            `[captacaoRetention] empresa=${empresaId} nomesDeSenhaLimpos=${r.ticketNamesCleared} anonimizados=${r.anonymized} respostas=${r.respostasDeleted} outboxLimpos=${r.outboxCleared} outboxApagados=${r.outboxDeleted} auditoriaApagada=${r.auditDeleted}`,
           );
         }
-      })
+      },
+      (empresaId, err) => console.error(`[captacaoRetention] falha (empresa ${empresaId}): ${safeErrorCode(err)}`),
+    )
       .catch((err) => console.error(`[captacaoRetention] falha: ${safeErrorCode(err)}`))
       .finally(() => {
         current = null;

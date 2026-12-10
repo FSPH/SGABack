@@ -18,7 +18,10 @@ import {
 // Correções LGPD/segurança nas rotas públicas: aviso obrigatório, prova de consentimento, nome restrito,
 // teto por IP, teto de e-mail por destinatário e exclusão pelo titular.
 let prismaMock: any = createPrismaMock();
-vi.mock("../../../../platform/db/prisma.ts", () => ({ db: () => prismaMock }));
+vi.mock("../../../../platform/db/prisma.ts", async () => ({
+  db: () => prismaMock,
+  dbUnscoped: (await import("../../../../test/publicTenantFake.ts")).dbUnscopedFake,
+}));
 const notifyEmailQueued = vi.fn();
 vi.mock("../../infra/emailWorker.ts", () => ({ notifyEmailQueued: (id: unknown) => notifyEmailQueued(id) }));
 
@@ -29,14 +32,16 @@ const { generateToken, hashToken, createCaptacaoHasher } = await import("../../i
 const { noticeSha256 } = await import("../../application/captacaoConsent.ts");
 const { setTransport } = await import("../../../../platform/mail/mailer.ts");
 
-const BASE = "/api/public/captacao";
+const MOUNT = "/api/public/captacao";
+/** Rotas por empresa: slug da empresa no caminho (a empresa Padrão, id 1, no resolver de teste). */
+const BASE = `${MOUNT}/e/padrao`;
 let ipSeq = 0;
 let ip = "";
 const hasher = createCaptacaoHasher(PEPPER);
 
 function request(method: string, path: string, body?: unknown) {
   const a = new Hono();
-  a.route(BASE, captacaoPublic);
+  a.route(MOUNT, captacaoPublic);
   a.onError(errorHandler);
   return a.request(`${BASE}${path}`, {
     method,
@@ -217,6 +222,7 @@ describe("teto de e-mails por destinatário/dia (CAPTACAO_EMAIL_MAX_PER_RECIPIEN
     prismaMock.captacaoEmailQuota.count.mockResolvedValue(4);
     expect((await (await book()).json()).emailStatus).toBe("PENDING");
     expect(prismaMock.captacaoEmailQuota.create.mock.calls[0][0].data).toEqual({
+      empresaOperadoraId: 1,
       recipientHash: hasher.recipientHash("maria@example.com"),
       ipHash: hasher.ipHash(ip),
       createdAt: NOW,
@@ -267,7 +273,7 @@ describe("POST /agendamentos/:token/excluir (titular apaga os próprios dados)",
     const sql = prismaMock.$queryRaw.mock.calls.map((c: any) => c[0].join("?")).join("\n");
     expect(sql).toMatch(/"token_hash" = 'anon:' \|\| "id"/);
     expect(prismaMock.captacaoResposta.deleteMany).toHaveBeenCalledWith({ where: { agendamentoId: { in: [5] } } });
-    expect(auditRows()).toEqual([{ userId: null, action: "SELF_ERASE", agendaId: 1, agendamentoId: 5, at: NOW }]);
+    expect(auditRows()).toEqual([{ empresaOperadoraId: 1, userId: null, action: "SELF_ERASE", agendaId: 1, agendamentoId: 5, at: NOW }]);
   });
 
   it("horário já passou ou presença registrada: só anonimiza (não cancela)", async () => {

@@ -1,5 +1,6 @@
 import type { Client } from "./CaptacaoAgenda.ts";
 import { db } from "../../../platform/db/prisma.ts";
+import { currentEmpresaId } from "../../../platform/tenant/tenantContext.ts";
 
 /** Campos já cifrados/derivados (a cifra e a chave vivem em services/captacaoDonor.ts). */
 export type DonorRecord = {
@@ -29,19 +30,19 @@ const donorMetaSelect = {
  */
 export class CaptacaoDoadorModel {
   static findByLookupKey(client: Client, lookupKey: string) {
-    return client.captacaoDoador.findUnique({ where: { lookupKey } });
+    return client.captacaoDoador.findUnique({ where: { empresaOperadoraId_lookupKey: { empresaOperadoraId: currentEmpresaId(), lookupKey } } });
   }
 
   static findMetaByLookupKey(client: Client, lookupKey: string) {
-    return client.captacaoDoador.findUnique({ where: { lookupKey }, select: donorMetaSelect });
+    return client.captacaoDoador.findUnique({ where: { empresaOperadoraId_lookupKey: { empresaOperadoraId: currentEmpresaId(), lookupKey } }, select: donorMetaSelect });
   }
 
   /** Cria ou atualiza (só com e-mail verificado: confirmação por link). Não mexe em lastUsedAt. */
   static upsert(tx: Client, data: DonorRecord) {
     const { lookupKey, ...fields } = data;
     return tx.captacaoDoador.upsert({
-      where: { lookupKey },
-      create: { lookupKey, ...fields },
+      where: { empresaOperadoraId_lookupKey: { empresaOperadoraId: currentEmpresaId(), lookupKey } },
+      create: { empresaOperadoraId: currentEmpresaId(), lookupKey, ...fields },
       update: fields,
       select: { id: true },
     });
@@ -71,7 +72,7 @@ export class CaptacaoDoadorModel {
   }
 
   static createCode(tx: Client, data: { donorId: number; codeHash: string; purpose: string; expiresAt: Date; ipHash: string | null }) {
-    return tx.captacaoDoadorCodigo.create({ data, select: { id: true } });
+    return tx.captacaoDoadorCodigo.create({ data: { empresaOperadoraId: currentEmpresaId(), ...data }, select: { id: true } });
   }
 
   /** O código mais novo, aberto (não usado, não vencido, tentativas restantes) da finalidade. */

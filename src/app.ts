@@ -13,6 +13,8 @@ import { redactedPrint } from "./platform/http/logRedact.ts";
 
 import * as chamada from "./modules/chamada/index.ts";
 import * as captacao from "./modules/captacao/index.ts";
+import * as identidade from "./modules/identidade/index.ts";
+import * as cobranca from "./modules/cobranca/index.ts";
 
 export function createApp() {
   const app = new Hono();
@@ -31,13 +33,20 @@ export function createApp() {
   // CORS: /api/public/* tem CORS próprio sem credentials (CAPTACAO_PUBLIC_ORIGINS); o resto de /api/*
   // mantém a allowlist CORS_ORIGINS com credentials (ver platform/http/publicCors.ts e platform/http/originGuard.ts)
   app.use("/api/*", apiCors);
-  // CSRF por Origin nas rotas autenticadas por cookie (não se aplica a /api/tickets público nem ao totem)
+  // CSRF por Origin nas rotas autenticadas por cookie. NÃO se aplica a /api/tickets, /api/services e /api/display (públicas: totem,
+  // acompanhamento e painel, sem cookie; o POST /api/tickets e a captação pública têm guards próprios) nem a /api/public/*.
+  // /api/dashboard e /api/live só têm GET (o guard é no-op), mas ficam cobertos caso ganhem mutação.
   app.use("/api/admin/*", csrfOriginGuard);
   app.use("/api/operator/*", csrfOriginGuard);
   app.use("/api/analytics/*", csrfOriginGuard);
+  app.use("/api/auth/*", csrfOriginGuard);
+  app.use("/api/platform/*", csrfOriginGuard);
+  app.use("/api/workflows/*", csrfOriginGuard);
+  app.use("/api/dashboard/*", csrfOriginGuard);
+  app.use("/api/live/*", csrfOriginGuard);
 
-  // Servir arquivos estáticos (vídeos de painéis)
-  app.use("/videos/*", serveStatic({ root: "./" }));
+  // Servir arquivos estáticos (vídeos de painéis): só /videos/<empresaId>/Painel_<id>/<arquivo> de painel da própria empresa da URL
+  app.use("/videos/*", chamada.videosAccess, serveStatic({ root: "./" }));
 
   // Health Check
   app.get("/health", (c) => c.json({ status: "ok", timestamp: new Date().toISOString() }));
@@ -59,13 +68,28 @@ export function createApp() {
   app.route("/api/operator", chamada.routers.operator);
   app.route("/api/display", chamada.routers.display);
   app.route("/api/workflows", chamada.routers.workflows);
-  // Captação ANTES de /api/admin: a cadeia de auth dela (authMiddleware + requireCaptacao: link
-  // /captacao ou /admin) responde primeiro e não herda o requireAdminUnlessPublicRead/allowlist do router admin.
+  // Captação ANTES de /api/admin: a cadeia de auth dela (authMiddleware + guards por permissão da Captação)
+  // responde primeiro e não herda os guards por permissão do router admin da Chamada.
   app.route("/api/admin/captacao", captacao.routers.admin);
+  // Assinatura da própria empresa (assinatura.ler/gerir; empresaId só do token) ANTES de /api/admin. Coberta pelo csrfOriginGuard de /api/admin/*.
+  app.route("/api/admin/assinatura", cobranca.routers.assinatura);
+  // Identidade (só respondem com AUTH_MODE=local): auth, plataforma (super-admin) e administração da empresa. Também ANTES de /api/admin.
+  app.route("/api/auth", identidade.routers.auth);
+  // Cobrança (super-admin: catálogo de módulos, preços e régua; plataforma.cobranca.gerir) ANTES de /api/platform: a cadeia de auth dela responde primeiro.
+  app.route("/api/platform/billing", cobranca.routers.platform);
+  app.route("/api/platform", identidade.routers.platform);
+  app.route("/api/admin/usuarios", identidade.routers.adminUsuarios);
+  app.route("/api/admin/roles", identidade.routers.adminRoles);
+  app.route("/api/admin/permissoes", identidade.routers.adminPermissoes);
+  app.route("/api/admin/auditoria", identidade.routers.adminAuditoria);
   app.route("/api/admin", chamada.routers.admin);
   app.route("/api/dashboard", chamada.routers.dashboard);
   app.route("/api/analytics", chamada.routers.analytics);
-  // Público, sem authMiddleware
+  app.route("/api/live", chamada.routers.live);
+  // Webhook do Stripe: SEM authMiddleware (autentica pela assinatura HMAC) e FORA do csrfOriginGuard (servidor-a-servidor, sem cookie). /api/webhooks NUNCA entra
+  // na lista de CSRF acima (architecture.test.ts garante).
+  app.route("/api/webhooks/stripe", cobranca.routers.webhookStripe);
+  // Público, sem authMiddleware (a empresa vem do recurso: /e/:empresa/..., token do agendamento, código curto do convite)
   app.route("/api/public/captacao", captacao.routers.public);
 
   // Global Error Handler

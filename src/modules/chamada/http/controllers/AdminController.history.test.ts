@@ -8,16 +8,12 @@ const ticketModelMock = { findById: vi.fn(), markOldAsLost: vi.fn() };
 vi.mock("../../infra/Ticket.ts", () => ({ TicketModel: ticketModelMock }));
 vi.mock("../../../../platform/db/prisma.ts", () => ({ db: () => prismaMock }));
 vi.mock("../../infra/realtime/websocket.ts", () => ({ broadcastUpdate: vi.fn(), isOperatorConnected: vi.fn() }));
-vi.mock("../../../../platform/auth/authMiddleware.ts", () => ({
-  default: async (c: any, next: any) => {
-    c.set("user", { id: 1 });
-    c.set("authToken", `h.${Buffer.from(JSON.stringify({ groups_ids: [3] })).toString("base64url")}.s`);
-    await next();
-  },
+vi.mock("../../../../platform/auth/authMiddleware.ts", async () => ({
+  default: (await import("../../../../test/fakeAuth.ts")).barramentoLinksAuthMiddleware,
 }));
 
 const admin = (await import("../routes/admin.ts")).default;
-const { clearAdminCache } = await import("../../../../platform/auth/requireAdmin.ts");
+const { clearAdminCache } = await import("../../../../platform/auth/providers/barramentoPermissions.ts");
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -138,6 +134,23 @@ describe("GET /api/admin/tickets - summary", () => {
     prismaMock.ticketEvent.findMany.mockResolvedValue([]);
     expect((await get("/tickets?unitId=3")).status).toBe(200);
     expect(prismaMock.ticket.findMany.mock.calls[0][0].where.unitId).toBe(3);
+  });
+
+  it("serviceId invalido => 400 sem consultar; valido filtra por servico", async () => {
+    for (const v of ["0", "", "abc", "1.5", "-2"]) {
+      expect((await get(`/tickets?serviceId=${v}`)).status, v).toBe(400);
+    }
+    expect(prismaMock.ticket.findMany).not.toHaveBeenCalled();
+    prismaMock.ticketEvent.findMany.mockResolvedValue([]);
+    expect((await get("/tickets?serviceId=4")).status).toBe(200);
+    expect(prismaMock.ticket.findMany.mock.calls[0][0].where.serviceId).toBe(4);
+  });
+
+  it("a busca tambem procura pelo nome do usuario (sem diferenciar caixa)", async () => {
+    prismaMock.ticketEvent.findMany.mockResolvedValue([]);
+    await get("/tickets?search=maria");
+    const where = prismaMock.ticket.findMany.mock.calls[0][0].where;
+    expect(where.OR).toContainEqual({ customerName: { contains: "maria", mode: "insensitive" } });
   });
 
   it("page*limit limitado a 10000: page acima do teto e reduzida a ultima pagina alcancavel", async () => {

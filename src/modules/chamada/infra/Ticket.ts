@@ -2,6 +2,7 @@ import { Prisma } from "@prisma/client";
 import { db } from "../../../platform/db/prisma.ts";
 import { getStartOfToday } from "../domain/dateUtils";
 import { TicketEventRecorder } from "../application/TicketEventRecorder.ts";
+import { currentEmpresaId } from "../../../platform/tenant/tenantContext.ts";
 
 const OPEN_STATUSES = ["waiting", "called", "paused", "in_service"];
 const LOST_CHUNK_SIZE = 500;
@@ -43,6 +44,7 @@ export class TicketModel {
       await client.$executeRaw`
       UPDATE "tickets" SET "customer_name" = NULL
       WHERE "customer_name" IS NOT NULL ${age}
+        AND "empresa_operadora_id" = ${currentEmpresaId()}
         AND "id" IN (${Prisma.join(ids)})`,
     );
   }

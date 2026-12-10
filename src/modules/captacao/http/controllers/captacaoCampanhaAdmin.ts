@@ -1,4 +1,5 @@
 import * as service from "../../application/captacaoCampanhaAdmin.ts";
+import * as invite from "../../application/captacaoConvite.ts";
 import { withCaptacaoErrors, readJson } from "../../application/captacaoErrors.ts";
 import { actor, idParam } from "./captacaoAdmin.ts";
 
@@ -30,4 +31,11 @@ export const CaptacaoCampanhaAdminController = {
   generateAgenda: withCaptacaoErrors(async (c) =>
     c.json(await service.generateCampaignAgenda(idParam(c), await readJson(c), actor(c)), 201),
   ),
+
+  /** Convite da campanha fechada (só gestão; o service confere de novo). */
+  getInvite: withCaptacaoErrors(async (c) => c.json(await invite.getCampaignInvite(idParam(c), actor(c)))),
+
+  rotateInvite: withCaptacaoErrors(async (c) => c.json(await invite.rotateCampaignInvite(idParam(c), actor(c)))),
+
+  sendInviteEmail: withCaptacaoErrors(async (c) => c.json(await invite.sendCampaignInviteEmail(idParam(c), actor(c)), 202)),
 };

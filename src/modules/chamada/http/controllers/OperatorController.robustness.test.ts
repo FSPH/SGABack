@@ -28,6 +28,9 @@ const prismaMock: any = {
   $queryRawUnsafe: vi.fn(),
   priorityType: { findMany: vi.fn(async () => []) },
   roomCancelReason: { findFirst: vi.fn() },
+  serviceCancelReason: { findFirst: vi.fn(), findMany: vi.fn() },
+  workflowStepRoom: { findFirst: vi.fn() },
+  ticketEvent: { findMany: vi.fn(async () => []) },
 };
 const settingsMock = { getAll: vi.fn() };
 
@@ -40,16 +43,8 @@ vi.mock("../../application/TicketEventRecorder.ts", () => ({ TicketEventRecorder
 vi.mock("../../infra/Workflow.ts", () => ({ WorkflowModel: workflowMock }));
 vi.mock("../../../../platform/db/prisma.ts", () => ({ db: () => prismaMock }));
 vi.mock("../../application/SettingsService.ts", () => ({ SettingsService: settingsMock }));
-vi.mock("../../../../platform/auth/authMiddleware.ts", () => ({
-  default: async (c: any, next: any) => {
-    const raw = c.req.header("x-user");
-    if (raw) c.set("user", JSON.parse(raw));
-    await next();
-  },
-}));
-vi.mock("../../../../platform/auth/requireAdmin.ts", () => ({
-  requireAppAccess: (_c: any, next: any) => next(),
-  default: async (_c: any, next: any) => next(),
+vi.mock("../../../../platform/auth/authMiddleware.ts", async () => ({
+  default: (await import("../../../../test/fakeAuth.ts")).fakeAuthMiddleware,
 }));
 
 const operatorRoutes = (await import("../routes/operator.ts")).default;
@@ -586,6 +581,49 @@ describe("13. getState: visibilidade de senhas ausentes", () => {
     expect(body.history[0]).toMatchObject({ is_priority: 1, priority_type: "scheduled", priority_name: "Agendado", priority_emoji: null });
     expect(body.queue[0]).toMatchObject({ priority_name: "outro" });
     expect(body.queue[1]).toMatchObject({ is_priority: 0, priority_type: null, priority_name: null });
+  });
+
+  it("histórico traz o motivo catalogado do encerramento (cancelada/inapta) e usa o mais recente", async () => {
+    workflowMock.getRoomSteps.mockResolvedValue([]);
+    const mk = (id: number, status: string) => ({
+      id, ticketNumber: `D${id}`, isPriority: false, priorityType: null, status, service: { name: "S", color: "#111" }, createdAt: new Date(),
+    });
+    prismaMock.ticket.findMany
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([mk(1, "cancelled"), mk(2, "finished")])
+      .mockResolvedValueOnce([]);
+    prismaMock.$queryRawUnsafe.mockResolvedValue([{ avg_seconds: 0 }]);
+    prismaMock.ticket.count.mockResolvedValue(0);
+    prismaMock.ticketEvent.findMany.mockResolvedValue([
+      { ticketId: 1, reason: "Usuário desistiu" },
+      { ticketId: 1, reason: "Motivo antigo" },
+    ]);
+    const body = await (await get("/state?room_id=1")).json();
+    expect(prismaMock.ticketEvent.findMany.mock.calls[0][0].where.ticketId).toEqual({ in: [1] });
+    expect(body.history[0].finish_reason).toBe("Usuário desistiu");
+    expect(body.history[1].finish_reason).toBeNull();
+  });
+
+  it("next_ticket_id segue a regra do 'Chamar próximo': prioridade primeiro e alternância força a normal", async () => {
+    workflowMock.getRoomSteps.mockResolvedValue([]);
+    prismaMock.$queryRawUnsafe.mockResolvedValue([{ avg_seconds: 0 }]);
+    prismaMock.ticket.count.mockResolvedValue(0);
+    const mk = (id: number, isPriority: boolean) => ({
+      id, ticketNumber: `Q${id}`, isPriority, priorityType: null, status: "waiting", service: { name: "S", color: "#111" }, createdAt: new Date(),
+    });
+    const queue = [mk(1, true), mk(2, false)];
+
+    prismaMock.ticket.findMany.mockResolvedValueOnce([]).mockResolvedValueOnce([]).mockResolvedValueOnce(queue);
+    expect((await (await get("/state?room_id=1")).json()).next_ticket_id).toBe(1);
+
+    roomModelMock.findById.mockResolvedValue({ ...ROOM, priorityAlternationCount: 1 });
+    prismaMock.ticket.findMany
+      .mockResolvedValueOnce([]).mockResolvedValueOnce([]).mockResolvedValueOnce(queue)
+      .mockResolvedValueOnce([{ isPriority: true }]);
+    expect((await (await get("/state?room_id=1")).json()).next_ticket_id).toBe(2);
+
+    prismaMock.ticket.findMany.mockResolvedValue([]);
+    expect((await (await get("/state?room_id=1")).json()).next_ticket_id).toBeNull();
   });
 
   it("sala inativa/inexistente -> 404; sem room_id -> 400; sem operador -> 401", async () => {

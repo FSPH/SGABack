@@ -1,6 +1,8 @@
 import type { Prisma } from "@prisma/client";
 import { db } from "../../../platform/db/prisma.ts";
 import { uniqueIds } from "../domain/ids.ts";
+import { NotFoundError } from "../../../platform/http/clientError.ts";
+import { assertTenantRefs } from "./tenantRefs.ts";
 
 export class ServiceModel {
   static async findAll() {
@@ -19,10 +21,12 @@ export class ServiceModel {
   }
 
   static async create(data: any) {
+    await assertTenantRefs({ unit: [data.unitId] });
     return db().service.create({ data });
   }
 
   static async update(id: number, data: any) {
+    await assertTenantRefs({ unit: [data.unitId] });
     return db().service.update({ where: { id }, data });
   }
 
@@ -32,7 +36,7 @@ export class ServiceModel {
 
   static async toggleActive(id: number) {
     const service = await this.findById(id);
-    if (!service) throw new Error("Service not found");
+    if (!service) throw new NotFoundError("Serviço não encontrado");
     return db().service.update({ 
       where: { id }, 
       data: { isActive: !service.isActive } 
@@ -49,6 +53,7 @@ export class ServiceModel {
 
   /** Substitui as salas do serviço (sem repetição: UNIQUE (service_id, room_id) no banco). */
   static async setRooms(serviceId: number, roomIds: number[]) {
+    await assertTenantRefs({ service: [serviceId], room: roomIds });
     return db().$transaction([
       db().serviceRoom.deleteMany({ where: { serviceId } }),
       db().serviceRoom.createMany({

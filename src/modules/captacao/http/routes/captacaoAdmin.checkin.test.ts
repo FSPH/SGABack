@@ -7,23 +7,10 @@ import { NOW } from "../../../../test/captacaoFixtures.ts";
 // Auth/RBAC simulados (nível por teste); o guard real está em captacaoAdmin.rbac.test.ts.
 let prismaMock: any = createPrismaMock();
 vi.mock("../../../../platform/db/prisma.ts", () => ({ db: () => prismaMock }));
-vi.mock("../../../../platform/auth/authMiddleware.ts", () => ({
-  default: async (c: any, next: any) => {
-    c.set("user", { id: 42 });
-    await next();
-  },
+vi.mock("../../../../platform/auth/authMiddleware.ts", async () => ({
+  default: (await import("../../../../test/fakeAuth.ts")).fakeUserAuth(42, () => (guard.level === "gestao" ? undefined : ["captacao.atendimento"])),
 }));
 const guard = vi.hoisted(() => ({ level: "gestao" as "gestao" | "atendimento" }));
-vi.mock("../../../../platform/auth/requireAdmin.ts", () => ({
-  default: async (_c: any, next: any) => next(),
-}));
-vi.mock("../captacaoAuth.ts", () => ({
-  requireCaptacao: async (_c: any, next: any) => next(),
-  requireCaptacaoByLevel: () => async (c: any, next: any) => {
-    c.set("captacaoLevel", guard.level);
-    await next();
-  },
-}));
 const recorder = vi.hoisted(() => ({ record: vi.fn(async (_e: unknown) => {}) }));
 const broadcastUpdate = vi.hoisted(() => vi.fn(async (..._a: unknown[]) => {}));
 vi.mock("../../../chamada/application/TicketEventRecorder.ts", () => ({ TicketEventRecorder: recorder }));
@@ -113,7 +100,7 @@ describe("check-in: COMPARECEU emite a senha", () => {
 
   it("auditoria SET_ATTENDANCE leva só o id da senha em details (sem nome ou outro dado pessoal)", async () => {
     await patch("COMPARECEU");
-    expect(auditRows()).toEqual([{ userId: 42, action: "SET_ATTENDANCE", agendaId: 1, agendamentoId: 5, details: { ticketId: 77 }, at: NOW }]);
+    expect(auditRows()).toEqual([{ empresaOperadoraId: 1, userId: 42, action: "SET_ATTENDANCE", agendaId: 1, agendamentoId: 5, details: { ticketId: 77 }, at: NOW }]);
     expect(JSON.stringify(auditRows())).not.toContain("Maria");
     expect(JSON.stringify(recorder.record.mock.calls)).not.toContain("Maria");
   });
@@ -176,7 +163,7 @@ describe("check-in: FALTOU não gera senha", () => {
     expect(await res.json()).toEqual({ id: 5, status: "FALTOU" });
     expect(prismaMock.service.findUnique).not.toHaveBeenCalled();
     expect(prismaMock.ticket.create).not.toHaveBeenCalled();
-    expect(auditRows()).toEqual([{ userId: 42, action: "SET_ATTENDANCE", agendaId: 1, agendamentoId: 5, at: NOW }]);
+    expect(auditRows()).toEqual([{ empresaOperadoraId: 1, userId: 42, action: "SET_ATTENDANCE", agendaId: 1, agendamentoId: 5, at: NOW }]);
   });
 
   it("gestão COMPARECEU -> FALTOU não apaga nem cancela a senha", async () => {

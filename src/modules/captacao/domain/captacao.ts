@@ -89,6 +89,13 @@ export const LIMITS = {
     /** Página máxima da listagem de campanhas. */
     pageMax: 100,
   },
+  /** Metas personalizadas/situações por campanha (teto de perguntas; o resto dos limites vive em captacaoMetas.GOAL_LIMITS). */
+  campaignGoals: { metasMax: 10, situacoesMax: 10 },
+  /** Tipos de ação (espelham o CHECK da migration 20261206000001_captacao_tipos_acao). */
+  actionType: {
+    nome: { min: 2, max: 60 },
+    descricao: 300,
+  },
   /** Parceiros (espelham os CHECKs da migration 20261110000001_captacao_parceiros). O endereço usa os mesmos limites da campanha. */
   partner: {
     name: { min: 2, max: 120 },
@@ -106,6 +113,19 @@ export const LIMITS = {
 } as const;
 
 // ─── Primitivos ─────────────────────────────────────────────────────────────
+
+/**
+ * Chave de unicidade de um nome editável (name_key de parceiros e tipos de ação): sem acento, minúsculas, espaços colapsados
+ * e aparados. "  Hospital  SÃO Lucas " e "hospital sao lucas" são o MESMO nome. Fonte única: o back grava e compara só por aqui.
+ */
+export function normalizeNameKey(name: string): string {
+  return name
+    .normalize("NFD")
+    .replace(/\p{M}/gu, "")
+    .toLowerCase()
+    .replace(/\s+/g, " ")
+    .trim();
+}
 
 const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -396,6 +416,18 @@ export function consentTextErrors(a: {
   return errors;
 }
 
+/**
+ * Cláusula SUGERIDA para o texto de consentimento de saúde GLOBAL quando a campanha faz perguntas (metas/situações): o texto
+ * aprovado pelo jurídico deve citar as perguntas da campanha. O texto vigente é imutável (versão nova via Admin > Configurações
+ * ou `captacao:consent-seed`); o código só confere a presença da citação e avisa, nunca altera o texto aprovado.
+ */
+export const HEALTH_CONSENT_CAMPAIGN_CLAUSE =
+  "Também podemos fazer perguntas da campanha (ex.: situação e tipo sanguíneo), usadas apenas em contagem agregada, sem identificar você. Responder é opcional: você pode escolher \"Prefiro não informar\".";
+
+/** O texto de saúde cita as "perguntas da campanha"? (sem acento/caixa; conferência de presença, não de conteúdo jurídico). */
+export const healthTextCoversCampaignQuestions = (text: string | null | undefined): boolean =>
+  text != null && normalizeNameKey(text).includes("perguntas da campanha");
+
 // ─── Consentimento global (Admin > Configurações) ───────────────────────────
 
 /** Teto de cada texto global (espelha captacao_global_consent_versions_sha_check). */
@@ -671,6 +703,17 @@ export const AnswerValueSchema = z.union([
 ]);
 export type AnswerValue = z.infer<typeof AnswerValueSchema>;
 
+/** `campaignAnswers` do POST público: meta -> id da opção escolhida; situação -> marcada (true) ou não. Valor é validado contra as perguntas em captacaoMetas. */
+export const CampaignAnswersSchema = z
+  .object({
+    metas: z.record(z.string().regex(/^\d{1,9}$/), z.number().int().min(1).max(2_147_483_647)).default({}),
+    situacoes: z.record(z.string().regex(/^\d{1,9}$/), z.boolean()).default({}),
+  })
+  .refine(
+    (a) => Object.keys(a.metas).length <= LIMITS.campaignGoals.metasMax && Object.keys(a.situacoes).length <= LIMITS.campaignGoals.situacoesMax,
+    "Respostas demais",
+  );
+
 export type PublicAppointmentOptions = {
   /** Agenda com questionário publicado: exige `healthConsent: true` (consentimento específico de saúde). */
   requiresHealthConsent?: boolean;
@@ -690,6 +733,8 @@ export function buildPublicAppointmentSchema(requiredFields: RequiredFields, opt
       .record(z.string().max(50), AnswerValueSchema)
       .refine((a) => Object.keys(a).length <= LIMITS.questionsMax, "Respostas demais")
       .default({}),
+    /** Respostas às perguntas de meta/situação da campanha (só existem em agenda de campanha; ver captacaoMetas). */
+    campaignAnswers: CampaignAnswersSchema.optional(),
     consent: z.literal(true, { errorMap: () => ({ message: "É necessário aceitar o aviso de privacidade" }) }),
     consentVersion: z.string().trim().min(1).max(40),
     healthConsent: opts.requiresHealthConsent

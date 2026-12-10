@@ -1,5 +1,6 @@
 import type { Prisma } from "@prisma/client";
 import { db } from "../../../platform/db/prisma.ts";
+import { currentEmpresaId } from "../../../platform/tenant/tenantContext.ts";
 import type { Client } from "./CaptacaoAgenda.ts";
 
 export type AuditEntry = {
@@ -16,8 +17,10 @@ export type AuditEntry = {
 export class CaptacaoAuditLogModel {
   static async record(entries: AuditEntry[], client: Client = db()) {
     if (entries.length === 0) return 0;
+    const empresaOperadoraId = currentEmpresaId();
     const { count } = await client.captacaoAuditLog.createMany({
       data: entries.map((e) => ({
+        empresaOperadoraId,
         userId: e.userId,
         action: e.action,
         agendaId: e.agendaId ?? null,

@@ -189,7 +189,7 @@ describe("RoomModel.claim", () => {
     expect(sqls[0]).toContain("pg_advisory_xact_lock");
     // pg_advisory_xact_lock devolve `void`: o Prisma não desserializa essa coluna em $queryRaw (500 em prod), então o SELECT faz cast.
     expect(sqls[0]).toContain("::text");
-    expect(dbMock.$queryRaw.mock.calls[0][1]).toBe(30); // serializa claims do MESMO operador
+    expect(dbMock.$queryRaw.mock.calls[0].slice(1)).toEqual([1, 30]); // serializa claims do MESMO operador, por (empresa, operador)
     expect(sqls[1]).toContain("FOR UPDATE");
   });
 
