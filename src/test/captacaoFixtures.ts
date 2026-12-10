@@ -218,3 +218,28 @@ export function campanhaRow(overrides: Record<string, unknown> = {}) {
     ...overrides,
   };
 }
+
+export function parceiroRow(overrides: Record<string, unknown> = {}) {
+  return {
+    id: 5,
+    empresaOperadoraId: 1,
+    name: "Hospital São Lucas",
+    nameKey: "hospital-sao-lucas",
+    logoUrl: "https://cdn.example/logo.png" as string | null,
+    cnpj: null as string | null,
+    coordinatorName: "Ana Silva" as string | null,
+    coordinatorEmail: "ana@example.com" as string | null,
+    coordinatorPhone: null as string | null,
+    addressLine: null as string | null,
+    addressNumber: null as string | null,
+    addressComplement: null as string | null,
+    district: null as string | null,
+    city: null as string | null,
+    state: null as string | null,
+    zip: null as string | null,
+    active: true,
+    createdAt: NOW,
+    updatedAt: NOW,
+    ...overrides,
+  };
+}
