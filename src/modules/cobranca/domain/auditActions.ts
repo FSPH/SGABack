@@ -9,6 +9,10 @@ export const COBRANCA_AUDIT_ACTION = {
   ISENCAO_DEFINIDA: "conta.isencao_definida",
   TRIAL_DEFINIDO: "conta.trial_definido",
   CONTA_REAVALIADA: "conta.reavaliada",
+  MODULO_SINCRONIZADO: "modulo.sincronizado",
+  CONTA_RECONCILIADA: "conta.reconciliada",
+  ASSINATURA_CHECKOUT_INICIADO: "assinatura.checkout_iniciado",
+  ASSINATURA_MODULOS_ALTERADOS: "assinatura.modulos_alterados",
 } as const;
 
 export type CobrancaAuditAction = (typeof COBRANCA_AUDIT_ACTION)[keyof typeof COBRANCA_AUDIT_ACTION];

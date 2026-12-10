@@ -1,5 +1,5 @@
 /**
- * /api/platform/billing/*: catálogo de módulos, preços e régua de inadimplência (super-admin). Guard único: plataforma.cobranca.gerir
+ * /api/platform/billing/*: catálogo de módulos (+ sincronização com o Stripe), preços, régua de inadimplência, contas e reconciliação (super-admin). Guard único: plataforma.cobranca.gerir
  * (platformOnly: só o super-admin possui). Montado em app.ts ANTES de /api/platform da identidade. Nada aqui bloqueia o acesso de ninguém.
  */
 import { Hono } from "hono";
@@ -16,7 +16,7 @@ import { contasQuery, isencaoBody, moduloCreateBody, moduloUpdateBody, motivoBod
 import { authOf, h, parseBody } from "../support.ts";
 
 export function createPlatformBillingRouter(services: CobrancaServices) {
-  const { catalogo, regua, contas } = services;
+  const { catalogo, regua, contas, reconciliacao } = services;
   const router = new Hono();
   router.use("*", bodyLimit({ maxSize: 32 * 1024, onError: (c) => c.json({ error: "Corpo excede o limite", code: "PAYLOAD_TOO_LARGE" }, 413) }));
   router.use("*", authMiddleware, requirePermission(COBRANCA_PERMISSION.PLATAFORMA_COBRANCA_GERIR));
@@ -42,6 +42,8 @@ export function createPlatformBillingRouter(services: CobrancaServices) {
     const criado = await catalogo.novoPreco(atorId(c), moduloId(c), await parseBody<{ amountCents: number; motivo: string | null }>(c, precoCreateBody));
     return c.json(precoDto(criado), 201);
   }));
+
+  router.post("/modulos/:id/sincronizar", requireNumericId, h(async (c) => c.json(moduloDto(await catalogo.sincronizar(atorId(c), moduloId(c))))));
 
   router.get("/regua", h(async (c) => c.json(await regua.obterGlobal())));
 
@@ -74,6 +76,8 @@ export function createPlatformBillingRouter(services: CobrancaServices) {
     const r = await contas.reavaliar(atorId(c), moduloId(c));
     return c.json({ accessState: r.conta.accessState, estadoAnterior: r.estadoAnterior, mudou: r.mudou, diasDeAtraso: r.avaliacao.diasDeAtraso, motivo: r.avaliacao.motivo });
   }));
+
+  router.post("/empresas/:id/reconciliar", requireNumericId, h(async (c) => c.json(await reconciliacao.reconciliar(atorId(c), moduloId(c)))));
 
   router.get("/empresas/:id/regua", requireNumericId, h(async (c) => c.json({ override: await regua.obterOverride(moduloId(c)) })));
 

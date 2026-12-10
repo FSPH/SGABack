@@ -128,3 +128,19 @@ it("corpo acima do limite => 413", async () => {
   const r = await ok("POST", "/modulos", { code: "x1", nome: "Nome", descricao: "d".repeat(40_000) });
   expect(r.status).toBe(413);
 });
+
+describe("sincronização com o Stripe e reconciliação (super-admin)", () => {
+  it("exigem plataforma.cobranca.gerir (403 sem ela, mesmo com assinatura.gerir)", async () => {
+    for (const [m, p] of [["POST", "/modulos/1/sincronizar"], ["POST", "/empresas/1/reconciliar"]]) {
+      expect((await call(m, p, { perms: "assinatura.gerir,assinatura.ler" })).status, `${m} ${p}`).toBe(403);
+      expect((await call(m, p, { perms: "" })).status, `${m} ${p}`).toBe(403);
+    }
+    expect((await ok("POST", "/modulos/abc/sincronizar")).status).toBe(400);
+    expect((await ok("POST", "/empresas/0/reconciliar")).status).toBe(400);
+  });
+
+  it("sem integração (gateway nulo) => 503 nas duas", async () => {
+    expect((await ok("POST", "/modulos/1/sincronizar")).status).toBe(503);
+    expect((await ok("POST", "/empresas/1/reconciliar")).status).toBe(503);
+  });
+});

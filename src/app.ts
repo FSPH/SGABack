@@ -71,6 +71,8 @@ export function createApp() {
   // Captação ANTES de /api/admin: a cadeia de auth dela (authMiddleware + guards por permissão da Captação)
   // responde primeiro e não herda os guards por permissão do router admin da Chamada.
   app.route("/api/admin/captacao", captacao.routers.admin);
+  // Assinatura da própria empresa (assinatura.ler/gerir; empresaId só do token) ANTES de /api/admin. Coberta pelo csrfOriginGuard de /api/admin/*.
+  app.route("/api/admin/assinatura", cobranca.routers.assinatura);
   // Identidade (só respondem com AUTH_MODE=local): auth, plataforma (super-admin) e administração da empresa. Também ANTES de /api/admin.
   app.route("/api/auth", identidade.routers.auth);
   // Cobrança (super-admin: catálogo de módulos, preços e régua; plataforma.cobranca.gerir) ANTES de /api/platform: a cadeia de auth dela responde primeiro.
@@ -84,6 +86,9 @@ export function createApp() {
   app.route("/api/dashboard", chamada.routers.dashboard);
   app.route("/api/analytics", chamada.routers.analytics);
   app.route("/api/live", chamada.routers.live);
+  // Webhook do Stripe: SEM authMiddleware (autentica pela assinatura HMAC) e FORA do csrfOriginGuard (servidor-a-servidor, sem cookie). /api/webhooks NUNCA entra
+  // na lista de CSRF acima (architecture.test.ts garante).
+  app.route("/api/webhooks/stripe", cobranca.routers.webhookStripe);
   // Público, sem authMiddleware (a empresa vem do recurso: /e/:empresa/..., token do agendamento, código curto do convite)
   app.route("/api/public/captacao", captacao.routers.public);
 

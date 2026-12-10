@@ -25,7 +25,7 @@ chamada.bootChecks();
 captacao.bootChecks();
 // Identidade: com AUTH_MODE=local exige AUTH_JWT_SECRET (>= 32 bytes; sem ele o processo não sobe) e sincroniza o catálogo de permissões.
 await identidade.bootChecks();
-// Cobrança: lê/valida COBRANCA_ENABLED e BILLING_TIMEZONE (sem gate de acesso na fatia 1).
+// Cobrança: valida COBRANCA_ENABLED, BILLING_TIMEZONE e STRIPE_*/BILLING_PUBLIC_BASE_URL (aborta o boot se ligada sem chaves ou com sk_live_ fora de produção).
 cobranca.bootChecks();
 
 const app = createApp();

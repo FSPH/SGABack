@@ -1481,6 +1481,8 @@ model BillingModule {
   permissionModules String[] @default([]) @map("permission_modules")
   ativo             Boolean  @default(true)
   ordem             Int      @default(0)
+  stripeProductId   String?  @unique @map("stripe_product_id")
+  stripeSyncError   String?  @map("stripe_sync_error")
   createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt         DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
@@ -1492,15 +1494,17 @@ model BillingModule {
 
 /// Preço VERSIONADO e IMUTÁVEL: mudou o preço = linha nova (a anterior só perde `isCurrent`). Uma única `isCurrent` por módulo (índice parcial).
 model BillingModulePrice {
-  id          Int      @id @default(autoincrement())
-  moduleId    Int      @map("module_id")
-  amountCents Int      @map("amount_cents")
-  currency    String   @default("brl")
-  interval    String   @default("month")
-  isCurrent   Boolean  @default(true) @map("is_current")
-  motivo      String?
-  createdBy   Int?     @map("created_by")
-  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  id              Int      @id @default(autoincrement())
+  moduleId        Int      @map("module_id")
+  amountCents     Int      @map("amount_cents")
+  currency        String   @default("brl")
+  interval        String   @default("month")
+  isCurrent       Boolean  @default(true) @map("is_current")
+  motivo          String?
+  createdBy       Int?     @map("created_by")
+  stripePriceId   String?  @unique @map("stripe_price_id")
+  stripeSyncError String?  @map("stripe_sync_error")
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
 
   module BillingModule             @relation(fields: [moduleId], references: [id], onDelete: Restrict)
   items  BillingSubscriptionItem[]
@@ -1547,6 +1551,8 @@ model BillingSubscription {
   trialEnd             DateTime? @map("trial_end") @db.Timestamptz(3)
   cancelAtPeriodEnd    Boolean   @default(false) @map("cancel_at_period_end")
   canceledAt           DateTime? @map("canceled_at") @db.Timestamptz(3)
+  collectionMethod     String?   @map("collection_method")
+  stripeUpdatedAt      DateTime? @map("stripe_updated_at") @db.Timestamptz(3)
   livemode             Boolean   @default(false)
   createdAt            DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt            DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
@@ -1561,15 +1567,16 @@ model BillingSubscription {
 
 /// Módulo contratado, com a VERSÃO de preço contratada (`priceId`): mudar o preço do catálogo não reescreve o item.
 model BillingSubscriptionItem {
-  id                       Int      @id @default(autoincrement())
-  subscriptionId           Int      @map("subscription_id")
-  moduleId                 Int      @map("module_id")
-  priceId                  Int      @map("price_id")
-  stripeSubscriptionItemId String?  @unique @map("stripe_subscription_item_id")
-  stripePriceId            String?  @map("stripe_price_id")
-  quantity                 Int      @default(1)
-  createdAt                DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt                DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+  id                       Int       @id @default(autoincrement())
+  subscriptionId           Int       @map("subscription_id")
+  moduleId                 Int       @map("module_id")
+  priceId                  Int       @map("price_id")
+  stripeSubscriptionItemId String?   @unique @map("stripe_subscription_item_id")
+  stripePriceId            String?   @map("stripe_price_id")
+  quantity                 Int       @default(1)
+  pendingRemovalAt         DateTime? @map("pending_removal_at") @db.Timestamptz(3)
+  createdAt                DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt                DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   subscription BillingSubscription @relation(fields: [subscriptionId], references: [id], onDelete: Restrict)
   module       BillingModule       @relation(fields: [moduleId], references: [id], onDelete: Restrict)
@@ -1595,6 +1602,7 @@ model BillingInvoice {
   periodStart      DateTime? @map("period_start") @db.Timestamptz(3)
   periodEnd        DateTime? @map("period_end") @db.Timestamptz(3)
   hostedInvoiceUrl String?   @map("hosted_invoice_url")
+  stripeUpdatedAt  DateTime? @map("stripe_updated_at") @db.Timestamptz(3)
   livemode         Boolean   @default(false)
   createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt        DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
@@ -1612,6 +1620,8 @@ model BillingStripeEvent {
   id            BigInt    @id @default(autoincrement())
   stripeEventId String    @unique @map("stripe_event_id")
   type          String
+  /// RECEIVED | PROCESSED | FAILED | IGNORED (CHECK no banco)
+  status        String    @default("RECEIVED")
   livemode      Boolean   @default(false)
   payload       Json
   receivedAt    DateTime  @default(now()) @map("received_at") @db.Timestamptz(3)

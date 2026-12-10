@@ -8,6 +8,8 @@
  * - dbUnscoped() (client sem filtro de tenant) só em identidade/infra, cobranca/infra, platform/tenant|db, resolvers públicos revisados e scripts (allowlist abaixo);
  * - raw SQL ($queryRaw/$executeRaw/Prisma.sql) sobre tabela escopada por tenant cita `empresa_operadora_id` ou o marcador `tenant-ok` (abaixo);
  * - só src/app.ts e src/index.ts importam modules/<m>/index.ts (composição);
+ * - o SDK `stripe` só é importado em modules/cobranca/infra/StripeGateway.ts (Adapter da porta PaymentGateway);
+ * - /api/webhooks (webhook do Stripe, autenticado por assinatura) nunca entra na lista de CSRF de app.ts;
  * - arquivos da Captação não usam os delegates Prisma / tabelas da Chamada (ticket, service, unit, operatorDirectory).
  *
  * Todo arquivo-fonte pertence a um dono (raiz, platform ou um módulo); sem baseline: qualquer violação falha.
@@ -403,5 +405,42 @@ describe("cobrança: pontos de registro da platform", () => {
       .filter((rel) => rel.startsWith("platform/billing/"))
       .flatMap((rel) => importsOf(readFileSync(join(SRC, rel), "utf8")).filter((spec) => /modules\/|prisma/.test(spec)).map((spec) => `${rel} -> ${spec}`));
     expect(viol).toEqual([]);
+  });
+});
+
+describe("cobrança: SDK do Stripe e webhook", () => {
+  /** Único arquivo de produção que pode importar o SDK. */
+  const STRIPE_GATEWAY = "modules/cobranca/infra/StripeGateway.ts";
+  const isStripeSdk = (spec: string) => spec === "stripe" || spec.startsWith("stripe/");
+
+  function stripeImportsOutsideGateway(files: ReadonlyArray<{ rel: string; code: string }>): string[] {
+    return files.filter(({ rel, code }) => rel !== STRIPE_GATEWAY && importsOf(code).some(isStripeSdk)).map(({ rel }) => rel).sort();
+  }
+
+  it("só o StripeGateway importa o SDK do Stripe (e ele de fato o importa)", () => {
+    const files = sourceFiles.map((rel) => ({ rel, code: readFileSync(join(SRC, rel), "utf8") }));
+    expect(stripeImportsOutsideGateway(files)).toEqual([]);
+    expect(files.find((f) => f.rel === STRIPE_GATEWAY)?.code).toMatch(/from "stripe"/);
+  });
+
+  it("o scanner acusa import do SDK fora do gateway (import, import type, subcaminho e dinâmico)", () => {
+    const got = stripeImportsOutsideGateway([
+      { rel: "modules/cobranca/application/a.ts", code: 'import Stripe from "stripe";' },
+      { rel: "modules/chamada/b.ts", code: "import type { Stripe } from 'stripe';" },
+      { rel: "platform/c.ts", code: 'import x from "stripe/cjs/stripe.core";' },
+      { rel: "app.ts", code: 'const s = await import("stripe");' },
+      { rel: "modules/cobranca/infra/StripeGateway.ts", code: 'import Stripe from "stripe";' },
+      { rel: "modules/cobranca/infra/ok.ts", code: 'import x from "./stripeModelos.ts"; import y from "stripe-fake-lib";' },
+    ]);
+    expect(got).toEqual(["app.ts", "modules/chamada/b.ts", "modules/cobranca/application/a.ts", "platform/c.ts"]);
+  });
+
+  it("app.ts: /api/webhooks fica FORA do csrfOriginGuard e monta o webhook sem authMiddleware", () => {
+    const app = readFileSync(join(SRC, "app.ts"), "utf8");
+    const csrfPrefixes = [...app.matchAll(/app\.use\(\s*"([^"]+)"\s*,\s*csrfOriginGuard\s*\)/g)].map((m) => m[1]);
+    expect(csrfPrefixes.length).toBeGreaterThan(3);
+    expect(csrfPrefixes.filter((p) => p.startsWith("/api/webhooks") || p === "/api/*" || p === "*")).toEqual([]);
+    expect(app).toMatch(/app\.route\("\/api\/webhooks\/stripe", cobranca\.routers\.webhookStripe\)/);
+    expect(app).not.toMatch(/app\.use\("\/api\/webhooks[^)]*authMiddleware/);
   });
 });

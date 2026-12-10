@@ -49,3 +49,17 @@ export const contasQuery = z.object({
   isenta: z.enum(["true", "false"]).optional(),
   busca: z.string().trim().max(80).optional(),
 }).strict();
+
+// ── empresa: /api/admin/assinatura (o empresaId NUNCA vem do corpo) ──
+const codigosDeModulo = z.array(z.string().trim().min(2).max(40)).min(1).max(20);
+
+export const checkoutBody = z.object({
+  modulos: codigosDeModulo,
+  metodo: z.enum(["cartao", "boleto_pix"]),
+  /** Só boleto/Pix: o Stripe envia a fatura mensal por e-mail. */
+  email: z.string().trim().email().max(254).optional(),
+}).strict();
+
+export const alterarModulosBody = z.object({ modulos: codigosDeModulo }).strict();
+
+export const alterarModulosQuery = z.object({ preview: z.enum(["true", "false"]).optional() }).strict();

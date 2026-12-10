@@ -2,6 +2,9 @@ import js from "@eslint/js";
 import globals from "globals";
 import tseslint from "typescript-eslint";
 
+/** O SDK do Stripe só entra por src/modules/cobranca/infra/StripeGateway.ts (Adapter da porta PaymentGateway). Repetido em cada bloco de no-restricted-imports (a regra não mescla). */
+const STRIPE_SDK = { paths: [{ name: "stripe", message: "o SDK do Stripe só é importado em modules/cobranca/infra/StripeGateway.ts" }], patterns: [{ group: ["stripe/*"], message: "o SDK do Stripe só é importado em modules/cobranca/infra/StripeGateway.ts" }] };
+
 export default tseslint.config(
   {
     // Arquivos e pastas ignorados
@@ -30,11 +33,17 @@ export default tseslint.config(
   },
   // ─── Fronteiras entre módulos (espelho estático de src/architecture.test.ts) ───
   {
+    // O SDK do Stripe só no StripeGateway (Adapter). Os blocos de módulo abaixo repetem STRIPE_SDK porque sobrescrevem esta regra.
+    files: ["**/*.ts"],
+    ignores: ["**/*.test.ts", "src/test/**", "src/modules/cobranca/infra/StripeGateway.ts"],
+    rules: { "no-restricted-imports": ["error", STRIPE_SDK] },
+  },
+  {
     // Infra comum não depende de módulo de negócio.
     files: ["src/platform/**/*.ts"],
     ignores: ["**/*.test.ts"],
     rules: {
-      "no-restricted-imports": ["error", { patterns: [{ group: ["**/modules/**"], message: "platform não importa modules/**" }] }],
+      "no-restricted-imports": ["error", { ...STRIPE_SDK, patterns: [...STRIPE_SDK.patterns, { group: ["**/modules/**"], message: "platform não importa modules/**" }] }],
     },
   },
   {
@@ -45,7 +54,9 @@ export default tseslint.config(
       "no-restricted-imports": [
         "error",
         {
+          ...STRIPE_SDK,
           patterns: [
+            ...STRIPE_SDK.patterns,
             { group: ["**/captacao/**"], message: "chamada não importa modules/captacao/**" },
             { group: ["**/identidade/**"], message: "chamada não importa modules/identidade/**" },
             { group: ["**/cobranca/**"], message: "chamada não importa modules/cobranca/**" },
@@ -62,7 +73,9 @@ export default tseslint.config(
       "no-restricted-imports": [
         "error",
         {
+          ...STRIPE_SDK,
           patterns: [
+            ...STRIPE_SDK.patterns,
             {
               group: ["**/chamada/**", "!**/chamada/public", "!**/chamada/public/**"],
               message: "captacao só importa da chamada via modules/chamada/public",
@@ -81,7 +94,7 @@ export default tseslint.config(
     rules: {
       "no-restricted-imports": [
         "error",
-        { patterns: [{ group: ["**/chamada/**", "**/captacao/**", "**/cobranca/**"], message: "identidade só importa platform/** (não importa chamada/captacao/cobranca)" }] },
+        { ...STRIPE_SDK, patterns: [...STRIPE_SDK.patterns, { group: ["**/chamada/**", "**/captacao/**", "**/cobranca/**"], message: "identidade só importa platform/** (não importa chamada/captacao/cobranca)" }] },
       ],
     },
   },
@@ -92,8 +105,15 @@ export default tseslint.config(
     rules: {
       "no-restricted-imports": [
         "error",
-        { patterns: [{ group: ["**/chamada/**", "**/captacao/**", "**/identidade/**"], message: "cobranca só importa platform/** (não importa chamada/captacao/identidade)" }] },
+        { ...STRIPE_SDK, patterns: [...STRIPE_SDK.patterns, { group: ["**/chamada/**", "**/captacao/**", "**/identidade/**"], message: "cobranca só importa platform/** (não importa chamada/captacao/identidade)" }] },
       ],
+    },
+  },
+  {
+    // O Adapter do Stripe: único que importa o SDK; mantém a fronteira de módulos da cobrança.
+    files: ["src/modules/cobranca/infra/StripeGateway.ts"],
+    rules: {
+      "no-restricted-imports": ["error", { patterns: [{ group: ["**/chamada/**", "**/captacao/**", "**/identidade/**"], message: "cobranca só importa platform/** (não importa chamada/captacao/identidade)" }] }],
     },
   },
   {

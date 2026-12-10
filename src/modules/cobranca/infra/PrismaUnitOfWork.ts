@@ -1,4 +1,7 @@
 import type { Repos, UnitOfWork } from "../application/ports.ts";
+import { PrismaAssinaturaRepository } from "./PrismaAssinaturaRepository.ts";
+import { PrismaFaturaRepository } from "./PrismaFaturaRepository.ts";
+import { PrismaStripeEventoRepository } from "./PrismaStripeEventoRepository.ts";
 import { PrismaAuditRepository } from "./PrismaAuditRepository.ts";
 import { PrismaContaRepository } from "./PrismaContaRepository.ts";
 import { PrismaFatosRepository } from "./PrismaFatosRepository.ts";
@@ -12,6 +15,7 @@ function createRepos(db: Db): Repos {
     catalogo: new PrismaCatalogoRepository(db), regua: new PrismaReguaRepository(db),
     auditoria: new PrismaAuditRepository(db),
     contas: new PrismaContaRepository(db), fatos: new PrismaFatosRepository(db), historico: new PrismaHistoricoRepository(db),
+    assinaturas: new PrismaAssinaturaRepository(db), faturas: new PrismaFaturaRepository(db), eventos: new PrismaStripeEventoRepository(db),
   };
 }
 

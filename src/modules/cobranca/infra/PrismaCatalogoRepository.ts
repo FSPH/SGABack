@@ -1,16 +1,16 @@
 import type { BillingModule, BillingModulePrice } from "@prisma/client";
 import { cobrancaError } from "../domain/errors.ts";
-import type { CatalogoRepository, ModuloComPreco, ModuloPatch, ModuloRecord, NovoModulo, NovoPreco, PrecoRecord } from "../application/ports.ts";
+import type { CatalogoRepository, ModuloComPreco, PrecoDoStripe, ModuloPatch, ModuloRecord, NovoModulo, NovoPreco, PrecoRecord } from "../application/ports.ts";
 import { isPrismaCode, type Db } from "./prismaDb.ts";
 
 const toModulo = (m: BillingModule): ModuloRecord => ({
   id: m.id, code: m.code, nome: m.nome, descricao: m.descricao, permissionModules: m.permissionModules, ativo: m.ativo, ordem: m.ordem,
-  createdAt: m.createdAt, updatedAt: m.updatedAt,
+  stripeProductId: m.stripeProductId, stripeSyncError: m.stripeSyncError, createdAt: m.createdAt, updatedAt: m.updatedAt,
 });
 
 const toPreco = (p: BillingModulePrice): PrecoRecord => ({
   id: p.id, moduloId: p.moduleId, amountCents: p.amountCents, currency: "brl", interval: "month", isCurrent: p.isCurrent,
-  motivo: p.motivo, createdBy: p.createdBy, createdAt: p.createdAt,
+  motivo: p.motivo, createdBy: p.createdBy, stripePriceId: p.stripePriceId, stripeSyncError: p.stripeSyncError, createdAt: p.createdAt,
 });
 
 const comPreco = (m: BillingModule & { prices: BillingModulePrice[] }): ModuloComPreco => ({
@@ -73,5 +73,25 @@ export class PrismaCatalogoRepository implements CatalogoRepository {
       if (isPrismaCode(e, "P2002")) throw cobrancaError.conflict("PRECO_CONCORRENTE", "O preço foi alterado por outra operação; tente novamente");
       throw e;
     }
+  }
+
+  async definirStripeProduct(moduloId: number, r: { productId: string } | { erro: string }): Promise<void> {
+    await this.db.billingModule.update({
+      where: { id: moduloId },
+      data: "productId" in r ? { stripeProductId: r.productId, stripeSyncError: null } : { stripeSyncError: r.erro },
+    });
+  }
+
+  async definirStripePrice(precoId: number, r: { priceId: string } | { erro: string }): Promise<void> {
+    await this.db.billingModulePrice.update({
+      where: { id: precoId },
+      data: "priceId" in r ? { stripePriceId: r.priceId, stripeSyncError: null } : { stripeSyncError: r.erro },
+    });
+  }
+
+  async findPrecosPorStripeIds(stripePriceIds: readonly string[]): Promise<PrecoDoStripe[]> {
+    if (stripePriceIds.length === 0) return [];
+    const rows = await this.db.billingModulePrice.findMany({ where: { stripePriceId: { in: [...stripePriceIds] } }, select: { id: true, moduleId: true, stripePriceId: true } });
+    return rows.map((r) => ({ precoId: r.id, moduloId: r.moduleId, stripePriceId: r.stripePriceId as string }));
   }
 }

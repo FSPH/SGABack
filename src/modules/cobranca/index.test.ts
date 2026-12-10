@@ -49,7 +49,7 @@ describe("módulo cobranca (composição)", () => {
 
   it("expõe o router montado por app.ts", async () => {
     const { routers } = await import("./index.ts");
-    expect(Object.keys(routers)).toEqual(["platform"]);
+    expect(Object.keys(routers)).toEqual(["platform", "assinatura", "webhookStripe"]);
   });
 
   it("bootChecks só registra a configuração (desligada por padrão) e lança com fuso inválido", async () => {
@@ -63,6 +63,32 @@ describe("módulo cobranca (composição)", () => {
       expect(log.mock.calls[0][0]).toContain("desligada");
       process.env.BILLING_TIMEZONE = "Marte/Olimpo";
       expect(() => bootChecks()).toThrow(/BILLING_TIMEZONE/);
+    } finally {
+      process.env = env;
+    }
+  });
+
+  it("bootChecks ABORTA com COBRANCA_ENABLED=true sem chaves e com sk_live_ fora de produção; com chaves de teste só loga (sem segredo)", async () => {
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    const env = { ...process.env };
+    try {
+      const { bootChecks } = await import("./index.ts");
+      process.env.COBRANCA_ENABLED = "true";
+      delete process.env.STRIPE_SECRET_KEY;
+      delete process.env.STRIPE_WEBHOOK_SECRET;
+      delete process.env.BILLING_PUBLIC_BASE_URL;
+      expect(() => bootChecks()).toThrow(/COBRANCA_ENABLED=true exige/);
+      process.env.STRIPE_SECRET_KEY = "sk_live_0123456789abcdef";
+      process.env.STRIPE_WEBHOOK_SECRET = "whsec_0123456789abcdef";
+      process.env.BILLING_PUBLIC_BASE_URL = "https://sga.exemplo.com.br";
+      process.env.NODE_ENV = "development";
+      expect(() => bootChecks()).toThrow(/sk_live_/);
+      process.env.STRIPE_SECRET_KEY = "sk_test_0123456789abcdef";
+      bootChecks();
+      const linha = String(log.mock.calls.at(-1)?.[0]);
+      expect(linha).toContain("ligada");
+      expect(linha).toContain("Stripe teste");
+      expect(linha).not.toMatch(/sk_test_|whsec_/);
     } finally {
       process.env = env;
     }

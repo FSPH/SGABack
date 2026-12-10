@@ -7,7 +7,8 @@ type Row = Prisma.BillingContaGetPayload<object>;
 
 const toRecord = (r: Row): ContaRecord => ({
   id: r.id, empresaId: r.empresaId, exempt: r.exempt, exemptReason: r.exemptReason, trialEndsAt: r.trialEndsAt, accessState: r.accessState as EstadoAcesso,
-  accessStateSince: r.accessStateSince, nextReviewAt: r.nextReviewAt, factsVerifiedAt: r.factsVerifiedAt, entitlementsVersion: r.entitlementsVersion, createdAt: r.createdAt,
+  accessStateSince: r.accessStateSince, nextReviewAt: r.nextReviewAt, factsVerifiedAt: r.factsVerifiedAt, entitlementsVersion: r.entitlementsVersion,
+  stripeCustomerId: r.stripeCustomerId, livemode: r.livemode, createdAt: r.createdAt,
 });
 
 const withEmpresa = { empresa: { select: { nome: true, slug: true, isActive: true } } } as const;
@@ -78,5 +79,24 @@ export class PrismaContaRepository implements ContaRepository {
 
   async reagendar(contaId: number, nextReviewAt: Date) {
     await this.db.billingConta.update({ where: { id: contaId }, data: { nextReviewAt } });
+  }
+
+  async findByStripeCustomerId(customerId: string) {
+    const r = await this.db.billingConta.findUnique({ where: { stripeCustomerId: customerId } });
+    return r ? toRecord(r) : null;
+  }
+
+  async definirStripeCustomer(contaId: number, customerId: string, livemode: boolean) {
+    const { count } = await this.db.billingConta.updateMany({ where: { id: contaId, stripeCustomerId: null }, data: { stripeCustomerId: customerId, livemode } });
+    return count > 0;
+  }
+
+  async marcarFatosVerificados(contaId: number, at: Date) {
+    await this.db.billingConta.update({ where: { id: contaId }, data: { factsVerifiedAt: at } });
+  }
+
+  async travarEmpresa(empresaId: number) {
+    // namespace 7301 = cobrança, chave = empresa; sem tabela envolvida
+    await this.db.$executeRaw`/* tenant-ok: advisory lock */ SELECT pg_advisory_xact_lock(7301, ${empresaId})`;
   }
 }

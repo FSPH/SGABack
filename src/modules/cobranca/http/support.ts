@@ -3,7 +3,7 @@ import { z, ZodError } from "zod";
 import type { AuthContext } from "../../../platform/auth/authPort.ts";
 import { CobrancaError, type CobrancaErrorKind } from "../domain/errors.ts";
 
-const STATUS: Record<CobrancaErrorKind, 400 | 404 | 409 | 422> = { validation: 400, not_found: 404, conflict: 409, invalid: 422 };
+const STATUS: Record<CobrancaErrorKind, 400 | 404 | 409 | 422 | 502 | 503> = { validation: 400, not_found: 404, conflict: 409, invalid: 422, upstream: 502, unavailable: 503 };
 
 /** Envolve um handler: CobrancaError vira {error,message,code} com o status do kind; erro do zod vira 400. */
 export const h = (fn: (c: Context) => Promise<Response>) => async (c: Context): Promise<Response> => {
