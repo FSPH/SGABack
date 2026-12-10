@@ -15,6 +15,7 @@ import { assertCobrancaConfig, readCobrancaConfig } from "./infra/cobrancaConfig
 import { PrismaUnitOfWork } from "./infra/PrismaUnitOfWork.ts";
 import { RegistryPermissionCatalog } from "./infra/RegistryPermissionCatalog.ts";
 import { StripeGateway } from "./infra/StripeGateway.ts";
+import { startJobs as startCobrancaJobs, type JobHandle } from "./infra/jobs/cobrancaJobs.ts";
 
 /** Catálogo de permissões do módulo (a platform só enxerga o registro). */
 registerPermissions("cobranca", COBRANCA_PERMISSION_DEFS);
@@ -35,6 +36,16 @@ if (config.enabled) {
 
 /** Routers Hono; o prefixo e a ORDEM de montagem ficam em app.ts (/api/platform/billing ANTES de /api/platform da identidade). */
 export const routers = cobranca.routers;
+
+export type { JobHandle };
+
+/**
+ * Inicia os jobs da cobrança (avaliação diária, reconciliação periódica, limpeza de eventos LGPD).
+ * Só deve ser chamado se COBRANCA_ENABLED=true (src/index.ts verifica antes de chamar).
+ */
+export function startJobs(): JobHandle[] {
+  return startCobrancaJobs({ avaliacao: cobranca.avaliacao, reconciliacao: cobranca.reconciliacao });
+}
 
 /**
  * Boot: relê e valida a configuração e registra se a cobrança está ligada. Aborta o processo (lança) com: fuso inválido, chave sk_live_ fora de

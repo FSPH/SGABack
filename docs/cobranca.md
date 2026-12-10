@@ -208,6 +208,79 @@ Empresa sem cliente no Stripe => `semClienteStripe: true`. O **agendamento** por
 `20261219000001_cobranca_stripe` (aditiva, idempotente): `billing_modules.stripe_product_id|stripe_sync_error`, `billing_module_prices.stripe_price_id|stripe_sync_error`, `billing_subscriptions.collection_method|stripe_updated_at`,
 `billing_subscription_items.pending_removal_at`, `billing_invoices.stripe_updated_at`, `billing_stripe_events.status` (`RECEIVED|PROCESSED|FAILED|IGNORED`). Aplicar antes de ligar `COBRANCA_ENABLED`.
 
-## Próximas fatias (fora desta)
+## Fatia 6: jobs, reconciliação agendada e limpeza LGPD
 
-UI da empresa e do super-admin, jobs (reavaliação periódica, reconciliação agendada, retenção dos eventos) e o restante do plano.
+### Jobs (`src/modules/cobranca/infra/jobs/cobrancaJobs.ts`)
+
+Iniciados em `src/index.ts` apenas se `COBRANCA_ENABLED=true`; cada job devolve um `JobHandle` para shutdown limpo.
+
+| Job | Intervalo | Primeira execução | Advisory lock seed |
+|---|---|---|---|
+| `avaliacaoJob` | 24 h | 60 s após o boot (catch-up) | `7301` |
+| `reconciliacaoJob` | 6 h | 5 min após o boot | `7302` |
+| `limpezaEventosJob` | 24 h | 90 s após o boot | — (global) |
+
+**Advisory lock** (`pg_try_advisory_lock(seed, empresaId::bigint)`, session-level): garante que em ambientes com múltiplas réplicas (Railway, etc.) apenas uma instância processa cada empresa por rodada. Se não obtiver o lock, a empresa é pulada silenciosamente. O lock é liberado em bloco `finally` após o processamento.
+
+#### Avaliação diária
+- Roda `forEachEmpresa({ surface: "jobs" })`: pula empresas SUSPENSA/CORTADA (o gate não libera jobs para elas).
+- Chama `AvaliacaoService.reavaliar(empresaId)` para cada empresa liberada.
+- Falha de uma empresa não derruba as demais (erro logado por empresa).
+
+#### Reconciliação periódica
+- Percorre `billing_contas` com `stripe_customer_id IS NOT NULL` (dbUnscoped, empresaId explícito).
+- Pula empresa inativa ou sem integração Stripe disponível (gateway null => `COBRANCA_UNAVAILABLE` capturado silenciosamente).
+- Chama `ReconciliacaoService.reconciliar(null, empresaId)` e loga as divergências encontradas.
+
+#### Limpeza de eventos LGPD
+- Atua em `billing_stripe_events` (tabela global, sem `empresa_id`): `dbUnscoped` permitido neste diretório.
+- Registros com `received_at < agora - 90 dias` e `status IN ('PROCESSED','IGNORED')`: substituição do `payload` por `'{}'::jsonb` e status=`IGNORED`.
+- O `stripe_event_id` é preservado para garantir idempotência de webhooks futuros.
+- Registros `FAILED` são mantidos até resolução manual.
+
+### Operação
+
+**Monitorar estado por empresa:**
+```sql
+SELECT e.slug, bc.access_state, bc.access_state_since, bc.next_review_at, bc.stripe_customer_id
+FROM billing_contas bc JOIN empresa_operadoras e ON e.id = bc.empresa_id
+ORDER BY bc.access_state, e.slug;
+```
+
+**Histórico de mudanças de estado:**
+```sql
+SELECT * FROM billing_state_history WHERE empresa_id = <id> ORDER BY created_at DESC LIMIT 20;
+```
+
+**Forçar reconciliação manualmente (super-admin):**
+```
+POST /api/platform/billing/empresas/:id/reconciliar
+Authorization: Bearer <token-super-admin>
+```
+
+**Verificar eventos com falha:**
+```sql
+SELECT stripe_event_id, last_error, attempts, received_at FROM billing_stripe_events
+WHERE status = 'FAILED' ORDER BY received_at DESC;
+```
+
+**Ativar `COBRANCA_ENABLED`:**
+1. Configure as três variáveis obrigatórias: `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `BILLING_PUBLIC_BASE_URL`.
+2. Aplique todas as migrations (`prisma migrate deploy`).
+3. Defina `COBRANCA_ENABLED=true` e reinicie o processo.
+4. O boot valida as variáveis e aborta se qualquer uma estiver ausente ou inválida.
+5. Rode `POST /api/platform/billing/modulos/:id/sincronizar` para módulos/preços pendentes.
+
+### Tabela de erros comuns
+
+| Sintoma | Causa provável | Resolução |
+|---|---|---|
+| Boot aborta com `COBRANCA_ENABLED=true exige STRIPE_SECRET_KEY` | Variável ausente ou em branco | Preencha as três variáveis (`STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `BILLING_PUBLIC_BASE_URL`) |
+| Boot aborta com `sk_live_ só é aceita com NODE_ENV=production` | Chave de produção em dev/homologação | Use `sk_test_...` fora de produção; chaves de teste e live usam bancos Stripe separados |
+| Webhook retorna 400 `Assinatura inválida` | `STRIPE_WEBHOOK_SECRET` não bate com o endpoint | Copie o `whsec_...` exato do Dashboard (ou do `stripe listen`) para `STRIPE_WEBHOOK_SECRET` |
+| Webhook 400 em desenvolvimento | Usando o secret do Dashboard ao invés do `stripe listen` | Em dev, use o secret impresso pelo `stripe listen` (muda a cada sessão) |
+| Módulo/preço com `stripeSincronizado=false` | Falha na sincronização com o Stripe durante a criação | Rode `POST /api/platform/billing/modulos/:id/sincronizar`; veja `stripeSyncError` para o código de falha |
+| Checkout retorna 503 | `COBRANCA_ENABLED=false` ou gateway null (chaves ausentes) | Certifique-se de que `COBRANCA_ENABLED=true` e que as chaves estão preenchidas |
+| `livemode` divergente no webhook | Evento de um modo (live/test) chegou para chave do outro modo | Verifique se `STRIPE_SECRET_KEY` e o endpoint de webhook são do mesmo modo; evento é marcado `IGNORED` |
+| Eventos `FAILED` acumulando | Webhook falhou em processar (5xx) e o Stripe reentregou | Veja `last_error` em `billing_stripe_events`; o job de reconciliação reprocessa automaticamente |
+| Advisory lock nunca liberado | Processo morreu durante o job | O Postgres libera automaticamente ao fechar a conexão; em pool, o lock some junto com a conexão devolvida ao pool |

@@ -64,6 +64,7 @@ export function buildCobranca(deps: CobrancaDeps) {
   };
   return {
     services, gate, entitlements, avaliacao,
+    reconciliacao: services.reconciliacao,
     routers: { platform: createPlatformBillingRouter(services), assinatura: createAssinaturaRouter(services), webhookStripe: createStripeWebhookRouter(services.webhook) },
   };
 }

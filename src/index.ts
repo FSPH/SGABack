@@ -48,6 +48,10 @@ chamada.startJobs(server as any);
 // Captação: envio do outbox de e-mail (sem SMTP_HOST fica desligado) e retenção/LGPD diária
 const captacaoJobs = captacao.startJobs();
 
+// Cobrança: avaliação diária, reconciliação periódica e limpeza de eventos LGPD (só com COBRANCA_ENABLED=true)
+const cobrancaEnabled = (process.env.COBRANCA_ENABLED ?? "").trim().toLowerCase() === "true";
+const cobrancaJobs = cobrancaEnabled ? cobranca.startJobs() : [];
+
 let shuttingDown = false;
 async function shutdown(signal: string) {
   if (shuttingDown) return;
@@ -57,7 +61,7 @@ async function shutdown(signal: string) {
   const force = setTimeout(() => process.exit(1), 10_000);
   force.unref();
   server.close();
-  await Promise.allSettled(captacaoJobs.map((job) => job.stop()));
+  await Promise.allSettled([...captacaoJobs, ...cobrancaJobs].map((job) => job.stop()));
   process.exit(0);
 }
 process.once("SIGTERM", () => void shutdown("SIGTERM"));
