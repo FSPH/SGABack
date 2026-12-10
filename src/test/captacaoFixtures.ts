@@ -218,30 +218,3 @@ export function campanhaRow(overrides: Record<string, unknown> = {}) {
     ...overrides,
   };
 }
-
-/** Linha de captacao_parceiros (com a contagem de campanhas que o model sempre inclui). */
-export function parceiroRow(overrides: Record<string, unknown> = {}) {
-  return {
-    id: 5,
-    name: "Hospital São Lucas",
-    nameKey: "hospital sao lucas",
-    logoUrl: null as string | null,
-    cnpj: null as string | null,
-    coordinatorName: "Ana Souza" as string | null,
-    coordinatorEmail: "ana@example.com" as string | null,
-    coordinatorPhone: null as string | null,
-    addressLine: null as string | null,
-    addressNumber: null as string | null,
-    addressComplement: null as string | null,
-    district: null as string | null,
-    city: "São Paulo" as string | null,
-    state: "SP" as string | null,
-    zip: null as string | null,
-    active: true,
-    createdBy: 42 as number | null,
-    createdAt: NOW,
-    updatedAt: NOW,
-    _count: { campanhas: 0 },
-    ...overrides,
-  };
-}
