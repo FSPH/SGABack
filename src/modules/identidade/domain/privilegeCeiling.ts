@@ -6,7 +6,7 @@
  * O super-admin não tem permissões de empresa: dentro do escopo de uma empresa ele concede QUALQUER chave do catálogo
  * (não platformOnly) que esteja no teto dela.
  */
-import { expandImplications, type CatalogEntry } from "./effectivePermissions.ts";
+import { effectiveCeiling, type CatalogEntry } from "./effectivePermissions.ts";
 import { identidadeError } from "./errors.ts";
 
 export interface CeilingContext {
@@ -30,8 +30,7 @@ export function assertCanGrant(keys: Iterable<string>, ctx: CeilingContext): voi
   if (platform.length > 0) {
     throw identidadeError.forbidden(`Permissão restrita à plataforma: ${platform.join(", ")}`, "PLATFORM_ONLY_PERMISSION");
   }
-  const catalogKeys = new Set(byKey.keys());
-  const teto = expandImplications(ctx.teto, catalogKeys);
+  const teto = effectiveCeiling(ctx.teto, ctx.catalog);
   const outside = list.filter((k) => !teto.has(k));
   if (outside.length > 0) {
     throw identidadeError.forbidden(`Fora do teto de permissões da empresa: ${outside.join(", ")}`, "OUTSIDE_CEILING");

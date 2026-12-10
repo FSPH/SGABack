@@ -4,7 +4,7 @@
  *
  * Fluxo: resolve a empresa de cada identificador por uma busca MÍNIMA via dbUnscoped (único uso fora da identidade, na allowlist do
  * teste de arquitetura), confirma que a empresa está ativa e executa o resto da cadeia em runWithTenant(empresa). Depois disso
- * tudo é `db()` escopado, como numa rota autenticada.
+ * tudo é `db()` escopado, como numa rota autenticada. O gate de cobrança (superfície `publico`) é consultado antes: 402 quando bloqueada.
  *  - nenhum identificador resolvível, ou recurso inexistente/de empresa inativa => 404 (sem distinguir os casos);
  *  - identificadores de empresas DIFERENTES na mesma requisição (ex.: totem de B com serviço de A) => 422.
  */
@@ -13,6 +13,7 @@ import { dbUnscoped } from "../../../../platform/db/prisma.ts";
 import { runWithTenant } from "../../../../platform/tenant/tenantContext.ts";
 import { resolveActiveEmpresaBySlug } from "../../../../platform/tenant/empresaResolver.ts";
 import { parseId } from "../../../../platform/http/params.ts";
+import { publicAccessBlock } from "../../../../platform/billing/billingResponse.ts";
 import type { AnonymousEmpresaResolution } from "../../infra/realtime/websocket.ts";
 
 export type ResourceKind = "ticket" | "totem" | "panel" | "service" | "unit";
@@ -60,7 +61,10 @@ export function tenantFromResources(identify: Identify) {
       empresas.add(empresaId);
     }
     if (empresas.size > 1) return c.json(TENANT_MISMATCH, 422);
-    return runWithTenant([...empresas][0], () => next());
+    const empresaId = [...empresas][0];
+    const blocked = await publicAccessBlock(c, empresaId);
+    if (blocked) return blocked;
+    return runWithTenant(empresaId, () => next());
   };
 }
 
@@ -104,6 +108,8 @@ export async function tenantFromEmpresaSlug(c: Context, next: Next) {
   const slug = (c.req.query("empresa") ?? "").trim().toLowerCase();
   const empresaId = await resolveEmpresaBySlug(slug);
   if (empresaId === null) return c.json(RESOURCE_NOT_FOUND, 404);
+  const blocked = await publicAccessBlock(c, empresaId);
+  if (blocked) return blocked;
   return runWithTenant(empresaId, () => next());
 }
 

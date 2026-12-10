@@ -1,3 +1,4 @@
+import { registerAccessGate, resetAccessGate } from "../../../../platform/billing/accessGate.ts";
 import { describe, it, expect, vi, beforeAll, afterAll, beforeEach, afterEach } from "vitest";
 import { createServer, type Server } from "http";
 import type { AddressInfo } from "net";
@@ -236,6 +237,28 @@ describe("WebSocket — empresa do cliente anônimo (painel/totem)", () => {
     await expect(connect({}, "?panelId=1&totemId=1")).resolves.toBeTruthy();
   });
 
+});
+
+describe("WebSocket — gate de cobrança no handshake", () => {
+  afterEach(() => resetAccessGate());
+
+  it("anônimo => superfície publico; logado => operacao; bloqueada => 402; gate com erro => liberado", async () => {
+    const seen: string[] = [];
+    registerAccessGate({
+      check: async (id, surface) => {
+        seen.push(`${id}:${surface}`);
+        return id === 2 ? { allowed: false, state: "SUSPENSA", code: "BILLING_SUSPENDED", message: "x" } : { allowed: true, state: "ATIVA" };
+      },
+    });
+    await expect(connect({}, "?empresa=a")).resolves.toBeTruthy();
+    await expect(connect({}, "?empresa=b")).rejects.toMatchObject({ status: 402 });
+    await expect(connect(loginAs("tk", 5, 1), "")).resolves.toBeTruthy();
+    await expect(connect(loginAs("tk2", 6, 2), "")).rejects.toMatchObject({ status: 402 });
+    expect(seen).toEqual(expect.arrayContaining(["1:publico", "2:publico", "1:operacao", "2:operacao"]));
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    registerAccessGate({ check: async () => { throw new Error("fora"); } });
+    await expect(connect({}, "?empresa=a")).resolves.toBeTruthy();
+  });
 });
 
 describe("WebSocket — isolamento por empresa", () => {

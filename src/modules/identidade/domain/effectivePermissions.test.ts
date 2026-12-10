@@ -80,3 +80,19 @@ describe("effectivePermissions", () => {
     expect([...restrito].sort()).toEqual(["usuarios.gerir", "usuarios.ler"]);
   });
 });
+
+describe("ceilingExempt (ex.: assinatura.*)", () => {
+  const CAT: CatalogEntry[] = [...CATALOG, { key: "assinatura.ler", ceilingExempt: true }, { key: "assinatura.gerir", ceilingExempt: true }, { key: "plataforma.x.gerir", platformOnly: true, ceilingExempt: true } as CatalogEntry];
+
+  it("alcançável mesmo com teto antigo (sem a chave); chaves comuns continuam limitadas pelo teto", () => {
+    const e = effectivePermissions({ catalog: CAT, rolePermissions: [], grants: ["assinatura.gerir", "analytics.ler"], denies: [], teto: ["app.acessar"], isEmpresaAdmin: false });
+    expect([...e].sort()).toEqual(["assinatura.gerir", "assinatura.ler"]);
+  });
+
+  it("admin da empresa recebe assinatura.* com teto vazio; platformOnly nunca entra; deny ainda vale", () => {
+    const adm = effectivePermissions({ catalog: CAT, rolePermissions: [], grants: [], denies: [], teto: [], isEmpresaAdmin: true });
+    expect([...adm].sort()).toEqual(["assinatura.gerir", "assinatura.ler"]);
+    const sem = effectivePermissions({ catalog: CAT, rolePermissions: [], grants: [], denies: ["assinatura.gerir"], teto: [], isEmpresaAdmin: true });
+    expect([...sem]).toEqual(["assinatura.ler"]);
+  });
+});

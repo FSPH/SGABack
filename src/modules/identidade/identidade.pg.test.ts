@@ -163,7 +163,8 @@ describe.skipIf(!PG_URL)("identidade ponta a ponta (Postgres real)", () => {
     expect((await sa.put(`/api/platform/empresas/${empresaB}/teto`, { permissoes: ["app.acessar"] })).status).toBe(200);
     expect((await admB.get("/api/auth/me")).status).toBe(401);
     await admB.post("/api/auth/refresh");
-    expect((await body(await admB.get("/api/auth/me"))).permissoes).toEqual(["app.acessar"]);
+    // assinatura.* é ceilingExempt (toda empresa alcança a própria assinatura mesmo com teto restrito); o resto obedece ao teto
+    expect((await body(await admB.get("/api/auth/me"))).permissoes).toEqual(["app.acessar", "assinatura.gerir", "assinatura.ler"]);
   });
 
   it("lockout real: 5 falhas bloqueiam, resposta idêntica, super-admin desbloqueia", async () => {

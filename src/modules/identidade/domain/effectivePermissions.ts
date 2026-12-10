@@ -2,13 +2,15 @@
  * Permissões efetivas (puro): (papéis ∪ grants) − denies, ∩ teto da empresa.
  *  - escrever/gerir implica ler (só quando a chave `.ler` existe no catálogo); `captacao.*.gerir` implica `captacao.atendimento`;
  *  - negar uma chave derruba toda chave que a implica (negar `.ler` derruba `.escrever`/`.gerir`);
- *  - o teto é expandido pelas mesmas implicações (teto com `.escrever` cobre o `.ler` dele);
+ *  - o teto é expandido pelas mesmas implicações (teto com `.escrever` cobre o `.ler` dele) e sempre inclui as chaves `ceilingExempt`
+ *    (ex.: assinatura.*: toda empresa as alcança, mesmo com um teto definido antes de elas existirem);
  *  - chaves platformOnly nunca entram para usuário de empresa.
  * O administrador da empresa parte de TODO o catálogo (não platformOnly) e fica limitado pelo teto e pelos denies.
  */
 export interface CatalogEntry {
   readonly key: string;
   readonly platformOnly?: boolean;
+  readonly ceilingExempt?: boolean;
 }
 
 const ATENDIMENTO_KEY = "captacao.atendimento";
@@ -24,6 +26,14 @@ export function impliedKeys(key: string, catalog: ReadonlySet<string>): string[]
   }
   if (key.startsWith("captacao.") && suffix === "gerir" && catalog.has(ATENDIMENTO_KEY)) out.push(ATENDIMENTO_KEY);
   return out;
+}
+
+/** Teto efetivo da empresa: o teto expandido pelas implicações + as chaves do catálogo isentas de teto (nunca platformOnly). */
+export function effectiveCeiling(teto: Iterable<string>, catalog: readonly CatalogEntry[]): Set<string> {
+  const keys = new Set(catalog.map((c) => c.key));
+  const ceiling = expandImplications(teto, keys);
+  for (const c of catalog) if (c.ceilingExempt && !c.platformOnly) ceiling.add(c.key);
+  return ceiling;
 }
 
 /** Fecho: as chaves + tudo o que elas implicam. */
@@ -62,6 +72,6 @@ export function effectivePermissions(input: EffectiveInput): Set<string> {
     for (const k of granted) if (impliedKeys(k, catalog).includes(d)) denied.add(k);
   }
 
-  const teto = expandImplications(input.teto, catalog);
+  const teto = effectiveCeiling(input.teto, input.catalog);
   return new Set([...granted].filter((k) => !denied.has(k) && teto.has(k) && inCatalog(k)));
 }

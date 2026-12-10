@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { Hono } from "hono";
 
 type Row = { empresaOperadoraId: number; empresaOperadora: { isActive: boolean } } | null;
@@ -21,6 +21,7 @@ vi.mock("../../../../platform/db/prisma.ts", () => ({
   }),
 }));
 
+import { registerAccessGate, resetAccessGate } from "../../../../platform/billing/accessGate.ts";
 import type { Identify } from "./publicTenant.ts";
 const mw = await import("./publicTenant.ts");
 const { currentEmpresaId } = await import("../../../../platform/tenant/tenantContext.ts");
@@ -192,5 +193,32 @@ describe("tenantFromEmpresaSlug", () => {
     expect((await build().request("/")).status).toBe(404);
     empresaFindFirst.mockResolvedValue(null);
     expect((await build().request("/?empresa=nao-existe")).status).toBe(404);
+  });
+});
+
+const blockedGate = () =>
+  registerAccessGate({ check: async (_id, surface) => (surface === "publico" ? { allowed: false, state: "SUSPENSA", code: "BILLING_SUSPENDED", message: "Acesso suspenso" } : { allowed: true, state: "ATIVA" }) });
+
+describe("publicTenant: gate de cobrança (superfície publico)", () => {
+  afterEach(() => resetAccessGate());
+
+  it("empresa bloqueada => 402 com code/state e X-Billing-State; a rota não executa; liberada segue", async () => {
+    finders.totem.mockResolvedValue(owned(5));
+    const identify: Identify = async () => [{ kind: "totem", id: 1 }];
+    blockedGate();
+    const res = await app(identify).request("/x");
+    expect(res.status).toBe(402);
+    expect(res.headers.get("x-billing-state")).toBe("SUSPENSA");
+    expect(await res.json()).toMatchObject({ code: "BILLING_SUSPENDED", state: "SUSPENSA" });
+    resetAccessGate();
+    expect((await app(identify).request("/x")).status).toBe(200);
+  });
+
+  it("tenantFromEmpresaSlug também passa pelo gate", async () => {
+    empresaFindFirst.mockResolvedValue({ id: 5 });
+    const a = new Hono();
+    a.get("/p", mw.tenantFromEmpresaSlug, (c) => c.json({ ok: true }));
+    blockedGate();
+    expect((await a.request("/p?empresa=alfa")).status).toBe(402);
   });
 });

@@ -41,6 +41,7 @@ export class RoomOccupancySweeper {
     await forEachEmpresa(
       async () => { await this.sweep(now); },
       (empresaId, e) => console.error(`❌ [RoomOccupancySweeper] Falha na empresa ${empresaId}:`, e instanceof Error ? e.message : e),
+      { surface: "jobs" },
     );
   }
 

@@ -1,3 +1,4 @@
+import { applyEntitlements, getEntitlements } from "../../../platform/billing/entitlements.ts";
 import { effectivePermissions } from "../domain/effectivePermissions.ts";
 import type { Usuario } from "../domain/usuario.ts";
 import type { PermissionCatalogPort, Repos, UnitOfWork } from "./ports.ts";
@@ -21,7 +22,7 @@ export class PermissaoEfetivaService {
     const empresa = await empresas.findById(usuario.empresaId);
     if (!empresa || !empresa.isActive) return new Set();
     const papeis = await roles.findByIds(usuario.empresaId, usuario.roleIds);
-    return effectivePermissions({
+    const efetivas = effectivePermissions({
       catalog: this.catalog.list(),
       rolePermissions: papeis.flatMap((r) => r.permissoes),
       grants: usuario.grants,
@@ -29,5 +30,6 @@ export class PermissaoEfetivaService {
       teto: empresa.permissoesTeto,
       isEmpresaAdmin: usuario.isEmpresaAdmin,
     });
+    return new Set(applyEntitlements(efetivas, await getEntitlements(usuario.empresaId)));
   }
 }

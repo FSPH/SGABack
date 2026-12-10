@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Hono } from "hono";
 
 const unscoped = vi.hoisted(() => ({
@@ -8,6 +8,7 @@ const unscoped = vi.hoisted(() => ({
 }));
 vi.mock("../../../../platform/db/prisma.ts", () => ({ db: vi.fn(), dbUnscoped: () => unscoped }));
 
+import { registerAccessGate, resetAccessGate } from "../../../../platform/billing/accessGate.ts";
 import { currentEmpresaId } from "../../../../platform/tenant/tenantContext.ts";
 import { generateToken } from "../../infra/captacaoToken.ts";
 import { tenantFromAppointmentToken, tenantFromEmpresaPath, tenantFromInviteShortCode } from "./publicTenant.ts";
@@ -77,5 +78,22 @@ describe("publicTenant (empresa pelo recurso da rota pública)", () => {
     expect(await (await appWith().request("/convite-curto/ABCDEFGH")).json()).toEqual({ empresaId: 7, slug: "alfa" });
     unscoped.captacaoCampanha.findUnique.mockResolvedValueOnce(null);
     expect((await appWith().request("/convite-curto/ABCDEFGH")).status).toBe(404);
+  });
+});
+
+const blockedGate = () =>
+  registerAccessGate({ check: async (_id, surface) => (surface === "publico" ? { allowed: false, state: "SUSPENSA", code: "BILLING_SUSPENDED", message: "Acesso suspenso" } : { allowed: true, state: "ATIVA" }) });
+
+describe("publicTenant (Captação): gate de cobrança", () => {
+  afterEach(() => resetAccessGate());
+
+  it("empresa bloqueada para publico => 402; liberada segue", async () => {
+    unscoped.empresaOperadora.findFirst.mockResolvedValue({ id: 7 });
+    blockedGate();
+    const res = await appWith().request("/e/alfa/x");
+    expect(res.status).toBe(402);
+    expect(await res.json()).toMatchObject({ code: "BILLING_SUSPENDED", state: "SUSPENSA" });
+    resetAccessGate();
+    expect((await appWith().request("/e/alfa/x")).status).toBe(200);
   });
 });

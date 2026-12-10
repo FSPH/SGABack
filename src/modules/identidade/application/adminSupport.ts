@@ -3,7 +3,7 @@
  * (anti-escalonamento) e validação de chaves. Sempre com o empresaId explícito.
  */
 import { identidadeError } from "../domain/errors.ts";
-import { expandImplications } from "../domain/effectivePermissions.ts";
+import { effectiveCeiling } from "../domain/effectivePermissions.ts";
 import { assertCanGrant, type CeilingContext } from "../domain/privilegeCeiling.ts";
 import type { Ator } from "./ator.ts";
 import type { EmpresaRecord, PermissionCatalogPort, Repos } from "./ports.ts";
@@ -34,7 +34,7 @@ export function assertCanGrantAdded(added: Iterable<string>, ctx: CeilingContext
  */
 export function assertCanLiftDenies(removed: Iterable<string>, ctx: CeilingContext, catalog: PermissionCatalogPort): void {
   const catalogKeys = new Set(catalog.list().map((c) => c.key));
-  const teto = expandImplications(ctx.teto, catalogKeys);
+  const teto = effectiveCeiling(ctx.teto, ctx.catalog);
   assertCanGrant([...removed].filter((k) => catalogKeys.has(k) && teto.has(k)), ctx);
 }
 

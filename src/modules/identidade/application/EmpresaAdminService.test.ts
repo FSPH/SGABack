@@ -1,5 +1,8 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { EmpresaAdminService } from "./EmpresaAdminService.ts";
+import { FakeHasher, testCatalog } from "../../../test/identidadeFakes.ts";
 import { createHarness, seedEmpresa, seedUsuario, type Harness } from "../../../test/identidadeFakes.ts";
+import { registerEmpresaLifecycle, resetEmpresaLifecycle } from "../../../platform/billing/empresaLifecycle.ts";
 import { AUTH_AUDIT } from "../domain/auditEvents.ts";
 
 let h: Harness;
@@ -11,6 +14,29 @@ const input = (over: Record<string, unknown> = {}) => ({
 
 beforeEach(() => {
   h = createHarness();
+});
+
+describe("EmpresaAdminService: hook de empresa criada", () => {
+  const build = (hook: (id: number) => Promise<void>) => new EmpresaAdminService(h.uow, new FakeHasher(), testCatalog, h.identidade.caches, h.clock, hook);
+
+  it("avisa DEPOIS do commit com o id da nova empresa; validação que falha não avisa", async () => {
+    const hook = vi.fn().mockResolvedValue(undefined);
+    const r = await build(hook).criar(1, input());
+    expect(hook).toHaveBeenCalledWith(r.empresa.id);
+    await expect(build(hook).criar(1, input({ slug: "x" }))).rejects.toBeTruthy();
+    expect(hook).toHaveBeenCalledTimes(1);
+  });
+
+  it("a composição liga o hook da platform (conta de cobrança nasce com a empresa)", async () => {
+    const onEmpresaCreated = vi.fn().mockResolvedValue(undefined);
+    registerEmpresaLifecycle({ onEmpresaCreated });
+    try {
+      const r = await svc().criar(1, input());
+      expect(onEmpresaCreated).toHaveBeenCalledWith(r.empresa.id);
+    } finally {
+      resetEmpresaLifecycle();
+    }
+  });
 });
 
 describe("EmpresaAdminService", () => {

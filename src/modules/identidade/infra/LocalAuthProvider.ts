@@ -1,11 +1,13 @@
 /**
  * AuthProvider do modo `local` (AUTH_MODE=local): autentica pelo cookie httpOnly `sga_at` (JWT HS256 sem permissões). A cada requisição
  * valida o token, confere no servidor (cache curto) que usuário/empresa/sessão seguem ativos e que `ver` bate com o permissions_version
- * atual, e expõe as permissões efetivas SOB DEMANDA (loadPermissions, cache por empresaId:userId:permissionsVersion).
+ * atual, e expõe as permissões efetivas SOB DEMANDA (loadPermissions, cache por empresaId:userId:permissionsVersion:entitlementsVersion),
+ * (PermissaoEfetivaService já as INTERSECTA com o que a empresa contratou; sem Cobrança ligada nada é cortado).
  * Troca de senha pendente (must_change_password) só deixa passar /api/auth/*.
  */
 import { parse } from "hono/utils/cookie";
 import type { AuthContext, AuthProvider, AuthRequest, AuthResult } from "../../../platform/auth/authPort.ts";
+import { ALL_ENTITLEMENTS, getEntitlements } from "../../../platform/billing/entitlements.ts";
 import type { PermissaoEfetivaService } from "../application/PermissaoEfetivaService.ts";
 import type { AccessClaims, Clock, TokenService, UnitOfWork } from "../application/ports.ts";
 import { ACCESS_COOKIE } from "../domain/sessionCookies.ts";
@@ -61,8 +63,10 @@ export class LocalAuthProvider implements AuthProvider {
     }
 
     let memo: Promise<ReadonlySet<string>> | undefined;
-    const permKey = `${claims.emp ?? 0}:${usuario.id}:${usuario.permissionsVersion}`;
     const resolve = async (): Promise<ReadonlySet<string>> => {
+      // Super-admin (escopo de plataforma) não tem contrato. A versão dos entitlements entra na chave: mudou o contrato, o cache deixa de valer.
+      const entitlements = usuario.isSuperAdmin || usuario.empresaId === null ? ALL_ENTITLEMENTS : await getEntitlements(usuario.empresaId);
+      const permKey = `${claims.emp ?? 0}:${usuario.id}:${usuario.permissionsVersion}:${entitlements.version}`;
       const cached = this.caches.permissions.get(permKey);
       if (cached) return cached;
       const efetivas = await this.permissoes.calcular(usuario);

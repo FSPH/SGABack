@@ -4,6 +4,7 @@
  * assume uma empresa. `runUnscoped` é a saída explícita para identidade/infra/resolvers públicos (revisada em code review).
  */
 import { AsyncLocalStorage } from "node:async_hooks";
+import { checkAccess } from "../billing/accessGate.ts";
 
 interface TenantStore {
   readonly empresaId: number | null;
@@ -68,20 +69,27 @@ export function isUnscoped(): boolean {
   return current()?.unscoped === true;
 }
 
+export interface ForEachEmpresaOptions {
+  readonly surface?: "jobs";
+}
+
 /**
  * Roda `fn` uma vez por empresa ATIVA, em sequência, cada uma no próprio contexto de tenant (jobs: outbox de e-mail, retenção,
  * varredura de salas). Falha em uma empresa não interrompe as demais; os erros são reportados em `onError` (padrão: console.error).
+ * `options.surface = "jobs"`: pula as empresas que o gate de cobrança não libera para jobs (suspensa/cortada); a retenção/LGPD NÃO usa isso.
  */
 export async function forEachEmpresa(
   fn: (empresaId: number) => Promise<void> | void,
   onError: (empresaId: number, error: unknown) => void = (id, e) =>
     console.error(`[tenant] job falhou para a empresa ${id}: ${e instanceof Error ? e.message : String(e)}`),
+  options: ForEachEmpresaOptions = {},
 ): Promise<void> {
   // Import dinâmico: prisma.ts importa este arquivo (evita ciclo estático).
   const { dbUnscoped } = await import("../db/prisma.ts");
   const empresas = await dbUnscoped().empresaOperadora.findMany({ where: { isActive: true }, select: { id: true }, orderBy: { id: "asc" } });
   for (const { id } of empresas) {
     try {
+      if (options.surface && !(await checkAccess(id, options.surface)).allowed) continue;
       await runWithTenant(id, () => fn(id));
     } catch (e) {
       onError(id, e);

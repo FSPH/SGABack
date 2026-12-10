@@ -35,6 +35,8 @@ export class EmpresaAdminService {
     private readonly catalog: PermissionCatalogPort,
     private readonly cache: AuthCacheInvalidator,
     private readonly clock: Clock,
+    /** Avisa que a empresa foi criada (depois do commit; nunca lança). A composição liga ao hook da platform; os testes não precisam. */
+    private readonly onEmpresaCriada: (empresaId: number) => Promise<void> = async () => {},
   ) {}
 
   async listar(): Promise<EmpresaDto[]> {
@@ -58,7 +60,7 @@ export class EmpresaAdminService {
     const teto = assertValidCeiling(input.permissoesTeto, this.catalog.list());
     const passwordHash = await this.hasher.hash(input.admin.senhaInicial);
 
-    return this.uow.run(async (repos) => {
+    const criada = await this.uow.run(async (repos) => {
       const empresa = await repos.empresas.create({ nome, slug, cnpj, permissoesTeto: teto });
       const admin = await repos.usuarios.create({
         empresaId: empresa.id, nome: adminNome, email: adminEmail, passwordHash, isEmpresaAdmin: true, mustChangePassword: true,
@@ -68,6 +70,8 @@ export class EmpresaAdminService {
       });
       return { empresa: empresaDto(empresa), admin: usuarioDto(admin, this.clock.now()) };
     });
+    await this.onEmpresaCriada(criada.empresa.id);
+    return criada;
   }
 
   async atualizar(actorUserId: number | null, id: number, input: AtualizarEmpresaInput): Promise<EmpresaDto> {

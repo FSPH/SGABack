@@ -74,3 +74,11 @@ describe("assertValidCeiling", () => {
     expect(catchErr(() => assertValidCeiling(["plataforma.empresas.gerir"], CATALOG))).toMatchObject({ code: "INVALID_CEILING" });
   });
 });
+
+describe("ceilingExempt na concessão", () => {
+  it("papel pode receber chave isenta de teto mesmo fora do teto da empresa; chave comum continua negada", () => {
+    const c = ctx({ catalog: [...CATALOG, { key: "assinatura.gerir", ceilingExempt: true }, { key: "analytics.ler" }], actorPermissions: new Set(["assinatura.gerir", "analytics.ler"]) });
+    expect(() => assertCanGrant(["assinatura.gerir"], c)).not.toThrow();
+    expect(() => assertCanGrant(["analytics.ler"], c)).toThrow();
+  });
+});

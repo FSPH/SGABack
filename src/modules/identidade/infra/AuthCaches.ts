@@ -1,6 +1,6 @@
 import type { AuthCacheInvalidator } from "../application/ports.ts";
 import type { Usuario } from "../domain/usuario.ts";
-import { TtlCache } from "./TtlCache.ts";
+import { TtlCache } from "../../../platform/cache/TtlCache.ts";
 
 /** Estado do usuário/sessão visto pelo provider (cache curto por `userId:sid`). */
 export interface SessionState {
@@ -26,8 +26,8 @@ export class AuthCaches implements AuthCacheInvalidator {
   }
 
   invalidateUser(userId: number): void {
-    this.state.deleteUser(userId);
-    this.permissions.deleteUser(userId);
+    this.state.deleteOwner(userId);
+    this.permissions.deleteOwner(userId);
   }
 
   invalidateAll(): void {

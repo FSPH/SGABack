@@ -380,3 +380,28 @@ describe("arquitetura: classificador e parser de imports", () => {
     expect(CHAMADA_DELEGATE_RE.test("row.service.name")).toBe(false);
   });
 });
+
+describe("cobrança: pontos de registro da platform", () => {
+  /** Só a composição da cobrança registra gate, entitlements e hook de empresa (os demais módulos só CONSULTAM a porta). */
+  const REGISTRADORES = /\b(registerAccessGate|registerEntitlementPort|registerEmpresaLifecycle)\s*\(/;
+
+  it("registerAccessGate/registerEntitlementPort/registerEmpresaLifecycle só em modules/cobranca/index.ts (e na própria porta)", () => {
+    const donos = sourceFiles
+      .filter((rel) => REGISTRADORES.test(readFileSync(join(SRC, rel), "utf8")))
+      .filter((rel) => rel !== "modules/cobranca/index.ts" && !rel.startsWith("platform/billing/"));
+    expect(donos).toEqual([]);
+  });
+
+  it("o authMiddleware consulta o gate (e o super-admin não passa por ele: ver authMiddleware.billing.test.ts)", () => {
+    const code = readFileSync(join(SRC, "platform/auth/authMiddleware.ts"), "utf8");
+    expect(code).toMatch(/checkAccess\(/);
+    expect(code.indexOf("checkAccess(")).toBeLessThan(code.indexOf("runWithTenant(empresaId"));
+  });
+
+  it("platform/billing não importa módulos nem o Prisma (a porta é pura)", () => {
+    const viol = sourceFiles
+      .filter((rel) => rel.startsWith("platform/billing/"))
+      .flatMap((rel) => importsOf(readFileSync(join(SRC, rel), "utf8")).filter((spec) => /modules\/|prisma/.test(spec)).map((spec) => `${rel} -> ${spec}`));
+    expect(viol).toEqual([]);
+  });
+});

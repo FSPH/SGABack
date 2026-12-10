@@ -175,6 +175,7 @@ export function startEmailWorker(intervalMs = POLL_INTERVAL_MS): EmailWorkerHand
           await processOutbox();
         },
         (empresaId, err) => console.error(`[emailWorker] falha na varredura da empresa ${empresaId}: ${safeErrorCode(err)}`),
+        { surface: "jobs" },
       )
         .catch((err) => console.error(`[emailWorker] falha na varredura: ${safeErrorCode(err)}`))
         .finally(() => {

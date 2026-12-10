@@ -3,6 +3,7 @@ import { Server, IncomingMessage } from "http";
 import type { Duplex } from "stream";
 import { createHash } from "crypto";
 import { getAuthProvider, type AuthProvider, type AuthRequest } from "../../../../platform/auth/authPort.ts";
+import { checkAccess } from "../../../../platform/billing/accessGate.ts";
 import { isSameHostOrigin, normalizeOrigin, parseOriginList } from "../../../../platform/http/origin.ts";
 import { currentEmpresaId, hasTenantContext } from "../../../../platform/tenant/tenantContext.ts";
 
@@ -353,6 +354,13 @@ export function createWebSocketServer(server: Server, options: WebSocketServerOp
           return;
         }
         empresaId = resolved.empresaId;
+      }
+
+      // Gate de cobrança: cliente anônimo (painel/totem) = superfície `publico`; usuário logado = `operacao`. Bloqueada => 402 (fail-open em erro).
+      const access = await checkAccess(empresaId, auth.kind === "user" ? "operacao" : "publico");
+      if (!access.allowed) {
+        rejectUpgrade(socket, 402, "Payment Required");
+        return;
       }
 
       const authRequest = auth.kind === "user" ? toAuthRequest(request) : null;

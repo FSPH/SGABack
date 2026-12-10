@@ -2,6 +2,7 @@
  * Composição da identidade (Factory): liga as portas às implementações recebidas e devolve serviços, provider local e routers.
  * index.ts injeta a infraestrutura real (Prisma/argon2/jose); os testes injetam fakes. Sem efeito colateral na importação.
  */
+import { notifyEmpresaCreated } from "../../platform/billing/empresaLifecycle.ts";
 import { createRateLimiter, type RateLimiter } from "../../platform/http/rateLimit.ts";
 import { AtorResolver } from "./application/AtorResolver.ts";
 import { AuditoriaService } from "./application/AuditoriaService.ts";
@@ -69,7 +70,7 @@ export function buildIdentidade(deps: IdentidadeDeps) {
     me,
     usuarios: new UsuarioAdminService(uow, hasher, catalog, caches, clock, permissoes),
     roles: new RoleAdminService(uow, catalog, caches),
-    empresas: new EmpresaAdminService(uow, hasher, catalog, caches, clock),
+    empresas: new EmpresaAdminService(uow, hasher, catalog, caches, clock, notifyEmpresaCreated),
     catalogo: new PermissaoCatalogService(uow, catalog),
     auditoria: new AuditoriaService(uow),
     atores: new AtorResolver(uow),

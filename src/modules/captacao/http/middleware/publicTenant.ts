@@ -10,11 +10,13 @@
  * único de negócio da Captação na allowlist do teste de arquitetura e do eslint), confirma que a empresa está ATIVA e executa o resto da
  * cadeia em runWithTenant(empresa): dali em diante tudo é `db()` escopado, como numa rota autenticada.
  *  - nenhum identificador resolvível, recurso inexistente/anonimizado ou empresa inativa => 404 (sem distinguir os casos);
+ *  - empresa com a cobrança bloqueada para a superfície `publico` (gate de cobrança) => 402;
  *  - identificadores de empresas DIFERENTES na mesma requisição (ex.: `/e/A/agendamentos/<token de B>`) => 422.
  * O slug da empresa resolvida fica em `publicEmpresaSlug` (o link curto o devolve para o site montar as demais URLs).
  */
 import type { Context, Next } from "hono";
 import { dbUnscoped } from "../../../../platform/db/prisma.ts";
+import { publicAccessBlock } from "../../../../platform/billing/billingResponse.ts";
 import { runWithTenant } from "../../../../platform/tenant/tenantContext.ts";
 import { resolveActiveEmpresaBySlug } from "../../../../platform/tenant/empresaResolver.ts";
 import { errorResponse, notFound, CaptacaoError } from "../../application/captacaoErrors.ts";
@@ -76,6 +78,8 @@ export function tenantFromPublicRefs(identify: Identify) {
     }
     if (empresas.size > 1) return errorResponse(c, TENANT_MISMATCH());
     const [[empresaId, slug]] = [...empresas];
+    const blocked = await publicAccessBlock(c, empresaId);
+    if (blocked) return blocked;
     c.set("publicEmpresaSlug", slug);
     return runWithTenant(empresaId, () => next());
   };

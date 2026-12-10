@@ -3,6 +3,7 @@ import { describe, it, expect, vi } from "vitest";
 const findMany = vi.fn();
 vi.mock("../db/prisma.ts", () => ({ dbUnscoped: () => ({ empresaOperadora: { findMany } }) }));
 
+const { registerAccessGate, resetAccessGate } = await import("../billing/accessGate.ts");
 const { runWithTenant, currentEmpresaId, runUnscoped, isUnscoped, hasTenantContext, forEachEmpresa, TenantContextError } = await import("./tenantContext.ts");
 
 describe("tenantContext", () => {
@@ -72,5 +73,29 @@ describe("tenantContext", () => {
     await forEachEmpresa(() => { throw new Error("x"); });
     expect(err).toHaveBeenCalledWith(expect.stringContaining("empresa 9"));
     err.mockRestore();
+  });
+});
+
+describe("forEachEmpresa com surface jobs (gate de cobrança)", () => {
+  it("pula as empresas que o gate não libera para jobs; sem a opção roda todas; erro do gate libera (fail-open)", async () => {
+    findMany.mockResolvedValue([{ id: 1 }, { id: 2 }, { id: 3 }]);
+    registerAccessGate({
+      check: async (id, surface) => {
+        if (id === 3) throw new Error("banco fora");
+        return id === 2 ? { allowed: false, state: "SUSPENSA", code: "BILLING_SUSPENDED", message: "x" } : { allowed: true, state: "ATIVA" };
+      },
+    });
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const jobs: number[] = [];
+      await forEachEmpresa(async (id) => void jobs.push(id), undefined, { surface: "jobs" });
+      expect(jobs).toEqual([1, 3]);
+      const todas: number[] = [];
+      await forEachEmpresa(async (id) => void todas.push(id));
+      expect(todas).toEqual([1, 2, 3]);
+    } finally {
+      resetAccessGate();
+      vi.restoreAllMocks();
+    }
   });
 });

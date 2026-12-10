@@ -1,5 +1,6 @@
 /** Formato JSON das respostas (datas ISO, sem campos internos). Os nomes são o contrato com o front. */
-import type { ModuloComPreco, ModuloRecord, PrecoRecord } from "./ports.ts";
+import type { Regua, ReguaParcial } from "../domain/regua.ts";
+import type { ContaComEmpresa, ModuloComPreco, ModuloRecord, PrecoRecord } from "./ports.ts";
 
 export interface PrecoDto {
   id: number;
@@ -36,3 +37,31 @@ export const moduloDto = (m: ModuloRecord | ModuloComPreco): ModuloDto => ({
   createdAt: m.createdAt.toISOString(), updatedAt: m.updatedAt.toISOString(),
   precoAtual: "precoAtual" in m && m.precoAtual ? precoDto(m.precoAtual) : null,
 });
+
+export interface ContaDto {
+  empresaId: number;
+  empresaNome: string;
+  empresaSlug: string;
+  empresaAtiva: boolean;
+  exempt: boolean;
+  exemptReason: string | null;
+  trialEndsAt: string | null;
+  accessState: string;
+  accessStateSince: string;
+  nextReviewAt: string | null;
+  factsVerifiedAt: string | null;
+  entitlementsVersion: number;
+}
+
+const iso = (d: Date | null) => (d ? d.toISOString() : null);
+
+export const contaDto = (c: ContaComEmpresa): ContaDto => ({
+  empresaId: c.empresaId, empresaNome: c.empresaNome, empresaSlug: c.empresaSlug, empresaAtiva: c.empresaAtiva, exempt: c.exempt, exemptReason: c.exemptReason,
+  trialEndsAt: iso(c.trialEndsAt), accessState: c.accessState, accessStateSince: c.accessStateSince.toISOString(), nextReviewAt: iso(c.nextReviewAt),
+  factsVerifiedAt: iso(c.factsVerifiedAt), entitlementsVersion: c.entitlementsVersion,
+});
+
+export interface ContaDetalheDto extends ContaDto {
+  reguaEfetiva: Regua;
+  reguaOverride: ReguaParcial | null;
+}

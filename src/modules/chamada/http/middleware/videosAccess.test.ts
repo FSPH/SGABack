@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { Hono } from "hono";
 
 const panelFind = vi.fn();
@@ -6,6 +6,7 @@ vi.mock("../../../../platform/db/prisma.ts", () => ({
   dbUnscoped: () => ({ displaySettings: { findUnique: panelFind } }),
 }));
 
+import { registerAccessGate, resetAccessGate } from "../../../../platform/billing/accessGate.ts";
 const { videosAccess } = await import("./videosAccess.ts");
 
 const app = new Hono();
@@ -48,4 +49,16 @@ describe("videosAccess (/videos/* público com namespace por empresa)", () => {
       expect(panelFind).not.toHaveBeenCalled();
     },
   );
+});
+
+describe("videosAccess: gate de cobrança", () => {
+  afterEach(() => resetAccessGate());
+
+  it("empresa bloqueada para publico => 402 (vídeo não é servido)", async () => {
+    panelFind.mockResolvedValue(owned(2));
+    registerAccessGate({ check: async () => ({ allowed: false, state: "CORTADA", code: "BILLING_SUSPENDED", message: "x" }) });
+    const r = await app.request("/videos/2/Painel_7/a.mp4");
+    expect(r.status).toBe(402);
+    expect(r.headers.get("x-billing-state")).toBe("CORTADA");
+  });
 });

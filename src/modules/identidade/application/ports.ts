@@ -45,6 +45,7 @@ export interface CatalogItem {
   readonly descricao: string;
   readonly module: string;
   readonly platformOnly?: boolean;
+  readonly ceilingExempt?: boolean;
 }
 
 export interface PermissionCatalogPort {

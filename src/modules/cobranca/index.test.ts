@@ -11,6 +11,40 @@ describe("módulo cobranca (composição)", () => {
     const mine = listPermissions().filter((p) => p.module === "cobranca");
     expect(mine.map((p) => p.key).sort()).toEqual(["assinatura.gerir", "assinatura.ler", "plataforma.cobranca.gerir"]);
     expect(mine.filter((p) => p.platformOnly).map((p) => p.key)).toEqual(["plataforma.cobranca.gerir"]);
+    expect(mine.filter((p) => p.ceilingExempt).map((p) => p.key).sort()).toEqual(["assinatura.gerir", "assinatura.ler"]);
+  });
+
+  it("COBRANCA_ENABLED desligado (padrão): nem gate nem entitlements são registrados; o hook de empresa criada sempre", async () => {
+    vi.resetModules();
+    delete process.env.COBRANCA_ENABLED;
+    const gate = await import("../../platform/billing/accessGate.ts");
+    const ent = await import("../../platform/billing/entitlements.ts");
+    const life = await import("../../platform/billing/empresaLifecycle.ts");
+    const before = { gate: gate.getAccessGate(), ent: ent.getEntitlementPort() };
+    await import("./index.ts");
+    expect(gate.getAccessGate()).toBe(before.gate);
+    expect(ent.getEntitlementPort()).toBe(before.ent);
+    const err = vi.spyOn(console, "error").mockImplementation(() => {});
+    await life.notifyEmpresaCreated(1); // hook registrado (o banco simulado falha; nunca lança)
+    expect(err).toHaveBeenCalled();
+  });
+
+  it("COBRANCA_ENABLED=true registra o gate e os entitlements da cobrança", async () => {
+    vi.resetModules();
+    process.env.COBRANCA_ENABLED = "true";
+    try {
+      const gate = await import("../../platform/billing/accessGate.ts");
+      const ent = await import("../../platform/billing/entitlements.ts");
+      const before = { gate: gate.getAccessGate(), ent: ent.getEntitlementPort() };
+      await import("./index.ts");
+      expect(gate.getAccessGate()).not.toBe(before.gate);
+      expect(ent.getEntitlementPort()).not.toBe(before.ent);
+      // banco simulado falha: o checkAccess da platform nunca nega por erro
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      expect(await gate.checkAccess(1, "operacao")).toEqual({ allowed: true, state: null });
+    } finally {
+      delete process.env.COBRANCA_ENABLED;
+    }
   });
 
   it("expõe o router montado por app.ts", async () => {

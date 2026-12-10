@@ -8,6 +8,11 @@ export interface PermissionDef {
   readonly descricao: string;
   /** Só super-admin pode ter (ex.: plataforma.empresas.gerir). */
   readonly platformOnly?: boolean;
+  /**
+   * Fora do teto de permissões da empresa: alcançável mesmo que o teto (definido antes da chave existir) não a contenha. Para chaves
+   * que toda empresa precisa (ex.: assinatura.*, para poder pagar) e que o super-admin não deveria ter de reabrir uma a uma.
+   */
+  readonly ceilingExempt?: boolean;
 }
 
 export interface RegisteredPermission extends PermissionDef {

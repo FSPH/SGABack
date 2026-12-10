@@ -1,12 +1,16 @@
 /**
  * Orquestrador de autenticação: delega ao AuthProvider do modo ativo (AUTH_MODE; padrão `barramento`), grava o AuthContext
- * (`c.set("auth", ctx)`) e as chaves legadas do contexto (user, authToken, requestId, barraURL), e executa o resto da cadeia
+ * (`c.set("auth", ctx)`) e as chaves legadas do contexto (user, authToken, requestId, barraURL), aplica o gate de cobrança da empresa
+ * (402 quando o estado de acesso não permite a superfície; super-admin nunca passa por ele) e executa o resto da cadeia
  * dentro do contexto de tenant da empresa do usuário. A lógica de cada modo vive em providers/.
  */
 import type { Context, Next } from "hono";
 import { getAuthProvider, registerAuthProvider, type AuthRequest, type AuthResult, type ResponseHeader } from "./authPort.ts";
 import { barramentoProvider } from "./providers/barramentoProvider.ts";
 import { runWithTenant, runWithoutTenant } from "../tenant/tenantContext.ts";
+import { checkAccess, isBlocked } from "../billing/accessGate.ts";
+import { applyBillingHeader, billingBlockedResponse } from "../billing/billingResponse.ts";
+import { surfaceOf } from "../billing/surfaceOf.ts";
 
 export { REDACTED_BODY } from "./providers/barramentoProvider.ts";
 
@@ -57,8 +61,15 @@ export default async function authMiddleware(c: Context, next: Next) {
   c.set("auth", result.context);
   c.set("authValidated", true);
 
-  // Super-admin (empresaId null) roda SEM contexto de tenant: dado de negócio escopado falha fechado (TenantContextError).
+  // Gate de cobrança (empresa com conta bloqueada para esta superfície => 402). Super-admin (empresaId null) nunca passa por ele.
   const { empresaId } = result.context;
+  if (empresaId !== null) {
+    const decision = await checkAccess(empresaId, surfaceOf(c.req.method, c.req.path));
+    if (isBlocked(decision)) return billingBlockedResponse(c, decision);
+    applyBillingHeader(c, decision);
+  }
+
+  // Super-admin (empresaId null) roda SEM contexto de tenant: dado de negócio escopado falha fechado (TenantContextError).
   if (empresaId === null) await runWithoutTenant(() => next());
   else await runWithTenant(empresaId, () => next());
 

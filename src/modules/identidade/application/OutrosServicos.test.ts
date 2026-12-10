@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { createHarness, seedEmpresa, seedSuperAdmin, seedUsuario, TEST_CATALOG, type Harness } from "../../../test/identidadeFakes.ts";
+import { registerEntitlementPort, resetEntitlementPort } from "../../../platform/billing/entitlements.ts";
+import { createHarness, seedEmpresa, seedSuperAdmin, seedUsuario, TEST_CATALOG, testCatalog, type Harness } from "../../../test/identidadeFakes.ts";
 import { PermissaoEfetivaService } from "./PermissaoEfetivaService.ts";
 import { SuperAdminSeedService } from "./SuperAdminSeedService.ts";
 
@@ -60,6 +61,22 @@ describe("PermissaoEfetivaService / MeService", () => {
     const efetivas = await svc.calcular(adm);
     expect(efetivas.has("plataforma.cobranca.gerir")).toBe(false);
     expect(efetivas.has("assinatura.ler")).toBe(true);
+  });
+
+  it("permissões efetivas ∩ entitlements da empresa (padrão: tudo; Núcleo vem em keys); super-admin não é cortado", async () => {
+    const e = await seedEmpresa(h, "a");
+    const u = await seedUsuario(h, e.id, "u@a.com", { grants: ["app.acessar", "analytics.ler", "usuarios.ler"] });
+    const usuario = (await h.uow.repos.usuarios.findById(e.id, u.id))!;
+    const svc = new PermissaoEfetivaService(h.uow, testCatalog);
+    expect([...(await svc.calcular(usuario))].sort()).toEqual(["analytics.ler", "app.acessar", "usuarios.ler"]);
+    registerEntitlementPort({ forEmpresa: async () => ({ all: false, version: 1, keys: new Set(["app.acessar", "usuarios.ler"]) }) });
+    try {
+      expect([...(await svc.calcular(usuario))].sort()).toEqual(["app.acessar", "usuarios.ler"]);
+      const sa = (await h.uow.repos.usuarios.findById(null, (await seedSuperAdmin(h)).id))!;
+      expect([...(await svc.calcular(sa))]).toEqual(["plataforma.empresas.gerir"]);
+    } finally {
+      resetEntitlementPort();
+    }
   });
 
   it("me de usuário inexistente/inativo/de outra empresa => 401", async () => {
