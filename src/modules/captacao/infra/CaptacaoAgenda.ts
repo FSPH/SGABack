@@ -97,8 +97,8 @@ export class CaptacaoAgendaModel {
     return client.captacaoAgenda.update({ where: { id }, data });
   }
 
-  static delete(id: number) {
-    return db().captacaoAgenda.delete({ where: { id } });
+  static async delete(id: number) {
+    await db().captacaoAgenda.deleteMany({ where: { id } });
   }
 
   static countAppointments(agendaId: number) {
