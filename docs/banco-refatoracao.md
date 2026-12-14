@@ -1,5 +1,27 @@
 # Refatoração do banco SGA — diagnóstico e plano em fases
 
+## Regras obrigatórias para escrever migrations
+
+### ❌ Nunca incluir BEGIN/COMMIT no SQL da migration
+O Prisma já envolve cada migration em transação automaticamente. Ter `BEGIN;` e `COMMIT;`
+explícitos dentro do arquivo faz o `COMMIT` fechar a transação do Prisma prematuramente.
+Quando qualquer instrução falha, todos os erros seguintes viram `current transaction is aborted`
+em vez de mostrar a falha real — tornando o diagnóstico impossível.
+
+**Sintoma:** `ERROR: current transaction is aborted, commands ignored until end of transaction block`
+**Causa:** `BEGIN/COMMIT` explícito no SQL da migration interagindo com a transação do Prisma.
+**Fix de produção:** rodar o SQL manualmente no psql, depois reiniciar o container.
+
+### ✅ Padrão correto
+```sql
+-- Sem BEGIN; e sem COMMIT; — o Prisma gerencia a transação
+SET LOCAL lock_timeout = '15s';
+CREATE TABLE IF NOT EXISTS ...;
+ALTER TABLE ...;
+```
+
+---
+
 ## Contexto
 Pedido: analisar o schema (`SGABack/prisma/schema.prisma`, 36 modelos, módulos **chamada** e **captação**) para uma refatoração cobrindo integridade/deploy, limpeza de legado, normalização e performance. Entrega desta etapa: diagnóstico + plano faseado; cada fase vira um ciclo próprio do `dev-pipeline` (com `migration-safety` + `release-engineer`, `security-engineer`, `compliance-lgpd` onde houver PII/consentimento).
 
