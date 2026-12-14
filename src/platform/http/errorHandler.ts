@@ -32,6 +32,13 @@ export function errorHandler(err: Error, c: Context) {
   // Prisma P2025 (update/delete de registro inexistente — inclusive o que pertence a OUTRA empresa e o filtro de tenant escondeu): 404.
   if (prismaCode(err) === "P2025") return c.json({ success: false, error: "Registro não encontrado", code: "NOT_FOUND" }, 404);
   if (SENSITIVE_PATH_RE.test(c.req.path)) {
+    // Erros não-Prisma: loga só os frames do stack (sem a 1ª linha "Nome: mensagem", que pode conter dados pessoais).
+    // Erros Prisma (P-code ou nome "Prisma*"): a mensagem carrega args da query — só nome+código vão ao log.
+    const isPrismaErr = !!prismaCode(err) || err.name.includes("Prisma");
+    if (!isPrismaErr && err.stack) {
+      const frames = err.stack.split("\n").slice(1).join("\n");
+      if (frames) console.error(`[stack] ${err.name}\n${frames}`);
+    }
     console.error(`❌ [API Error] ${c.req.method} ${redactSensitive(c.req.path)}: ${describeSensitive(err)}`);
     return c.json({ success: false, error: "Erro interno do servidor", code: "INTERNAL_ERROR" }, 500);
   }
