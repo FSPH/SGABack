@@ -38,12 +38,15 @@ const captacaoAdmin = new Hono();
 /** Maior corpo legítimo: questionário com 50 perguntas x 30 opções + regras (bem abaixo de 256 KB). */
 const MAX_BODY_BYTES = 256 * 1024;
 
-captacaoAdmin.use(
-  bodyLimit({
+// bodyLimit só para métodos com corpo (GET/DELETE/HEAD não têm corpo; undici lança TypeError ao tentar clonar o Request vazio).
+captacaoAdmin.use(async (c, next) => {
+  const { method } = c.req;
+  if (method === "GET" || method === "DELETE" || method === "HEAD") return next();
+  return bodyLimit({
     maxSize: MAX_BODY_BYTES,
     onError: (c) => c.json({ error: "Corpo da requisição muito grande", code: "PAYLOAD_TOO_LARGE" }, 413),
-  }),
-);
+  })(c, next);
+});
 captacaoAdmin.use(authMiddleware);
 
 // ── Consentimento global da empresa (Admin > Configurações) ───────────────────
