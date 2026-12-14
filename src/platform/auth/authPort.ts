@@ -35,6 +35,11 @@ export interface AuthRequest {
   header(name: string): string | undefined;
   /** Corpo em texto (clone: não consome a requisição). */
   bodyText(): Promise<string>;
+  /**
+   * Handshake WebSocket? Providers que auditam por path (ex.: barramento) devem pular a checagem de
+   * `url_api` — `/ws` não é um path de API reconhecido e seria rejeitado com 403.
+   */
+  readonly isWebSocket?: boolean;
 }
 
 /** Header a devolver na resposta (ex.: x-new-token, Set-Cookie renovado pelo barramento). */
