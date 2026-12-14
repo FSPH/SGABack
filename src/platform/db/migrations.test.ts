@@ -248,9 +248,10 @@ describe("20261206000001_captacao_tipos_acao", () => {
   const sql = read("20261206000001_captacao_tipos_acao");
   const code = sql.replace(/--.*$/gm, "");
 
-  it("transacional, com lock_timeout, aditiva (nada é dropado) e idempotente", () => {
-    expect(sql).toMatch(/^BEGIN;\nSET LOCAL lock_timeout = '15s';/m);
-    expect(sql.trimEnd().endsWith("COMMIT;")).toBe(true);
+  it("com lock_timeout (transação gerida pelo Prisma), aditiva (nada é dropado) e idempotente", () => {
+    expect(sql).toMatch(/SET LOCAL lock_timeout = '15s';/);
+    expect(sql).not.toMatch(/^BEGIN;/m);
+    expect(sql).not.toMatch(/^COMMIT;/m);
     expect(code).not.toMatch(/DROP\s+(TABLE|COLUMN)|DELETE\s+FROM|TRUNCATE/i);
     expect(code).toContain('CREATE TABLE IF NOT EXISTS "captacao_tipos_acao"');
     expect(code).toContain('ADD COLUMN IF NOT EXISTS "action_type_id" INTEGER');
