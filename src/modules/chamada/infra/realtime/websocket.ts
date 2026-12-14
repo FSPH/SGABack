@@ -120,9 +120,8 @@ type HandshakeHeaders = Pick<IncomingMessage, "headers">;
 function toAuthRequest(request: HandshakeHeaders & { url?: string }): AuthRequest {
   return {
     method: "GET",
-    // O barramento rejeita '/ws' com 403 (não reconhece paths fora de /api/).
-    // Enviamos '/api/ws' para que o barramento valide o token sem checar autorização de path.
-    url: "http://localhost/api/ws",
+    url: `http://localhost${request.url?.startsWith("/") ? request.url : "/ws"}`,
+    isWebSocket: true,
     header: (name) => {
       const v = request.headers?.[name.toLowerCase()];
       return Array.isArray(v) ? v.join(", ") : v;

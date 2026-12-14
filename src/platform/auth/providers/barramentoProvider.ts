@@ -202,7 +202,7 @@ async function authenticate(req: AuthRequest): Promise<AuthResult> {
   }
 
   const barramentoAuditUrl = `${authBarramentoUrl}/auth/auditoria/confirmar`;
-  const urlApi = getRequestPath(req.url);
+  const urlApi = req.isWebSocket ? undefined : getRequestPath(req.url);
 
   const declaredLength = Number(req.header("content-length"));
   const contentType = req.header("content-type") || "";
@@ -230,7 +230,7 @@ async function authenticate(req: AuthRequest): Promise<AuthResult> {
 
     const userAgent = req.header("user-agent") || "";
     const response = await requestBarramentoValidation(token, {
-      url_api: urlApi,
+      ...(urlApi ? { url_api: urlApi } : {}),
       "x-original-method": req.method,
       "x-original-body": encodedBody,
       "x-request-id": requestId,
