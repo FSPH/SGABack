@@ -9,7 +9,6 @@
 -- Aditiva, idempotente e transacional (nada é dropado). Rollback: ALTER TABLE captacao_campanhas DROP COLUMN action_type_id;
 -- DROP TABLE captacao_tipos_acao; DELETE das 4 ações do log e do lookup (só depois de reverter o código que as grava).
 
-BEGIN;
 SET LOCAL lock_timeout = '15s';
 
 -- ─── Tabela ─────────────────────────────────────────────────────────────────
@@ -73,5 +72,3 @@ INSERT INTO "captacao_audit_actions" ("code") VALUES
   ('SET_ACTION_TYPE_ACTIVE'),
   ('DELETE_ACTION_TYPE')
 ON CONFLICT ("code") DO NOTHING;
-
-COMMIT;
