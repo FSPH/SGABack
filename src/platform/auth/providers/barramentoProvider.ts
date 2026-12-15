@@ -24,6 +24,9 @@ import { ADMIN_ROUTES, BarramentoUnavailableError, loadAppLinks, type AppLinks }
 /** Links de menu da Captação (gestão; `/capitacao` é o alias histórico) e do nível atendimento (check-in do dia). */
 const CAPTACAO_ROUTES = ["/captacao", "/capitacao"];
 const CAPTACAO_ATENDIMENTO_ROUTES = ["/captacao/atendimento", "/capitacao/atendimento"];
+/** Rota granular de gestão de campanhas: concede só `captacao.campanhas.gerir` + `captacao.atendimento`. */
+const CAPTACAO_CAMPANHAS_ROUTES = ["/captacao/campanhas", "/capitacao/campanhas"];
+const CAPTACAO_CAMPANHAS_KEY = "captacao.campanhas.gerir";
 
 /** Qualquer link da aplicação: telas de operação e leituras de referência (allowlist não-admin de /api/admin). */
 const APP_ACCESS_KEYS = ["app.acessar", "chamada.operar", "chamada.fila.ler", "admin.referencias.ler"];
@@ -56,6 +59,9 @@ export function mapLinksToPermissions(links: Pick<AppLinks, "hasAppLink" | "rout
   }
   if (has(CAPTACAO_ATENDIMENTO_ROUTES)) {
     grant((k) => k === CAPTACAO_ATENDIMENTO_KEY || k === RECEPCAO_KEY);
+  }
+  if (has(CAPTACAO_CAMPANHAS_ROUTES)) {
+    grant((k) => k === CAPTACAO_CAMPANHAS_KEY || k === CAPTACAO_ATENDIMENTO_KEY || k === RECEPCAO_KEY);
   }
   return granted;
 }
