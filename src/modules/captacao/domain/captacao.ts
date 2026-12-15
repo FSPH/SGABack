@@ -10,6 +10,11 @@ export const AGENDA_STATUSES = ["DRAFT", "ACTIVE", "INACTIVE"] as const;
 export const RULE_KINDS = ["WEEKLY", "DATE"] as const;
 export const QUESTIONNAIRE_STATUSES = ["DRAFT", "PUBLISHED", "ARCHIVED"] as const;
 export const QUESTION_TYPES = ["BOOLEAN", "SINGLE_CHOICE", "MULTI_CHOICE", "NUMBER", "TEXT"] as const;
+/** O que a regra faz quando casa: tornar o doador inelegível (padrão) ou apenas gerar alerta para a equipe. */
+export const RULE_ACTIONS = ["INELIGIBLE", "ALERT"] as const;
+export type RuleAction = (typeof RULE_ACTIONS)[number];
+export const DEFAULT_RULE_ACTION: RuleAction = "INELIGIBLE";
+
 export const RULE_OPERATORS = ["EQ", "NEQ", "IN", "GT", "GTE", "LT", "LTE"] as const;
 /**
  * PENDENTE_CONFIRMACAO: criado pelo público, segura a vaga até o doador clicar no link do e-mail
@@ -553,6 +558,8 @@ export const RegraInelegibilidadeSchema = z.object({
   operator: z.enum(RULE_OPERATORS),
   value: z.union([ruleScalar, z.array(z.union([z.string().max(LIMITS.textAnswerMax), z.number().finite()])).min(1).max(LIMITS.optionsMax)]),
   description: optionalText(300),
+  /** Omitido = INELIGIBLE (contrato anterior). */
+  action: z.enum(RULE_ACTIONS).default(DEFAULT_RULE_ACTION),
 });
 export type RegraInelegibilidadeInput = z.infer<typeof RegraInelegibilidadeSchema>;
 
@@ -884,6 +891,8 @@ export type AppointmentListItem = {
  * só a gestão vê no detalhe/lista por agenda): a listagem por agenda + a identificação da agenda.
  */
 export type AdminDayAppointmentItem = Omit<AppointmentListItem, "donorEmail" | "donorPhone"> & {
+  /** Alertas de triagem (regras com ação "gerar alerta" que casaram); vazio = nenhum. */
+  triageAlerts: string[];
   agendaName: string;
   agendaTimezone: string;
   unitId: number;

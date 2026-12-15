@@ -169,6 +169,7 @@ export function toQuestionarioDto(q: QuestionarioFull | null) {
       operator: r.operator,
       value: r.value,
       description: r.description,
+      action: r.action,
     })),
   };
 }
@@ -207,6 +208,7 @@ const toDayItemDto = (r: DayListRow): AdminDayAppointmentItem => ({
   confirmedAt: r.confirmedAt?.toISOString() ?? null,
   cancelledAt: r.cancelledAt?.toISOString() ?? null,
   anonymized: r.anonymizedAt != null,
+  triageAlerts: Array.isArray(r.triageAlerts) ? r.triageAlerts.filter((a): a is string => typeof a === "string") : [],
   agendaName: r.agenda.name,
   agendaTimezone: r.agenda.timezone,
   unitId: r.agenda.unitId,

@@ -81,6 +81,7 @@ export class CaptacaoQuestionarioModel {
           operator: r.operator,
           value: r.value as Prisma.InputJsonValue,
           description: r.description ?? null,
+          action: r.action,
         })),
       });
     }
