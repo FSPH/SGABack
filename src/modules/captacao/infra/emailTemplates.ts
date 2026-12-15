@@ -8,6 +8,7 @@
  * - O link de cancelamento só é montado com base http(s) e token codificado.
  */
 import { fillTemplate, HIDDEN_CHARS_GLOBAL_RE, tokenizeTemplate } from "../domain/captacaoEmailTemplate.ts";
+import { markdownToHtml, markdownToText, stripPrivateMarkers, VAR_CLOSE, VAR_OPEN } from "../domain/captacaoEmailMarkdown.ts";
 
 export type EmailContent = { subject: string; text: string; html: string };
 
@@ -131,7 +132,8 @@ function layout(title: string, paragraphs: string[]): string {
     '<!doctype html><html lang="pt-BR"><head><meta charset="utf-8">',
     `<title>${escapeHtml(title)}</title></head>`,
     '<body style="font-family:Arial,Helvetica,sans-serif;line-height:1.5;color:#1f2937">',
-    ...paragraphs.map((p) => `<p>${p}</p>`),
+    // Bloco já em HTML próprio (corpo formatado: <div> com <p>/<ul>) não é embrulhado em outro <p>.
+    ...paragraphs.map((p) => (p.startsWith("<div>") ? p : `<p>${p}</p>`)),
     "</body></html>",
   ].join("");
 }
@@ -158,25 +160,37 @@ function customSubject(template: string | null | undefined, values: Record<strin
 type CustomBody = { text: string; html: string; usesLink: boolean; usesVar: (name: string) => boolean };
 
 /**
- * Corpo personalizado: texto com as variáveis substituídas em UMA passada e o HTML equivalente (tudo escapado;
- * `{link}` vira <a>). Variável sem valor (fora do conjunto do e-mail) fica literal.
+ * Corpo personalizado: texto com as variáveis substituídas em UMA passada e o HTML equivalente. O texto do admin aceita
+ * Markdown mínimo (**negrito**, *itálico*, lista com "- "); as variáveis ficam protegidas por marcadores durante a
+ * formatação (o valor injetado nunca é reinterpretado como Markdown) e o HTML é todo escapado antes de virar tag
+ * (`{link}` vira <a>). Variável sem valor (fora do conjunto do e-mail) fica literal.
  */
 function renderCustomBody(template: string, values: Record<string, string>, link: string | null): CustomBody {
   const parts = tokenizeTemplate(template);
-  const html = parts
+  const raw: string[] = [];
+  const html: string[] = [];
+  const masked = parts
     .map((part) => {
-      if (part.kind === "text") return escapeHtml(part.text);
+      if (part.kind === "text") return stripPrivateMarkers(part.text);
+      let text: string;
+      let rich: string;
       if (part.name === "link") {
-        return link ? `<a href="${escapeHtml(link)}">${escapeHtml(link)}</a>` : escapeHtml(LINK_UNAVAILABLE);
+        text = link ?? LINK_UNAVAILABLE;
+        rich = link ? `<a href="${escapeHtml(link)}">${escapeHtml(link)}</a>` : escapeHtml(LINK_UNAVAILABLE);
+      } else {
+        text = Object.prototype.hasOwnProperty.call(values, part.name) ? values[part.name] : `{${part.name}}`;
+        rich = escapeHtml(text);
       }
-      return escapeHtml(Object.prototype.hasOwnProperty.call(values, part.name) ? values[part.name] : `{${part.name}}`);
+      raw.push(text);
+      html.push(rich);
+      return `${VAR_OPEN}${raw.length - 1}${VAR_CLOSE}`;
     })
-    .join("")
-    .replace(/\r\n|\r|\n/g, "<br>");
+    .join("");
+  const unmask = (value: string, table: string[]) => value.replace(new RegExp(`${VAR_OPEN}(\\d+)${VAR_CLOSE}`, "g"), (_m, i: string) => table[Number(i)] ?? "");
   const names = new Set(parts.flatMap((p) => (p.kind === "var" ? [p.name] : [])));
   return {
-    text: fillTemplate(template, { ...values, link: link ?? LINK_UNAVAILABLE }),
-    html,
+    text: unmask(markdownToText(masked), raw),
+    html: unmask(markdownToHtml(masked), html),
     usesLink: names.has("link"),
     usesVar: (name) => names.has(name),
   };
