@@ -60,6 +60,16 @@ describe("mapLinksToPermissions (rota do barramento -> catálogo)", () => {
     expect(p.has("captacao.agendas.gerir")).toBe(false);
   });
 
+  it.each(["/captacao/campanhas", "/capitacao/campanhas"])("%s: campanhas.gerir + atendimento (+ recepção), sem outras gestões", (route) => {
+    const p = map(links(route));
+    expect(p.has("captacao.campanhas.gerir")).toBe(true);
+    expect(p.has("captacao.atendimento")).toBe(true);
+    expect(p.has("chamada.recepcao")).toBe(true);
+    expect(p.has("captacao.agendas.gerir")).toBe(false);
+    expect(p.has("captacao.agendamentos.gerir")).toBe(false);
+    expect(p.has("sistema.consentimento.gerir")).toBe(false);
+  });
+
   it("só concede chaves registradas (módulo ausente não vira permissão fantasma)", () => {
     clearPermissionRegistry();
     registerPermissions("captacao", CAPTACAO_PERMISSION_DEFS);
