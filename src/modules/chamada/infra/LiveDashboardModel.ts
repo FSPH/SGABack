@@ -3,9 +3,9 @@ import type { LiveRoom, LiveService, LiveTicket } from "../domain/liveDashboard.
 
 /** Leituras do painel ao vivo (somente colunas sem PII: nunca customerName/notes). */
 export class LiveDashboardModel {
-  static async tickets(dayStart: Date, unitId?: number): Promise<LiveTicket[]> {
+  static async tickets(dayStart: Date, unitId?: number, serviceId?: number): Promise<LiveTicket[]> {
     return db().ticket.findMany({
-      where: { createdAt: { gte: dayStart }, ...(unitId ? { unitId } : {}) },
+      where: { createdAt: { gte: dayStart }, ...(unitId ? { unitId } : {}), ...(serviceId ? { serviceId } : {}) },
       select: {
         id: true, ticketNumber: true, serviceId: true, unitId: true, isPriority: true, status: true,
         roomId: true, createdAt: true, calledAt: true, pausedAt: true, updatedAt: true,
@@ -39,11 +39,17 @@ export class LiveDashboardModel {
     }));
   }
 
-  /** Eventos de sala no período (sem PII: só ids). Limitado às salas da unidade quando informada. */
-  static async roomEvents(from: Date, to: Date, roomIds: number[]) {
+  /** Eventos de sala no período (sem PII: só ids). Limitado às salas da unidade (e às senhas do serviço) quando informados. */
+  static async roomEvents(from: Date, to: Date, roomIds: number[], serviceId?: number) {
     if (roomIds.length === 0) return [];
     return db().ticketEvent.findMany({
-      where: { occurredAt: { gte: from, lt: to }, roomId: { in: roomIds }, eventType: { in: ["called", "started", "finished", "absent", "cancelled"] } },
+      where: {
+        occurredAt: { gte: from, lt: to },
+        roomId: { in: roomIds },
+        eventType: { in: ["called", "started", "finished", "absent", "cancelled"] },
+        // Com filtro de serviço, só eventos de senhas desse serviço.
+        ...(serviceId ? { ticket: { serviceId } } : {}),
+      },
       select: { ticketId: true, eventType: true, occurredAt: true, roomId: true, operatorId: true },
     });
   }

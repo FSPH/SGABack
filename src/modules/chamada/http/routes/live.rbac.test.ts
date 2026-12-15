@@ -48,18 +48,27 @@ describe("GET /api/live", () => {
     const res = await call("?unitId=2");
     expect(res.status).toBe(200);
     expect(res.headers.get("cache-control")).toBe("no-store");
-    expect(get).toHaveBeenCalledWith(2);
+    expect(get).toHaveBeenCalledWith(2, undefined);
+  });
+
+  it("serviceId é repassado junto com a unidade; sozinho filtra todas as unidades", async () => {
+    stub([{ id_application: 9, path: "/operator" }]);
+    await call("?unitId=2&serviceId=10");
+    expect(get).toHaveBeenLastCalledWith(2, 10);
+    await call("?serviceId=10");
+    expect(get).toHaveBeenLastCalledWith(undefined, 10);
   });
 
   it("sem unitId consulta todas as unidades", async () => {
     stub([{ id_application: 9, path: "/operator" }]);
     await call();
-    expect(get).toHaveBeenCalledWith(undefined);
+    expect(get).toHaveBeenCalledWith(undefined, undefined);
   });
 
   it.each(["abc", "0", "-1", "1.5", "1e3", "2147483648"])("unitId inválido (%s) => 400", async (v) => {
     stub([{ id_application: 9, path: "/operator" }]);
     expect((await call(`?unitId=${v}`)).status).toBe(400);
+    expect((await call(`?serviceId=${v}`)).status).toBe(400);
     expect(get).not.toHaveBeenCalled();
   });
 });
@@ -80,15 +89,18 @@ describe("GET /api/live/rooms", () => {
     const res = await call("/rooms?period=custom&from=2026-11-01&to=2026-11-03&unitId=2");
     expect(res.status).toBe(200);
     expect(res.headers.get("cache-control")).toBe("no-store");
-    expect(report).toHaveBeenCalledWith("custom", 2, "2026-11-01", "2026-11-03");
+    expect(report).toHaveBeenCalledWith("custom", 2, "2026-11-01", "2026-11-03", expect.any(Date), undefined);
+    await call("/rooms?period=week&unitId=2&serviceId=10");
+    expect(report).toHaveBeenLastCalledWith("week", 2, undefined, undefined, expect.any(Date), 10);
   });
 
   it("padrão é hoje; period e unitId inválidos => 400; erro de intervalo do serviço => 400", async () => {
     stub([{ id_application: 9, path: "/operator" }]);
     await call("/rooms");
-    expect(report).toHaveBeenCalledWith("today", undefined, undefined, undefined);
+    expect(report).toHaveBeenCalledWith("today", undefined, undefined, undefined, expect.any(Date), undefined);
     expect((await call("/rooms?period=ano")).status).toBe(400);
     expect((await call("/rooms?unitId=abc")).status).toBe(400);
+    expect((await call("/rooms?serviceId=abc")).status).toBe(400);
     report.mockResolvedValue({ ok: false, field: "to", message: "Período inválido" });
     expect((await call("/rooms?period=custom&from=2026-11-05&to=2026-11-01")).status).toBe(400);
   });
