@@ -3,7 +3,9 @@ import {
   validateAnswers,
   ruleMatches,
   isIneligible,
+  triageAlerts,
   checkEligibility,
+  DEFAULT_ALERT_TEXT,
   type EligibilityQuestion,
   type EligibilityRule,
 } from "./captacaoEligibility.ts";
@@ -162,6 +164,36 @@ describe("isIneligible / checkEligibility", () => {
     expect(checkEligibility(q, { ...valid, sintomas: ["tosse"] })).toEqual({ status: "ineligible" });
   });
 
+  it("regra com ação ALERT não torna inelegível: agenda e devolve o texto do alerta", () => {
+    const withAlert = {
+      perguntas: questions,
+      regras: [
+        ...regras,
+        { perguntaId: 2, operator: "LT", value: 60, action: "ALERT", description: "Peso abaixo de 60 kg: avaliar" },
+        { perguntaId: 1, operator: "EQ", value: true, action: "ALERT" },
+      ],
+    };
+    // peso 55: casa só o alerta de peso (a regra de inelegibilidade exige < 50); tatuagem=false não casa o alerta sem texto
+    const r = checkEligibility(withAlert, { ...valid, peso: 55 });
+    expect(r.status).toBe("eligible");
+    if (r.status === "eligible") expect(r.alerts).toEqual(["Peso abaixo de 60 kg: avaliar"]);
+    // regra de inelegibilidade continua barrando (e prevalece sobre o alerta)
+    expect(checkEligibility(withAlert, { ...valid, peso: 49 })).toEqual({ status: "ineligible" });
+  });
+
+  it("triageAlerts: sem descrição usa o texto padrão, sem repetir; INELIGIBLE (ou sem action) nunca vira alerta", () => {
+    const answers = [{ perguntaId: 1, key: "tatuagem", value: true as const }];
+    const rules: EligibilityRule[] = [
+      { perguntaId: 1, operator: "EQ", value: true, action: "ALERT" },
+      { perguntaId: 1, operator: "EQ", value: true, action: "ALERT", description: "  " },
+      { perguntaId: 1, operator: "EQ", value: true, action: "INELIGIBLE", description: "x" },
+      { perguntaId: 1, operator: "EQ", value: true, description: "y" },
+    ];
+    expect(triageAlerts(rules, answers)).toEqual([DEFAULT_ALERT_TEXT]);
+    expect(isIneligible(rules.slice(0, 2), answers)).toBe(false);
+    expect(isIneligible(rules.slice(2), answers)).toBe(true);
+  });
+
   it("validação vem antes das regras (inválido não é avaliado)", () => {
     const r = checkEligibility(q, { ...valid, tatuagem: true, sexo: "X" });
     expect(r).toEqual({ status: "invalid", fields: { "answers.sexo": "Opção inválida" } });
@@ -174,8 +206,8 @@ describe("isIneligible / checkEligibility", () => {
   });
 
   it("sem questionário publicado: elegível, mas respostas extras são rejeitadas", () => {
-    expect(checkEligibility(null, {})).toEqual({ status: "eligible", answers: [] });
-    expect(checkEligibility(null, undefined)).toEqual({ status: "eligible", answers: [] });
+    expect(checkEligibility(null, {})).toEqual({ status: "eligible", answers: [], alerts: [] });
+    expect(checkEligibility(null, undefined)).toEqual({ status: "eligible", answers: [], alerts: [] });
     expect(checkEligibility(null, { x: 1 })).toEqual({ status: "invalid", fields: { "answers.x": "Pergunta desconhecida" } });
   });
 });

@@ -1,10 +1,11 @@
 /**
  * Questionário de elegibilidade (funções puras, sem I/O).
  * 1) validateAnswers: tipo, obrigatoriedade e opções de cada resposta; rejeita chaves desconhecidas.
- * 2) evaluateRules: regra casada = inelegível. As regras nunca saem daqui para a API pública.
+ * 2) evaluateRules: regra casada = inelegível (ação INELIGIBLE, padrão) ou alerta para a equipe (ação ALERT; não barra
+ *    o agendamento). As regras nunca saem daqui para a API pública.
  * Os tipos de entrada batem com as linhas do Prisma (pergunta com `opcoes`, regra com `perguntaId`).
  */
-import { LIMITS, type QuestionType, type RuleOperator } from "../domain/captacao.ts";
+import { DEFAULT_RULE_ACTION, LIMITS, type QuestionType, type RuleAction, type RuleOperator } from "../domain/captacao.ts";
 
 export type EligibilityQuestion = {
   id: number;
@@ -19,6 +20,10 @@ export type EligibilityRule = {
   perguntaId: number;
   operator: RuleOperator | string;
   value: unknown;
+  /** Ausente = INELIGIBLE (regras gravadas antes da ação existir). */
+  action?: RuleAction | string;
+  /** Texto interno da regra; vira o texto do alerta quando a ação é ALERT. */
+  description?: string | null;
 };
 
 export type NormalizedAnswer = string | number | boolean | string[];
@@ -32,7 +37,7 @@ export type AnswersValidation =
 export type EligibilityResult =
   | { status: "invalid"; fields: Record<string, string> }
   | { status: "ineligible" }
-  | { status: "eligible"; answers: ValidatedAnswer[] };
+  | { status: "eligible"; answers: ValidatedAnswer[]; alerts: string[] };
 
 const isEmpty = (v: unknown) =>
   v === undefined || v === null || (typeof v === "string" && v.trim() === "") || (Array.isArray(v) && v.length === 0);
@@ -121,13 +126,28 @@ export function ruleMatches(answer: NormalizedAnswer, operator: string, expected
   }
 }
 
-/** true se alguma regra casar. Pergunta opcional não respondida não dispara regra. */
-export function isIneligible(rules: EligibilityRule[], answers: ValidatedAnswer[]): boolean {
+const actionOf = (r: EligibilityRule) => (r.action ?? DEFAULT_RULE_ACTION) as string;
+
+/** Regras (da ação pedida) que casam com as respostas. Pergunta opcional não respondida não dispara regra. */
+function matchingRules(rules: EligibilityRule[], answers: ValidatedAnswer[], action: RuleAction): EligibilityRule[] {
   const byQuestion = new Map(answers.map((a) => [a.perguntaId, a.value]));
-  return rules.some((r) => byQuestion.has(r.perguntaId) && ruleMatches(byQuestion.get(r.perguntaId)!, r.operator, r.value));
+  return rules.filter((r) => actionOf(r) === action && byQuestion.has(r.perguntaId) && ruleMatches(byQuestion.get(r.perguntaId)!, r.operator, r.value));
 }
 
-/** Validação + avaliação. Inelegível não devolve qual regra casou (não vaza critério). */
+/** true se alguma regra de inelegibilidade casar (regras de alerta não tornam ninguém inelegível). */
+export function isIneligible(rules: EligibilityRule[], answers: ValidatedAnswer[]): boolean {
+  return matchingRules(rules, answers, "INELIGIBLE").length > 0;
+}
+
+export const DEFAULT_ALERT_TEXT = "Alerta de triagem";
+
+/** Textos (sem repetição) dos alertas disparados por regras com ação ALERT; sem descrição usa o texto padrão. */
+export function triageAlerts(rules: EligibilityRule[], answers: ValidatedAnswer[]): string[] {
+  const texts = matchingRules(rules, answers, "ALERT").map((r) => r.description?.trim() || DEFAULT_ALERT_TEXT);
+  return [...new Set(texts)];
+}
+
+/** Validação + avaliação. Inelegível não devolve qual regra casou (não vaza critério); alertas só voltam em elegível. */
 export function checkEligibility(
   questionnaire: { perguntas: EligibilityQuestion[]; regras: EligibilityRule[] } | null,
   rawAnswers: Record<string, unknown> | undefined,
@@ -135,10 +155,10 @@ export function checkEligibility(
   if (!questionnaire) {
     const extra = Object.keys(rawAnswers ?? {});
     if (extra.length) return { status: "invalid", fields: Object.fromEntries(extra.map((k) => [`answers.${k}`, "Pergunta desconhecida"])) };
-    return { status: "eligible", answers: [] };
+    return { status: "eligible", answers: [], alerts: [] };
   }
   const validation = validateAnswers(questionnaire.perguntas, rawAnswers);
   if (validation.ok === false) return { status: "invalid", fields: validation.fields };
   if (isIneligible(questionnaire.regras, validation.answers)) return { status: "ineligible" };
-  return { status: "eligible", answers: validation.answers };
+  return { status: "eligible", answers: validation.answers, alerts: triageAlerts(questionnaire.regras, validation.answers) };
 }

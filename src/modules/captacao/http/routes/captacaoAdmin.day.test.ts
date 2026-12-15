@@ -72,6 +72,18 @@ afterEach(() => {
 });
 
 describe("GET /agendamentos (agendados do dia)", () => {
+  it("item traz os alertas de triagem (regras com ação ALERT); sem alerta devolve lista vazia", async () => {
+    prismaMock.captacaoAgendamento.findMany.mockResolvedValue([
+      row({ id: 5, triageAlerts: ["Peso abaixo de 60 kg: avaliar", 42] }),
+      row({ id: 6, triageAlerts: null }),
+    ]);
+    prismaMock.captacaoAgendamento.count.mockResolvedValue(2);
+    const body = await (await call("/agendamentos?date=2026-11-03")).json();
+    expect(body.items[0].triageAlerts).toEqual(["Peso abaixo de 60 kg: avaliar"]);
+    expect(body.items[1].triageAlerts).toEqual([]);
+    expect(findManyArgs().select.triageAlerts).toBe(true);
+  });
+
   it("200: envelope paginado, item com agendaName/unitId/serviceId, CPF mascarado, ordenado por horário", async () => {
     const res = await call("/agendamentos?date=2026-11-03");
     expect(res.status).toBe(200);
