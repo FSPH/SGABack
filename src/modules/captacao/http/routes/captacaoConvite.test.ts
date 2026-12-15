@@ -368,7 +368,7 @@ describe("GET /convite/:slug?c= (público)", () => {
         orientacoes: "Hidrate-se",
         parceiro: { nome: "Hospital São Lucas", logoUrl: "https://cdn.example/logo.png" },
       },
-      agendas: [{ slug: "doacao-sangue", name: "Doação de sangue", description: null, category: { name: "Mutirão", description: "x", campaign: true }, unit: { id: 1, name: "Hemocentro" }, service: { id: 2, name: "Doação" } }],
+      agendas: [{ slug: "doacao-sangue", name: "Doação de sangue", description: null, availableSlots: expect.objectContaining({ available: expect.any(Number), total: expect.any(Number) }), category: { name: "Mutirão", description: "x", campaign: true }, unit: { id: 1, name: "Hemocentro" }, service: { id: 2, name: "Doação" } }],
     });
     const json = JSON.stringify(body);
     for (const leak of ["ana@example.com", "coordinator", "goalDonors", "budget", "internalNotes", "nota interna", "campaignCode", "NV-2026", "inviteTokenHash", row.inviteTokenHash, row.inviteShortCode]) {
