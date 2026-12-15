@@ -17,17 +17,20 @@ export type RoomReportResult =
 
 export class RoomReportService {
   /** Atendimentos por sala no período. Sem PII de cliente; nomes só de equipe (operator_directory). */
-  static async get(period: RoomReportPeriod, unitId: number | undefined, fromStr?: string, toStr?: string, now = new Date()): Promise<RoomReportResult> {
+  static async get(period: RoomReportPeriod, unitId: number | undefined, fromStr?: string, toStr?: string, now = new Date(), serviceId?: number): Promise<RoomReportResult> {
     const range = resolveRoomReportRange(period, now, fromStr, toStr);
     if (range.ok === false) return { ok: false, field: range.field, message: range.message };
-    const [rooms, services] = await Promise.all([LiveDashboardModel.rooms(unitId), LiveDashboardModel.services(unitId)]);
+    const [allRooms, allServices] = await Promise.all([LiveDashboardModel.rooms(unitId), LiveDashboardModel.services(unitId)]);
+    // Filtro por serviço: só as salas que atendem o serviço, com a etapa dele.
+    const rooms = serviceId ? allRooms.filter((r) => r.serviceIds.includes(serviceId)) : allRooms;
+    const services = serviceId ? allServices.filter((s) => s.id === serviceId) : allServices;
     const serviceName = new Map(services.map((s) => [s.id, s.name]));
     const reportRooms = rooms.map((r) => ({
       id: r.id,
       name: r.name,
       stages: [...new Set(r.serviceIds.map((id) => serviceName.get(id)).filter((n): n is string => !!n))],
     }));
-    const events = await LiveDashboardModel.roomEvents(range.from, range.to, rooms.map((r) => r.id));
+    const events = await LiveDashboardModel.roomEvents(range.from, range.to, rooms.map((r) => r.id), serviceId);
     const report = buildRoomReport(reportRooms, events);
     const ids = [...new Set(report.rows.flatMap((r) => r.operatorIds))];
     const names = await AnalyticsModel.fetchOperatorNames(ids);

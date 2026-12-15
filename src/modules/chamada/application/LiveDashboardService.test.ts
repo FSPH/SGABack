@@ -31,6 +31,30 @@ describe("LiveDashboardService.get", () => {
     expect(model.tickets).toHaveBeenCalledTimes(2);
   });
 
+  it("cache também é por serviço (todos e cada serviço separados)", async () => {
+    await LiveDashboardService.get(2);
+    await LiveDashboardService.get(2, 10);
+    await LiveDashboardService.get(2, 10);
+    await LiveDashboardService.get(2, 11);
+    expect(model.tickets).toHaveBeenCalledTimes(3);
+  });
+
+  it("com serviceId consulta só as senhas do serviço e mantém apenas a etapa e as salas dele", async () => {
+    model.services.mockResolvedValue([{ id: 10, name: "Triagem", slaMinutes: null }, { id: 11, name: "Coleta", slaMinutes: null }]);
+    model.rooms.mockResolvedValue([
+      { id: 1, name: "Sala 1", serviceIds: [10], operatorName: null, hasOperator: false },
+      { id: 2, name: "Sala 2", serviceIds: [11], operatorName: null, hasOperator: false },
+    ]);
+    const body = await LiveDashboardService.get(2, 10);
+    expect(model.tickets).toHaveBeenCalledWith(expect.any(Date), 2, 10);
+    expect(body.stages.map((s) => s.name)).toEqual(["Triagem"]);
+    expect(body.rooms.map((r) => r.name)).toEqual(["Sala 1"]);
+    clearLiveCache();
+    const all = await LiveDashboardService.get(2);
+    expect(all.stages).toHaveLength(2);
+    expect(all.rooms).toHaveLength(2);
+  });
+
   it("falha não fica em cache", async () => {
     model.tickets.mockRejectedValueOnce(new Error("db"));
     await expect(LiveDashboardService.get(5)).rejects.toThrow("db");
