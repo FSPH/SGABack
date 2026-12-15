@@ -103,6 +103,7 @@ import { IP_CAP, enqueueCaptacaoEmail, reserveEmailBudget } from "./captacaoEmai
 import { checkEligibility, type ValidatedAnswer } from "./captacaoEligibility.ts";
 import { CaptacaoError, notFound, parseOrThrow, prismaCode, validationError } from "./captacaoErrors.ts";
 import {
+  addDays,
   checkSlot,
   computeAvailability,
   toDateKey,
@@ -484,14 +485,44 @@ export function publicCategory(campanha: { tipoAcao?: { nome: string; descricao:
   return { name: "Atendimento regular", description: "Agendas permanentes das unidades, o ano todo.", campaign: false };
 }
 
+/** Slots disponíveis nos próximos VITRINE_DAYS dias para cada agenda (1 query de agendas + 1 de agendamentos). */
+const VITRINE_DAYS = 14;
+async function vitrineSlotsFor(agendas: { id: number; timezone: string | null }[], now: Date): Promise<Map<number, { available: number; total: number }>> {
+  if (agendas.length === 0) return new Map();
+  const ids = agendas.map((a) => a.id);
+  const full = await db().captacaoAgenda.findMany({ where: { id: { in: ids } }, include: { regras: { orderBy: [{ kind: "asc" }, { weekday: "asc" }, { date: "asc" }, { startTime: "asc" }] }, bloqueios: { orderBy: [{ date: "asc" }, { startTime: "asc" }] }, campanha: { select: { id: true, audienceKind: true, inviteTokenHash: true, inviteRotatedAt: true, name: true, publicText: true, status: true, startsOn: true, endsOn: true, bookingOpensAt: true, bookingClosesAt: true, tipoAcao: { select: { nome: true, descricao: true } } } } } });
+  const byId = new Map(full.map((a) => [a.id, a]));
+  // Compute common date range using each agenda's timezone
+  const bookings = await CaptacaoAgendamentoModel.activeInRangeBatch(ids, toDateKey(now), addDays(toDateKey(now), VITRINE_DAYS), now);
+  const bookingsByAgenda = new Map<number, typeof bookings>();
+  for (const b of bookings) {
+    if (!bookingsByAgenda.has(b.agendaId)) bookingsByAgenda.set(b.agendaId, []);
+    bookingsByAgenda.get(b.agendaId)!.push(b);
+  }
+  const result = new Map<number, { available: number; total: number }>();
+  for (const a of agendas) {
+    const full2 = byId.get(a.id);
+    if (!full2) continue;
+    const tz = a.timezone ?? DEFAULT_TIMEZONE;
+    const today = toLocal(now, tz).date;
+    const to = addDays(today, VITRINE_DAYS);
+    const days = computeAvailability(scheduleInput(full2, bookingsByAgenda.get(a.id) ?? [], now), today, to);
+    let available = 0, total = 0;
+    for (const d of days) for (const s of d.slots) { total += s.capacity; available += s.remaining; }
+    result.set(a.id, { available, total });
+  }
+  return result;
+}
+
 /** Item da vitrine (whitelist: slug, nome, descrição e {id,name} de unidade/serviço; ausentes => null). */
 export async function toPublicAgendaListItems(
-  agendas: { slug: string; name: string; description: string | null; unitId: number; serviceId: number; campanha?: { tipoAcao?: { nome: string; descricao: string | null } | null } | null }[],
+  agendas: { id: number; slug: string; name: string; description: string | null; unitId: number; serviceId: number; timezone: string | null; campanha?: { tipoAcao?: { nome: string; descricao: string | null } | null } | null }[],
 ): Promise<PublicAgendaListItem[]> {
   const names = await chamada.namesOf(
     [...new Set(agendas.map((a) => a.unitId))],
     [...new Set(agendas.map((a) => a.serviceId))],
   );
+  const slots = await vitrineSlotsFor(agendas.map((a) => ({ id: a.id, timezone: a.timezone })), new Date());
   return agendas.map((a) => ({
     slug: a.slug,
     name: a.name,
@@ -499,6 +530,7 @@ export async function toPublicAgendaListItems(
     category: publicCategory(a.campanha),
     unit: names.units.has(a.unitId) ? { id: a.unitId, name: names.units.get(a.unitId)! } : null,
     service: names.services.has(a.serviceId) ? { id: a.serviceId, name: names.services.get(a.serviceId)! } : null,
+    availableSlots: slots.get(a.id) ?? null,
   }));
 }
 
@@ -528,7 +560,12 @@ export async function listPublicFilters() {
   );
   const toSorted = (m: Map<number, string>) =>
     [...m.entries()].map(([id, name]) => ({ id, name })).sort((a, b) => compareAgendas(a, b));
-  return { services: toSorted(names.services), units: toSorted(names.units) };
+  const serviceCount = new Map<number, number>();
+  for (const a of offered) serviceCount.set(a.serviceId, (serviceCount.get(a.serviceId) ?? 0) + 1);
+  return {
+    services: toSorted(names.services).map((s) => ({ ...s, agendaCount: serviceCount.get(s.id) ?? 0 })),
+    units: toSorted(names.units),
+  };
 }
 
 type PublicAvailability = {

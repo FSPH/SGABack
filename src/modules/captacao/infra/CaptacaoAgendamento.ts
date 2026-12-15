@@ -125,6 +125,15 @@ export class CaptacaoAgendamentoModel {
     });
   }
 
+  /** Agendamentos ativos para múltiplas agendas no mesmo período (vitrine: evita N queries). */
+  static activeInRangeBatch(agendaIds: number[], fromKey: string, toKey: string, now: Date, client: Client = db()) {
+    if (agendaIds.length === 0) return Promise.resolve([]);
+    return client.captacaoAgendamento.findMany({
+      where: { agendaId: { in: agendaIds }, ...holdingWhere(now), slotDate: { gte: dateKeyToDb(fromKey), lte: dateKeyToDb(toKey) } },
+      select: { agendaId: true, slotStart: true, personKey: true, ipHash: true },
+    });
+  }
+
   /** Pendentes de confirmação ainda dentro do prazo da agenda (aviso ao mudar a política de e-mail). */
   static countPending(agendaId: number, now: Date, client: Client = db()) {
     return client.captacaoAgendamento.count({ where: { agendaId, ...pendingValid(now) } });
