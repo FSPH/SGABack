@@ -49,4 +49,21 @@ describe("resolveRoomReportRange", () => {
     expect(resolveRoomReportRange("custom", now, "2026-11-05", "2026-11-01")).toMatchObject({ ok: false });
     expect(resolveRoomReportRange("custom", now, "2026-01-01", "2026-12-01")).toMatchObject({ ok: false, field: "to" });
   });
+
+  it("intervalo livre aceita instantes ISO (data e hora) e mistura com datas", () => {
+    expect(resolveRoomReportRange("custom", now, "2026-11-01T11:30:00.000Z", "2026-11-01T14:59:59.000Z")).toMatchObject({
+      ok: true,
+      from: at("2026-11-01T11:30:00Z"),
+      to: at("2026-11-01T15:00:00Z"),
+    });
+    expect(resolveRoomReportRange("custom", now, "2026-11-01", "2026-11-02T12:00:00-03:00")).toMatchObject({ ok: true, from: at("2026-11-01T03:00:00Z"), to: at("2026-11-02T15:00:01Z") });
+    expect(resolveRoomReportRange("custom", now, "2026-11-01T11:30:00Z", "2026-12-31T00:00:00Z")).toMatchObject({ ok: true, to: now });
+  });
+
+  it("instante inválido, fim antes do início ou período acima do limite => erro", () => {
+    expect(resolveRoomReportRange("custom", now, "2026-11-01T11:30:00", "2026-11-02")).toMatchObject({ ok: false, field: "from" });
+    expect(resolveRoomReportRange("custom", now, "2026-11-01T25:00:00Z", "2026-11-02")).toMatchObject({ ok: false });
+    expect(resolveRoomReportRange("custom", now, "2026-11-01T12:00:00Z", "2026-11-01T08:00:00Z")).toMatchObject({ ok: false, field: "to" });
+    expect(resolveRoomReportRange("custom", now, "2026-01-01T00:00:00Z", "2026-12-01T00:00:00Z")).toMatchObject({ ok: false, field: "to" });
+  });
 });
