@@ -71,6 +71,8 @@ export const TENANT_SCOPE: Readonly<Record<string, TenantScopeEntry>> = {
   CaptacaoConsentVersion: via("agenda", "CaptacaoAgenda"),
   CaptacaoResposta: via("agendamento", "CaptacaoAgendamento"),
   CaptacaoAuditAction: globalScope("catálogo de ações de auditoria (sem dado de empresa)"),
+  HemovidaAjusteTelefone: direct,
+  HemovidaContato: direct,
   // Identidade (acesso de login/refresh é por dbUnscoped; dentro de uma empresa vale o filtro)
   User: direct,
   Role: direct,
@@ -102,11 +104,11 @@ export const CHAMADA_SCOPED_MODELS: readonly string[] = [
 ];
 
 /**
- * Models da Captação (fatia 5): todos, exceto o catálogo global de ações de auditoria (CaptacaoAuditAction). Derivado de
- * TENANT_SCOPE para que model novo `Captacao*` classificado como direct|via entre automaticamente no escopo.
+ * Models da Captação (fatia 5): modelos `Captacao*` não-globais + modelos `Hemovida*` (captação de doadores).
+ * Derivado de TENANT_SCOPE para que model novo classificado como direct|via entre automaticamente no escopo.
  */
 export const CAPTACAO_SCOPED_MODELS: readonly string[] = Object.entries(TENANT_SCOPE)
-  .filter(([name, entry]) => name.startsWith("Captacao") && entry.kind !== "global")
+  .filter(([name, entry]) => (name.startsWith("Captacao") || name.startsWith("Hemovida")) && entry.kind !== "global")
   .map(([name]) => name);
 
 /**

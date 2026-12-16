@@ -46,13 +46,13 @@ describe("TENANT_SCOPE x schema (dmmf)", () => {
   });
 
   it("a Chamada inteira está escopada: todo model da Chamada classificado direct/via está em SCOPED_MODELS (fatia 4)", () => {
-    const chamada = Object.keys(TENANT_SCOPE).filter((n) => !/^(Captacao|Billing|User|Role|UserRole|UserPermissionOverride|RefreshToken|RolePermission|AuthAuditLog|EmpresaOperadora|Permission)/.test(n));
+    const chamada = Object.keys(TENANT_SCOPE).filter((n) => !/^(Captacao|Hemovida|Billing|User|Role|UserRole|UserPermissionOverride|RefreshToken|RolePermission|AuthAuditLog|EmpresaOperadora|Permission)/.test(n));
     expect(chamada.sort()).toEqual([...CHAMADA_SCOPED_MODELS].sort());
     for (const name of CHAMADA_SCOPED_MODELS) expect(SCOPED_MODELS.has(name), name).toBe(true);
   });
 
-  it("a Captação inteira está escopada: todo model Captacao* não-global está em SCOPED_MODELS, e só o catálogo de ações é global (fatia 5)", () => {
-    const captacao = Object.keys(TENANT_SCOPE).filter((n) => n.startsWith("Captacao"));
+  it("a Captação inteira está escopada: todo model Captacao*/Hemovida* não-global está em SCOPED_MODELS, e só o catálogo de ações é global (fatia 5)", () => {
+    const captacao = Object.keys(TENANT_SCOPE).filter((n) => n.startsWith("Captacao") || n.startsWith("Hemovida"));
     const globals = captacao.filter((n) => TENANT_SCOPE[n].kind === "global");
     expect(globals).toEqual(["CaptacaoAuditAction"]);
     expect(captacao.filter((n) => !globals.includes(n)).sort()).toEqual([...CAPTACAO_SCOPED_MODELS].sort());
