@@ -53,6 +53,8 @@ export interface HemovidaDoacaoRow {
 export interface HemovidaDoadorDto {
   registro: string;
   nome: string;
+  documento: string;
+  idade: number | null;
   tipoSanguineo: string;
   doacoes: number;
   doacoes365: number;
