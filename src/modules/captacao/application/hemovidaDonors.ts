@@ -73,6 +73,15 @@ function gerarDemo(): HemovidaDoacaoRow[] {
   return linhas;
 }
 
+function calcularIdade(dtnasc: Date | null | undefined): number | null {
+  if (!dtnasc) return null;
+  const hoje = new Date();
+  let idade = hoje.getFullYear() - dtnasc.getFullYear();
+  const m = hoje.getMonth() - dtnasc.getMonth();
+  if (m < 0 || (m === 0 && hoje.getDate() < dtnasc.getDate())) idade--;
+  return idade >= 0 ? idade : null;
+}
+
 export async function getDonors(empresaOperadoraId: number, force = false): Promise<HemovidaDoadorDto[]> {
   const isDemo = process.env.HEMOVIDA_DEMO === '1';
   const rawRows = isDemo ? gerarDemo() : await queryDoadores(force);
@@ -94,6 +103,8 @@ export async function getDonors(empresaOperadoraId: number, force = false): Prom
     return {
       registro: reg,
       nome: row.doador ?? '',
+      documento: row.documento ?? '',
+      idade: calcularIdade(row.dtnasc),
       tipoSanguineo: tipoSanguineo(row.grupoabo, row.fatorrh),
       doacoes: row.Ndoacao ?? 0,
       doacoes365: row.doacao365 ?? 0,

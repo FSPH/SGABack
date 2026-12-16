@@ -3,6 +3,34 @@
 export type HemovidaSituacao = 'INTERVALO CUMPRIDO' | 'PROXIMO DO RETORNO' | 'AGUARDANDO INTERVALO';
 export type TelefoneStatus = 'ok' | 'corrigido' | 'fixo' | 'invalido' | 'manual';
 
+export interface HemovidaFiltros {
+  situacao?: HemovidaSituacao | '';
+  telStatus?: TelefoneStatus | '';
+  tipo?: string;
+  search?: string;
+  hideContacted?: boolean;
+}
+
+export interface HemovidaPage {
+  data: HemovidaDoadorDto[];
+  total: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+  counts: {
+    CUMPRIDO: number;
+    PROXIMO: number;
+    AGUARDANDO: number;
+    total: number;
+    prontos: number;
+    ajuste: number;
+    invalidos: number;
+    contatados: number;
+    prontosNoCumprido: number;
+    mediaDiasAguardando: number;
+  };
+}
+
 /** Shape bruto de uma linha do recordset SQL Server. */
 export interface HemovidaDoacaoRow {
   registro: string | number;
@@ -25,6 +53,8 @@ export interface HemovidaDoacaoRow {
 export interface HemovidaDoadorDto {
   registro: string;
   nome: string;
+  documento: string;
+  idade: number | null;
   tipoSanguineo: string;
   doacoes: number;
   doacoes365: number;
