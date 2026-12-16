@@ -86,7 +86,7 @@ export function normalizarUm(bruto: unknown, dddPadrao: string | number = '79'):
 export function normalizarTelefone(bruto: unknown, dddPadrao: string | number = '79'): TelefoneResultado {
   const texto = String(bruto == null ? '' : bruto).trim();
   const partes = texto
-    .split(/[\/;,|\\]|\s+ou\s+|\s+e\s+/i)
+    .split(/[/;,|\\]|\s+ou\s+|\s+e\s+/i)
     .map((s) => s.trim())
     .filter((s) => soDigitos(s).length > 0);
 
