@@ -34,7 +34,8 @@ async function getOperatorName(operatorId: number): Promise<string> {
 function buildNoteEntry(operatorLabel: string, newNote: string): string {
   const timestamp = new Date().toLocaleString('pt-BR', {
     day: '2-digit', month: '2-digit', year: 'numeric',
-    hour: '2-digit', minute: '2-digit'
+    hour: '2-digit', minute: '2-digit',
+    timeZone: 'America/Sao_Paulo',
   });
   return `[${timestamp} — ${operatorLabel}]\n${newNote.trim()}`;
 }

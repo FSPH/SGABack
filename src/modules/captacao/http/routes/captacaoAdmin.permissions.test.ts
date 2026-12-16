@@ -56,6 +56,13 @@ const EXPECTED: Record<string, string[]> = {
   "PATCH /agendamentos/:id/status": only(P.ATENDIMENTO, P.AGENDAMENTOS_GERIR),
   "DELETE /agendamentos/:id": bookingsManage,
   "POST /emails/:id/reenviar": bookingsManage,
+  // Hemovida
+  "GET /hemovida/doadores/exportar.csv": bookingsManage,
+  "GET /hemovida/doadores": bookingsManage,
+  "PUT /hemovida/doadores/:id/telefone": bookingsManage,
+  "DELETE /hemovida/doadores/:id/telefone": bookingsManage,
+  "POST /hemovida/doadores/:id/contato": bookingsManage,
+  "DELETE /hemovida/doadores/:id/contato": bookingsManage,
 };
 for (const [method, path] of [
   ["GET", "/"], ["POST", "/"], ["GET", "/:id"], ["PUT", "/:id"], ["DELETE", "/:id"], ["PATCH", "/:id/status"], ["GET", "/:id/convite"],
