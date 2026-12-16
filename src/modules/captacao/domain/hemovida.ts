@@ -25,6 +25,9 @@ export interface HemovidaPage {
     prontos: number;
     ajuste: number;
     invalidos: number;
+    contatados: number;
+    prontosNoCumprido: number;
+    mediaDiasAguardando: number;
   };
 }
 

@@ -20,14 +20,19 @@ function empresaId(c: Context): number {
 function applyFilters(all: HemovidaDoadorDto[], c: Context): HemovidaDoadorDto[] {
   const situacao = c.req.query("situacao") ?? '';
   const telStatus = c.req.query("telStatus") ?? '';
+  const telGroup = c.req.query("telGroup") ?? '';
   const tipo = c.req.query("tipo") ?? '';
   const search = (c.req.query("search") ?? '').toLowerCase().trim();
   const hideContacted = c.req.query("hideContacted") === '1';
+  const rhNeg = c.req.query("rhNeg") === '1';
 
   return all.filter((d) => {
     if (situacao && d.situacao !== (situacao as HemovidaSituacao)) return false;
-    if (telStatus && d.telefoneStatus !== (telStatus as TelefoneStatus)) return false;
+    if (telGroup === 'prontos' && !d.whatsapp) return false;
+    if (telGroup === 'ajuste' && d.whatsapp) return false;
+    if (!telGroup && telStatus && d.telefoneStatus !== (telStatus as TelefoneStatus)) return false;
     if (tipo && d.tipoSanguineo !== tipo) return false;
+    if (rhNeg && !d.tipoSanguineo.includes('-')) return false;
     if (hideContacted && d.contatado) return false;
     if (search && !d.nome.toLowerCase().includes(search) && !d.registro.includes(search)
         && !d.telefoneFormatado.includes(search) && !d.telefoneOriginal.includes(search)) return false;
@@ -36,17 +41,37 @@ function applyFilters(all: HemovidaDoadorDto[], c: Context): HemovidaDoadorDto[]
 }
 
 function buildCounts(all: HemovidaDoadorDto[]) {
-  const c = { CUMPRIDO: 0, PROXIMO: 0, AGUARDANDO: 0, total: 0, prontos: 0, ajuste: 0, invalidos: 0 };
+  const c = {
+    CUMPRIDO: 0, PROXIMO: 0, AGUARDANDO: 0, total: 0,
+    prontos: 0, ajuste: 0, invalidos: 0,
+    contatados: 0, prontosNoCumprido: 0,
+    somadiasAguardando: 0, countAguardando: 0,
+  };
   for (const d of all) {
     c.total++;
-    if (d.situacao === 'INTERVALO CUMPRIDO') c.CUMPRIDO++;
-    else if (d.situacao === 'PROXIMO DO RETORNO') c.PROXIMO++;
-    else c.AGUARDANDO++;
+    if (d.situacao === 'INTERVALO CUMPRIDO') {
+      c.CUMPRIDO++;
+      if (d.whatsapp) c.prontosNoCumprido++;
+    } else if (d.situacao === 'PROXIMO DO RETORNO') {
+      c.PROXIMO++;
+    } else {
+      c.AGUARDANDO++;
+      if (d.diasParaRetorno != null && d.diasParaRetorno > 0) {
+        c.somadiasAguardando += d.diasParaRetorno;
+        c.countAguardando++;
+      }
+    }
     if (d.whatsapp) c.prontos++;
-    else if (d.telefoneStatus === 'invalido') c.invalidos++;
+    else if (d.telefoneStatus === 'invalido' || d.telefoneStatus === 'fixo') c.invalidos++;
     else c.ajuste++;
+    if (d.contatado) c.contatados++;
   }
-  return c;
+  const mediaDiasAguardando = c.countAguardando > 0 ? Math.round(c.somadiasAguardando / c.countAguardando) : 0;
+  return {
+    CUMPRIDO: c.CUMPRIDO, PROXIMO: c.PROXIMO, AGUARDANDO: c.AGUARDANDO, total: c.total,
+    prontos: c.prontos, ajuste: c.ajuste, invalidos: c.invalidos,
+    contatados: c.contatados, prontosNoCumprido: c.prontosNoCumprido, mediaDiasAguardando,
+  };
 }
 
 export const HemovidaController = {
