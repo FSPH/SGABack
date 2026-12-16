@@ -1,6 +1,7 @@
 import type { Context } from "hono";
 import type { AuthContext } from "../../../../platform/auth/authPort.ts";
 import { getDonors } from "../../application/hemovidaDonors.ts";
+import type { HemovidaDoadorDto, HemovidaSituacao, TelefoneStatus } from "../../domain/hemovida.ts";
 import {
   upsertAjusteTelefone,
   deleteAjusteTelefone,
@@ -16,10 +17,52 @@ function empresaId(c: Context): number {
   return auth.empresaId;
 }
 
+function applyFilters(all: HemovidaDoadorDto[], c: Context): HemovidaDoadorDto[] {
+  const situacao = c.req.query("situacao") ?? '';
+  const telStatus = c.req.query("telStatus") ?? '';
+  const tipo = c.req.query("tipo") ?? '';
+  const search = (c.req.query("search") ?? '').toLowerCase().trim();
+  const hideContacted = c.req.query("hideContacted") === '1';
+
+  return all.filter((d) => {
+    if (situacao && d.situacao !== (situacao as HemovidaSituacao)) return false;
+    if (telStatus && d.telefoneStatus !== (telStatus as TelefoneStatus)) return false;
+    if (tipo && d.tipoSanguineo !== tipo) return false;
+    if (hideContacted && d.contatado) return false;
+    if (search && !d.nome.toLowerCase().includes(search) && !d.registro.includes(search)
+        && !d.telefoneFormatado.includes(search) && !d.telefoneOriginal.includes(search)) return false;
+    return true;
+  });
+}
+
+function buildCounts(all: HemovidaDoadorDto[]) {
+  const c = { CUMPRIDO: 0, PROXIMO: 0, AGUARDANDO: 0, total: 0, prontos: 0, ajuste: 0, invalidos: 0 };
+  for (const d of all) {
+    c.total++;
+    if (d.situacao === 'INTERVALO CUMPRIDO') c.CUMPRIDO++;
+    else if (d.situacao === 'PROXIMO DO RETORNO') c.PROXIMO++;
+    else c.AGUARDANDO++;
+    if (d.whatsapp) c.prontos++;
+    else if (d.telefoneStatus === 'invalido') c.invalidos++;
+    else c.ajuste++;
+  }
+  return c;
+}
+
 export const HemovidaController = {
   listDonors: withCaptacaoErrors(async (c) => {
     const force = c.req.query("atualizar") === "1";
-    return c.json(await getDonors(empresaId(c), force));
+    const page = Math.max(0, parseInt(c.req.query("page") ?? '0', 10));
+    const pageSize = Math.min(200, Math.max(1, parseInt(c.req.query("pageSize") ?? '50', 10)));
+
+    const all = await getDonors(empresaId(c), force);
+    const counts = buildCounts(all);
+    const filtered = applyFilters(all, c);
+    const total = filtered.length;
+    const totalPages = Math.ceil(total / pageSize) || 1;
+    const data = filtered.slice(page * pageSize, (page + 1) * pageSize);
+
+    return c.json({ data, total, page, pageSize, totalPages, counts });
   }),
 
   updatePhone: withCaptacaoErrors(async (c) => {
