@@ -1291,6 +1291,8 @@ model EmpresaOperadora {
   captacaoDoadores              CaptacaoDoador[]
   captacaoDoadorCodigos         CaptacaoDoadorCodigo[]
   captacaoPaginasAgendamento    CaptacaoPaginaAgendamento[]
+  hemovidaAjustesTelefone       HemovidaAjusteTelefone[]
+  hemovidaContatos              HemovidaContato[]
   users                         User[]
   roles                         Role[]
   authAuditLogs                 AuthAuditLog[]
@@ -1685,4 +1687,35 @@ model BillingAuditLog {
   @@index([empresaId, at])
   @@index([action, at])
   @@map("billing_audit_log")
+}
+
+// ----------------------------- Módulo Hemovida (convocação de doadores) -----
+// Ajustes e contatos vivem no Postgres do SGA; a consulta de doadores vai ao SQL Server do hemovida.
+
+/// Correção manual de telefone de um doador do hemovida. PK composta (registro + empresa).
+model HemovidaAjusteTelefone {
+  registro           String
+  empresaOperadoraId Int              @map("empresa_operadora_id")
+  numero             String
+  atualizadoEm       DateTime         @default(now()) @updatedAt @map("atualizado_em") @db.Timestamptz(3)
+
+  empresaOperadora EmpresaOperadora @relation(fields: [empresaOperadoraId], references: [id], onDelete: Cascade)
+
+  @@id([registro, empresaOperadoraId])
+  @@index([empresaOperadoraId])
+  @@map("hemovida_ajuste_telefone")
+}
+
+/// Registro de contato (convite WhatsApp) enviado a um doador do hemovida. PK composta (registro + empresa).
+model HemovidaContato {
+  registro           String
+  empresaOperadoraId Int              @map("empresa_operadora_id")
+  contatadoEm        DateTime         @default(now()) @map("contatado_em") @db.Timestamptz(3)
+  vezes              Int              @default(1)
+
+  empresaOperadora EmpresaOperadora @relation(fields: [empresaOperadoraId], references: [id], onDelete: Cascade)
+
+  @@id([registro, empresaOperadoraId])
+  @@index([empresaOperadoraId])
+  @@map("hemovida_contato")
 }

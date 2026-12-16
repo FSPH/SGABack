@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { CaptacaoAdminController as ctl } from "../controllers/captacaoAdmin.ts";
+import { HemovidaController as hemovida } from "../controllers/hemovidaController.ts";
 import authMiddleware from "../../../../platform/auth/authMiddleware.ts";
 import campanhas from "./captacaoCampanhaAdmin.ts";
 import parceiros from "./captacaoParceiroAdmin.ts";
@@ -110,5 +111,15 @@ captacaoAdmin.delete("/agendamentos/:id", perm(P.AGENDAMENTOS_GERIR), requireNum
 
 // ── E-mails (outbox) ──────────────────────────────────────────────────────────
 captacaoAdmin.post("/emails/:id/reenviar", perm(P.AGENDAMENTOS_GERIR), requireNumericId, ctl.resendEmail);
+
+// ── Hemovida (convocação de doadores) ─────────────────────────────────────────
+// Exige captacao.agendamentos.gerir: dados do SQL Server hemovida são sensíveis (histórico de doações).
+// /exportar.csv deve vir ANTES de /:id para não ser capturado pelo param.
+captacaoAdmin.get("/hemovida/doadores/exportar.csv", perm(P.AGENDAMENTOS_GERIR), hemovida.exportCsv);
+captacaoAdmin.get("/hemovida/doadores", perm(P.AGENDAMENTOS_GERIR), hemovida.listDonors);
+captacaoAdmin.put("/hemovida/doadores/:id/telefone", perm(P.AGENDAMENTOS_GERIR), hemovida.updatePhone);
+captacaoAdmin.delete("/hemovida/doadores/:id/telefone", perm(P.AGENDAMENTOS_GERIR), hemovida.deletePhone);
+captacaoAdmin.post("/hemovida/doadores/:id/contato", perm(P.AGENDAMENTOS_GERIR), hemovida.markContacted);
+captacaoAdmin.delete("/hemovida/doadores/:id/contato", perm(P.AGENDAMENTOS_GERIR), hemovida.unmarkContacted);
 
 export default captacaoAdmin;
