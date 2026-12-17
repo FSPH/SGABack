@@ -1,9 +1,21 @@
 import type { RowDataPacket } from "mysql2";
 
+/** Nomes possíveis da coluna de hemocomponente na view (ordem de prioridade). */
+const HEMOCOMP_COLS = ["hemocomponente", "componente", "produto", "descricao", "descricaocomponente", "tipo_componente"] as const;
+
 export interface EstoqueSanguineoRow extends RowDataPacket {
   grupoabo: string;
   fatorrh: string;
   estoque: number;
+  minimo: number | null;
+  ideal: number | null;
+  situacao: string | null;
+  [key: string]: unknown;
+}
+
+export interface HemocomponenteDetalhe {
+  nome: string;
+  quantidade: number;
   minimo: number | null;
   ideal: number | null;
   situacao: string | null;
@@ -17,6 +29,7 @@ export interface EstoqueSanguineoDto {
   minimo: number | null;
   ideal: number | null;
   situacao: string | null;
+  hemocomponentes: HemocomponenteDetalhe[];
 }
 
 export interface EstoqueResumo {
@@ -27,7 +40,6 @@ export interface EstoqueResumo {
 
 export type SituacaoEstoque = "EMERGENCIA" | "CRITICO" | "ALERTA" | "IDEAL" | "DESCONHECIDA";
 
-/** Fator Rh da view (P/N, pos/neg, +/-) no formato da tela ("+" / "-"); desconhecido volta aparado. */
 export function normalizarRh(raw: string): string {
   const v = raw.trim().toLowerCase();
   if (v === "p" || v === "+" || v.startsWith("pos")) return "+";
@@ -35,7 +47,6 @@ export function normalizarRh(raw: string): string {
   return raw.trim();
 }
 
-/** Trechos reconhecidos na situação textual da view (ordem importa: o primeiro que casar vence). */
 const SITUACAO_TRECHOS: ReadonlyArray<readonly [string, SituacaoEstoque]> = [
   ["emergencia", "EMERGENCIA"], ["emerg", "EMERGENCIA"],
   ["critico", "CRITICO"], ["criti", "CRITICO"],
@@ -43,9 +54,8 @@ const SITUACAO_TRECHOS: ReadonlyArray<readonly [string, SituacaoEstoque]> = [
   ["ideal", "IDEAL"], ["adequ", "IDEAL"], ["ok", "IDEAL"], ["norm", "IDEAL"],
 ];
 
-const semAcento = (s: string) => s.normalize("NFD").replace(/[̀-ͯ]/g, "");
+const semAcento = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "");
 
-/** Situação textual da view (com ou sem acento, qualquer caixa) => situação canônica. */
 export function parseSituacao(raw: string | null): SituacaoEstoque {
   if (!raw) return "DESCONHECIDA";
   const v = semAcento(raw).toLowerCase();
@@ -55,37 +65,60 @@ export function parseSituacao(raw: string | null): SituacaoEstoque {
 
 const SEVERIDADE: Record<SituacaoEstoque, number> = { EMERGENCIA: 1, CRITICO: 2, ALERTA: 3, IDEAL: 4, DESCONHECIDA: 9 };
 
-/** Menor = mais grave. */
 export function severidade(s: SituacaoEstoque): number {
   return SEVERIDADE[s] ?? SEVERIDADE.DESCONHECIDA;
 }
 
+function detectarNomeHemocomp(row: EstoqueSanguineoRow): string | null {
+  for (const col of HEMOCOMP_COLS) {
+    const v = row[col];
+    if (v != null && String(v).trim()) return String(v).trim();
+  }
+  return null;
+}
+
 /**
- * Agrega as linhas da view (uma por hemocomponente) por tipo sanguíneo: soma as quantidades e mantém a
- * situação (texto original) mais grave; mínimo/ideal vêm da primeira linha do tipo.
+ * Agrega linhas da view (uma por hemocomponente) por tipo sanguíneo.
+ * Mantém o breakdown de hemocomponentes em `hemocomponentes[]`.
  */
 export function agregarPorTipo(rows: EstoqueSanguineoRow[]): EstoqueSanguineoDto[] {
   const map = new Map<string, EstoqueSanguineoDto>();
+
   for (const r of rows) {
     const rh = normalizarRh(r.fatorrh);
     const grupo = r.grupoabo.trim();
     const key = `${grupo}${rh}`;
     const situacao = r.situacao ?? null;
+    const qty = Number(r.estoque);
+    const nomeComp = detectarNomeHemocomp(r);
+
+    const detalhe: HemocomponenteDetalhe = {
+      nome: nomeComp ?? "Hemocomponente",
+      quantidade: qty,
+      minimo: r.minimo != null ? Number(r.minimo) : null,
+      ideal: r.ideal != null ? Number(r.ideal) : null,
+      situacao,
+    };
+
     const existing = map.get(key);
     if (existing) {
-      existing.quantidade += Number(r.estoque);
-      if (severidade(parseSituacao(situacao)) < severidade(parseSituacao(existing.situacao))) existing.situacao = situacao;
+      existing.quantidade += qty;
+      if (severidade(parseSituacao(situacao)) < severidade(parseSituacao(existing.situacao)))
+        existing.situacao = situacao;
+      existing.hemocomponentes.push(detalhe);
     } else {
       map.set(key, {
         tipoSanguineo: key,
         grupoabo: grupo,
         fatorrh: rh,
-        quantidade: Number(r.estoque),
+        quantidade: qty,
         minimo: r.minimo != null ? Number(r.minimo) : null,
         ideal: r.ideal != null ? Number(r.ideal) : null,
         situacao,
+        hemocomponentes: [detalhe],
       });
     }
   }
+
   return Array.from(map.values());
 }

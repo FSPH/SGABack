@@ -2,8 +2,8 @@ import { getMysqlPool } from "./mysqlPool.ts";
 import type { EstoqueSanguineoRow } from "../../domain/estoque.ts";
 import { TtlCache } from "../../../../platform/cache/TtlCache.ts";
 
-const SQL = `SELECT grupoabo, fatorrh, estoque, minimo, ideal, situacao FROM view_interface_estoque`;
-const CACHE_MS = 5 * 60_000; // 5 minutos
+const SQL = `SELECT * FROM view_interface_estoque`;
+const CACHE_MS = 5 * 60_000;
 const cache = new TtlCache<EstoqueSanguineoRow[]>(CACHE_MS);
 const CACHE_KEY = "estoque_sanguineo";
 const CACHE_OWNER_ID = 0;
