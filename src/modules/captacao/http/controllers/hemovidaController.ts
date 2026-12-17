@@ -128,23 +128,34 @@ export const HemovidaController = {
   getEstoque: withCaptacaoErrors(async (c) => {
     const force = c.req.query("atualizar") === "1";
     const rows = await queryEstoque(force);
-    const itens: EstoqueSanguineoDto[] = rows.map((r) => {
-      const rh = (() => {
-        const v = r.fatorrh.trim().toLowerCase()
-        if (v === '+' || v.startsWith('pos')) return '+'
-        if (v === '-' || v.startsWith('neg')) return '-'
-        return r.fatorrh.trim()
-      })()
-      return {
-        tipoSanguineo: `${r.grupoabo.trim()}${rh}`,
-        grupoabo: r.grupoabo.trim(),
-        fatorrh: rh,
-        quantidade: r.estoque,
-        minimo: r.minimo ?? null,
-        ideal: r.ideal ?? null,
-        situacao: r.situacao ?? null,
+    const normalizeRh = (raw: string): string => {
+      const v = raw.trim().toLowerCase()
+      if (v === '+' || v.startsWith('pos')) return '+'
+      if (v === '-' || v.startsWith('neg')) return '-'
+      return raw.trim()
+    }
+
+    // Agrega por tipo sanguíneo (a view pode ter uma linha por hemocomponente)
+    const map = new Map<string, EstoqueSanguineoDto>()
+    for (const r of rows) {
+      const rh = normalizeRh(r.fatorrh)
+      const key = `${r.grupoabo.trim()}${rh}`
+      const existing = map.get(key)
+      if (existing) {
+        existing.quantidade += Number(r.estoque)
+      } else {
+        map.set(key, {
+          tipoSanguineo: key,
+          grupoabo: r.grupoabo.trim(),
+          fatorrh: rh,
+          quantidade: Number(r.estoque),
+          minimo: r.minimo != null ? Number(r.minimo) : null,
+          ideal: r.ideal != null ? Number(r.ideal) : null,
+          situacao: r.situacao ?? null,
+        })
       }
-    })
+    }
+    const itens: EstoqueSanguineoDto[] = Array.from(map.values())
     const total = itens.reduce((s, i) => s + i.quantidade, 0);
     return c.json({ itens, total, atualizadoEm: new Date().toISOString() });
   }),
