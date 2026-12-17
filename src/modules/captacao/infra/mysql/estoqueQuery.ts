@@ -22,6 +22,12 @@ export async function queryEstoque(force = false): Promise<EstoqueSanguineoRow[]
     const code = (err as { code?: string }).code ?? 'unknown';
     const errno = (err as { errno?: number }).errno ?? '';
     console.error(`[mysql:estoque] falha code=${code} errno=${errno}`);
+    if (code === 'ER_BAD_FIELD_ERROR') {
+      try {
+        const [cols] = await pool.query<Record<string, unknown>[]>(`DESCRIBE view_interface_estoque`);
+        console.error(`[mysql:estoque] colunas: ${(cols as Record<string, unknown>[]).map((c) => c['Field']).join(', ')}`);
+      } catch { /* ignora */ }
+    }
     throw err;
   }
 }
