@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { EXPECTED_COBRANCA_PARTIAL_INDEXES } from "./expectedDbObjects.ts";
 import { CAPTACAO_PERMISSION_DEFS } from "../../modules/captacao/domain/permissions.ts";
@@ -76,11 +76,25 @@ describe("20261218000001_cobranca_catalogo", () => {
   const chamada = CHAMADA_PERMISSION_DEFS.map((d) => d.key);
   const captacao = CAPTACAO_PERMISSION_DEFS.map((d) => d.key);
 
-  it("a semente reflete o registro REAL de permissões: chamada (sem analytics.*), captacao e analytics; sem sobreposição", () => {
+  /**
+   * Permissões criadas DEPOIS da semente entram por migration própria (o arquivo da semente nunca é reescrito):
+   * `UPDATE "billing_modules" SET "permission_modules" = array_append("permission_modules", '<chave>') WHERE "code" = '<modulo>' AND NOT (...)`.
+   */
+  const acrescentadas = (codigo: string): string[] => {
+    const later = readdirSync(DIR, { withFileTypes: true })
+      .filter((d) => d.isDirectory() && d.name > NAMES[0])
+      .map((d) => code(read(d.name)))
+      .join("\n");
+    const re = /array_append\("permission_modules", '([^']+)'\)\s*WHERE "code" = '(\w+)' AND NOT \('\1' = ANY\("permission_modules"\)\)/g;
+    return [...later.matchAll(re)].filter((m) => m[2] === codigo).map((m) => m[1]);
+  };
+
+  it("a semente (+ chaves acrescentadas depois, com guarda) reflete o registro REAL de permissões: chamada (sem analytics.*), captacao e analytics; sem sobreposição", () => {
     expect([...semeadas("chamada")].sort()).toEqual(chamada.filter((k) => !k.startsWith("analytics.")).sort());
-    expect([...semeadas("captacao")].sort()).toEqual([...captacao].sort());
+    expect([...semeadas("captacao"), ...acrescentadas("captacao")].sort()).toEqual([...captacao].sort());
+    expect(acrescentadas("captacao")).toContain("captacao.chamadas.disparar");
     expect([...semeadas("analytics")].sort()).toEqual(chamada.filter((k) => k.startsWith("analytics.")).sort());
-    const todas = [...semeadas("chamada"), ...semeadas("captacao"), ...semeadas("analytics")];
+    const todas = [...semeadas("chamada"), ...semeadas("captacao"), ...acrescentadas("captacao"), ...semeadas("analytics")];
     expect(new Set(todas).size).toBe(todas.length);
     expect(new Set(todas)).toEqual(new Set([...chamada, ...captacao])); // nada de negócio fica de fora; Núcleo e platformOnly nunca entram
   });

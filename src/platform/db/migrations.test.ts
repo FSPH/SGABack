@@ -14,6 +14,7 @@ import { BLOOD_TYPES, CAMPAIGN_ACTION_TYPES } from "../../modules/captacao/domai
 import { GOAL_LIMITS } from "../../modules/captacao/domain/captacaoMetas.ts";
 import { legacyActionTypeCode } from "../../modules/captacao/domain/captacaoTipoAcao.ts";
 import { MEDIA_TYPES, ROOM_TYPES, TICKET_STATUSES } from "../../modules/chamada/domain/domains.ts";
+import { CONVOCACAO_MODOS, CONVOCACAO_SITUACOES, ENVIO_STATUSES } from "../../modules/captacao/domain/hemovidaConvocacao.ts";
 
 /**
  * Revisão estática de prisma/migrations (a execução real contra Postgres roda no job `migrations` do CI).
@@ -683,5 +684,56 @@ describe("multi-tenant (20261216000001): remove o DEFAULT transitório do tenant
   it("schema.prisma não tem mais @default em empresaOperadoraId (e não há mais defaultEmpresa.ts)", () => {
     expect(schema).not.toMatch(/empresaOperadoraId\s+Int\s+@default/);
     expect(existsSync(join(process.cwd(), "src", "platform", "tenant", "defaultEmpresa.ts"))).toBe(false);
+  });
+});
+
+describe("20261221000001_hemovida_convocacao", () => {
+  const M = "20261221000001_hemovida_convocacao";
+  const sql = read(M).replace(/\r\n/g, "\n");
+  const code = sql.replace(/--.*$/gm, "");
+  const schema = readFileSync(join(process.cwd(), "prisma", "schema.prisma"), "utf8");
+
+  it("transacional, com lock_timeout, aditiva e idempotente, com rollback comentado", () => {
+    expect(sql).toMatch(/^BEGIN;\nSET LOCAL lock_timeout = '15s';/m);
+    expect(sql.trimEnd()).toMatch(/COMMIT;$/);
+    expect(sql).toMatch(/^-- Rollback/m);
+    expect(code).not.toMatch(/DROP |TRUNCATE|DELETE FROM|ALTER TABLE/i);
+    expect(code).not.toMatch(/CREATE TABLE (?!IF NOT EXISTS)/);
+    expect(code).not.toMatch(/CREATE (UNIQUE )?INDEX (?!IF NOT EXISTS)/);
+  });
+
+  it("CHECKs == constantes do domínio (tipos, situação do estoque, modo, status do envio)", () => {
+    const list = (constraint: string) =>
+      [...new RegExp(`"${constraint}"\\s+CHECK \\("\\w+" IN \\(([^)]*)\\)\\)`).exec(code)![1].matchAll(/'([^']+)'/g)].map((m) => m[1]);
+    expect(list("hemovida_convocacao_tipo_sanguineo_check")).toEqual([...BLOOD_TYPES]);
+    expect(list("hemovida_convocacao_situacao_estoque_check")).toEqual([...CONVOCACAO_SITUACOES]);
+    expect(list("hemovida_convocacao_modo_check")).toEqual([...CONVOCACAO_MODOS]);
+    expect(list("hemovida_convocacao_envio_status_check")).toEqual([...ENVIO_STATUSES]);
+  });
+
+  it("FKs: envio em CASCADE com a convocação; usuário SET NULL; empresa RESTRICT", () => {
+    expect(code).toMatch(/"hemovida_convocacao_envio_convocacao_id_fkey"\s+FOREIGN KEY \("convocacao_id"\) REFERENCES "hemovida_convocacao"\("id"\) ON DELETE CASCADE/);
+    expect(code).toMatch(/"hemovida_convocacao_criado_por_user_id_fkey"\s+FOREIGN KEY \("criado_por_user_id"\) REFERENCES "users"\("id"\) ON DELETE SET NULL/);
+    expect(code.match(/REFERENCES "empresas_operadoras"\("id"\) ON DELETE RESTRICT/g)).toHaveLength(2);
+  });
+
+  it("índices: único (convocação, registro), fila, cooldown e histórico; nomes <= 63 caracteres e iguais ao schema.prisma", () => {
+    const names = [...code.matchAll(/CREATE (?:UNIQUE )?INDEX IF NOT EXISTS "([^"]+)"/g)].map((m) => m[1]);
+    expect(names).toEqual([
+      "hemovida_convocacao_empresa_operadora_id_created_at_idx",
+      "hemovida_convocacao_envio_convocacao_id_registro_key",
+      "hemovida_convocacao_envio_status_next_attempt_at_idx",
+      "hemovida_conv_envio_empresa_registro_created_idx",
+      "hemovida_convocacao_envio_convocacao_id_idx",
+    ]);
+    for (const n of names) expect(n.length).toBeLessThanOrEqual(63);
+    expect(code).toMatch(/UNIQUE INDEX IF NOT EXISTS "hemovida_convocacao_envio_convocacao_id_registro_key"\s+ON "hemovida_convocacao_envio"\("convocacao_id", "registro"\)/);
+    expect(schema).toContain('map: "hemovida_conv_envio_empresa_registro_created_idx"');
+  });
+
+  it("acrescenta a permissão nova ao módulo comercial 'captacao' com guarda (reexecutável)", () => {
+    expect(code).toMatch(
+      /array_append\("permission_modules", 'captacao\.chamadas\.disparar'\)\s*WHERE "code" = 'captacao' AND NOT \('captacao\.chamadas\.disparar' = ANY\("permission_modules"\)\)/,
+    );
   });
 });

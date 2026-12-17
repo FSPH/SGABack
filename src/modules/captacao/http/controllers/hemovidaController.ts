@@ -1,4 +1,5 @@
 import type { Context } from "hono";
+import { z } from "zod";
 import type { AuthContext } from "../../../../platform/auth/authPort.ts";
 import { getDonors } from "../../application/hemovidaDonors.ts";
 import type { HemovidaDoadorDto, HemovidaSituacao, TelefoneStatus } from "../../domain/hemovida.ts";
@@ -9,9 +10,12 @@ import {
   deleteContato,
 } from "../../infra/hemovida/hemovidaAjustes.ts";
 import { invalidateCache } from "../../infra/hemovida/hemovidaQuery.ts";
-import { withCaptacaoErrors, readJson } from "../../application/captacaoErrors.ts";
-import { queryEstoque } from "../../infra/mysql/estoqueQuery.ts";
+import { withCaptacaoErrors, readJson, parseOrThrow, notFound, CaptacaoError } from "../../application/captacaoErrors.ts";
+import { queryEstoque, invalidateEstoqueCache } from "../../infra/mysql/estoqueQuery.ts";
+import { queryParams, getParamById, updateParam } from "../../infra/mysql/estoqueParamsQuery.ts";
 import { agregarPorTipo, parseSituacao } from "../../domain/estoque.ts";
+import { editableOf, validateParamOrder } from "../../domain/estoqueParams.ts";
+import { parseId } from "../../../../platform/http/params.ts";
 
 function empresaId(c: Context): number {
   const auth = c.get("auth") as AuthContext;
@@ -79,6 +83,27 @@ function buildCounts(all: HemovidaDoadorDto[]) {
     contatados: c.contatados, prontosNoCumprido: c.prontosNoCumprido, mediaDiasAguardando,
   };
 }
+
+/** decimal(12,8): até 4 dígitos inteiros. */
+const decimalParam = z.number().finite().min(0).max(9999.99999999);
+
+/**
+ * PATCH parcial de tb_interface_params: só campos editáveis (id/grupo/fator são imutáveis => `strict` rejeita),
+ * ao menos um campo. O resultado mesclado precisa respeitar a ordem das faixas (validateParamOrder).
+ */
+const paramPatchSchema = z
+  .object({
+    estoque_min: z.number().int().min(0).max(32767),
+    estoque_emergencia: decimalParam,
+    estoque_critico_min: decimalParam,
+    estoque_critico_max: decimalParam,
+    estoque_alerta_min: decimalParam,
+    estoque_alerta_max: decimalParam,
+    estoque_ideal: decimalParam,
+  })
+  .partial()
+  .strict()
+  .refine((b) => Object.keys(b).length > 0, { message: "Informe ao menos um campo" });
 
 export const HemovidaController = {
   listDonors: withCaptacaoErrors(async (c) => {
@@ -148,6 +173,29 @@ export const HemovidaController = {
       count: criticos.length,
       itens: criticos.map((i) => ({ tipoSanguineo: i.tipoSanguineo, situacao: i.situacao, quantidade: i.quantidade })),
     });
+  }),
+
+  getParams: withCaptacaoErrors(async (c) => {
+    return c.json(await queryParams());
+  }),
+
+  patchParam: withCaptacaoErrors(async (c) => {
+    // tb_interface_params é global (MySQL fsph_cms): restringe escrita à empresa configurada em ESTOQUE_PARAMS_EMPRESA_ID.
+    const empresaParamsId = Number(process.env.ESTOQUE_PARAMS_EMPRESA_ID ?? "");
+    if (!Number.isInteger(empresaParamsId) || empresaParamsId <= 0 || empresaId(c) !== empresaParamsId) {
+      throw new CaptacaoError(403, "FORBIDDEN", "Apenas a empresa gestora do Hemovida pode alterar estes parâmetros");
+    }
+    const id = parseId(c.req.param("id"));
+    if (id === null) throw notFound("Parâmetro não encontrado");
+    const patch = parseOrThrow(paramPatchSchema, await readJson(c));
+    const atual = await getParamById(id);
+    if (!atual) throw notFound("Parâmetro não encontrado");
+    const merged = { ...editableOf(atual), ...patch };
+    const ordemInvalida = validateParamOrder(merged);
+    if (ordemInvalida) throw new CaptacaoError(400, "INVALID_ORDER", ordemInvalida);
+    if (!(await updateParam(id, merged))) throw notFound("Parâmetro não encontrado");
+    invalidateEstoqueCache();
+    return c.json({ ...atual, ...merged });
   }),
 
   exportCsv: withCaptacaoErrors(async (c) => {
