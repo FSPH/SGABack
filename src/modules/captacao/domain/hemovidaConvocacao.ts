@@ -1,0 +1,143 @@
+/**
+ * Convocação de doadores por WhatsApp quando o estoque de um tipo sanguíneo está crítico (regras puras, sem I/O).
+ *  - Só CRITICO/EMERGENCIA permitem convocar (`podeConvocar`).
+ *  - Doador convocável: tipo COMPATÍVEL com o tipo em falta (pode doar para ele), situação INTERVALO CUMPRIDO (pode doar agora),
+ *    WhatsApp válido e fora do cooldown (não recebeu convocação nos últimos N dias). Sem repetição.
+ *  - Mensagem com texto FIXO (P4): só o primeiro nome do doador, o tipo em falta e o nome do hemocentro.
+ */
+import { BLOOD_TYPES, type BloodType } from "./captacaoCampanha.ts";
+import type { HemovidaDoadorDto } from "./hemovida.ts";
+import type { SituacaoEstoque } from "./estoque.ts";
+
+export const CONVOCACAO_MODOS = ["SELECIONADOS", "TODOS"] as const;
+export type ConvocacaoModo = (typeof CONVOCACAO_MODOS)[number];
+
+export const CONVOCACAO_SITUACOES = ["CRITICO", "EMERGENCIA"] as const;
+export type ConvocacaoSituacao = (typeof CONVOCACAO_SITUACOES)[number];
+
+export const ENVIO_STATUSES = ["PENDING", "SENDING", "SENT", "FAILED"] as const;
+export type EnvioStatus = (typeof ENVIO_STATUSES)[number];
+
+/** Teto de destinatários de uma convocação (o worker ainda limita por hora). */
+export const MAX_DESTINATARIOS = 500;
+
+/** Situação do doador que permite doar agora (P2). */
+export const SITUACAO_APTA = "INTERVALO CUMPRIDO";
+
+/** Tipo do RECEPTOR (estoque em falta) => tipos de DOADOR que podem ser convocados para ele (P3). */
+const COMPATIBILIDADE: Readonly<Record<BloodType, readonly BloodType[]>> = {
+  "A+": ["A+", "A-", "O+", "O-"],
+  "A-": ["A-", "O-"],
+  "B+": ["B+", "B-", "O+", "O-"],
+  "B-": ["B-", "O-"],
+  "AB+": BLOOD_TYPES,
+  "AB-": ["A-", "B-", "AB-", "O-"],
+  "O+": ["O+", "O-"],
+  "O-": ["O-"],
+};
+
+export function isBloodType(tipo: string): tipo is BloodType {
+  return (BLOOD_TYPES as readonly string[]).includes(tipo);
+}
+
+/** Tipos de doadores que podem ser convocados para o tipo em falta (vazio se o tipo for desconhecido). */
+export function tiposCompativeis(tipoEstoque: string): string[] {
+  return isBloodType(tipoEstoque) ? [...COMPATIBILIDADE[tipoEstoque]] : [];
+}
+
+export function podeConvocar(situacao: SituacaoEstoque): situacao is ConvocacaoSituacao {
+  return situacao === "CRITICO" || situacao === "EMERGENCIA";
+}
+
+export type MotivoIgnorado =
+  | "NAO_ENCONTRADO"
+  | "TIPO_INCOMPATIVEL"
+  | "NAO_APTO"
+  | "SEM_WHATSAPP"
+  | "COOLDOWN"
+  | "DUPLICADO"
+  | "LIMITE";
+
+export type DoadorConvocavel = Pick<HemovidaDoadorDto, "registro" | "nome" | "tipoSanguineo" | "situacao" | "whatsapp">;
+
+export type SelecaoOpts = {
+  /** Tipo sanguíneo em falta (receptor). */
+  tipo: string;
+  /** Modo SELECIONADOS: registros escolhidos na tela. Ignorado quando `todos`. */
+  registros?: readonly string[];
+  todos: boolean;
+  /** Registros que já receberam convocação dentro do cooldown. */
+  convocadosRecente: ReadonlySet<string>;
+  max?: number;
+};
+
+export type Selecao<D extends DoadorConvocavel> = {
+  destinatarios: D[];
+  ignorados: Partial<Record<MotivoIgnorado, number>>;
+  totalIgnorados: number;
+};
+
+/**
+ * Filtra os doadores convocáveis.
+ *  - SELECIONADOS: cada registro pedido é avaliado e, se recusado, conta no motivo (registro fora da lista da empresa = NAO_ENCONTRADO).
+ *  - TODOS: o universo é quem tem tipo compatível e está apto; dentro dele, sem WhatsApp/cooldown/limite contam como ignorados
+ *    (incompatíveis e inaptos não entram na conta: seriam milhares). Doadores do MESMO tipo vêm primeiro.
+ */
+export function selecionarDestinatarios<D extends DoadorConvocavel>(doadores: readonly D[], opts: SelecaoOpts): Selecao<D> {
+  const compat = new Set(tiposCompativeis(opts.tipo));
+  const max = opts.max ?? MAX_DESTINATARIOS;
+  const ignorados: Partial<Record<MotivoIgnorado, number>> = {};
+  const ignorar = (m: MotivoIgnorado) => (ignorados[m] = (ignorados[m] ?? 0) + 1);
+  const porRegistro = new Map(doadores.map((d) => [d.registro, d]));
+
+  let candidatos: D[];
+  if (opts.todos) {
+    candidatos = doadores
+      .filter((d) => compat.has(d.tipoSanguineo) && d.situacao === SITUACAO_APTA)
+      .sort((a, b) => Number(b.tipoSanguineo === opts.tipo) - Number(a.tipoSanguineo === opts.tipo));
+  } else {
+    candidatos = [];
+    for (const registro of opts.registros ?? []) {
+      const d = porRegistro.get(registro);
+      if (!d) ignorar("NAO_ENCONTRADO");
+      else if (!compat.has(d.tipoSanguineo)) ignorar("TIPO_INCOMPATIVEL");
+      else if (d.situacao !== SITUACAO_APTA) ignorar("NAO_APTO");
+      else candidatos.push(d);
+    }
+  }
+
+  const vistos = new Set<string>();
+  const destinatarios: D[] = [];
+  for (const d of candidatos) {
+    if (vistos.has(d.registro)) ignorar("DUPLICADO");
+    else if (!d.whatsapp) ignorar("SEM_WHATSAPP");
+    else if (opts.convocadosRecente.has(d.registro)) ignorar("COOLDOWN");
+    else if (destinatarios.length >= max) ignorar("LIMITE");
+    else destinatarios.push(d);
+    vistos.add(d.registro);
+  }
+  const totalIgnorados = Object.values(ignorados).reduce((s, n) => s + (n ?? 0), 0);
+  return { destinatarios, ignorados, totalIgnorados };
+}
+
+/** Texto fixo (P4). Placeholders: {nome} (primeiro nome), {tipo} (em falta) e {hemocentro}. */
+export const TEMPLATE_CONVOCACAO =
+  "Olá, {nome}! O estoque de sangue {tipo} do {hemocentro} está em nível crítico e você já pode doar novamente. " +
+  "Seu tipo sanguíneo é compatível e sua doação pode salvar vidas. Contamos com você!";
+
+/** Só o primeiro nome, capitalizado (minimização: nada de nome completo na mensagem). */
+export function primeiroNome(nome: string): string {
+  const first = nome.trim().split(/\s+/)[0] ?? "";
+  if (!first) return "doador(a)";
+  return first.charAt(0).toLocaleUpperCase("pt-BR") + first.slice(1).toLocaleLowerCase("pt-BR");
+}
+
+export function montarMensagem(nomeDoador: string, tipoEstoque: string, hemocentro: string): string {
+  const valores: Record<string, string> = {
+    nome: primeiroNome(nomeDoador),
+    tipo: tipoEstoque,
+    hemocentro: hemocentro.trim() || "hemocentro",
+  };
+  // Função de substituição: o valor nunca é interpretado como padrão ($&, $1...).
+  return TEMPLATE_CONVOCACAO.replace(/\{(nome|tipo|hemocentro)\}/g, (_m, k: string) => valores[k] ?? "");
+}

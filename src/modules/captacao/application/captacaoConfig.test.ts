@@ -30,6 +30,9 @@ describe("captacaoConfig", () => {
     expect(captacaoSetting("emailMaxPerHour", {})).toBe(300);
     expect(captacaoSetting("confirmTtlMinutes", {})).toBe(30);
     expect(captacaoSetting("emailMaxPerIpHour", {})).toBe(20);
+    expect(captacaoSetting("convocacaoMaxPerHour", {})).toBe(60);
+    expect(captacaoSetting("convocacaoIntervaloMs", {})).toBe(2000);
+    expect(captacaoSetting("convocacaoCooldownDias", {})).toBe(7);
   });
 
   it("CAPTACAO_CONFIRM_TTL_MINUTES: 5..1440; fora da faixa => 30", () => {

@@ -11,6 +11,8 @@ import { createAlertaEstadoMemoria } from "./infra/alertaEstadoMemoria.ts";
 import { WebhookEstoqueNotifier } from "./infra/estoqueAlertaWebhook.ts";
 import { startEstoqueAlertaJob } from "./infra/estoqueAlertaJob.ts";
 import { queryEstoque } from "./infra/mysql/estoqueQuery.ts";
+import { startConvocacaoWorker } from "./infra/hemovida/convocacaoWorker.ts";
+import { getWhatsAppTransport } from "../../platform/whatsapp/whatsapp.ts";
 import captacaoAdmin from "./http/routes/captacaoAdmin.ts";
 import captacaoPublic from "./http/routes/captacaoPublic.ts";
 import { registerPermissions } from "../../platform/auth/permissionRegistry.ts";
@@ -51,11 +53,13 @@ function startEstoqueAlerta(): JobHandle {
 
 /**
  * Envio do outbox de e-mail (sem SMTP_HOST fica desligado), retenção/LGPD diária e alerta de estoque crítico
- * (sem ESTOQUE_ALERTA_WEBHOOK_URL fica desligado). O shutdown aguarda todos.
+ * (sem ESTOQUE_ALERTA_WEBHOOK_URL fica desligado) e outbox de WhatsApp da convocação de doadores (sem EVOLUTION_API_URL fica
+ * desligado). O shutdown aguarda todos.
  */
 export function startJobs(): JobHandle[] {
   const emailWorker = startEmailWorker();
   const retentionJob = startRetentionJob();
   const estoqueAlertaJob = startEstoqueAlerta();
-  return [emailWorker, retentionJob, estoqueAlertaJob];
+  const convocacaoWorker = startConvocacaoWorker({ transport: getWhatsAppTransport() });
+  return [emailWorker, retentionJob, estoqueAlertaJob, convocacaoWorker];
 }

@@ -97,6 +97,10 @@ services:
       DB_PORT: ${DB_PORT:-3306}
       DB_CONNECTIONLIMIT: ${DB_CONNECTIONLIMIT:-2}
       DB_TIMEZONE: ${DB_TIMEZONE:--00:00}
+      # Evolution API (WhatsApp)
+      EVOLUTION_API_URL: ${EVOLUTION_API_URL:-}
+      EVOLUTION_API_KEY: ${EVOLUTION_API_KEY:-}
+      EVOLUTION_INSTANCE_NAME: ${EVOLUTION_INSTANCE_NAME:-}
 
     depends_on:
       postgres:

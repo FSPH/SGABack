@@ -73,6 +73,8 @@ export const TENANT_SCOPE: Readonly<Record<string, TenantScopeEntry>> = {
   CaptacaoAuditAction: globalScope("catálogo de ações de auditoria (sem dado de empresa)"),
   HemovidaAjusteTelefone: direct,
   HemovidaContato: direct,
+  HemovidaConvocacao: direct,
+  HemovidaConvocacaoEnvio: direct,
   // Identidade (acesso de login/refresh é por dbUnscoped; dentro de uma empresa vale o filtro)
   User: direct,
   Role: direct,

@@ -32,6 +32,12 @@ export const CAPTACAO_ENV = {
   estoqueAlertaIntervalMs: { name: "ESTOQUE_ALERTA_INTERVAL_MS", fallback: 300_000, min: 60_000, max: 86_400_000 },
   /** Horas até reenviar o alerta de um tipo que continua crítico (0 = sem lembrete). */
   estoqueAlertaRepetirHoras: { name: "ESTOQUE_ALERTA_REPETIR_HORAS", fallback: 6, min: 0, max: 720 },
+  /** Mensagens WhatsApp da convocação enviadas (+ em envio) por hora, por empresa: circuit breaker do worker (0 = sem teto). */
+  convocacaoMaxPerHour: { name: "HEMOVIDA_CONVOCACAO_MAX_PER_HOUR", fallback: 60, min: 0, max: 100_000 },
+  /** Pausa (ms) entre duas mensagens da convocação (evita rajada na instância Evolution). */
+  convocacaoIntervaloMs: { name: "HEMOVIDA_CONVOCACAO_INTERVALO_MS", fallback: 2_000, min: 0, max: 60_000 },
+  /** Dias sem nova convocação para o mesmo doador (cooldown). */
+  convocacaoCooldownDias: { name: "HEMOVIDA_CONVOCACAO_COOLDOWN_DIAS", fallback: 7, min: 0, max: 365 },
 } as const satisfies Record<string, IntSpec>;
 
 export type CaptacaoEnvKey = keyof typeof CAPTACAO_ENV;

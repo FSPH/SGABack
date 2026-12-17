@@ -16,6 +16,8 @@ export const CAPTACAO_PERMISSION = {
   PARCEIROS_GERIR: "captacao.parceiros.gerir",
   TIPOSACAO_GERIR: "captacao.tiposacao.gerir",
   PAGINA_GERIR: "captacao.pagina.gerir",
+  /** Convocação de doadores por WhatsApp (estoque crítico). */
+  CHAMADAS_DISPARAR: "captacao.chamadas.disparar",
   CONSENTIMENTO_GERIR: "sistema.consentimento.gerir",
 } as const;
 
@@ -35,6 +37,7 @@ export const CAPTACAO_MANAGEMENT_PERMISSIONS: readonly CaptacaoPermission[] = [
   CAPTACAO_PERMISSION.PARCEIROS_GERIR,
   CAPTACAO_PERMISSION.TIPOSACAO_GERIR,
   CAPTACAO_PERMISSION.PAGINA_GERIR,
+  CAPTACAO_PERMISSION.CHAMADAS_DISPARAR,
 ];
 
 /** Nível de acesso à Captação: gestão (alguma permissão de gestão) ou atendimento (só check-in do dia). */
@@ -52,5 +55,6 @@ export const CAPTACAO_PERMISSION_DEFS: readonly PermissionDef[] = [
   d("captacao.parceiros.gerir", "Captação: gerir parceiros"),
   d("captacao.tiposacao.gerir", "Captação: gerir tipos de ação"),
   d("captacao.pagina.gerir", "Captação: gerir a página pública de agendamento"),
+  d("captacao.chamadas.disparar", "Captação: convocar doadores por WhatsApp quando o estoque está crítico"),
   d("sistema.consentimento.gerir", "Gerir os textos e versões de consentimento (LGPD)"),
 ];

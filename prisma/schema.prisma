@@ -1297,6 +1297,8 @@ model EmpresaOperadora {
   captacaoPaginasAgendamento    CaptacaoPaginaAgendamento[]
   hemovidaAjustesTelefone       HemovidaAjusteTelefone[]
   hemovidaContatos              HemovidaContato[]
+  hemovidaConvocacoes           HemovidaConvocacao[]
+  hemovidaConvocacaoEnvios      HemovidaConvocacaoEnvio[]
   users                         User[]
   roles                         Role[]
   authAuditLogs                 AuthAuditLog[]
@@ -1330,10 +1332,11 @@ model User {
   createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt          DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  empresaOperadora EmpresaOperadora?        @relation(fields: [empresaOperadoraId], references: [id], onDelete: Restrict)
-  roles            UserRole[]
-  overrides        UserPermissionOverride[]
-  refreshTokens    RefreshToken[]
+  empresaOperadora    EmpresaOperadora?        @relation(fields: [empresaOperadoraId], references: [id], onDelete: Restrict)
+  roles               UserRole[]
+  overrides           UserPermissionOverride[]
+  refreshTokens       RefreshToken[]
+  hemovidaConvocacoes HemovidaConvocacao[]
 
   /// Redundante com users_email_lower_key (índice funcional, só em SQL), mantido para não reescrever o histórico.
   @@unique([empresaOperadoraId, email])
@@ -1699,9 +1702,9 @@ model BillingAuditLog {
 /// Correção manual de telefone de um doador do hemovida. PK composta (registro + empresa).
 model HemovidaAjusteTelefone {
   registro           String
-  empresaOperadoraId Int              @map("empresa_operadora_id")
+  empresaOperadoraId Int      @map("empresa_operadora_id")
   numero             String
-  atualizadoEm       DateTime         @default(now()) @updatedAt @map("atualizado_em") @db.Timestamptz(3)
+  atualizadoEm       DateTime @default(now()) @updatedAt @map("atualizado_em") @db.Timestamptz(3)
 
   empresaOperadora EmpresaOperadora @relation(fields: [empresaOperadoraId], references: [id], onDelete: Cascade)
 
@@ -1713,13 +1716,63 @@ model HemovidaAjusteTelefone {
 /// Registro de contato (convite WhatsApp) enviado a um doador do hemovida. PK composta (registro + empresa).
 model HemovidaContato {
   registro           String
-  empresaOperadoraId Int              @map("empresa_operadora_id")
-  contatadoEm        DateTime         @default(now()) @map("contatado_em") @db.Timestamptz(3)
-  vezes              Int              @default(1)
+  empresaOperadoraId Int      @map("empresa_operadora_id")
+  contatadoEm        DateTime @default(now()) @map("contatado_em") @db.Timestamptz(3)
+  vezes              Int      @default(1)
 
   empresaOperadora EmpresaOperadora @relation(fields: [empresaOperadoraId], references: [id], onDelete: Cascade)
 
   @@id([registro, empresaOperadoraId])
   @@index([empresaOperadoraId])
   @@map("hemovida_contato")
+}
+
+/// Convocação de doadores por WhatsApp para um tipo sanguíneo com estoque CRITICO/EMERGENCIA (snapshot do estoque no disparo).
+/// modo: SELECIONADOS | TODOS. template: texto fixo com {nome}/{tipo}/{hemocentro}. Sem dado pessoal (os envios guardam só o registro).
+model HemovidaConvocacao {
+  id                 Int      @id @default(autoincrement())
+  empresaOperadoraId Int      @map("empresa_operadora_id")
+  tipoSanguineo      String   @map("tipo_sanguineo")
+  situacaoEstoque    String   @map("situacao_estoque")
+  quantidadeEstoque  Int      @map("quantidade_estoque")
+  modo               String
+  template           String
+  totalDestinatarios Int      @map("total_destinatarios")
+  /// Só no login local (no barramento o id é externo, sem linha em users). SET NULL ao excluir o usuário.
+  criadoPorUserId    Int?     @map("criado_por_user_id")
+  createdAt          DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  empresaOperadora EmpresaOperadora          @relation(fields: [empresaOperadoraId], references: [id], onDelete: Restrict)
+  criadoPor        User?                     @relation(fields: [criadoPorUserId], references: [id], onDelete: SetNull)
+  envios           HemovidaConvocacaoEnvio[]
+
+  @@index([empresaOperadoraId, createdAt(sort: Desc)])
+  @@map("hemovida_convocacao")
+}
+
+/// Outbox de WhatsApp da convocação (um por doador). status: PENDING | SENDING | SENT | FAILED.
+/// telefone e texto (mensagem interpolada) só até SENT/FAILED (LGPD); lastError guarda só um código.
+model HemovidaConvocacaoEnvio {
+  id                 Int       @id @default(autoincrement())
+  convocacaoId       Int       @map("convocacao_id")
+  empresaOperadoraId Int       @map("empresa_operadora_id")
+  registro           String
+  telefone           String?
+  texto              String?
+  status             String    @default("PENDING")
+  attempts           Int       @default(0)
+  nextAttemptAt      DateTime  @default(now()) @map("next_attempt_at") @db.Timestamptz(3)
+  lastError          String?   @map("last_error")
+  sentAt             DateTime? @map("sent_at") @db.Timestamptz(3)
+  createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt          DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  convocacao       HemovidaConvocacao @relation(fields: [convocacaoId], references: [id], onDelete: Cascade)
+  empresaOperadora EmpresaOperadora   @relation(fields: [empresaOperadoraId], references: [id], onDelete: Restrict)
+
+  @@unique([convocacaoId, registro])
+  @@index([status, nextAttemptAt])
+  @@index([empresaOperadoraId, registro, createdAt], map: "hemovida_conv_envio_empresa_registro_created_idx")
+  @@index([convocacaoId])
+  @@map("hemovida_convocacao_envio")
 }

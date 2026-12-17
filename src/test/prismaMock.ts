@@ -129,6 +129,9 @@ export function createPrismaMock() {
     // createMany como o Prisma devolve ({ count }): a auditoria grava em quase toda rota admin
     captacaoAuditAction: crud(),
     captacaoAuditLog: { ...crud(), createMany: vi.fn(async ({ data }: { data: unknown[] }) => ({ count: data.length })) },
+    // Convocação de doadores (Hemovida): sem convocação por padrão.
+    hemovidaConvocacao: { ...crud(), findMany: vi.fn(async () => []), count: vi.fn(async () => 0), findFirst: vi.fn(async () => null) },
+    hemovidaConvocacaoEnvio: { ...crud(), findMany: vi.fn(async () => []), groupBy: vi.fn(async () => []) },
     $queryRaw: undefined,
     $executeRaw: vi.fn(),
     $queryRawUnsafe: vi.fn(),
