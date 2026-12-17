@@ -10,6 +10,8 @@ import {
 } from "../../infra/hemovida/hemovidaAjustes.ts";
 import { invalidateCache } from "../../infra/hemovida/hemovidaQuery.ts";
 import { withCaptacaoErrors, readJson } from "../../application/captacaoErrors.ts";
+import { queryEstoque } from "../../infra/mysql/estoqueQuery.ts";
+import type { EstoqueSanguineoDto } from "../../domain/estoque.ts";
 
 function empresaId(c: Context): number {
   const auth = c.get("auth") as AuthContext;
@@ -121,6 +123,19 @@ export const HemovidaController = {
     const registro = c.req.param("id");
     await deleteContato(registro, empresaId(c));
     return c.json({ ok: true });
+  }),
+
+  getEstoque: withCaptacaoErrors(async (c) => {
+    const force = c.req.query("atualizar") === "1";
+    const rows = await queryEstoque(force);
+    const itens: EstoqueSanguineoDto[] = rows.map((r) => ({
+      tipoSanguineo: `${r.grupoabo.trim()}${r.fatorrh.trim()}`,
+      grupoabo: r.grupoabo.trim(),
+      fatorrh: r.fatorrh.trim(),
+      quantidade: r.hemocomp,
+    }));
+    const total = itens.reduce((s, i) => s + i.quantidade, 0);
+    return c.json({ itens, total, atualizadoEm: new Date().toISOString() });
   }),
 
   exportCsv: withCaptacaoErrors(async (c) => {
