@@ -37,7 +37,7 @@
   },
   "scripts": {
     "dev": "npx kill-port 3001 && set NODE_OPTIONS=--max-http-header-size=8000000&& tsx watch src/index.ts",
-    "build": "tsup --entry.index src/index.ts --entry.captacao-consent-seed scripts/captacao-consent-seed.ts --entry.auth-seed-superadmin scripts/auth-seed-superadmin.ts --format esm --clean",
+    "build": "tsup --entry.index src/index.ts --entry.captacao-consent-seed scripts/captacao-consent-seed.ts --entry.auth-seed-superadmin scripts/auth-seed-superadmin.ts --format esm --clean --external:mysql2",
     "db:migrate": "node scripts/db-migrate.mjs",
     "prisma:migrate": "prisma migrate dev",
     "prisma:seed": "npx prisma db seed",
