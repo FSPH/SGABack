@@ -1,6 +1,6 @@
-import type { RowDataPacket } from "mysql2";
+import type { EstoqueParamDto } from "./estoqueParams.ts";
 
-export interface EstoqueSanguineoRow extends RowDataPacket {
+export interface EstoqueSanguineoRow {
   grupoabo: string;
   fatorrh: string;
   estoque: number;
@@ -66,6 +66,13 @@ const SITUACAO_TRECHOS: ReadonlyArray<readonly [string, SituacaoEstoque]> = [
 ];
 
 const semAcento = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+
+export function computeSituacao(qty: number, params: EstoqueParamDto): SituacaoEstoque {
+  if (qty <= params.estoque_emergencia) return "EMERGENCIA";
+  if (qty <= params.estoque_critico_max) return "CRITICO";
+  if (qty <= params.estoque_alerta_max) return "ALERTA";
+  return "IDEAL";
+}
 
 export function parseSituacao(raw: string | null): SituacaoEstoque {
   if (!raw) return "DESCONHECIDA";
