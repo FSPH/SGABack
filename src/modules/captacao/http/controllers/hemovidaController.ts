@@ -130,12 +130,25 @@ export const HemovidaController = {
     const rows = await queryEstoque(force);
     const normalizeRh = (raw: string): string => {
       const v = raw.trim().toLowerCase()
-      if (v === '+' || v.startsWith('pos')) return '+'
-      if (v === '-' || v.startsWith('neg')) return '-'
+      if (v === 'p' || v === '+' || v.startsWith('pos')) return '+'
+      if (v === 'n' || v === '-' || v.startsWith('neg')) return '-'
       return raw.trim()
     }
 
-    // Agrega por tipo sanguíneo (a view pode ter uma linha por hemocomponente)
+    const SITUACAO_PRI: Record<string, number> = {
+      emergencia: 1, emerg: 1,
+      critico: 2, criti: 2,
+      alerta: 3, alert: 3, baixo: 3,
+      ideal: 4, adequ: 4, ok: 4, norm: 4,
+    }
+    const situacaoPri = (s: string | null): number => {
+      if (!s) return 9
+      const v = s.toLowerCase()
+      for (const [k, p] of Object.entries(SITUACAO_PRI)) if (v.includes(k)) return p
+      return 9
+    }
+
+    // Agrega por tipo sanguíneo (a view tem uma linha por hemocomponente)
     const map = new Map<string, EstoqueSanguineoDto>()
     for (const r of rows) {
       const rh = normalizeRh(r.fatorrh)
@@ -143,6 +156,10 @@ export const HemovidaController = {
       const existing = map.get(key)
       if (existing) {
         existing.quantidade += Number(r.estoque)
+        // mantém a situação mais crítica
+        if (situacaoPri(r.situacao ?? null) < situacaoPri(existing.situacao)) {
+          existing.situacao = r.situacao ?? null
+        }
       } else {
         map.set(key, {
           tipoSanguineo: key,
