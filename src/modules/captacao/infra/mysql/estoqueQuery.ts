@@ -14,7 +14,14 @@ export async function queryEstoque(force = false): Promise<EstoqueSanguineoRow[]
     if (cached) return cached;
   }
   const pool = getMysqlPool();
-  const [rows] = await pool.query<EstoqueSanguineoRow[]>(SQL);
-  cache.set(CACHE_KEY, CACHE_OWNER_ID, rows);
-  return rows;
+  try {
+    const [rows] = await pool.query<EstoqueSanguineoRow[]>(SQL);
+    cache.set(CACHE_KEY, CACHE_OWNER_ID, rows);
+    return rows;
+  } catch (err) {
+    const code = (err as { code?: string }).code ?? 'unknown';
+    const errno = (err as { errno?: number }).errno ?? '';
+    console.error(`[mysql:estoque] falha code=${code} errno=${errno}`);
+    throw err;
+  }
 }
