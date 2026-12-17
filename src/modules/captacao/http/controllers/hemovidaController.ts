@@ -10,6 +10,8 @@ import {
 } from "../../infra/hemovida/hemovidaAjustes.ts";
 import { invalidateCache } from "../../infra/hemovida/hemovidaQuery.ts";
 import { withCaptacaoErrors, readJson } from "../../application/captacaoErrors.ts";
+import { queryEstoque } from "../../infra/mysql/estoqueQuery.ts";
+import { agregarPorTipo, parseSituacao } from "../../domain/estoque.ts";
 
 function empresaId(c: Context): number {
   const auth = c.get("auth") as AuthContext;
@@ -24,7 +26,9 @@ function applyFilters(all: HemovidaDoadorDto[], c: Context): HemovidaDoadorDto[]
   const tipo = c.req.query("tipo") ?? '';
   const search = (c.req.query("search") ?? '').toLowerCase().trim();
   const hideContacted = c.req.query("hideContacted") === '1';
+  const onlyContacted = c.req.query("onlyContacted") === '1';
   const rhNeg = c.req.query("rhNeg") === '1';
+  const ddd = (c.req.query("ddd") ?? '').replace(/\D/g, '').slice(0, 2);
 
   return all.filter((d) => {
     if (situacao && d.situacao !== (situacao as HemovidaSituacao)) return false;
@@ -34,6 +38,8 @@ function applyFilters(all: HemovidaDoadorDto[], c: Context): HemovidaDoadorDto[]
     if (tipo && d.tipoSanguineo !== tipo) return false;
     if (rhNeg && !d.tipoSanguineo.includes('-')) return false;
     if (hideContacted && d.contatado) return false;
+    if (onlyContacted && !d.contatado) return false;
+    if (ddd && !d.telefoneNumero.startsWith(ddd)) return false;
     if (search && !d.nome.toLowerCase().includes(search) && !d.registro.includes(search)
         && !d.telefoneFormatado.includes(search) && !d.telefoneOriginal.includes(search)) return false;
     return true;
@@ -117,6 +123,31 @@ export const HemovidaController = {
     const registro = c.req.param("id");
     await deleteContato(registro, empresaId(c));
     return c.json({ ok: true });
+  }),
+
+  getEstoque: withCaptacaoErrors(async (c) => {
+    const force = c.req.query("atualizar") === "1";
+    const itens = agregarPorTipo(await queryEstoque(force));
+    const total = itens.reduce((s, i) => s + i.quantidade, 0);
+    const atualizadoEm = itens.reduce<string | null>((acc, i) => {
+      if (!i.updatedAt) return acc;
+      if (!acc) return i.updatedAt;
+      return i.updatedAt > acc ? i.updatedAt : acc;
+    }, null) ?? new Date().toISOString();
+    return c.json({ itens, total, atualizadoEm });
+  }),
+
+  getEstoqueCriticos: withCaptacaoErrors(async (c) => {
+    // Usa cache (sem force) — leve o suficiente para o badge do nav (polling a cada 5 min)
+    const itens = agregarPorTipo(await queryEstoque());
+    const criticos = itens.filter((i) => {
+      const s = parseSituacao(i.situacao);
+      return s === "EMERGENCIA" || s === "CRITICO";
+    });
+    return c.json({
+      count: criticos.length,
+      itens: criticos.map((i) => ({ tipoSanguineo: i.tipoSanguineo, situacao: i.situacao, quantidade: i.quantidade })),
+    });
   }),
 
   exportCsv: withCaptacaoErrors(async (c) => {

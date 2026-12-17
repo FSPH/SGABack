@@ -3,9 +3,14 @@
  * Só src/app.ts e src/index.ts importam este arquivo (ver architecture.test.ts).
  */
 import { checkConsentIntegrityAtBoot } from "./application/captacaoReadiness.ts";
-import { warnCaptacaoBootConfig } from "./application/captacaoConfig.ts";
+import { estoqueAlertaConfig, warnCaptacaoBootConfig } from "./application/captacaoConfig.ts";
+import { createVerificarEstoque } from "./application/estoqueAlerta.ts";
 import { startRetentionJob } from "./infra/captacaoRetention.ts";
 import { startEmailWorker } from "./infra/emailWorker.ts";
+import { createAlertaEstadoMemoria } from "./infra/alertaEstadoMemoria.ts";
+import { WebhookEstoqueNotifier } from "./infra/estoqueAlertaWebhook.ts";
+import { startEstoqueAlertaJob } from "./infra/estoqueAlertaJob.ts";
+import { queryEstoque } from "./infra/mysql/estoqueQuery.ts";
 import captacaoAdmin from "./http/routes/captacaoAdmin.ts";
 import captacaoPublic from "./http/routes/captacaoPublic.ts";
 import { registerPermissions } from "../../platform/auth/permissionRegistry.ts";
@@ -29,9 +34,28 @@ export function bootChecks(): void {
 
 export type JobHandle = { stop(): Promise<void> };
 
-/** Envio do outbox de e-mail (sem SMTP_HOST fica desligado) e retenção/LGPD diária. O shutdown aguarda os dois. */
+/** Alerta de estoque sanguíneo crítico (global, empresa padrão): composição das portas com os adapters concretos. */
+function startEstoqueAlerta(): JobHandle {
+  const cfg = estoqueAlertaConfig();
+  const notifiers = cfg.webhookUrl ? [new WebhookEstoqueNotifier({ url: cfg.webhookUrl, secret: cfg.webhookSecret })] : [];
+  const verificar = createVerificarEstoque({
+    reader: { ler: () => queryEstoque(true) },
+    store: createAlertaEstadoMemoria(),
+    notifiers,
+    clock: { now: () => new Date() },
+    nivelMinimo: cfg.nivel,
+    repetirMs: cfg.repetirMs,
+  });
+  return startEstoqueAlertaJob({ configurado: notifiers.length > 0, verificar }, cfg.intervalMs);
+}
+
+/**
+ * Envio do outbox de e-mail (sem SMTP_HOST fica desligado), retenção/LGPD diária e alerta de estoque crítico
+ * (sem ESTOQUE_ALERTA_WEBHOOK_URL fica desligado). O shutdown aguarda todos.
+ */
 export function startJobs(): JobHandle[] {
   const emailWorker = startEmailWorker();
   const retentionJob = startRetentionJob();
-  return [emailWorker, retentionJob];
+  const estoqueAlertaJob = startEstoqueAlerta();
+  return [emailWorker, retentionJob, estoqueAlertaJob];
 }

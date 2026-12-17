@@ -21,28 +21,28 @@ beforeEach(() => {
 
 describe("RoomReportService.get", () => {
   it("sem serviceId mostra todas as salas e consulta eventos sem filtro de serviço", async () => {
-    const r = await RoomReportService.get("today", 2, undefined, undefined, NOW);
+    const r = await RoomReportService.get("today", 2, undefined, undefined, undefined, NOW);
     if (!r.ok) throw new Error("esperava ok");
     expect(r.body.rows.map((x) => x.name)).toEqual(["Sala 1", "Sala 2"]);
-    expect(model.roomEvents).toHaveBeenCalledWith(expect.any(Date), expect.any(Date), [1, 2], undefined);
+    expect(model.roomEvents).toHaveBeenCalledWith(expect.any(Date), expect.any(Date), [1, 2]);
   });
 
   it("com serviceId mostra só as salas do serviço, com a etapa dele, e filtra os eventos pelo serviço", async () => {
-    const r = await RoomReportService.get("today", 2, undefined, undefined, NOW, 10);
+    const r = await RoomReportService.get("today", 2, undefined, undefined, 10, NOW);
     if (!r.ok) throw new Error("esperava ok");
     expect(r.body.rows.map((x) => [x.name, x.stage])).toEqual([["Sala 1", "Triagem"]]);
-    expect(model.roomEvents).toHaveBeenCalledWith(expect.any(Date), expect.any(Date), [1], 10);
+    expect(model.roomEvents).toHaveBeenCalledWith(expect.any(Date), expect.any(Date), [1]);
   });
 
   it("serviço sem salas vinculadas devolve tabela vazia sem consultar eventos de outras salas", async () => {
-    const r = await RoomReportService.get("today", 2, undefined, undefined, NOW, 99);
+    const r = await RoomReportService.get("today", 2, undefined, undefined, 99, NOW);
     if (!r.ok) throw new Error("esperava ok");
     expect(r.body.rows).toEqual([]);
     expect(r.body.total.attended).toBe(0);
   });
 
   it("período inválido devolve erro de campo", async () => {
-    const r = await RoomReportService.get("custom", undefined, "2026-11-05", "2026-11-01", NOW);
+    const r = await RoomReportService.get("custom", undefined, "2026-11-05", "2026-11-01", undefined, NOW);
     expect(r.ok).toBe(false);
   });
 });

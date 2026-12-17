@@ -89,15 +89,15 @@ describe("GET /api/live/rooms", () => {
     const res = await call("/rooms?period=custom&from=2026-11-01&to=2026-11-03&unitId=2");
     expect(res.status).toBe(200);
     expect(res.headers.get("cache-control")).toBe("no-store");
-    expect(report).toHaveBeenCalledWith("custom", 2, "2026-11-01", "2026-11-03", expect.any(Date), undefined);
+    expect(report).toHaveBeenCalledWith("custom", 2, "2026-11-01", "2026-11-03", undefined);
     await call("/rooms?period=week&unitId=2&serviceId=10");
-    expect(report).toHaveBeenLastCalledWith("week", 2, undefined, undefined, expect.any(Date), 10);
+    expect(report).toHaveBeenLastCalledWith("week", 2, undefined, undefined, 10);
   });
 
   it("padrão é hoje; period e unitId inválidos => 400; erro de intervalo do serviço => 400", async () => {
     stub([{ id_application: 9, path: "/operator" }]);
     await call("/rooms");
-    expect(report).toHaveBeenCalledWith("today", undefined, undefined, undefined, expect.any(Date), undefined);
+    expect(report).toHaveBeenCalledWith("today", undefined, undefined, undefined, undefined);
     expect((await call("/rooms?period=ano")).status).toBe(400);
     expect((await call("/rooms?unitId=abc")).status).toBe(400);
     expect((await call("/rooms?serviceId=abc")).status).toBe(400);

@@ -57,12 +57,12 @@ export function normalizarUm(bruto: unknown, dddPadrao: string | number = '79'):
   const ddd = String(dddPadrao || '79');
 
   if (d.length === 8) {
-    if (/^[6-9]/.test(d)) return res(ddd + '9' + d, 'corrigido', `sem DDD e sem o 9: usado DDD ${ddd}`);
+    if (/^[6-9]/.test(d)) return res(ddd + '9' + d, 'corrigido', `DDD ${ddd} e dígito 9 adicionados automaticamente`);
     if (/^[2-5]/.test(d)) return res(ddd + d, 'fixo', 'telefone fixo');
     return res('', 'invalido', 'número curto');
   }
   if (d.length === 9) {
-    if (d[0] === '9') return res(ddd + d, 'corrigido', `sem DDD: usado DDD ${ddd}`);
+    if (d[0] === '9') return res(ddd + d, 'corrigido', `DDD ${ddd} adicionado automaticamente`);
     return res('', 'invalido', '9 dígitos sem começar por 9');
   }
   if (d.length === 10) {
@@ -101,6 +101,6 @@ export function normalizarTelefone(bruto: unknown, dddPadrao: string | number = 
 
   const alternativos = todos.filter((r) => r !== escolhido && r.numero).map((r) => r.formatado);
   const out: TelefoneResultado = { ...escolhido, original: texto, alternativos };
-  if (partes.length > 1 && out.status === 'ok') { out.status = 'corrigido'; out.motivo = 'campo tinha mais de um número'; }
+  if (partes.length > 1 && out.status === 'ok') { out.status = 'corrigido'; out.motivo = 'múltiplos números no campo — melhor encontrado'; }
   return out;
 }

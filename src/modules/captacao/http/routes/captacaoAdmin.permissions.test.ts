@@ -6,6 +6,7 @@ import { createPrismaMock } from "../../../../test/prismaMock.ts";
 // fica sem decisão de RBAC). Para cada rota: cada permissão que a alcança passa (nem 401 nem 403) e qualquer outra permissão do catálogo => 403.
 let perms: string[] = [];
 const prismaMock: any = createPrismaMock();
+vi.mock("../../infra/mysql/estoqueQuery.ts", () => ({ queryEstoque: vi.fn().mockResolvedValue([]) }));
 vi.mock("../../../../platform/db/prisma.ts", () => ({ db: () => prismaMock }));
 vi.mock("../../../../platform/auth/authMiddleware.ts", async () => ({
   default: (await import("../../../../test/fakeAuth.ts")).fakeUserAuth(42, () => perms),
@@ -63,6 +64,9 @@ const EXPECTED: Record<string, string[]> = {
   "DELETE /hemovida/doadores/:id/telefone": bookingsManage,
   "POST /hemovida/doadores/:id/contato": bookingsManage,
   "DELETE /hemovida/doadores/:id/contato": bookingsManage,
+  // Estoque sanguíneo (MySQL / Hemovida fsph_cms)
+  "GET /hemovida/estoque": bookingsManage,
+  "GET /hemovida/estoque/criticos": bookingsManage,
 };
 for (const [method, path] of [
   ["GET", "/"], ["POST", "/"], ["GET", "/:id"], ["PUT", "/:id"], ["DELETE", "/:id"], ["PATCH", "/:id/status"], ["GET", "/:id/convite"],

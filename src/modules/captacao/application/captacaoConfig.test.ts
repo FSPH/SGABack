@@ -4,6 +4,7 @@ import {
   CAPTCHA_DISABLED_IGNORED,
   captchaBypassAllowed,
   captacaoSetting,
+  estoqueAlertaConfig,
   intFromEnv,
   publicLinksProblem,
   publicOrigin,
@@ -106,5 +107,48 @@ describe("publicOrigin (origem dos links de convite)", () => {
     expect(publicOrigin(env("  "))).toBeNull();
     expect(publicOrigin(env("javascript:alert(1)"))).toBeNull();
     expect(publicOrigin(env("não é url"))).toBeNull();
+  });
+});
+
+describe("estoqueAlertaConfig (ESTOQUE_ALERTA_*)", () => {
+  it("padrões: desligado sem URL, 5 min, CRITICO, lembrete de 6 h", () => {
+    expect(estoqueAlertaConfig({})).toEqual({
+      webhookUrl: null,
+      webhookSecret: undefined,
+      intervalMs: 300_000,
+      nivel: "CRITICO",
+      repetirMs: 6 * 3_600_000,
+    });
+  });
+
+  it("valores válidos são usados (0 h desliga o lembrete)", () => {
+    const cfg = estoqueAlertaConfig({
+      ESTOQUE_ALERTA_WEBHOOK_URL: " https://hook.example/x?token=abc ",
+      ESTOQUE_ALERTA_WEBHOOK_SECRET: "s3gredo",
+      ESTOQUE_ALERTA_INTERVAL_MS: "60000",
+      ESTOQUE_ALERTA_NIVEL: "emergencia",
+      ESTOQUE_ALERTA_REPETIR_HORAS: "0",
+    });
+    expect(cfg).toEqual({
+      webhookUrl: "https://hook.example/x?token=abc",
+      webhookSecret: "s3gredo",
+      intervalMs: 60_000,
+      nivel: "EMERGENCIA",
+      repetirMs: 0,
+    });
+  });
+
+  it("URL não http(s), intervalo abaixo do mínimo e nível inválido => padrões, avisos sem valores", () => {
+    const cfg = estoqueAlertaConfig({
+      ESTOQUE_ALERTA_WEBHOOK_URL: "ftp://hook.example",
+      ESTOQUE_ALERTA_INTERVAL_MS: "1000",
+      ESTOQUE_ALERTA_NIVEL: "ALERTA",
+    });
+    expect(cfg.webhookUrl).toBeNull();
+    expect(cfg.intervalMs).toBe(300_000);
+    expect(cfg.nivel).toBe("CRITICO");
+    const msgs = (console.warn as any).mock.calls.map((c: unknown[]) => String(c[0]));
+    expect(msgs.some((m: string) => m.includes("ESTOQUE_ALERTA_NIVEL inválido"))).toBe(true);
+    expect(msgs.join("\n")).not.toContain("ftp://");
   });
 });
