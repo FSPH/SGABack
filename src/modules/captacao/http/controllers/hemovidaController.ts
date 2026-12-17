@@ -24,7 +24,9 @@ function applyFilters(all: HemovidaDoadorDto[], c: Context): HemovidaDoadorDto[]
   const tipo = c.req.query("tipo") ?? '';
   const search = (c.req.query("search") ?? '').toLowerCase().trim();
   const hideContacted = c.req.query("hideContacted") === '1';
+  const onlyContacted = c.req.query("onlyContacted") === '1';
   const rhNeg = c.req.query("rhNeg") === '1';
+  const ddd = (c.req.query("ddd") ?? '').replace(/\D/g, '').slice(0, 2);
 
   return all.filter((d) => {
     if (situacao && d.situacao !== (situacao as HemovidaSituacao)) return false;
@@ -34,6 +36,8 @@ function applyFilters(all: HemovidaDoadorDto[], c: Context): HemovidaDoadorDto[]
     if (tipo && d.tipoSanguineo !== tipo) return false;
     if (rhNeg && !d.tipoSanguineo.includes('-')) return false;
     if (hideContacted && d.contatado) return false;
+    if (onlyContacted && !d.contatado) return false;
+    if (ddd && !d.telefoneNumero.startsWith(ddd)) return false;
     if (search && !d.nome.toLowerCase().includes(search) && !d.registro.includes(search)
         && !d.telefoneFormatado.includes(search) && !d.telefoneOriginal.includes(search)) return false;
     return true;

@@ -88,6 +88,84 @@ export function buildRoomReport(rooms: RoomReportRoom[], events: RoomReportEvent
   };
 }
 
+// ─── Relatório por operador ──────────────────────────────────────────────────
+
+export interface OperatorReportRow {
+  operatorId: number;
+  roomId: number;
+  roomName: string;
+  stage: string;
+  attended: number;
+  cancelled: number;
+  absent: number;
+  avgServiceMin: number | null;
+  avgCallToStartMin: number | null;
+}
+
+export function buildOperatorReport(rooms: RoomReportRoom[], events: RoomReportEvent[]): OperatorReportRow[] {
+  const sorted = [...events].sort((a, b) => a.occurredAt.getTime() - b.occurredAt.getTime());
+  const roomMap = new Map(rooms.map((r) => [r.id, r]));
+
+  const lastCall  = new Map<number, Date>();
+  const lastStart = new Map<number, Date>();
+
+  type Acc = { attended: number; cancelled: number; absent: number; durations: number[]; callToStart: number[] };
+  const acc = new Map<string, Acc>();
+  const key = (opId: number, roomId: number) => `${opId}:${roomId}`;
+  const of = (opId: number, roomId: number): Acc => {
+    const k = key(opId, roomId);
+    if (!acc.has(k)) acc.set(k, { attended: 0, cancelled: 0, absent: 0, durations: [], callToStart: [] });
+    return acc.get(k)!;
+  };
+
+  for (const e of sorted) {
+    if (e.eventType === "called") { lastCall.set(e.ticketId, e.occurredAt); continue; }
+    if (e.operatorId === null || e.roomId === null) continue;
+
+    if (e.eventType === "started") {
+      lastStart.set(e.ticketId, e.occurredAt);
+      const called = lastCall.get(e.ticketId);
+      if (called) {
+        const diff = (e.occurredAt.getTime() - called.getTime()) / 60_000;
+        if (diff >= 0 && diff <= MAX_PLAUSIBLE_MIN) of(e.operatorId, e.roomId).callToStart.push(diff);
+      }
+    } else if (e.eventType === "finished") {
+      const a = of(e.operatorId, e.roomId);
+      a.attended++;
+      const since = lastStart.get(e.ticketId);
+      if (since) {
+        const diff = (e.occurredAt.getTime() - since.getTime()) / 60_000;
+        if (diff >= 0 && diff <= MAX_PLAUSIBLE_MIN) a.durations.push(diff);
+      }
+    } else if (e.eventType === "cancelled") {
+      of(e.operatorId, e.roomId).cancelled++;
+    } else if (e.eventType === "absent") {
+      of(e.operatorId, e.roomId).absent++;
+    }
+  }
+
+  const avg = (xs: number[]) => (xs.length ? round(xs.reduce((s, x) => s + x, 0) / xs.length) : null);
+  const rows: OperatorReportRow[] = [];
+  for (const [k, a] of acc) {
+    const [opStr, roomStr] = k.split(":");
+    const opId = Number(opStr);
+    const roomId = Number(roomStr);
+    const room = roomMap.get(roomId);
+    rows.push({
+      operatorId: opId,
+      roomId,
+      roomName: room?.name ?? `Sala #${roomId}`,
+      stage: room?.stages.join(", ") ?? "–",
+      attended: a.attended,
+      cancelled: a.cancelled,
+      absent: a.absent,
+      avgServiceMin: avg(a.durations),
+      avgCallToStartMin: avg(a.callToStart),
+    });
+  }
+  return rows.sort((a, b) => a.roomName.localeCompare(b.roomName, "pt-BR", { numeric: true }) || a.operatorId - b.operatorId);
+}
+
 // ─── Período ────────────────────────────────────────────────────────────────
 
 export const ROOM_REPORT_PERIODS = ["today", "week", "month", "custom"] as const;
