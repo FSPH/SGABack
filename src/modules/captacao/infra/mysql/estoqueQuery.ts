@@ -27,7 +27,8 @@ export async function queryEstoque(force = false): Promise<EstoqueSanguineoRow[]
         const [views] = await pool.query<{ Tables_in_db: string; Table_type: string }[]>(
           `SHOW FULL TABLES WHERE Table_type = 'VIEW'`
         );
-        console.error(`[mysql:estoque] views disponíveis: ${(views as { Tables_in_db?: string }[]).map((v) => v.Tables_in_db).join(', ')}`);
+        const names = (views as Record<string, string>[]).map((v) => Object.values(v)[0]).join(', ');
+        console.error(`[mysql:estoque] views disponíveis: ${names}`);
       } catch { /* ignora */ }
     }
     throw err;
