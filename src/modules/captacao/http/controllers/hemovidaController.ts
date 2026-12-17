@@ -132,7 +132,10 @@ export const HemovidaController = {
       tipoSanguineo: `${r.grupoabo.trim()}${r.fatorrh.trim()}`,
       grupoabo: r.grupoabo.trim(),
       fatorrh: r.fatorrh.trim(),
-      quantidade: r.hemocomp,
+      quantidade: r.estoque,
+      minimo: r.minimo ?? null,
+      ideal: r.ideal ?? null,
+      situacao: r.situacao ?? null,
     }));
     const total = itens.reduce((s, i) => s + i.quantidade, 0);
     return c.json({ itens, total, atualizadoEm: new Date().toISOString() });
