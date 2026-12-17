@@ -914,7 +914,8 @@ model CaptacaoOpcao {
   @@map("captacao_opcoes")
 }
 
-/// Regra de inelegibilidade (nunca exposta na API pública). operator: EQ | NEQ | IN | GT | GTE | LT | LTE.
+/// Regra do questionário (nunca exposta na API pública). operator: EQ | NEQ | IN | GT | GTE | LT | LTE.
+/// action: INELIGIBLE (padrão; barra o agendamento) | ALERT (agenda e grava o alerta para a equipe).
 model CaptacaoRegraInelegibilidade {
   id             Int     @id @default(autoincrement())
   questionarioId Int     @map("questionario_id")
@@ -922,6 +923,7 @@ model CaptacaoRegraInelegibilidade {
   operator       String
   value          Json
   description    String?
+  action         String  @default("INELIGIBLE")
 
   questionario CaptacaoQuestionario @relation(fields: [questionarioId], references: [id], onDelete: Cascade)
   pergunta     CaptacaoPergunta     @relation(fields: [perguntaId], references: [id], onDelete: Cascade)
@@ -980,6 +982,8 @@ model CaptacaoAgendamento {
   saveProfile            Boolean          @default(false) @map("save_profile")
   /// sha256 do texto aceito no consentimento do cadastro (prova).
   profileConsentSha256   String?          @map("profile_consent_sha256")
+  /// Alertas de triagem disparados por regras com action = ALERT (textos para a equipe). null = nenhum.
+  triageAlerts           Json?            @map("triage_alerts")
 
   agenda               CaptacaoAgenda                @relation(fields: [agendaId], references: [id], onDelete: Restrict)
   questionario         CaptacaoQuestionario?         @relation(fields: [questionarioId], references: [id], onDelete: Restrict)

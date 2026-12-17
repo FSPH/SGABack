@@ -710,6 +710,8 @@ export type ParsedAppointment = {
 export type PreparedAppointment = ParsedAppointment & {
   answers: ValidatedAnswer[];
   questionarioId: number | null;
+  /** Textos dos alertas de triagem (regras com ação ALERT que casaram); vazio = nenhum. Só a equipe vê. */
+  triageAlerts: string[];
   /** Doador menor de 18 em agenda que aceita menores: grava a autorização do responsável. */
   guardianConsent: boolean;
 };
@@ -801,7 +803,7 @@ export async function evaluateAppointment(
   if (campaign.ok === false) throw new CaptacaoError(400, "VALIDATION_ERROR", "Dados inválidos", campaign.fields);
   if (questions != null && parsed.input.healthConsent !== true) throw validationError({ healthConsent: HEALTH_CONSENT_REQUIRED });
 
-  return { ...parsed, answers: result.answers, questionarioId: questionnaire?.id ?? null, guardianConsent };
+  return { ...parsed, answers: result.answers, questionarioId: questionnaire?.id ?? null, triageAlerts: result.alerts, guardianConsent };
 }
 
 type Donor = { name: string; email?: string; phone?: string; cpf?: string; birthDate?: string };
@@ -956,6 +958,7 @@ function createAppointmentTx(agendaId: number, campanhaId: number | null, prepar
     const created = await CaptacaoAgendamentoModel.create(tx, {
       agendaId: agenda.id,
       questionarioId: prepared.questionarioId,
+      triageAlerts: prepared.triageAlerts.length ? prepared.triageAlerts : undefined,
       slotStart: prepared.slotStart,
       slotDate: dateKeyToDb(date),
       status: resolution.status,

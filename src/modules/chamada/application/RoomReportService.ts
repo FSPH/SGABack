@@ -21,7 +21,10 @@ export class RoomReportService {
   static async get(period: RoomReportPeriod, unitId: number | undefined, fromStr?: string, toStr?: string, serviceId?: number, now = new Date()): Promise<RoomReportResult> {
     const range = resolveRoomReportRange(period, now, fromStr, toStr);
     if (range.ok === false) return { ok: false, field: range.field, message: range.message };
-    const [rooms, services] = await Promise.all([LiveDashboardModel.rooms(unitId), LiveDashboardModel.services(unitId)]);
+    const [allRooms, allServices] = await Promise.all([LiveDashboardModel.rooms(unitId), LiveDashboardModel.services(unitId)]);
+    // Filtro por serviço: só as salas que atendem o serviço, com a etapa dele.
+    const rooms = serviceId ? allRooms.filter((r) => r.serviceIds.includes(serviceId)) : allRooms;
+    const services = serviceId ? allServices.filter((s) => s.id === serviceId) : allServices;
     const serviceName = new Map(services.map((s) => [s.id, s.name]));
     const filteredRooms = serviceId != null ? rooms.filter((r) => r.serviceIds.includes(serviceId)) : rooms;
     const reportRooms = filteredRooms.map((r) => ({

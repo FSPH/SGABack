@@ -375,9 +375,30 @@ describe("questionário", () => {
       { value: "sim", label: "Sim", sortOrder: 1 },
     ]);
     expect(prismaMock.captacaoRegraInelegibilidade.createMany.mock.calls[0][0].data).toEqual([
-      { questionarioId: 20, perguntaId: 201, operator: "EQ", value: false, description: null },
+      { questionarioId: 20, perguntaId: 201, operator: "EQ", value: false, description: null, action: "INELIGIBLE" },
     ]);
     expect((await res.json()).status).toBe("DRAFT");
+  });
+
+  it("PUT grava a ação da regra (ALERT); sem ação fica INELIGIBLE; ação inválida => 400", async () => {
+    prismaMock.captacaoQuestionario.findFirst.mockResolvedValueOnce(null).mockResolvedValueOnce({ version: 3 });
+    prismaMock.captacaoQuestionario.create.mockResolvedValue({ id: 20 });
+    prismaMock.captacaoPergunta.create.mockResolvedValueOnce({ id: 201 }).mockResolvedValueOnce({ id: 202 });
+    prismaMock.captacaoQuestionario.findUnique.mockResolvedValue(questionarioRow({ id: 20, version: 4, status: "DRAFT" }));
+    const body = {
+      ...validQuestionario,
+      regras: [
+        { perguntaKey: "peso_acima_50", operator: "EQ", value: false, action: "ALERT", description: "Avaliar peso" },
+        { perguntaKey: "tatuagem", operator: "EQ", value: "sim" },
+      ],
+    };
+    expect((await call("PUT", "/agendas/1/questionario", body)).status).toBe(200);
+    const data = prismaMock.captacaoRegraInelegibilidade.createMany.mock.calls[0][0].data;
+    expect(data.map((d: { action: string }) => d.action)).toEqual(["ALERT", "INELIGIBLE"]);
+
+    const bad = await call("PUT", "/agendas/1/questionario", { ...validQuestionario, regras: [{ perguntaKey: "peso_acima_50", operator: "EQ", value: false, action: "BLOQUEAR" }] });
+    expect(bad.status).toBe(400);
+    expect((await bad.json()).fields["regras.0.action"]).toBeTruthy();
   });
 
   it("PUT com rascunho existente substitui o conteúdo (publicado nunca é tocado)", async () => {

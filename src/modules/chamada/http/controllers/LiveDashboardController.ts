@@ -5,15 +5,26 @@ import { ROOM_REPORT_PERIODS, type RoomReportPeriod } from "../../domain/roomRep
 
 const MAX_INT4 = 2_147_483_647;
 
+type IdParam = { ok: true; id: number | undefined } | { ok: false; field: string };
+
+/** Query opcional de id: vazio = ausente; inteiro positivo dentro do int4 do Postgres (acima disso o banco responderia 500). */
+function optionalId(c: Context, field: string): IdParam {
+  const raw = c.req.query(field);
+  if (raw === undefined || raw === "") return { ok: true, id: undefined };
+  const id = Number(raw);
+  if (!/^\d+$/.test(raw) || !id || id > MAX_INT4) return { ok: false, field };
+  return { ok: true, id };
+}
+const invalidId = (c: Context, field: string) => c.json({ error: "validation", issues: [{ path: field, message: `${field} deve ser inteiro positivo` }] }, 400);
+
 export class LiveDashboardController {
+  /** GET /api/live?unitId&serviceId */
   static async get(c: Context) {
-    const raw = c.req.query("unitId");
-    const unitId = raw === undefined || raw === "" ? undefined : Number(raw);
-    // Inteiro positivo dentro do int4 do Postgres (acima disso o banco responderia 500).
-    if (raw !== undefined && raw !== "" && (!/^\d+$/.test(raw) || !unitId || unitId > MAX_INT4)) {
-      return c.json({ error: "validation", issues: [{ path: "unitId", message: "unitId deve ser inteiro positivo" }] }, 400);
-    }
-    const body = await LiveDashboardService.get(unitId);
+    const unit = optionalId(c, "unitId");
+    if (unit.ok === false) return invalidId(c, unit.field);
+    const service = optionalId(c, "serviceId");
+    if (service.ok === false) return invalidId(c, service.field);
+    const body = await LiveDashboardService.get(unit.id, service.id);
     c.header("Cache-Control", "no-store");
     return c.json(body);
   }

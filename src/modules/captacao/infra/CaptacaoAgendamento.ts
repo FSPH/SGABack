@@ -62,6 +62,7 @@ const daySelect = {
   confirmedAt: true,
   cancelledAt: true,
   anonymizedAt: true,
+  triageAlerts: true,
   agenda: { select: { name: true, unitId: true, serviceId: true, timezone: true } },
 } satisfies Prisma.CaptacaoAgendamentoSelect;
 

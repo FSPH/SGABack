@@ -491,3 +491,49 @@ describe("renderCampaignInvite", () => {
     expect(mail.html).not.toContain("Versão curta");
   });
 });
+
+describe("texto personalizado com formatação (Markdown seguro)", () => {
+  const custom = (body: string) => ({ subject: null, body });
+
+  it("confirmação: negrito, itálico e lista no HTML; sem marcadores no texto puro; variáveis preservadas", () => {
+    const { html, text } = renderConfirmation(
+      confirmation({ custom: custom("Olá, **{nome}**!\nSeu horário é *{data_hora}*.\n\nLeve:\n- documento\n- **comprovante**") }),
+    );
+    expect(html).toContain("<strong>Maria</strong>");
+    expect(html).toContain("<em>terça-feira, 03/11/2026 às 09:00</em>");
+    expect(html).toContain("<ul><li>documento</li><li><strong>comprovante</strong></li></ul>");
+    expect(html).not.toContain("<p><div>");
+    expect(text).toContain("Olá, Maria!");
+    expect(text).not.toContain("**");
+    expect(text).toContain("- documento");
+  });
+
+  it("{link} dentro do negrito continua sendo o único link, íntegro", () => {
+    const { html } = renderConfirmation(confirmation({ manageUrl: "https://sga.example/a?x=1&y=*2*", custom: custom("Acesse **{link}**") }));
+    expect(html).toContain('<strong><a href="https://sga.example/a?x=1&amp;y=*2*">https://sga.example/a?x=1&amp;y=*2*</a></strong>');
+  });
+
+  it("HTML escrito pelo admin e valores de variáveis nunca viram tags (nem formatação indevida)", () => {
+    const { html, text } = renderConfirmation(
+      confirmation({ agendaName: "<img src=x onerror=a()> **hack**", custom: custom('<script>x</script> **{agenda}**') }),
+    );
+    expect(html).not.toContain("<script");
+    expect(html).not.toContain("<img");
+    expect(html).toContain("&lt;script&gt;x&lt;/script&gt;");
+    // o valor da variável entra literal dentro do negrito do admin (os asteriscos do valor não são reinterpretados)
+    expect(html).toContain("<strong>&lt;img src=x onerror=a()&gt; **hack**</strong>");
+    expect(text).toContain("**hack**");
+  });
+
+  it("o admin não consegue forjar espaço reservado de variável", () => {
+    const { html, text } = renderConfirmation(confirmation({ custom: custom("a\uE0000\uE001b {nome}") }));
+    expect(html).toContain("a0b Maria");
+    expect(text).toContain("a0b Maria");
+  });
+
+  it("pedido de confirmação também formata", () => {
+    const { html } = renderConfirmationRequest({ agendaName: "Doação", slotStart: SLOT, timezone: "America/Sao_Paulo", expiresAt: new Date("2026-11-02T12:00:00.000Z"), confirmUrl: "https://sga.example/c", custom: { subject: null, body: "Confirme até **{prazo}**: {link}" } });
+    expect(html).toContain("<strong>");
+    expect(html).toContain("<a href=");
+  });
+});
