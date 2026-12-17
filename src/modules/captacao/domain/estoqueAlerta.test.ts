@@ -34,7 +34,7 @@ describe("decidirNotificacao (tabela de transições)", () => {
 
 describe("detectarCriticos", () => {
   const item = (tipo: string, situacao: string | null): EstoqueSanguineoDto =>
-    ({ tipoSanguineo: tipo, grupoabo: tipo, fatorrh: "+", quantidade: 0, minimo: null, ideal: null, situacao, hemocomponentes: [] });
+    ({ tipoSanguineo: tipo, grupoabo: tipo, fatorrh: "+", quantidade: 0, minimo: null, ideal: null, situacao, hemocomponentes: [], cobertura: null, alertaMax: null, alertaMin: null, criticoMax: null, criticoMin: null, limiarEmergencia: null, updatedAt: null });
   const itens = [item("A", "Emergência"), item("B", "Crítico"), item("C", "Alerta"), item("D", "Ideal"), item("E", null)];
 
   it("nível CRITICO pega CRITICO e EMERGENCIA (texto da view, com acento)", () => {

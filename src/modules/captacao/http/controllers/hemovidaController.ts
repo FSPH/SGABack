@@ -129,7 +129,12 @@ export const HemovidaController = {
     const force = c.req.query("atualizar") === "1";
     const itens = agregarPorTipo(await queryEstoque(force));
     const total = itens.reduce((s, i) => s + i.quantidade, 0);
-    return c.json({ itens, total, atualizadoEm: new Date().toISOString() });
+    const atualizadoEm = itens.reduce<string | null>((acc, i) => {
+      if (!i.updatedAt) return acc;
+      if (!acc) return i.updatedAt;
+      return i.updatedAt > acc ? i.updatedAt : acc;
+    }, null) ?? new Date().toISOString();
+    return c.json({ itens, total, atualizadoEm });
   }),
 
   getEstoqueCriticos: withCaptacaoErrors(async (c) => {

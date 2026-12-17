@@ -1,8 +1,5 @@
 import type { RowDataPacket } from "mysql2";
 
-/** Nomes possíveis da coluna de hemocomponente na view (ordem de prioridade). */
-const HEMOCOMP_COLS = ["hemocomponente", "componente", "produto", "descricao", "descricaocomponente", "tipo_componente"] as const;
-
 export interface EstoqueSanguineoRow extends RowDataPacket {
   grupoabo: string;
   fatorrh: string;
@@ -10,7 +7,13 @@ export interface EstoqueSanguineoRow extends RowDataPacket {
   minimo: number | null;
   ideal: number | null;
   situacao: string | null;
-  [key: string]: unknown;
+  updated: Date | string | null;
+  alerta_max: number | null;
+  alerta_min: number | null;
+  critico_max: number | null;
+  critoco_min: number | null; // typo na view do banco
+  emergencia: number | null;
+  cobertura: number | null;
 }
 
 export interface HemocomponenteDetalhe {
@@ -30,6 +33,14 @@ export interface EstoqueSanguineoDto {
   ideal: number | null;
   situacao: string | null;
   hemocomponentes: HemocomponenteDetalhe[];
+  // campos adicionais da view
+  cobertura: number | null;
+  alertaMax: number | null;
+  alertaMin: number | null;
+  criticoMax: number | null;
+  criticoMin: number | null;
+  limiarEmergencia: number | null;
+  updatedAt: string | null;
 }
 
 export interface EstoqueResumo {
@@ -69,18 +80,17 @@ export function severidade(s: SituacaoEstoque): number {
   return SEVERIDADE[s] ?? SEVERIDADE.DESCONHECIDA;
 }
 
-function detectarNomeHemocomp(row: EstoqueSanguineoRow): string | null {
-  for (const col of HEMOCOMP_COLS) {
-    const v = row[col];
-    if (v != null && String(v).trim()) return String(v).trim();
-  }
-  return null;
+function toNum(v: unknown): number | null {
+  if (v == null) return null;
+  const n = Number(v);
+  return isNaN(n) ? null : n;
 }
 
-/**
- * Agrega linhas da view (uma por hemocomponente) por tipo sanguíneo.
- * Mantém o breakdown de hemocomponentes em `hemocomponentes[]`.
- */
+function toIso(v: Date | string | null | undefined): string | null {
+  if (!v) return null;
+  return v instanceof Date ? v.toISOString() : new Date(v).toISOString();
+}
+
 export function agregarPorTipo(rows: EstoqueSanguineoRow[]): EstoqueSanguineoDto[] {
   const map = new Map<string, EstoqueSanguineoDto>();
 
@@ -90,32 +100,32 @@ export function agregarPorTipo(rows: EstoqueSanguineoRow[]): EstoqueSanguineoDto
     const key = `${grupo}${rh}`;
     const situacao = r.situacao ?? null;
     const qty = Number(r.estoque);
-    const nomeComp = detectarNomeHemocomp(r);
-
-    const detalhe: HemocomponenteDetalhe = {
-      nome: nomeComp ?? "Hemocomponente",
-      quantidade: qty,
-      minimo: r.minimo != null ? Number(r.minimo) : null,
-      ideal: r.ideal != null ? Number(r.ideal) : null,
-      situacao,
-    };
 
     const existing = map.get(key);
     if (existing) {
       existing.quantidade += qty;
       if (severidade(parseSituacao(situacao)) < severidade(parseSituacao(existing.situacao)))
         existing.situacao = situacao;
-      existing.hemocomponentes.push(detalhe);
+      // cobertura: acumular (soma dias de cada hemocomponente não faz sentido; manter o menor — pior caso)
+      if (toNum(r.cobertura) != null && (existing.cobertura == null || toNum(r.cobertura)! < existing.cobertura!))
+        existing.cobertura = toNum(r.cobertura);
     } else {
       map.set(key, {
         tipoSanguineo: key,
         grupoabo: grupo,
         fatorrh: rh,
         quantidade: qty,
-        minimo: r.minimo != null ? Number(r.minimo) : null,
-        ideal: r.ideal != null ? Number(r.ideal) : null,
+        minimo: toNum(r.minimo),
+        ideal: toNum(r.ideal),
         situacao,
-        hemocomponentes: [detalhe],
+        hemocomponentes: [],
+        cobertura: toNum(r.cobertura),
+        alertaMax: toNum(r.alerta_max),
+        alertaMin: toNum(r.alerta_min),
+        criticoMax: toNum(r.critico_max),
+        criticoMin: toNum(r.critoco_min),
+        limiarEmergencia: toNum(r.emergencia),
+        updatedAt: toIso(r.updated),
       });
     }
   }
