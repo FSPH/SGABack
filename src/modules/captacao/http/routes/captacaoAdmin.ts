@@ -116,6 +116,7 @@ captacaoAdmin.post("/emails/:id/reenviar", perm(P.AGENDAMENTOS_GERIR), requireNu
 // Exige captacao.agendamentos.gerir: dados do SQL Server hemovida são sensíveis (histórico de doações).
 // /exportar.csv deve vir ANTES de /:id para não ser capturado pelo param.
 captacaoAdmin.get("/hemovida/estoque", perm(P.AGENDAMENTOS_GERIR), hemovida.getEstoque);
+captacaoAdmin.get("/hemovida/estoque/criticos", perm(P.AGENDAMENTOS_GERIR), hemovida.getEstoqueCriticos);
 captacaoAdmin.get("/hemovida/doadores/exportar.csv", perm(P.AGENDAMENTOS_GERIR), hemovida.exportCsv);
 captacaoAdmin.get("/hemovida/doadores", perm(P.AGENDAMENTOS_GERIR), hemovida.listDonors);
 captacaoAdmin.put("/hemovida/doadores/:id/telefone", perm(P.AGENDAMENTOS_GERIR), hemovida.updatePhone);

@@ -11,7 +11,7 @@ import {
 import { invalidateCache } from "../../infra/hemovida/hemovidaQuery.ts";
 import { withCaptacaoErrors, readJson } from "../../application/captacaoErrors.ts";
 import { queryEstoque } from "../../infra/mysql/estoqueQuery.ts";
-import { agregarPorTipo } from "../../domain/estoque.ts";
+import { agregarPorTipo, parseSituacao } from "../../domain/estoque.ts";
 
 function empresaId(c: Context): number {
   const auth = c.get("auth") as AuthContext;
@@ -127,10 +127,22 @@ export const HemovidaController = {
 
   getEstoque: withCaptacaoErrors(async (c) => {
     const force = c.req.query("atualizar") === "1";
-    // Agrega por tipo sanguíneo (a view tem uma linha por hemocomponente)
     const itens = agregarPorTipo(await queryEstoque(force));
     const total = itens.reduce((s, i) => s + i.quantidade, 0);
     return c.json({ itens, total, atualizadoEm: new Date().toISOString() });
+  }),
+
+  getEstoqueCriticos: withCaptacaoErrors(async (c) => {
+    // Usa cache (sem force) — leve o suficiente para o badge do nav (polling a cada 5 min)
+    const itens = agregarPorTipo(await queryEstoque());
+    const criticos = itens.filter((i) => {
+      const s = parseSituacao(i.situacao);
+      return s === "EMERGENCIA" || s === "CRITICO";
+    });
+    return c.json({
+      count: criticos.length,
+      itens: criticos.map((i) => ({ tipoSanguineo: i.tipoSanguineo, situacao: i.situacao, quantidade: i.quantidade })),
+    });
   }),
 
   exportCsv: withCaptacaoErrors(async (c) => {
