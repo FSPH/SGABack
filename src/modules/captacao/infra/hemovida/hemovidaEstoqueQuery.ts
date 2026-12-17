@@ -1,7 +1,7 @@
 import { getHemovidaPool } from "./hemovidaPool.ts";
 
 export interface VwestoqueTotal {
-  qrupoabo: string;
+  grupoabo: string;
   fatorrh: string;
   bolsas: number;
   updated: Date | null;
@@ -14,13 +14,13 @@ export async function queryVwestoque(): Promise<VwestoqueTotal[]> {
     .request()
     .query<VwestoqueTotal>(`
       SELECT
-        qrupoabo,
+        grupoabo,
         fatorrh,
         COUNT(*) AS bolsas,
-        MAX([Data Coleta]) AS updated
+        MAX(Vencimento) AS updated
       FROM dbo.vwestoque
       WHERE CAST(Vencimento AS DATE) >= CAST(GETDATE() AS DATE)
-      GROUP BY qrupoabo, fatorrh
+      GROUP BY grupoabo, fatorrh
     `);
   return result.recordset;
 }

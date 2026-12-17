@@ -26,7 +26,7 @@ export async function queryEstoque(force = false): Promise<EstoqueSanguineoRow[]
 
   const rows: EstoqueSanguineoRow[] = bolsas.map((b) => {
     const rh = normalizarRh(b.fatorrh);
-    const grupo = b.qrupoabo.trim();
+    const grupo = b.grupoabo.trim();
     const param = paramsMap.get(`${grupo}${rh}`);
     const qty = b.bolsas;
     return {
