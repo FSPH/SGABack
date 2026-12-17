@@ -74,6 +74,13 @@ for (const [method, path] of [
 ]) EXPECTED[`${method} /campanhas${path === "/" ? "" : path}`] = only(P.CAMPANHAS_GERIR);
 for (const [method, path] of [["GET", ""], ["POST", ""], ["PUT", "/:id"], ["DELETE", "/:id"]]) EXPECTED[`${method} /parceiros${path}`] = only(P.PARCEIROS_GERIR);
 for (const [method, path] of [["GET", ""], ["POST", ""], ["PATCH", "/:id"], ["DELETE", "/:id"]]) EXPECTED[`${method} /tipos-acao${path}`] = only(P.TIPOSACAO_GERIR);
+for (const key of [
+  "GET /config", "PUT /config", "GET /destinatarios", "POST /destinatarios", "POST /destinatarios/importar-usuarios", "POST /destinatarios/importar-csv",
+  "PATCH /destinatarios/:id", "DELETE /destinatarios/:id", "POST /teste", "GET /historico", "POST /historico/:id/reenviar",
+]) {
+  const [method, path] = key.split(" ");
+  EXPECTED[`${method} /notificacoes-internas${path}`] = only(P.NOTIFICACOES_GERIR);
+}
 EXPECTED["GET /pagina"] = only(P.PAGINA_GERIR);
 EXPECTED["PUT /pagina"] = only(P.PAGINA_GERIR);
 

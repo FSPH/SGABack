@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from "vitest";
 
 const calls: string[] = [];
-const stops = { email: vi.fn(async () => {}), retention: vi.fn(async () => {}), estoque: vi.fn(async () => {}) };
+const stops = { email: vi.fn(async () => {}), notificacao: vi.fn(async () => {}), retention: vi.fn(async () => {}), estoque: vi.fn(async () => {}) };
 const estoqueCfg = { webhookUrl: "https://hook.example/x" as string | null, webhookSecret: undefined, intervalMs: 60_000, nivel: "CRITICO", repetirMs: 0 };
 const estoqueJobArgs: { configurado: boolean; intervalMs: number }[] = [];
 vi.mock("./application/captacaoConfig.ts", () => ({
@@ -14,6 +14,7 @@ vi.mock("./application/captacaoReadiness.ts", () => ({
   },
 }));
 vi.mock("./infra/emailWorker.ts", () => ({ startEmailWorker: () => (calls.push("startEmailWorker"), { stop: stops.email }) }));
+vi.mock("./infra/notificacaoInternaWorker.ts", () => ({ startNotificacaoInternaWorker: () => (calls.push("startNotificacaoInternaWorker"), { stop: stops.notificacao }) }));
 vi.mock("./infra/captacaoRetention.ts", () => ({ startRetentionJob: () => (calls.push("startRetentionJob"), { stop: stops.retention }) }));
 vi.mock("./infra/estoqueAlertaJob.ts", () => ({
   startEstoqueAlertaJob: (deps: { configurado: boolean }, intervalMs: number) => (
@@ -37,13 +38,14 @@ describe("módulo Captação (composição)", () => {
     expect(calls).toEqual(["warnCaptacaoBootConfig", "checkConsentIntegrityAtBoot"]);
   });
 
-  it("startJobs: worker de e-mail, retenção e alerta de estoque, nessa ordem; os handles param os três", async () => {
+  it("startJobs: worker de e-mail, avisos internos, retenção e alerta de estoque, nessa ordem; os handles param os quatro", async () => {
     calls.length = 0;
     const jobs = captacao.startJobs();
-    expect(calls).toEqual(["startEmailWorker", "startRetentionJob", "startEstoqueAlertaJob"]);
+    expect(calls).toEqual(["startEmailWorker", "startNotificacaoInternaWorker", "startRetentionJob", "startEstoqueAlertaJob"]);
     expect(estoqueJobArgs.at(-1)).toEqual({ configurado: true, intervalMs: 60_000 });
     await Promise.all(jobs.map((j) => j.stop()));
     expect(stops.email).toHaveBeenCalledTimes(1);
+    expect(stops.notificacao).toHaveBeenCalledTimes(1);
     expect(stops.retention).toHaveBeenCalledTimes(1);
     expect(stops.estoque).toHaveBeenCalledTimes(1);
   });

@@ -78,9 +78,11 @@ describe("20261218000001_cobranca_catalogo", () => {
 
   it("a semente reflete o registro REAL de permissões: chamada (sem analytics.*), captacao e analytics; sem sobreposição", () => {
     expect([...semeadas("chamada")].sort()).toEqual(chamada.filter((k) => !k.startsWith("analytics.")).sort());
-    expect([...semeadas("captacao")].sort()).toEqual([...captacao].sort());
+    // Permissões acrescentadas ao módulo "captacao" por migrations posteriores (array_append em billing_modules).
+    const posteriores = [...read("20261221000001_captacao_notificacoes_internas").matchAll(/array_append\("permission_modules", '([^']+)'\)/g)].map((m) => m[1]);
+    expect([...semeadas("captacao"), ...posteriores].sort()).toEqual([...captacao].sort());
     expect([...semeadas("analytics")].sort()).toEqual(chamada.filter((k) => k.startsWith("analytics.")).sort());
-    const todas = [...semeadas("chamada"), ...semeadas("captacao"), ...semeadas("analytics")];
+    const todas = [...semeadas("chamada"), ...semeadas("captacao"), ...posteriores, ...semeadas("analytics")];
     expect(new Set(todas).size).toBe(todas.length);
     expect(new Set(todas)).toEqual(new Set([...chamada, ...captacao])); // nada de negócio fica de fora; Núcleo e platformOnly nunca entram
   });
