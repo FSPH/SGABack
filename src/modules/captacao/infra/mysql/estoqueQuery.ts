@@ -22,6 +22,14 @@ export async function queryEstoque(force = false): Promise<EstoqueSanguineoRow[]
     const code = (err as { code?: string }).code ?? 'unknown';
     const errno = (err as { errno?: number }).errno ?? '';
     console.error(`[mysql:estoque] falha code=${code} errno=${errno}`);
+    if (code === 'ER_NO_SUCH_TABLE') {
+      try {
+        const [views] = await pool.query<{ Tables_in_db: string; Table_type: string }[]>(
+          `SHOW FULL TABLES WHERE Table_type = 'VIEW'`
+        );
+        console.error(`[mysql:estoque] views disponíveis: ${(views as { Tables_in_db?: string }[]).map((v) => v.Tables_in_db).join(', ')}`);
+      } catch { /* ignora */ }
+    }
     throw err;
   }
 }
