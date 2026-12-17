@@ -24,19 +24,16 @@ export async function queryEstoque(force = false): Promise<EstoqueSanguineoRow[]
 
   const paramsMap = new Map(params.map((p) => [`${p.grupoabo.trim()}${normalizarRh(p.fatorrh)}`, p]));
 
-  const rows: EstoqueSanguineoRow[] = bolsas.map((b) => {
-    const rh = normalizarRh(b.fatorrh);
-    const grupo = b.grupoabo.trim();
-    const param = paramsMap.get(`${grupo}${rh}`);
-    const qty = b.bolsas;
+  const toRow = (grupo: string, rhRaw: string, qty: number, updated: Date | null): EstoqueSanguineoRow => {
+    const param = paramsMap.get(`${grupo}${normalizarRh(rhRaw)}`);
     return {
       grupoabo: grupo,
-      fatorrh: b.fatorrh,
+      fatorrh: rhRaw,
       estoque: qty,
       minimo: param?.estoque_min ?? null,
       ideal: param?.estoque_ideal ?? null,
       situacao: param ? computeSituacao(qty, param) : "DESCONHECIDA",
-      updated: b.updated,
+      updated,
       alerta_max: param?.estoque_alerta_max ?? null,
       alerta_min: param?.estoque_alerta_min ?? null,
       critico_max: param?.estoque_critico_max ?? null,
@@ -44,7 +41,18 @@ export async function queryEstoque(force = false): Promise<EstoqueSanguineoRow[]
       emergencia: param?.estoque_emergencia ?? null,
       cobertura: null,
     };
-  });
+  };
+
+  const bolsasMap = new Map(bolsas.map((b) => [`${b.grupoabo.trim()}${normalizarRh(b.fatorrh)}`, b]));
+
+  // Tipos com bolsas
+  const rows: EstoqueSanguineoRow[] = bolsas.map((b) => toRow(b.grupoabo.trim(), b.fatorrh, b.bolsas, b.updated));
+
+  // Tipos sem bolsas: aparecem com 0 (emergência) para alertar o operador
+  for (const p of params) {
+    const key = `${p.grupoabo.trim()}${normalizarRh(p.fatorrh)}`;
+    if (!bolsasMap.has(key)) rows.push(toRow(p.grupoabo.trim(), p.fatorrh, 0, null));
+  }
 
   cache.set(CACHE_KEY, CACHE_OWNER_ID, rows);
   return rows;
