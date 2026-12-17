@@ -11,7 +11,7 @@ import {
 import { invalidateCache } from "../../infra/hemovida/hemovidaQuery.ts";
 import { withCaptacaoErrors, readJson } from "../../application/captacaoErrors.ts";
 import { queryEstoque } from "../../infra/mysql/estoqueQuery.ts";
-import type { EstoqueSanguineoDto } from "../../domain/estoque.ts";
+import { agregarPorTipo } from "../../domain/estoque.ts";
 
 function empresaId(c: Context): number {
   const auth = c.get("auth") as AuthContext;
@@ -127,52 +127,8 @@ export const HemovidaController = {
 
   getEstoque: withCaptacaoErrors(async (c) => {
     const force = c.req.query("atualizar") === "1";
-    const rows = await queryEstoque(force);
-    const normalizeRh = (raw: string): string => {
-      const v = raw.trim().toLowerCase()
-      if (v === 'p' || v === '+' || v.startsWith('pos')) return '+'
-      if (v === 'n' || v === '-' || v.startsWith('neg')) return '-'
-      return raw.trim()
-    }
-
-    const SITUACAO_PRI: Record<string, number> = {
-      emergencia: 1, emerg: 1,
-      critico: 2, criti: 2,
-      alerta: 3, alert: 3, baixo: 3,
-      ideal: 4, adequ: 4, ok: 4, norm: 4,
-    }
-    const situacaoPri = (s: string | null): number => {
-      if (!s) return 9
-      const v = s.toLowerCase()
-      for (const [k, p] of Object.entries(SITUACAO_PRI)) if (v.includes(k)) return p
-      return 9
-    }
-
     // Agrega por tipo sanguíneo (a view tem uma linha por hemocomponente)
-    const map = new Map<string, EstoqueSanguineoDto>()
-    for (const r of rows) {
-      const rh = normalizeRh(r.fatorrh)
-      const key = `${r.grupoabo.trim()}${rh}`
-      const existing = map.get(key)
-      if (existing) {
-        existing.quantidade += Number(r.estoque)
-        // mantém a situação mais crítica
-        if (situacaoPri(r.situacao ?? null) < situacaoPri(existing.situacao)) {
-          existing.situacao = r.situacao ?? null
-        }
-      } else {
-        map.set(key, {
-          tipoSanguineo: key,
-          grupoabo: r.grupoabo.trim(),
-          fatorrh: rh,
-          quantidade: Number(r.estoque),
-          minimo: r.minimo != null ? Number(r.minimo) : null,
-          ideal: r.ideal != null ? Number(r.ideal) : null,
-          situacao: r.situacao ?? null,
-        })
-      }
-    }
-    const itens: EstoqueSanguineoDto[] = Array.from(map.values())
+    const itens = agregarPorTipo(await queryEstoque(force));
     const total = itens.reduce((s, i) => s + i.quantidade, 0);
     return c.json({ itens, total, atualizadoEm: new Date().toISOString() });
   }),

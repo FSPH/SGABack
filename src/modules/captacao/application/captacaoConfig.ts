@@ -2,6 +2,9 @@
  * Parâmetros numéricos da Captação lidos do env (validados; ausente/inválido => padrão, com aviso único
  * por variável inválida). Fonte única dos padrões documentados no .env.example.
  */
+import { NIVEIS_ALERTA } from "../domain/estoqueAlerta.ts";
+import type { NivelAlerta } from "../domain/estoqueAlerta.ts";
+
 type IntSpec = { name: string; fallback: number; min: number; max: number };
 
 export const CAPTACAO_ENV = {
@@ -25,6 +28,10 @@ export const CAPTACAO_ENV = {
   emailMaxPerHour: { name: "CAPTACAO_EMAIL_MAX_PER_HOUR", fallback: 300, min: 0, max: 1_000_000 },
   /** E-mails disparados pelo POST público por rede de origem (ipHash, IPv6 /64) por hora (0 = sem teto). */
   emailMaxPerIpHour: { name: "CAPTACAO_EMAIL_MAX_PER_IP_HOUR", fallback: 20, min: 0, max: 100_000 },
+  /** Intervalo (ms) entre verificações do alerta de estoque sanguíneo crítico (mínimo 1 min, máximo 1 dia). */
+  estoqueAlertaIntervalMs: { name: "ESTOQUE_ALERTA_INTERVAL_MS", fallback: 300_000, min: 60_000, max: 86_400_000 },
+  /** Horas até reenviar o alerta de um tipo que continua crítico (0 = sem lembrete). */
+  estoqueAlertaRepetirHoras: { name: "ESTOQUE_ALERTA_REPETIR_HORAS", fallback: 6, min: 0, max: 720 },
 } as const satisfies Record<string, IntSpec>;
 
 export type CaptacaoEnvKey = keyof typeof CAPTACAO_ENV;
@@ -76,6 +83,33 @@ export function publicOrigin(env: NodeJS.ProcessEnv = process.env): string | nul
   const base = env.CAPTACAO_PUBLIC_BASE_URL?.trim();
   if (!base || !isHttpUrl(base)) return null;
   return new URL(base.split("{token}").join("x")).origin;
+}
+
+export type EstoqueAlertaConfig = {
+  /** null => alerta desligado (ausente ou não http(s)). */
+  webhookUrl: string | null;
+  webhookSecret: string | undefined;
+  intervalMs: number;
+  nivel: NivelAlerta;
+  repetirMs: number;
+};
+
+/** Alerta de estoque sanguíneo crítico (ESTOQUE_ALERTA_*). Nível inválido => CRITICO (com aviso, sem valores sensíveis). */
+export function estoqueAlertaConfig(env: NodeJS.ProcessEnv = process.env): EstoqueAlertaConfig {
+  const url = env.ESTOQUE_ALERTA_WEBHOOK_URL?.trim();
+  const nivelRaw = (env.ESTOQUE_ALERTA_NIVEL?.trim() || "CRITICO").toUpperCase();
+  const nivel = (NIVEIS_ALERTA as readonly string[]).includes(nivelRaw) ? (nivelRaw as NivelAlerta) : "CRITICO";
+  if (nivel !== nivelRaw && !warned.has("ESTOQUE_ALERTA_NIVEL")) {
+    warned.add("ESTOQUE_ALERTA_NIVEL");
+    console.warn("[captacao] ESTOQUE_ALERTA_NIVEL inválido; usando CRITICO");
+  }
+  return {
+    webhookUrl: url && isHttpUrl(url) ? url : null,
+    webhookSecret: env.ESTOQUE_ALERTA_WEBHOOK_SECRET?.trim() || undefined,
+    intervalMs: captacaoSetting("estoqueAlertaIntervalMs", env),
+    nivel,
+    repetirMs: captacaoSetting("estoqueAlertaRepetirHoras", env) * 3_600_000,
+  };
 }
 
 /** Segredo do CAPTCHA (Turnstile) das agendas sem confirmação por e-mail. Devolve o problema ou null se ok. */

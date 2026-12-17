@@ -2,7 +2,6 @@ import { getMysqlPool } from "./mysqlPool.ts";
 import type { EstoqueSanguineoRow } from "../../domain/estoque.ts";
 import { TtlCache } from "../../../../platform/cache/TtlCache.ts";
 
-// Sem GROUP BY: retorna todas as linhas brutas para o controller agregar
 const SQL = `SELECT grupoabo, fatorrh, estoque, minimo, ideal, situacao FROM view_interface_estoque`;
 const CACHE_MS = 5 * 60_000; // 5 minutos
 const cache = new TtlCache<EstoqueSanguineoRow[]>(CACHE_MS);
@@ -15,11 +14,7 @@ export async function queryEstoque(force = false): Promise<EstoqueSanguineoRow[]
     if (cached) return cached;
   }
   const pool = getMysqlPool();
-  try {
-    const [rows] = await pool.query<EstoqueSanguineoRow[]>(SQL);
-    cache.set(CACHE_KEY, CACHE_OWNER_ID, rows);
-    return rows;
-  } catch (err) {
-    throw err;
-  }
+  const [rows] = await pool.query<EstoqueSanguineoRow[]>(SQL);
+  cache.set(CACHE_KEY, CACHE_OWNER_ID, rows);
+  return rows;
 }
