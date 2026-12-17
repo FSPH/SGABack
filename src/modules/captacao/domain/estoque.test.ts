@@ -41,8 +41,8 @@ describe("agregarPorTipo", () => {
       row({ grupoabo: "AB", fatorrh: "P", estoque: 5, minimo: null, ideal: null, situacao: null }),
     ]);
     expect(itens).toEqual([
-      { tipoSanguineo: "O-", grupoabo: "O", fatorrh: "-", quantidade: 6, minimo: 10, ideal: 20, situacao: "Crítico" },
-      { tipoSanguineo: "AB+", grupoabo: "AB", fatorrh: "+", quantidade: 5, minimo: null, ideal: null, situacao: null },
+      { tipoSanguineo: "O-", grupoabo: "O", fatorrh: "-", quantidade: 6, minimo: 10, ideal: 20, situacao: "Crítico", hemocomponentes: [], cobertura: null, alertaMax: null, alertaMin: null, criticoMax: null, criticoMin: null, limiarEmergencia: null, updatedAt: null },
+      { tipoSanguineo: "AB+", grupoabo: "AB", fatorrh: "+", quantidade: 5, minimo: null, ideal: null, situacao: null, hemocomponentes: [], cobertura: null, alertaMax: null, alertaMin: null, criticoMax: null, criticoMin: null, limiarEmergencia: null, updatedAt: null },
     ]);
   });
 

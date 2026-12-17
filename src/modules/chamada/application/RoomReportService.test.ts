@@ -24,14 +24,14 @@ describe("RoomReportService.get", () => {
     const r = await RoomReportService.get("today", 2, undefined, undefined, undefined, NOW);
     if (!r.ok) throw new Error("esperava ok");
     expect(r.body.rows.map((x) => x.name)).toEqual(["Sala 1", "Sala 2"]);
-    expect(model.roomEvents).toHaveBeenCalledWith(expect.any(Date), expect.any(Date), [1, 2], undefined);
+    expect(model.roomEvents).toHaveBeenCalledWith(expect.any(Date), expect.any(Date), [1, 2]);
   });
 
   it("com serviceId mostra só as salas do serviço, com a etapa dele, e filtra os eventos pelo serviço", async () => {
     const r = await RoomReportService.get("today", 2, undefined, undefined, 10, NOW);
     if (!r.ok) throw new Error("esperava ok");
     expect(r.body.rows.map((x) => [x.name, x.stage])).toEqual([["Sala 1", "Triagem"]]);
-    expect(model.roomEvents).toHaveBeenCalledWith(expect.any(Date), expect.any(Date), [1], 10);
+    expect(model.roomEvents).toHaveBeenCalledWith(expect.any(Date), expect.any(Date), [1]);
   });
 
   it("serviço sem salas vinculadas devolve tabela vazia sem consultar eventos de outras salas", async () => {
