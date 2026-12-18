@@ -69,9 +69,9 @@ ALTER TABLE "captacao_notificacao_outbox" ADD CONSTRAINT "captacao_notificacao_o
     FOREIGN KEY ("empresa_operadora_id") REFERENCES "empresas_operadoras"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
 
 CREATE UNIQUE INDEX IF NOT EXISTS "captacao_notificacao_config_empresa_operadora_id_key" ON "captacao_notificacao_config"("empresa_operadora_id");
-CREATE UNIQUE INDEX IF NOT EXISTS "captacao_notificacao_destinatarios_empresa_operadora_id_email_key"
+CREATE UNIQUE INDEX IF NOT EXISTS "captacao_notificacao_destinatarios_empresa_operadora_id_ema_key"
     ON "captacao_notificacao_destinatarios"("empresa_operadora_id", "email");
-CREATE INDEX IF NOT EXISTS "captacao_notificacao_outbox_empresa_operadora_id_status_next_attempt_at_idx"
+CREATE INDEX IF NOT EXISTS "captacao_notificacao_outbox_empresa_operadora_id_status_nex_idx"
     ON "captacao_notificacao_outbox"("empresa_operadora_id", "status", "next_attempt_at");
 CREATE INDEX IF NOT EXISTS "captacao_notificacao_outbox_empresa_operadora_id_created_at_idx"
     ON "captacao_notificacao_outbox"("empresa_operadora_id", "created_at");
