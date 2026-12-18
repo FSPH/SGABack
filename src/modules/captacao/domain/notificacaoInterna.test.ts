@@ -25,7 +25,7 @@ describe("NotificacaoConfigInputSchema", () => {
     ["janela vazia (início = fim)", { windowStart: "08:00", windowEnd: "08:00" }, "windowEnd"],
     ["fuso inválido", { timezone: "Marte/Olympus" }, "timezone"],
     ["assunto com quebra de linha", { subject: "a\nb: Bcc: x@y.z" }, "subject"],
-    ["variável desconhecida no corpo", { body: "Olá {{nome}}" }, "body"],
+    ["variável desconhecida no corpo", { body: "Olá {{apelido}}" }, "body"],
     ["corpo gigante", { body: "x".repeat(5001) }, "body"],
   ])("recusa %s", (_n, patch, field) => {
     expect(fieldsOf({ ...valid, ...patch })).toContain(field);

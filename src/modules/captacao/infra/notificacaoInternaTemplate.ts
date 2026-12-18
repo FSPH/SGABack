@@ -13,7 +13,17 @@ const SITUACAO_LABEL: Record<string, string> = { EMERGENCIA: "Emergência", CRIT
 const FOOTER = "Aviso interno automático do SGA. Para deixar de receber, peça ao administrador para marcar seu e-mail como descadastrado.";
 
 export type NotificacaoTemplate = { subject: string; body: string };
-export type NotificacaoValues = Record<NotificacaoVar, string>;
+export type NotificacaoValues = Record<Exclude<NotificacaoVar, "nome">, string>;
+
+/** Valor de {{nome}} quando o destinatário não tem nome cadastrado. */
+export const NOME_PADRAO = "equipe";
+/** Só o primeiro e o segundo nome ("Maria da Silva Souza" -> "Maria da"). */
+export const doisPrimeirosNomes = (nome: string): string => nome.trim().split(/\s+/).slice(0, 2).join(" ");
+const NOME_RE = /\{\{\s*nome\s*\}\}/;
+/** O modelo já posiciona o nome com {{nome}}: então não se acrescenta a saudação automática. */
+const usaNome = (...textos: string[]): boolean => textos.some((x) => NOME_RE.test(x));
+/** Preenche as variáveis do evento e o {{nome}} (sem nome cadastrado, usa o padrão). */
+const preencher = (template: string, values: NotificacaoValues, nome?: string | null): string => fillNotificacaoTemplate(template, { ...values, nome: (nome && doisPrimeirosNomes(nome)) || NOME_PADRAO });
 
 /** Valores das variáveis de um evento (data/hora no fuso da configuração). */
 export function valuesOf(event: EstoqueCriticoEvent, timeZone: string): NotificacaoValues {
@@ -36,12 +46,14 @@ function compose(subjectFilled: string, text: string): EmailContent {
 }
 
 /** Abertura personalizada: só quando o destinatário tem nome cadastrado (sem nome, o e-mail segue como antes). */
-export const comSaudacao = (corpo: string, nome: string | null | undefined): string => (nome ? `Olá, ${nome}!\n\n${corpo}` : corpo);
+export const comSaudacao = (corpo: string, nome: string | null | undefined): string => (nome ? `Olá, ${doisPrimeirosNomes(nome)}!\n\n${corpo}` : corpo);
 
 export function renderNotificacao(template: NotificacaoTemplate, values: NotificacaoValues, nome?: string | null): EmailContent {
-  return compose(fillNotificacaoTemplate(template.subject, values), comSaudacao(fillNotificacaoTemplate(template.body, values), nome));
+  const saudar = usaNome(template.subject, template.body) ? null : nome;
+  return compose(preencher(template.subject, values, nome), comSaudacao(preencher(template.body, values, nome), saudar));
 }
 
+export { usaNome, preencher };
 export const SEPARADOR = "\n\n----------------------------------------\n\n";
 
 /** Mais grave primeiro; empate pelo tipo sanguíneo. */
@@ -60,8 +72,8 @@ export function renderEventos(template: NotificacaoTemplate, events: EstoqueCrit
   if (ordenados.length === 1) return renderNotificacao(template, valuesOf(primeiro!, timeZone), nome);
   const situacoes = [...new Set(ordenados.map((e) => valuesOf(e, timeZone).situacao))].join(" / ");
   const assunto: NotificacaoValues = { ...valuesOf(primeiro!, timeZone), tipoSanguineo: ordenados.map((e) => e.tipoSanguineo).join(", "), situacao: situacoes };
-  const corpo = ordenados.map((e) => fillNotificacaoTemplate(template.body, valuesOf(e, timeZone))).join(SEPARADOR);
-  return compose(fillNotificacaoTemplate(template.subject, assunto), comSaudacao(corpo, nome));
+  const corpo = ordenados.map((e) => preencher(template.body, valuesOf(e, timeZone), nome)).join(SEPARADOR);
+  return compose(preencher(template.subject, assunto, nome), comSaudacao(corpo, usaNome(template.subject, template.body) ? null : nome));
 }
 
 /** Dados fictícios para o e-mail de teste. */

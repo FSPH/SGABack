@@ -39,4 +39,19 @@ describe("renderWhatsapp", () => {
   it("sem eventos lança", () => {
     expect(() => renderWhatsapp(tpl, [], "America/Maceio")).toThrow();
   });
+  it("{{nome}} no texto posiciona o nome e dispensa a saudação automática; sem nome usa 'equipe'", () => {
+    const m = { body: "Oi {{nome}}, estoque {{tipoSanguineo}} em {{situacao}}." };
+    const com = renderWhatsapp(m, [ev()], "America/Maceio", "Ana");
+    expect(com).toContain("Oi Ana, estoque O- em Crítico.");
+    expect(com.startsWith("Olá")).toBe(false);
+    expect(renderWhatsapp(m, [ev()], "America/Maceio")).toContain("Oi equipe,");
+  });
+});
+
+import { doisPrimeirosNomes } from "./notificacaoInternaTemplate.ts";
+describe("doisPrimeirosNomes", () => {
+  it("mantém só o primeiro e o segundo nome", () => {
+    expect(doisPrimeirosNomes("  Maria  Souza Lima Santos ")).toBe("Maria Souza");
+    expect(doisPrimeirosNomes("Ana")).toBe("Ana");
+  });
 });
