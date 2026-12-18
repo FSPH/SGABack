@@ -9,9 +9,9 @@ const ev = (tipo: string, evento: EstoqueCriticoEvent["evento"] = "estoque.criti
 });
 const ok = (id = 1): ConvocarResult => ({ id, totalDestinatarios: 5, ignorados: 0, ignoradosPorMotivo: {} });
 
-function setup(convocar: (i: ConvocarInput) => Promise<ConvocarResult>, ativo = true) {
+function setup(convocar: (i: ConvocarInput) => Promise<ConvocarResult>, ligada = true, disponivel = true) {
   const noTenant = vi.fn();
-  const notifier = new ConvocacaoEstoqueNotifier({ empresaId: 7, convocar, noTenant: ((id: number, fn: () => Promise<unknown>) => { noTenant(id); return fn(); }) as ConvocacaoAutoDeps["noTenant"], ativo: () => ativo });
+  const notifier = new ConvocacaoEstoqueNotifier({ empresaId: 7, convocar, noTenant: ((id: number, fn: () => Promise<unknown>) => { noTenant(id); return fn(); }) as ConvocacaoAutoDeps["noTenant"], disponivel: () => disponivel, ligada: async () => ligada });
   return { noTenant, notifier };
 }
 
@@ -22,10 +22,29 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 
 describe("ConvocacaoEstoqueNotifier", () => {
-  it("desligado: não convoca nada", async () => {
+  it("chave desligada na tela (config da empresa): não convoca nada", async () => {
     const convocar = vi.fn(async () => ok());
     await setup(convocar, false).notifier.notificar([ev("O-")]);
     expect(convocar).not.toHaveBeenCalled();
+  });
+
+  it("sem Evolution / modo demo (env): não convoca nem lê a configuração, mesmo com a chave ligada", async () => {
+    const convocar = vi.fn(async () => ok());
+    const { notifier, noTenant } = setup(convocar, true, false);
+    await notifier.notificar([ev("O-")]);
+    expect(convocar).not.toHaveBeenCalled();
+    expect(noTenant).not.toHaveBeenCalled();
+  });
+
+  it("falha ao ler a configuração: não convoca, não lança e o log não traz PII", async () => {
+    const convocar = vi.fn(async () => ok());
+    const notifier = new ConvocacaoEstoqueNotifier({
+      empresaId: 7, convocar, noTenant: ((_id: number, fn: () => Promise<unknown>) => fn()) as ConvocacaoAutoDeps["noTenant"],
+      disponivel: () => true, ligada: async () => { throw Object.assign(new Error("db caiu"), { code: "ECONNRESET" }); },
+    });
+    await expect(notifier.notificar([ev("O-")])).resolves.toBeUndefined();
+    expect(convocar).not.toHaveBeenCalled();
+    expect(console.error).toHaveBeenCalled();
   });
 
   it("ligado: convoca em modo TODOS, na empresa e no tenant da gestora, um por tipo crítico; ignora normalização e tipo inválido", async () => {
@@ -36,8 +55,8 @@ describe("ConvocacaoEstoqueNotifier", () => {
       { empresaId: 7, userId: null, tipoSanguineo: "O-", modo: "TODOS" },
       { empresaId: 7, userId: null, tipoSanguineo: "B+", modo: "TODOS" },
     ]);
-    expect(noTenant).toHaveBeenCalledTimes(2);
-    expect(noTenant.mock.calls[0][0]).toBe(7);
+    expect(noTenant).toHaveBeenCalledTimes(3); // 1 leitura da config da empresa + 1 convocação por tipo, todas no tenant 7
+    expect(noTenant.mock.calls.map((c) => c[0])).toEqual([7, 7, 7]);
   });
 
   it.each(["SEM_DESTINATARIOS", "ESTOQUE_NAO_CRITICO", "DEMO_MODE"])("%s é normal: não lança nem registra erro", async (code) => {

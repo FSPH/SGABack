@@ -4,7 +4,6 @@ import {
   CAPTCHA_DISABLED_IGNORED,
   captchaBypassAllowed,
   captacaoSetting,
-  convocacaoDddPrioritario,
   estoqueAlertaConfig,
   intFromEnv,
   publicLinksProblem,
@@ -167,17 +166,3 @@ describe("estoqueAlertaConfig (ESTOQUE_ALERTA_*)", () => {
   });
 });
 
-describe("convocação automática (HEMOVIDA_CONVOCACAO_AUTO / _DDD_PRIORITARIO)", () => {
-  it("auto vem desligada por padrão; 1 liga; fora da faixa cai no padrão", () => {
-    expect(captacaoSetting("convocacaoAuto", {})).toBe(0);
-    expect(captacaoSetting("convocacaoAuto", { HEMOVIDA_CONVOCACAO_AUTO: "1" })).toBe(1);
-    expect(captacaoSetting("convocacaoAuto", { HEMOVIDA_CONVOCACAO_AUTO: "2" })).toBe(0);
-  });
-  it("DDD prioritário: padrão 79, vazio desliga, inválido volta ao padrão, 2 dígitos aceitos", () => {
-    expect(convocacaoDddPrioritario({})).toBe("79");
-    expect(convocacaoDddPrioritario({ HEMOVIDA_CONVOCACAO_DDD_PRIORITARIO: "" })).toBe("");
-    expect(convocacaoDddPrioritario({ HEMOVIDA_CONVOCACAO_DDD_PRIORITARIO: " 11 " })).toBe("11");
-    expect(convocacaoDddPrioritario({ HEMOVIDA_CONVOCACAO_DDD_PRIORITARIO: "079" })).toBe("79");
-    expect(convocacaoDddPrioritario({ HEMOVIDA_CONVOCACAO_DDD_PRIORITARIO: "ab" })).toBe("79");
-  });
-});
