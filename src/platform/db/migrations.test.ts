@@ -7,7 +7,8 @@ import {
   EXPECTED_TRIGGER_DEFS,
   EXPECTED_TRIGGERS,
 } from "./expectedDbObjects.ts";
-import { ACTION_TYPE_AUDIT_ACTIONS, AUDIT_ACTIONS as ALL_AUDIT_ACTIONS, CUSTOM_GOALS_AUDIT_ACTIONS, CAMPAIGN_INVITE_AUDIT_ACTIONS, CAMPAIGN_INVITE_CREATE_AUDIT_ACTIONS, BOOKING_PAGE_AUDIT_ACTIONS, NOTIFICACAO_AUDIT_ACTIONS, STOCK_PARAMS_AUDIT_ACTIONS } from "../../modules/captacao/application/captacaoAudit.ts";
+import { WHATSAPP_CONFIG_DEFAULTS, WHATSAPP_LIMITS, WHATSAPP_SOURCES } from "../../modules/captacao/domain/notificacaoWhatsapp.ts";
+import { ACTION_TYPE_AUDIT_ACTIONS, AUDIT_ACTIONS as ALL_AUDIT_ACTIONS, CUSTOM_GOALS_AUDIT_ACTIONS, CAMPAIGN_INVITE_AUDIT_ACTIONS, CAMPAIGN_INVITE_CREATE_AUDIT_ACTIONS, BOOKING_PAGE_AUDIT_ACTIONS, NOTIFICACAO_AUDIT_ACTIONS, WHATSAPP_NOTIFICACAO_AUDIT_ACTIONS, STOCK_PARAMS_AUDIT_ACTIONS } from "../../modules/captacao/application/captacaoAudit.ts";
 import { ESTOQUE_PARAM_DEFAULTS, FATORES_RH, GRUPOS_ABO } from "../../modules/captacao/domain/estoqueParams.ts";
 import { SHORT_CODE_ALPHABET, SHORT_CODE_LENGTH } from "../../modules/captacao/infra/captacaoToken.ts";
 import { normalizeNameKey } from "../../modules/captacao/domain/captacao.ts";
@@ -23,7 +24,7 @@ import { CONVOCACAO_MODOS, CONVOCACAO_SITUACOES, ENVIO_STATUSES } from "../../mo
 const DIR = join(process.cwd(), "prisma", "migrations");
 const read = (name: string) => readFileSync(join(DIR, name, "migration.sql"), "utf8");
 /** Ações presentes até a migration 20261205 (as de tipo de ação entram em 20261206000001, as de metas em 20261207000001 e as do convite em 20261208000001, testadas abaixo). */
-const AUDIT_ACTIONS = ALL_AUDIT_ACTIONS.filter((a) => !([...ACTION_TYPE_AUDIT_ACTIONS, ...CUSTOM_GOALS_AUDIT_ACTIONS, ...CAMPAIGN_INVITE_AUDIT_ACTIONS, ...CAMPAIGN_INVITE_CREATE_AUDIT_ACTIONS, ...BOOKING_PAGE_AUDIT_ACTIONS, ...NOTIFICACAO_AUDIT_ACTIONS, ...STOCK_PARAMS_AUDIT_ACTIONS] as readonly string[]).includes(a));
+const AUDIT_ACTIONS = ALL_AUDIT_ACTIONS.filter((a) => !([...ACTION_TYPE_AUDIT_ACTIONS, ...CUSTOM_GOALS_AUDIT_ACTIONS, ...CAMPAIGN_INVITE_AUDIT_ACTIONS, ...CAMPAIGN_INVITE_CREATE_AUDIT_ACTIONS, ...BOOKING_PAGE_AUDIT_ACTIONS, ...NOTIFICACAO_AUDIT_ACTIONS, ...WHATSAPP_NOTIFICACAO_AUDIT_ACTIONS, ...STOCK_PARAMS_AUDIT_ACTIONS] as readonly string[]).includes(a));
 /** Código legado -> nome do tipo semeado (o backfill da migration 20261206000001). */
 const LEGACY_TO_NAME: Record<string, string> = {
   COLETA_EXTERNA_MOVEL: "Ação externa / móvel",
@@ -781,6 +782,60 @@ describe("20261222000001_hemovida_estoque_param", () => {
   it("ação de auditoria nova no lookup == STOCK_PARAMS_AUDIT_ACTIONS", () => {
     const actions = [...code.matchAll(/INSERT INTO "captacao_audit_actions" \("code"\) VALUES \('([A-Z_]+)'\)/g)].map((m) => m[1]);
     expect(actions).toEqual([...STOCK_PARAMS_AUDIT_ACTIONS]);
+    expect([...ALL_AUDIT_ACTIONS]).toEqual(expect.arrayContaining(actions));
+  });
+});
+
+describe("20261223000001_captacao_notificacao_whatsapp", () => {
+  const M = "20261223000001_captacao_notificacao_whatsapp";
+  const sql = read(M).replace(/\r\n/g, "\n");
+  const code = sql.replace(/--.*$/gm, "");
+  const schema = readFileSync(join(process.cwd(), "prisma", "schema.prisma"), "utf8");
+
+  it("transacional, com lock_timeout, aditiva e idempotente, com rollback comentado", () => {
+    expect(sql).toMatch(/^BEGIN;\nSET LOCAL lock_timeout = '15s';/m);
+    expect(sql.trimEnd()).toMatch(/COMMIT;$/);
+    expect(sql).toMatch(/^-- Rollback/m);
+    expect(code).not.toMatch(/TRUNCATE|DELETE FROM|DROP TABLE|DROP COLUMN/i);
+    expect(code).not.toMatch(/CREATE TABLE (?!IF NOT EXISTS)/);
+    expect(code).not.toMatch(/CREATE (UNIQUE )?INDEX (?!IF NOT EXISTS)/);
+    expect(code.match(/ON CONFLICT/g)).toHaveLength(1);
+  });
+
+  it("nomes de índice/constraint explícitos com até 63 caracteres e iguais aos map: do schema.prisma", () => {
+    const nomes = [...code.matchAll(/(?:INDEX IF NOT EXISTS|CONSTRAINT) "([^"]+)"/g)].map((x) => x[1]);
+    expect(nomes.length).toBeGreaterThan(10);
+    for (const n of nomes) expect(n.length, n).toBeLessThanOrEqual(63);
+    for (const n of ["captacao_notif_wa_config_empresa_key", "captacao_notif_wa_dest_empresa_telefone_key", "captacao_notif_wa_outbox_empresa_status_next_idx", "captacao_notif_wa_outbox_empresa_created_idx"]) {
+      expect(code).toContain(`"${n}"`);
+      expect(schema).toContain(`map: "${n}"`);
+    }
+  });
+
+  it("DEFAULTs da config == WHATSAPP_CONFIG_DEFAULTS; limites do CHECK == WHATSAPP_LIMITS", () => {
+    const d = WHATSAPP_CONFIG_DEFAULTS;
+    expect(code).toContain(`"delay_min_ms" INTEGER NOT NULL DEFAULT ${d.delayMinMs},`);
+    expect(code).toContain(`"delay_max_ms" INTEGER NOT NULL DEFAULT ${d.delayMaxMs},`);
+    expect(code).toContain(`"batch_size" INTEGER NOT NULL DEFAULT ${d.batchSize},`);
+    expect(code).toContain(`"max_per_hour" INTEGER NOT NULL DEFAULT ${d.maxPerHour},`);
+    expect(code).toContain(`"enabled" BOOLEAN NOT NULL DEFAULT false,`);
+    expect(code).toContain(`"body" TEXT NOT NULL DEFAULT E'${d.body.replace(/\n/g, "\\n")}',`);
+    expect(code).toContain(`"batch_size" BETWEEN ${WHATSAPP_LIMITS.batchSize.min} AND ${WHATSAPP_LIMITS.batchSize.max}`);
+    expect(code).toContain(`"max_per_hour" BETWEEN ${WHATSAPP_LIMITS.maxPerHour.min} AND ${WHATSAPP_LIMITS.maxPerHour.max}`);
+    expect(code).toContain(`char_length("body") BETWEEN ${WHATSAPP_LIMITS.body.min} AND ${WHATSAPP_LIMITS.body.max}`);
+    expect(code).toContain(`"delay_max_ms" <= ${WHATSAPP_LIMITS.delayMaxMs}`);
+  });
+
+  it("FK da empresa em RESTRICT nas 3 tabelas; source == WHATSAPP_SOURCES; telefone 55+11 dígitos", () => {
+    expect(code.match(/_empresa_operadora_id_fkey"\s+FOREIGN KEY \("empresa_operadora_id"\) REFERENCES "empresas_operadoras"\("id"\) ON DELETE RESTRICT/g)).toHaveLength(3);
+    const src = /"source" IN \(([^)]*)\)/.exec(code)![1];
+    expect([...src.matchAll(/'([^']+)'/g)].map((x) => x[1])).toEqual([...WHATSAPP_SOURCES]);
+    expect(code).toContain(`"telefone" ~ '^55[0-9]{11}$'`);
+  });
+
+  it("ações de auditoria novas no lookup == WHATSAPP_NOTIFICACAO_AUDIT_ACTIONS", () => {
+    const actions = [...code.matchAll(/^\s+\('([A-Z_]+)'\),?$/gm)].map((x) => x[1]);
+    expect(actions).toEqual([...WHATSAPP_NOTIFICACAO_AUDIT_ACTIONS]);
     expect([...ALL_AUDIT_ACTIONS]).toEqual(expect.arrayContaining(actions));
   });
 });

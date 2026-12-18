@@ -1321,6 +1321,70 @@ model CaptacaoNotificacaoOutbox {
   @@map("captacao_notificacao_outbox")
 }
 
+/// Notificações internas por WhatsApp (Evolution API, credenciais só no env do servidor): configuração POR EMPRESA (uma linha).
+/// Espelha captacao_notificacao_config sem assunto; defaults mais conservadores (o número pode ser bloqueado).
+model CaptacaoNotificacaoWhatsappConfig {
+  id                 Int              @id @default(autoincrement())
+  empresaOperadoraId Int              @map("empresa_operadora_id")
+  /// Tenant (empresa operadora). Sem DEFAULT: toda escrita informa a empresa explicitamente (fail-closed).
+  empresaOperadora   EmpresaOperadora @relation(fields: [empresaOperadoraId], references: [id], onDelete: Restrict)
+  enabled            Boolean          @default(false)
+  delayMinMs         Int              @default(8000) @map("delay_min_ms")
+  delayMaxMs         Int              @default(20000) @map("delay_max_ms")
+  batchSize          Int              @default(10) @map("batch_size")
+  maxPerHour         Int              @default(30) @map("max_per_hour")
+  /// "HH:MM" no fuso `timezone`; início > fim = janela que atravessa a meia-noite.
+  windowStart        String           @default("08:00") @map("window_start")
+  windowEnd          String           @default("20:00") @map("window_end")
+  timezone           String           @default("America/Maceio")
+  body               String           @default("Alerta: o estoque do tipo {{tipoSanguineo}} está em nível {{situacao}}.\n\nQuantidade atual: {{quantidade}}\nMínimo: {{minimo}}\nIdeal: {{ideal}}\nDetectado em: {{detectadoEm}}")
+  updatedAt          DateTime         @default(now()) @map("updated_at") @db.Timestamptz(3)
+  updatedBy          Int?             @map("updated_by")
+
+  @@unique([empresaOperadoraId], map: "captacao_notif_wa_config_empresa_key")
+  @@map("captacao_notif_wa_config")
+}
+
+/// Destinatário interno do aviso por WhatsApp (telefone normalizado: 55 + DDD + celular, só dígitos; único por empresa).
+/// source: MANUAL | CSV. optOut = não recebe.
+model CaptacaoNotificacaoWhatsappDestinatario {
+  id                 Int              @id @default(autoincrement())
+  empresaOperadoraId Int              @map("empresa_operadora_id")
+  empresaOperadora   EmpresaOperadora @relation(fields: [empresaOperadoraId], references: [id], onDelete: Restrict)
+  telefone           String
+  nome               String?
+  source             String
+  optOut             Boolean          @default(false) @map("opt_out")
+  createdAt          DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+  createdBy          Int?             @map("created_by")
+
+  @@unique([empresaOperadoraId, telefone], map: "captacao_notif_wa_dest_empresa_telefone_key")
+  @@map("captacao_notif_wa_destinatarios")
+}
+
+/// Outbox dos avisos por WhatsApp (mesmo ciclo do captacao_notificacao_outbox). toPhone/textBody só até o envio
+/// (SENT/FAILED limpa); o histórico mostra `toMasked` (5582*****8888). kind: ESTOQUE_CRITICO.
+model CaptacaoNotificacaoWhatsappOutbox {
+  id                 Int              @id @default(autoincrement())
+  empresaOperadoraId Int              @map("empresa_operadora_id")
+  empresaOperadora   EmpresaOperadora @relation(fields: [empresaOperadoraId], references: [id], onDelete: Restrict)
+  kind               String
+  status             String           @default("PENDING")
+  toPhone            String?          @map("to_phone")
+  toMasked           String           @map("to_masked")
+  textBody           String?          @map("text_body")
+  attempts           Int              @default(0)
+  nextAttemptAt      DateTime         @default(now()) @map("next_attempt_at") @db.Timestamptz(3)
+  lastError          String?          @map("last_error")
+  sentAt             DateTime?        @map("sent_at") @db.Timestamptz(3)
+  createdAt          DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt          DateTime         @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@index([empresaOperadoraId, status, nextAttemptAt], map: "captacao_notif_wa_outbox_empresa_status_next_idx")
+  @@index([empresaOperadoraId, createdAt], map: "captacao_notif_wa_outbox_empresa_created_idx")
+  @@map("captacao_notif_wa_outbox")
+}
+
 // ----------------------------- Multi-tenant: Empresa Operadora + Identidade -----------------------------
 // Tabelas criadas pela migration 20261214000001 (sem runtime até a fatia 3). Regras de integridade (CHECKs, índices parciais,
 // FKs compostas anti cross-tenant) vivem nas migrations 20261214000001..3 e são espelhadas aqui.
@@ -1365,6 +1429,9 @@ model EmpresaOperadora {
   captacaoNotificacaoConfigs    CaptacaoNotificacaoConfig[]
   captacaoNotificacaoDestinatarios CaptacaoNotificacaoDestinatario[]
   captacaoNotificacaoOutbox     CaptacaoNotificacaoOutbox[]
+  captacaoNotificacaoWhatsappConfigs       CaptacaoNotificacaoWhatsappConfig[]
+  captacaoNotificacaoWhatsappDestinatarios CaptacaoNotificacaoWhatsappDestinatario[]
+  captacaoNotificacaoWhatsappOutbox        CaptacaoNotificacaoWhatsappOutbox[]
   hemovidaAjustesTelefone       HemovidaAjusteTelefone[]
   hemovidaContatos              HemovidaContato[]
   hemovidaConvocacoes           HemovidaConvocacao[]

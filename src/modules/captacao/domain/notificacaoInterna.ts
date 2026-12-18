@@ -27,7 +27,7 @@ export function fillNotificacaoTemplate(template: string, values: Readonly<Recor
   return template.replace(VAR_RE, (whole, name: string) => (Object.prototype.hasOwnProperty.call(values, name) ? values[name] : whole));
 }
 
-const templateText = (min: number, max: number, singleLine: boolean) =>
+export const templateText = (min: number, max: number, singleLine: boolean) =>
   z
     .string()
     .min(min, `Mínimo de ${min} caracteres`)
@@ -43,7 +43,7 @@ export const NOTIFICACAO_LIMITS = {
   body: { min: 3, max: 5000 },
 } as const;
 
-const hhmm = z.string().regex(HHMM_RE, "Use o formato HH:MM");
+export const hhmm = z.string().regex(HHMM_RE, "Use o formato HH:MM");
 
 export const NotificacaoConfigInputSchema = z
   .object({
@@ -157,14 +157,14 @@ const HEADER_NAMES = new Set(["email", "e-mail", "emails", "e-mails", "mail", "c
 const NAME_HEADER_NAMES = new Set(["nome", "name", "nome completo", "contato"]);
 
 /** Separador: o que mais aparece na 1ª linha não vazia entre `;` `,` e tab (padrão `,`). */
-function detectSeparator(line: string): string {
+export function detectSeparator(line: string): string {
   const counts = [";", ",", "\t"].map((s) => [s, line.split(s).length - 1] as const);
   const best = counts.reduce((a, b) => (b[1] > a[1] ? b : a));
   return best[1] > 0 ? best[0] : ",";
 }
 
 /** Divide uma linha respeitando aspas duplas (`"a,b"` e `""` escapado). */
-function splitCsvLine(line: string, sep: string): string[] {
+export function splitCsvLine(line: string, sep: string): string[] {
   const cells: string[] = [];
   let cur = "";
   let quoted = false;

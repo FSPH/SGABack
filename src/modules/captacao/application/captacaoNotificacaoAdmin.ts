@@ -26,14 +26,14 @@ import { audit } from "./captacaoAudit.ts";
 import { avisarCriticosAoLigar } from "./notificacaoAoLigar.ts";
 import { CaptacaoError, notFound, parseOrThrow, validationError } from "./captacaoErrors.ts";
 
-const PageQuerySchema = z.object({
+export const PageQuerySchema = z.object({
   page: z.coerce.number().int().min(1).max(100_000).default(1),
   pageSize: z.coerce.number().int().min(1).max(100).default(20),
 });
-const HistoryQuerySchema = PageQuerySchema.extend({ status: z.enum(["PENDING", "SENDING", "SENT", "FAILED"]).optional() });
+export const HistoryQuerySchema = PageQuerySchema.extend({ status: z.enum(["PENDING", "SENDING", "SENT", "FAILED"]).optional() });
 
 type Page = { page: number; pageSize: number; total: number };
-const pageOf = (q: { page: number; pageSize: number }, total: number): Page => ({ page: q.page, pageSize: q.pageSize, total });
+export const pageOf = (q: { page: number; pageSize: number }, total: number): Page => ({ page: q.page, pageSize: q.pageSize, total });
 
 // ─── Configuração ───────────────────────────────────────────────────────────
 

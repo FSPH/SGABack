@@ -1,8 +1,9 @@
 import { describe, it, expect, vi } from "vitest";
 
 const calls: string[] = [];
-const stops = { email: vi.fn(async () => {}), notificacao: vi.fn(async () => {}), retention: vi.fn(async () => {}), estoque: vi.fn(async () => {}), convocacao: vi.fn(async () => {}) };
+const stops = { email: vi.fn(async () => {}), notificacao: vi.fn(async () => {}), notificacaoWa: vi.fn(async () => {}), retention: vi.fn(async () => {}), estoque: vi.fn(async () => {}), convocacao: vi.fn(async () => {}) };
 const fakeTransport = { send: vi.fn() };
+const whatsapp = { enabled: false };
 const convocacaoArgs: unknown[] = [];
 const estoqueCfg = { webhookUrl: "https://hook.example/x" as string | null, webhookSecret: undefined, intervalMs: 60_000, nivel: "CRITICO", repetirMs: 0, empresaId: 3 };
 const estoqueJobArgs: { configurado: boolean; intervalMs: number }[] = [];
@@ -19,6 +20,7 @@ vi.mock("./application/captacaoReadiness.ts", () => ({
 }));
 vi.mock("./infra/emailWorker.ts", () => ({ startEmailWorker: () => (calls.push("startEmailWorker"), { stop: stops.email }) }));
 vi.mock("./infra/notificacaoInternaWorker.ts", () => ({ startNotificacaoInternaWorker: () => (calls.push("startNotificacaoInternaWorker"), { stop: stops.notificacao }) }));
+vi.mock("./infra/notificacaoWhatsappWorker.ts", () => ({ startNotificacaoWhatsappWorker: () => (calls.push("startNotificacaoWhatsappWorker"), { stop: stops.notificacaoWa }) }));
 vi.mock("./infra/captacaoRetention.ts", () => ({ startRetentionJob: () => (calls.push("startRetentionJob"), { stop: stops.retention }) }));
 vi.mock("./infra/estoqueAlertaJob.ts", () => ({
   startEstoqueAlertaJob: (deps: { configurado: boolean; verificar: () => Promise<unknown> }, intervalMs: number) => (
@@ -34,7 +36,7 @@ vi.mock("./infra/hemovida/estoqueQuery.ts", async () => {
 vi.mock("./infra/hemovida/convocacaoWorker.ts", () => ({
   startConvocacaoWorker: (opts: unknown) => (calls.push("startConvocacaoWorker"), convocacaoArgs.push(opts), { stop: stops.convocacao }),
 }));
-vi.mock("../../platform/whatsapp/whatsapp.ts", () => ({ getWhatsAppTransport: () => fakeTransport }));
+vi.mock("../../platform/whatsapp/whatsapp.ts", () => ({ getWhatsAppTransport: () => fakeTransport, isWhatsAppEnabled: () => whatsapp.enabled }));
 vi.mock("./http/routes/captacaoAdmin.ts", () => ({ default: "admin-router" }));
 vi.mock("./http/routes/captacaoPublic.ts", () => ({ default: "public-router" }));
 
@@ -51,15 +53,16 @@ describe("módulo Captação (composição)", () => {
     expect(calls).toEqual(["warnCaptacaoBootConfig", "checkConsentIntegrityAtBoot"]);
   });
 
-  it("startJobs: worker de e-mail, avisos internos, retenção, alerta de estoque e convocação WhatsApp, nessa ordem; os handles param os cinco", async () => {
+  it("startJobs: worker de e-mail, avisos internos por e-mail e WhatsApp, retenção, alerta de estoque e convocação WhatsApp, nessa ordem; os handles param os seis", async () => {
     calls.length = 0;
     const jobs = captacao.startJobs();
-    expect(calls).toEqual(["startEmailWorker", "startNotificacaoInternaWorker", "startRetentionJob", "startEstoqueAlertaJob", "startConvocacaoWorker"]);
+    expect(calls).toEqual(["startEmailWorker", "startNotificacaoInternaWorker", "startNotificacaoWhatsappWorker", "startRetentionJob", "startEstoqueAlertaJob", "startConvocacaoWorker"]);
     expect(convocacaoArgs.at(-1)).toEqual({ transport: fakeTransport });
     expect(estoqueJobArgs.at(-1)).toEqual({ configurado: true, intervalMs: 60_000 });
     await Promise.all(jobs.map((j) => j.stop()));
     expect(stops.email).toHaveBeenCalledTimes(1);
     expect(stops.notificacao).toHaveBeenCalledTimes(1);
+    expect(stops.notificacaoWa).toHaveBeenCalledTimes(1);
     expect(stops.retention).toHaveBeenCalledTimes(1);
     expect(stops.estoque).toHaveBeenCalledTimes(1);
     expect(stops.convocacao).toHaveBeenCalledTimes(1);
@@ -70,6 +73,16 @@ describe("módulo Captação (composição)", () => {
     const jobs = captacao.startJobs();
     expect(estoqueJobArgs.at(-1)).toEqual({ configurado: false, intervalMs: 60_000 });
     await Promise.all(jobs.map((j) => j.stop()));
+    estoqueCfg.webhookUrl = "https://hook.example/x";
+  });
+
+  it("startJobs: sem webhook, a Evolution configurada basta para o alerta de estoque subir (destino WhatsApp)", async () => {
+    estoqueCfg.webhookUrl = null;
+    whatsapp.enabled = true;
+    const jobs = captacao.startJobs();
+    expect(estoqueJobArgs.at(-1)).toEqual({ configurado: true, intervalMs: 60_000 });
+    await Promise.all(jobs.map((j) => j.stop()));
+    whatsapp.enabled = false;
     estoqueCfg.webhookUrl = "https://hook.example/x";
   });
 
@@ -86,9 +99,9 @@ describe("módulo Captação (composição)", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     calls.length = 0;
     const jobs = captacao.startJobs();
-    expect(calls).toEqual(["startEmailWorker", "startNotificacaoInternaWorker", "startRetentionJob", "startConvocacaoWorker"]);
+    expect(calls).toEqual(["startEmailWorker", "startNotificacaoInternaWorker", "startNotificacaoWhatsappWorker", "startRetentionJob", "startConvocacaoWorker"]);
     expect(warn).toHaveBeenCalledWith(expect.stringContaining("ESTOQUE_ALERTA_EMPRESA_ID"));
-    expect(jobs).toHaveLength(5);
+    expect(jobs).toHaveLength(6);
     await Promise.all(jobs.map((j) => j.stop()));
     warn.mockRestore();
     estoqueCfg.empresaId = 3;

@@ -3,6 +3,7 @@ import { CaptacaoNotificacaoAdminController as ctl } from "../controllers/captac
 import { PERM as P, requirePermission as perm } from "../middleware/guards.ts";
 import { requireNumericId } from "../../../../platform/http/params.ts";
 import { createRateLimiter, rateLimitByIp } from "../../../../platform/http/rateLimit.ts";
+import whatsapp from "./captacaoNotificacaoWhatsappAdmin.ts";
 
 /**
  * Notificações internas por e-mail, montadas por routes/captacaoAdmin.ts em /notificacoes-internas ANTES do guard geral da Captação:
@@ -29,5 +30,8 @@ notificacoes.post("/teste", rateLimitByIp(testLimiter, "notif-teste"), ctl.sendT
 
 notificacoes.get("/historico", ctl.history);
 notificacoes.post("/historico/:id/reenviar", requireNumericId, ctl.resend);
+
+// WhatsApp: mesmo guard (herdado do use acima), rotas em /whatsapp/*.
+notificacoes.route("/whatsapp", whatsapp);
 
 export default notificacoes;
