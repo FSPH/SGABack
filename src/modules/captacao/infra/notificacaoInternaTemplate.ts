@@ -4,6 +4,7 @@
  * então nem o template do admin nem os valores viram HTML. O assunto passa por `sanitizeHeader` (sem CR/LF/controles).
  */
 import { fillNotificacaoTemplate, NOTIFICACAO_CONFIG_DEFAULTS, type NotificacaoVar } from "../domain/notificacaoInterna.ts";
+import { severidade } from "../domain/estoque.ts";
 import type { EstoqueCriticoEvent } from "../domain/estoqueAlerta.ts";
 import { escapeHtml, sanitizeHeader, textToHtml, type EmailContent } from "./emailTemplates.ts";
 
@@ -27,11 +28,33 @@ export function valuesOf(event: EstoqueCriticoEvent, timeZone: string): Notifica
   };
 }
 
-export function renderNotificacao(template: NotificacaoTemplate, values: NotificacaoValues): EmailContent {
-  const text = fillNotificacaoTemplate(template.body, values);
-  const subject = sanitizeHeader(fillNotificacaoTemplate(template.subject, values)) || sanitizeHeader(NOTIFICACAO_CONFIG_DEFAULTS.subject);
+/** Monta o e-mail final (texto + HTML com rodapé) a partir do corpo já preenchido e do assunto já preenchido. */
+function compose(subjectFilled: string, text: string): EmailContent {
+  const subject = sanitizeHeader(subjectFilled) || sanitizeHeader(NOTIFICACAO_CONFIG_DEFAULTS.subject);
   const html = `<div style="font-family:Arial,Helvetica,sans-serif;font-size:15px;line-height:1.5;color:#222">${textToHtml(text)}<hr style="border:none;border-top:1px solid #ddd;margin:20px 0"><p style="font-size:12px;color:#777">${escapeHtml(FOOTER)}</p></div>`;
   return { subject, text: `${text}\n\n--\n${FOOTER}`, html };
+}
+
+export function renderNotificacao(template: NotificacaoTemplate, values: NotificacaoValues): EmailContent {
+  return compose(fillNotificacaoTemplate(template.subject, values), fillNotificacaoTemplate(template.body, values));
+}
+
+const SEPARADOR = "\n\n----------------------------------------\n\n";
+
+/**
+ * UM e-mail para vários tipos sanguíneos: o corpo do modelo é repetido uma vez por tipo (mais grave primeiro), separado por uma linha;
+ * no assunto, {{tipoSanguineo}} lista todos os tipos ("O-, B-") e {{situacao}} as situações distintas, da pior para a melhor.
+ * Com um único evento é idêntico a renderNotificacao.
+ */
+export function renderEventos(template: NotificacaoTemplate, events: EstoqueCriticoEvent[], timeZone: string): EmailContent {
+  const ordenados = [...events].sort((a, b) => severidade(a.situacao) - severidade(b.situacao) || a.tipoSanguineo.localeCompare(b.tipoSanguineo, "pt-BR"));
+  if (ordenados.length === 0) throw new Error("renderEventos sem eventos");
+  const [primeiro] = ordenados;
+  if (ordenados.length === 1) return renderNotificacao(template, valuesOf(primeiro!, timeZone));
+  const situacoes = [...new Set(ordenados.map((e) => valuesOf(e, timeZone).situacao))].join(" / ");
+  const assunto: NotificacaoValues = { ...valuesOf(primeiro!, timeZone), tipoSanguineo: ordenados.map((e) => e.tipoSanguineo).join(", "), situacao: situacoes };
+  const corpo = ordenados.map((e) => fillNotificacaoTemplate(template.body, valuesOf(e, timeZone))).join(SEPARADOR);
+  return compose(fillNotificacaoTemplate(template.subject, assunto), corpo);
 }
 
 /** Dados fictícios para o e-mail de teste. */
