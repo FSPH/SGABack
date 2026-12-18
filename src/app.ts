@@ -77,7 +77,7 @@ export function createApp() {
   app.route("/api/auth", identidade.routers.auth);
   // Cobrança (super-admin: catálogo de módulos, preços e régua; plataforma.cobranca.gerir) ANTES de /api/platform: a cadeia de auth dela responde primeiro.
   app.route("/api/platform/billing", cobranca.routers.platform);
-  app.route("/api/platform", identidade.routers.platform);
+app.route("/api/platform", identidade.routers.platform);
   app.route("/api/admin/usuarios", identidade.routers.adminUsuarios);
   app.route("/api/admin/roles", identidade.routers.adminRoles);
   app.route("/api/admin/permissoes", identidade.routers.adminPermissoes);

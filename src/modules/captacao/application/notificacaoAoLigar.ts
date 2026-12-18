@@ -12,7 +12,8 @@ import { agregarPorTipo, parseSituacao, type EstoqueSanguineoRow, type SituacaoE
 import { detectarCriticos, eventoDe, type EstoqueCriticoEvent } from "../domain/estoqueAlerta.ts";
 import { CaptacaoNotificacaoOutboxModel } from "../infra/CaptacaoNotificacaoInterna.ts";
 import { enfileirarParaEmpresa } from "../infra/estoqueAlertaEmail.ts";
-import { queryEstoque } from "../infra/mysql/estoqueQuery.ts";
+import { queryEstoque } from "../infra/hemovida/estoqueQuery.ts";
+import { currentEmpresaId } from "../../../platform/tenant/tenantContext.ts";
 import { estoqueAlertaConfig } from "./captacaoConfig.ts";
 
 export type AoLigarDeps = {
@@ -30,7 +31,7 @@ const JANELA_PADRAO_MS = 6 * 3_600_000;
 
 const defaultDeps: AoLigarDeps = {
   mailerAtivo: isMailerEnabled,
-  ler: () => queryEstoque(true),
+  ler: () => queryEstoque(currentEmpresaId(), true),
   nivel: () => estoqueAlertaConfig().nivel,
   enfileirar: enfileirarParaEmpresa,
   jaAvisadoDesde: (since) => CaptacaoNotificacaoOutboxModel.hasRecentEstoqueAviso(since),

@@ -89,14 +89,10 @@ services:
       HEMOVIDA_DDD_PADRAO: ${HEMOVIDA_DDD_PADRAO:-}
       HEMOVIDA_CACHE_MINUTOS: ${HEMOVIDA_CACHE_MINUTOS:-10}
       HEMOVIDA_DEMO: ${HEMOVIDA_DEMO:-0}
-      # MySQL (fsph_cms)
-      DB_HOST: ${DB_HOST:-}
-      DB_USER: ${DB_USER:-}
-      DB_PASS: ${DB_PASS:-}
-      DB_NAME: ${DB_NAME:-fsph_cms}
-      DB_PORT: ${DB_PORT:-3306}
-      DB_CONNECTIONLIMIT: ${DB_CONNECTIONLIMIT:-2}
-      DB_TIMEZONE: ${DB_TIMEZONE:--00:00}
+      # Evolution API (WhatsApp)
+      EVOLUTION_API_URL: ${EVOLUTION_API_URL:-}
+      EVOLUTION_API_KEY: ${EVOLUTION_API_KEY:-}
+      EVOLUTION_INSTANCE_NAME: ${EVOLUTION_INSTANCE_NAME:-}
 
     depends_on:
       postgres:

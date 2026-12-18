@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { CaptacaoAdminController as ctl } from "../controllers/captacaoAdmin.ts";
 import { HemovidaController as hemovida } from "../controllers/hemovidaController.ts";
+import { HemovidaConvocacaoController as convocacoes } from "../controllers/hemovidaConvocacaoController.ts";
 import authMiddleware from "../../../../platform/auth/authMiddleware.ts";
 import campanhas from "./captacaoCampanhaAdmin.ts";
 import parceiros from "./captacaoParceiroAdmin.ts";
@@ -122,11 +123,21 @@ captacaoAdmin.post("/emails/:id/reenviar", perm(P.AGENDAMENTOS_GERIR), requireNu
 // /exportar.csv deve vir ANTES de /:id para não ser capturado pelo param.
 captacaoAdmin.get("/hemovida/estoque", perm(P.AGENDAMENTOS_GERIR), hemovida.getEstoque);
 captacaoAdmin.get("/hemovida/estoque/criticos", perm(P.AGENDAMENTOS_GERIR), hemovida.getEstoqueCriticos);
+/**
+ * Parâmetros das faixas de estoque DA EMPRESA (hemovida_estoque_param, 8 linhas semeadas no 1º acesso): leitura e UPDATE parcial.
+ * O módulo comercial da Captação já corta estas rotas (a permissão é intersectada com os entitlements). O id é validado no controller.
+ */
+captacaoAdmin.get("/hemovida/params", perm(P.AGENDAMENTOS_GERIR), hemovida.getParams);
+captacaoAdmin.patch("/hemovida/params/:id", perm(P.AGENDAMENTOS_GERIR), hemovida.patchParam);
 captacaoAdmin.get("/hemovida/doadores/exportar.csv", perm(P.AGENDAMENTOS_GERIR), hemovida.exportCsv);
 captacaoAdmin.get("/hemovida/doadores", perm(P.AGENDAMENTOS_GERIR), hemovida.listDonors);
 captacaoAdmin.put("/hemovida/doadores/:id/telefone", perm(P.AGENDAMENTOS_GERIR), hemovida.updatePhone);
 captacaoAdmin.delete("/hemovida/doadores/:id/telefone", perm(P.AGENDAMENTOS_GERIR), hemovida.deletePhone);
 captacaoAdmin.post("/hemovida/doadores/:id/contato", perm(P.AGENDAMENTOS_GERIR), hemovida.markContacted);
 captacaoAdmin.delete("/hemovida/doadores/:id/contato", perm(P.AGENDAMENTOS_GERIR), hemovida.unmarkContacted);
+/** Convocação por WhatsApp (estoque crítico): o POST só enfileira (202), o envio é do convocacaoWorker. */
+captacaoAdmin.post("/hemovida/convocacoes", perm(P.CHAMADAS_DISPARAR), convocacoes.convocar);
+captacaoAdmin.get("/hemovida/convocacoes", perm(P.CHAMADAS_DISPARAR), convocacoes.listar);
+captacaoAdmin.get("/hemovida/convocacoes/:id", perm(P.CHAMADAS_DISPARAR), requireNumericId, convocacoes.detalhe);
 
 export default captacaoAdmin;

@@ -1,4 +1,5 @@
 import type { Context } from "hono";
+import { z } from "zod";
 import type { AuthContext } from "../../../../platform/auth/authPort.ts";
 import { getDonors } from "../../application/hemovidaDonors.ts";
 import type { HemovidaDoadorDto, HemovidaSituacao, TelefoneStatus } from "../../domain/hemovida.ts";
@@ -9,9 +10,12 @@ import {
   deleteContato,
 } from "../../infra/hemovida/hemovidaAjustes.ts";
 import { invalidateCache } from "../../infra/hemovida/hemovidaQuery.ts";
-import { withCaptacaoErrors, readJson } from "../../application/captacaoErrors.ts";
-import { queryEstoque } from "../../infra/mysql/estoqueQuery.ts";
+import { withCaptacaoErrors, readJson, parseOrThrow, notFound } from "../../application/captacaoErrors.ts";
+import { listEstoqueParams, updateEstoqueParam } from "../../application/estoqueParamsAdmin.ts";
+import { queryEstoque } from "../../infra/hemovida/estoqueQuery.ts";
 import { agregarPorTipo, parseSituacao } from "../../domain/estoque.ts";
+import { parseId } from "../../../../platform/http/params.ts";
+import { getOperatorId } from "../../../../platform/auth/operatorId.ts";
 
 function empresaId(c: Context): number {
   const auth = c.get("auth") as AuthContext;
@@ -80,6 +84,32 @@ function buildCounts(all: HemovidaDoadorDto[]) {
   };
 }
 
+/** decimal(10,2): até 8 dígitos inteiros e no máximo 2 casas (mais casas => 400, nunca arredondamento silencioso). */
+const decimalParam = z
+  .number()
+  .finite()
+  .min(0)
+  .max(99999999.99)
+  .refine((n) => Math.abs(n * 100 - Math.round(n * 100)) < 1e-9, { message: "Máximo de 2 casas decimais" });
+
+/**
+ * PATCH parcial de hemovida_estoque_param: só campos editáveis (id/grupo/fator são imutáveis => `strict` rejeita),
+ * ao menos um campo. O resultado mesclado precisa respeitar a ordem das faixas (validateParamOrder, no service).
+ */
+const paramPatchSchema = z
+  .object({
+    estoque_min: z.number().int().min(0).max(32767),
+    estoque_emergencia: decimalParam,
+    estoque_critico_min: decimalParam,
+    estoque_critico_max: decimalParam,
+    estoque_alerta_min: decimalParam,
+    estoque_alerta_max: decimalParam,
+    estoque_ideal: decimalParam,
+  })
+  .partial()
+  .strict()
+  .refine((b) => Object.keys(b).length > 0, { message: "Informe ao menos um campo" });
+
 export const HemovidaController = {
   listDonors: withCaptacaoErrors(async (c) => {
     const force = c.req.query("atualizar") === "1";
@@ -127,7 +157,7 @@ export const HemovidaController = {
 
   getEstoque: withCaptacaoErrors(async (c) => {
     const force = c.req.query("atualizar") === "1";
-    const itens = agregarPorTipo(await queryEstoque(force));
+    const itens = agregarPorTipo(await queryEstoque(empresaId(c), force));
     const total = itens.reduce((s, i) => s + i.quantidade, 0);
     const atualizadoEm = itens.reduce<string | null>((acc, i) => {
       if (!i.updatedAt) return acc;
@@ -139,7 +169,7 @@ export const HemovidaController = {
 
   getEstoqueCriticos: withCaptacaoErrors(async (c) => {
     // Usa cache (sem force) — leve o suficiente para o badge do nav (polling a cada 5 min)
-    const itens = agregarPorTipo(await queryEstoque());
+    const itens = agregarPorTipo(await queryEstoque(empresaId(c)));
     const criticos = itens.filter((i) => {
       const s = parseSituacao(i.situacao);
       return s === "EMERGENCIA" || s === "CRITICO";
@@ -148,6 +178,18 @@ export const HemovidaController = {
       count: criticos.length,
       itens: criticos.map((i) => ({ tipoSanguineo: i.tipoSanguineo, situacao: i.situacao, quantidade: i.quantidade })),
     });
+  }),
+
+  getParams: withCaptacaoErrors(async (c) => {
+    return c.json(await listEstoqueParams(empresaId(c)));
+  }),
+
+  /** Faixas da PRÓPRIA empresa (db() escopado + filtro explícito): id de outra empresa responde 404, como inexistente. */
+  patchParam: withCaptacaoErrors(async (c) => {
+    const id = parseId(c.req.param("id"));
+    if (id === null) throw notFound("Parâmetro não encontrado");
+    const patch = parseOrThrow(paramPatchSchema, await readJson(c));
+    return c.json(await updateEstoqueParam(empresaId(c), id, patch, { userId: getOperatorId(c), now: new Date() }));
   }),
 
   exportCsv: withCaptacaoErrors(async (c) => {

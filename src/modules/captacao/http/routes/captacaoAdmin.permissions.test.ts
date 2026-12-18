@@ -6,7 +6,12 @@ import { createPrismaMock } from "../../../../test/prismaMock.ts";
 // fica sem decisão de RBAC). Para cada rota: cada permissão que a alcança passa (nem 401 nem 403) e qualquer outra permissão do catálogo => 403.
 let perms: string[] = [];
 const prismaMock: any = createPrismaMock();
-vi.mock("../../infra/mysql/estoqueQuery.ts", () => ({ queryEstoque: vi.fn().mockResolvedValue([]) }));
+vi.mock("../../infra/hemovida/estoqueQuery.ts", () => ({ queryEstoque: vi.fn().mockResolvedValue([]), invalidateEstoqueCache: vi.fn() }));
+vi.mock("../../infra/hemovida/HemovidaEstoqueParamRepository.ts", () => ({
+  queryParamsPg: vi.fn().mockResolvedValue([]),
+  getParamByIdPg: vi.fn().mockResolvedValue(null),
+  updateParamPg: vi.fn().mockResolvedValue(false),
+}));
 vi.mock("../../../../platform/db/prisma.ts", () => ({ db: () => prismaMock }));
 vi.mock("../../../../platform/auth/authMiddleware.ts", async () => ({
   default: (await import("../../../../test/fakeAuth.ts")).fakeUserAuth(42, () => perms),
@@ -21,7 +26,7 @@ const app = new Hono();
 app.onError(errorHandler);
 app.route("/captacao", router);
 
-const MGMT = [P.AGENDAS_GERIR, P.AGENDAMENTOS_GERIR, P.AGENDAMENTOS_LER, P.DOADORES_GERIR, P.CAMPANHAS_GERIR, P.PARCEIROS_GERIR, P.TIPOSACAO_GERIR, P.PAGINA_GERIR];
+const MGMT = [P.AGENDAS_GERIR, P.AGENDAMENTOS_GERIR, P.AGENDAMENTOS_LER, P.DOADORES_GERIR, P.CAMPANHAS_GERIR, P.PARCEIROS_GERIR, P.TIPOSACAO_GERIR, P.PAGINA_GERIR, P.CHAMADAS_DISPARAR];
 const only = (...p: string[]) => p;
 const agendas = only(P.AGENDAS_GERIR);
 const bookingsRead = only(P.AGENDAMENTOS_LER, P.AGENDAMENTOS_GERIR);
@@ -67,6 +72,12 @@ const EXPECTED: Record<string, string[]> = {
   // Estoque sanguíneo (MySQL / Hemovida fsph_cms)
   "GET /hemovida/estoque": bookingsManage,
   "GET /hemovida/estoque/criticos": bookingsManage,
+  "GET /hemovida/params": bookingsManage,
+  "PATCH /hemovida/params/:id": bookingsManage,
+  // Convocação de doadores por WhatsApp (estoque crítico)
+  "POST /hemovida/convocacoes": only(P.CHAMADAS_DISPARAR),
+  "GET /hemovida/convocacoes": only(P.CHAMADAS_DISPARAR),
+  "GET /hemovida/convocacoes/:id": only(P.CHAMADAS_DISPARAR),
 };
 for (const [method, path] of [
   ["GET", "/"], ["POST", "/"], ["GET", "/:id"], ["PUT", "/:id"], ["DELETE", "/:id"], ["PATCH", "/:id/status"], ["GET", "/:id/convite"],
