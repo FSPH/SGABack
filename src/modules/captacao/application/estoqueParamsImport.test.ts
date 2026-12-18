@@ -1,7 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { createPrismaMock } from "../../../test/prismaMock.ts";
 
 const upsertParamPg = vi.fn();
 vi.mock("../infra/hemovida/HemovidaEstoqueParamRepository.ts", () => ({ upsertParamPg }));
+
+let prismaMock: any = createPrismaMock();
+vi.mock("../../../platform/db/prisma.ts", () => ({ db: () => prismaMock }));
 
 const { planEstoqueParamsImport, importEstoqueParams } = await import("./estoqueParamsImport.ts");
 
@@ -15,7 +19,10 @@ const legado = (grupoabo: string, fatorrh: string, over: Record<string, unknown>
 
 const valores = { estoque_min: 10, estoque_emergencia: 0.5, estoque_critico_min: 1, estoque_critico_max: 2, estoque_alerta_min: 2, estoque_alerta_max: 3, estoque_ideal: 4 };
 
-beforeEach(() => upsertParamPg.mockReset());
+beforeEach(() => {
+  upsertParamPg.mockReset();
+  prismaMock = createPrismaMock();
+});
 
 describe("planEstoqueParamsImport", () => {
   it("normaliza grupo (trim) e Rh (P/N/POS => +/-) e converte os decimais em number", () => {
@@ -110,8 +117,8 @@ describe("importEstoqueParams", () => {
     const plan = planEstoqueParamsImport([legado("A", "P"), legado("O", "N"), legado("Z", "+")]);
     expect(await importEstoqueParams(5, plan)).toBe(2);
     expect(upsertParamPg.mock.calls).toEqual([
-      [5, "A", "+", valores],
-      [5, "O", "-", valores],
+      [5, "A", "+", valores, prismaMock],
+      [5, "O", "-", valores, prismaMock],
     ]);
   });
 });
