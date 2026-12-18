@@ -23,6 +23,7 @@ import type { Actor } from "./captacaoAgendaAdmin.ts";
 
 export type { Actor };
 import { audit } from "./captacaoAudit.ts";
+import { avisarCriticosAoLigar } from "./notificacaoAoLigar.ts";
 import { CaptacaoError, notFound, parseOrThrow, validationError } from "./captacaoErrors.ts";
 
 const PageQuerySchema = z.object({
@@ -50,6 +51,8 @@ export async function updateConfig(body: unknown, actor: Actor): Promise<Notific
       await audit("UPDATE_NOTIFICATION_CONFIG", actor.userId, actor.now, [{ details: { fields } }], tx);
     });
   }
+  // Desligado -> ligado: avisa já os tipos que estão críticos agora (o job só reavisaria na próxima piora/lembrete).
+  if (!stored.enabled && input.enabled) await avisarCriticosAoLigar(actor.now);
   return ConfigModel.get();
 }
 
