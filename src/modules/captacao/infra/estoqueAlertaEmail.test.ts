@@ -4,7 +4,7 @@ import { NOTIFICACAO_CONFIG_DEFAULTS, type NotificacaoConfig } from "../domain/n
 
 const models = vi.hoisted(() => ({
   config: { find: vi.fn() },
-  dest: { activeEmails: vi.fn() },
+  dest: { activeRecipients: vi.fn() },
   outbox: { enqueueMany: vi.fn() },
 }));
 vi.mock("./CaptacaoNotificacaoInterna.ts", () => ({
@@ -33,15 +33,25 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 
 describe("EmailEstoqueNotifier", () => {
-  it("enfileira uma linha por destinatário e por evento (renderizado, destinatário mascarado)", async () => {
+  it("vários tipos no lote: UM e-mail por destinatário com todos os tipos (destinatário mascarado)", async () => {
     models.config.find.mockResolvedValue(cfg());
-    models.dest.activeEmails.mockResolvedValue(["ana@fundacao.org", "bob@fundacao.org"]);
+    models.dest.activeRecipients.mockResolvedValue([{ email: "ana@fundacao.org", nome: "Ana Souza" }, { email: "bob@fundacao.org", nome: null }]);
     await new EmailEstoqueNotifier(empresas([1]), () => true).notificar([evento(), evento({ tipoSanguineo: "A+" })]);
     const items = models.outbox.enqueueMany.mock.calls[0][0];
-    expect(items).toHaveLength(4);
+    expect(items).toHaveLength(2);
     expect(items[0]).toMatchObject({ kind: "ESTOQUE_CRITICO", toEmail: "ana@fundacao.org", toMasked: "a***@fundacao.org" });
-    expect(items[0].subject).toContain("O-");
-    expect(items[2].subject).toContain("A+");
+    expect(items[1]).toMatchObject({ toEmail: "bob@fundacao.org", toMasked: "b***@fundacao.org" });
+    for (const i of items) {
+      expect(i.subject).toContain("A+, O-");
+      expect(i.text).toContain("tipo A+");
+      expect(i.text).toContain("tipo O-");
+    }
+    expect(items[0].subject).toBe(items[1].subject);
+    // Saudação só para quem tem nome, uma vez no começo; o texto dos tipos é o mesmo.
+    expect(items[0].text.startsWith("Olá, Ana Souza!\n\n")).toBe(true);
+    expect(items[1].text.startsWith("Olá")).toBe(false);
+    expect(items[0].html).toContain("Olá, Ana Souza!");
+    expect(items[0].text.match(/Olá, Ana Souza!/g)).toHaveLength(1);
   });
 
   it("desabilitado, sem configuração ou sem destinatários: não enfileira e não falha", async () => {
@@ -51,17 +61,17 @@ describe("EmailEstoqueNotifier", () => {
     models.config.find.mockResolvedValue(null);
     await expect(n.notificar([evento()])).resolves.toBeUndefined();
     models.config.find.mockResolvedValue(cfg());
-    models.dest.activeEmails.mockResolvedValue([]);
+    models.dest.activeRecipients.mockResolvedValue([]);
     await expect(n.notificar([evento()])).resolves.toBeUndefined();
     expect(models.outbox.enqueueMany).not.toHaveBeenCalled();
   });
 
-  it("só consulta quem não está em optOut (a lista vem de activeEmails) e ignora estoque.normalizado", async () => {
+  it("só consulta quem não está em optOut (a lista vem de activeRecipients) e ignora estoque.normalizado", async () => {
     models.config.find.mockResolvedValue(cfg());
-    models.dest.activeEmails.mockResolvedValue(["ativo@x.com"]);
+    models.dest.activeRecipients.mockResolvedValue([{ email: "ativo@x.com", nome: null }]);
     const n = new EmailEstoqueNotifier(empresas([1]), () => true);
     await n.notificar([evento({ evento: "estoque.normalizado", situacao: "IDEAL" })]);
-    expect(models.dest.activeEmails).not.toHaveBeenCalled();
+    expect(models.dest.activeRecipients).not.toHaveBeenCalled();
     await n.notificar([evento()]);
     expect(models.outbox.enqueueMany.mock.calls[0][0].map((i: { toEmail: string }) => i.toEmail)).toEqual(["ativo@x.com"]);
   });
@@ -73,7 +83,7 @@ describe("EmailEstoqueNotifier", () => {
 
   it("falha de enfileirar em alguma empresa: lança (estado não muda), sem vazar e-mail; as demais seguem", async () => {
     models.config.find.mockResolvedValue(cfg());
-    models.dest.activeEmails.mockResolvedValue(["segredo@x.com"]);
+    models.dest.activeRecipients.mockResolvedValue([{ email: "segredo@x.com", nome: null }]);
     models.outbox.enqueueMany.mockRejectedValueOnce(Object.assign(new Error("boom segredo@x.com"), { code: "P1001" })).mockImplementation(async (i: unknown[]) => ({ count: i.length }));
     await expect(new EmailEstoqueNotifier(empresas([1, 2]), () => true).notificar([evento()])).rejects.toBeInstanceOf(EnfileirarAvisoError);
     expect(models.outbox.enqueueMany).toHaveBeenCalledTimes(2);

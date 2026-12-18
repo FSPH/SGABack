@@ -3,7 +3,7 @@ import { db } from "../../../platform/db/prisma.ts";
 import { prismaCode } from "../../../platform/db/prismaErrors.ts";
 import { currentEmpresaId } from "../../../platform/tenant/tenantContext.ts";
 import type { Client } from "./CaptacaoAgenda.ts";
-import type { NotificacaoConfig, NotificacaoConfigInput, RecipientSource } from "../domain/notificacaoInterna.ts";
+import type { NotificacaoConfig, NotificacaoConfigInput, RecipientInput, RecipientSource } from "../domain/notificacaoInterna.ts";
 
 export type OutboxStatus = "PENDING" | "SENDING" | "SENT" | "FAILED";
 export type NotificacaoKind = "ESTOQUE_CRITICO";
@@ -58,12 +58,12 @@ export class CaptacaoNotificacaoConfigModel {
 }
 
 export class CaptacaoNotificacaoDestinatarioModel {
-  /** Insere os e-mails já normalizados; os que já existem na empresa são ignorados. Devolve quantos foram criados. */
-  static async addMany(emails: string[], source: RecipientSource, userId: number | null, client: Client = db()): Promise<number> {
-    if (emails.length === 0) return 0;
+  /** Insere os destinatários já normalizados (e-mail e nome); os e-mails que já existem na empresa são ignorados. Devolve quantos foram criados. */
+  static async addMany(recipients: RecipientInput[], source: RecipientSource, userId: number | null, client: Client = db()): Promise<number> {
+    if (recipients.length === 0) return 0;
     const empresaOperadoraId = currentEmpresaId();
     const { count } = await client.captacaoNotificacaoDestinatario.createMany({
-      data: emails.map((email) => ({ empresaOperadoraId, email, source, createdBy: userId })),
+      data: recipients.map(({ email, nome }) => ({ empresaOperadoraId, email, nome, source, createdBy: userId })),
       skipDuplicates: true,
     });
     return count;
@@ -83,7 +83,7 @@ export class CaptacaoNotificacaoDestinatarioModel {
         orderBy: [{ email: "asc" }, { id: "asc" }],
         skip: (page - 1) * pageSize,
         take: pageSize,
-        select: { id: true, email: true, source: true, optOut: true, createdAt: true },
+        select: { id: true, email: true, nome: true, source: true, optOut: true, createdAt: true },
       }),
     ]);
     return { total, items };
@@ -94,34 +94,42 @@ export class CaptacaoNotificacaoDestinatarioModel {
     return count > 0;
   }
 
-  static async setOptOut(id: number, optOut: boolean): Promise<boolean> {
-    const { count } = await db().captacaoNotificacaoDestinatario.updateMany({ where: { id }, data: { optOut } });
-    return count > 0;
+  /** Atualiza opt-out e/ou nome (campos ausentes não mudam). Devolve o estado final ou null se o destinatário não existe. */
+  static async update(id: number, data: { optOut?: boolean; nome?: string | null }): Promise<{ optOut: boolean; nome: string | null } | null> {
+    const { count } = await db().captacaoNotificacaoDestinatario.updateMany({ where: { id }, data });
+    if (count === 0) return null;
+    return db().captacaoNotificacaoDestinatario.findFirst({ where: { id }, select: { optOut: true, nome: true } });
   }
 
-  /** E-mails que recebem o aviso (sem optOut). Teto de segurança: 5000. */
-  static async activeEmails(): Promise<string[]> {
+  /** Nome cadastrado para o e-mail (já normalizado), ou null. */
+  static async nomeDe(email: string): Promise<string | null> {
+    const row = await db().captacaoNotificacaoDestinatario.findFirst({ where: { email }, select: { nome: true } });
+    return row?.nome ?? null;
+  }
+
+  /** Quem recebe o aviso (sem optOut), com o nome para a saudação. Teto de segurança: 5000. */
+  static async activeRecipients(): Promise<RecipientInput[]> {
     const rows = await db().captacaoNotificacaoDestinatario.findMany({
       where: { optOut: false },
       orderBy: { id: "asc" },
       take: 5000,
-      select: { email: true },
+      select: { email: true, nome: true },
     });
-    return rows.map((r) => r.email);
+    return rows.map((r) => ({ email: r.email, nome: r.nome }));
   }
 
   /**
    * Usuários ATIVOS da empresa do contexto (e-mail em minúsculas). `User` não passa pelo filtro automático de tenant:
-   * a empresa é explícita aqui. Só lê o campo e-mail.
+   * a empresa é explícita aqui. Só lê e-mail e nome.
    */
-  static async companyUserEmails(onlyAdmins: boolean): Promise<string[]> {
+  static async companyUsers(onlyAdmins: boolean): Promise<Array<{ email: string; nome: string }>> {
     const rows = await db().user.findMany({
       where: { empresaOperadoraId: currentEmpresaId(), isActive: true, isSuperAdmin: false, ...(onlyAdmins ? { isEmpresaAdmin: true } : {}) },
-      select: { email: true },
+      select: { email: true, nome: true },
       orderBy: { id: "asc" },
       take: 5000,
     });
-    return rows.map((r) => r.email.trim().toLowerCase());
+    return rows.map((r) => ({ email: r.email.trim().toLowerCase(), nome: r.nome }));
   }
 }
 
@@ -135,6 +143,15 @@ export class CaptacaoNotificacaoOutboxModel {
         subject: i.subject, textBody: i.text, htmlBody: i.html,
       })),
     });
+  }
+
+  /** Já existe aviso de estoque crítico (na fila, em envio ou enviado) criado desde `since`? Falhos não contam. */
+  static async hasRecentEstoqueAviso(since: Date): Promise<boolean> {
+    const row = await db().captacaoNotificacaoOutbox.findFirst({
+      where: { kind: "ESTOQUE_CRITICO", status: { in: ["PENDING", "SENDING", "SENT"] }, createdAt: { gte: since } },
+      select: { id: true },
+    });
+    return row !== null;
   }
 
   /** Enviados desde `since` + em envio agora (teto/hora da empresa). */

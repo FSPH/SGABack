@@ -7,7 +7,7 @@ vi.mock("../../../platform/db/prisma.ts", () => ({ db: () => prismaMock }));
 
 const m = vi.hoisted(() => ({
   config: { get: vi.fn(), save: vi.fn() },
-  dest: { addMany: vi.fn(), existing: vi.fn(), list: vi.fn(), remove: vi.fn(), setOptOut: vi.fn(), companyUserEmails: vi.fn() },
+  dest: { addMany: vi.fn(), existing: vi.fn(), list: vi.fn(), remove: vi.fn(), update: vi.fn(), companyUsers: vi.fn(), nomeDe: vi.fn() },
   outbox: { history: vi.fn(), requeueFailed: vi.fn(), findStatus: vi.fn() },
   audit: vi.fn(),
   aoLigar: vi.fn(),
@@ -29,7 +29,8 @@ const stored = { ...NOTIFICACAO_CONFIG_DEFAULTS, updatedAt: "2026-12-01T00:00:00
 beforeEach(() => {
   vi.resetAllMocks();
   m.config.get.mockResolvedValue(stored);
-  m.dest.addMany.mockImplementation(async (emails: string[]) => emails.length);
+  m.dest.addMany.mockImplementation(async (rs: unknown[]) => rs.length);
+  m.dest.nomeDe.mockResolvedValue(null);
   m.dest.existing.mockResolvedValue(new Set());
   vi.spyOn(console, "warn").mockImplementation(() => {});
 });
@@ -63,9 +64,15 @@ describe("updateConfig", () => {
 });
 
 describe("addRecipients", () => {
+  it("aceita { email, nome }: normaliza o nome, o repetido herda o nome e ele nunca vai para a auditoria", async () => {
+    const r = await svc.addRecipients({ emails: [{ email: "Ana@X.com", nome: "  Ana   Souza\n" }, "bob@x.com", { email: "bob@x.com", nome: "Bob" }, { email: "cy@x.com", nome: "   " }] }, actor);
+    expect(m.dest.addMany).toHaveBeenCalledWith([{ email: "ana@x.com", nome: "Ana Souza" }, { email: "bob@x.com", nome: "Bob" }, { email: "cy@x.com", nome: null }], "MANUAL", 7, expect.anything());
+    expect(r.accepted).toBe(3);
+    expect(JSON.stringify(m.audit.mock.calls)).not.toMatch(/Ana|Bob|@/);
+  });
   it("normaliza, remove repetidos, conta rejeitados; nunca audita e-mails", async () => {
     const r = await svc.addRecipients({ emails: ["Ana@X.com", "ana@x.com", "ruim", "bob@x.com"] }, actor);
-    expect(m.dest.addMany).toHaveBeenCalledWith(["ana@x.com", "bob@x.com"], "MANUAL", 7, expect.anything());
+    expect(m.dest.addMany).toHaveBeenCalledWith([{ email: "ana@x.com", nome: null }, { email: "bob@x.com", nome: null }], "MANUAL", 7, expect.anything());
     expect(r).toEqual({ accepted: 2, duplicates: 1, rejected: 1 });
     expect(JSON.stringify(m.audit.mock.calls)).not.toContain("@");
   });
@@ -85,7 +92,7 @@ describe("importCsv", () => {
   it("confirmar: grava só os novos e audita com contagem", async () => {
     m.dest.existing.mockResolvedValue(new Set(["b@x.com"]));
     const r = await svc.importCsv({ csv, modo: "confirmar" }, actor);
-    expect(m.dest.addMany).toHaveBeenCalledWith(["a@x.com", "c@x.com"], "CSV", 7, expect.anything());
+    expect(m.dest.addMany).toHaveBeenCalledWith([{ email: "a@x.com", nome: null }, { email: "c@x.com", nome: null }], "CSV", 7, expect.anything());
     expect(r).toMatchObject({ gravado: true, accepted: 2 });
     expect(m.audit).toHaveBeenCalledWith("ADD_NOTIFICATION_RECIPIENTS", 7, actor.now, [{ details: { source: "CSV", count: 2 } }], expect.anything());
   });
@@ -96,11 +103,11 @@ describe("importCsv", () => {
 });
 
 describe("importUsers", () => {
-  it("usa os e-mails dos usuários da empresa (filtro de admins repassado)", async () => {
-    m.dest.companyUserEmails.mockResolvedValue(["adm@x.com", "adm@x.com"]);
+  it("usa e-mail e nome dos usuários da empresa (filtro de admins repassado)", async () => {
+    m.dest.companyUsers.mockResolvedValue([{ email: "adm@x.com", nome: "Adm Silva" }, { email: "adm@x.com", nome: "Adm Silva" }]);
     const r = await svc.importUsers({ somenteAdmins: true }, actor);
-    expect(m.dest.companyUserEmails).toHaveBeenCalledWith(true);
-    expect(m.dest.addMany).toHaveBeenCalledWith(["adm@x.com"], "USER", 7, expect.anything());
+    expect(m.dest.companyUsers).toHaveBeenCalledWith(true);
+    expect(m.dest.addMany).toHaveBeenCalledWith([{ email: "adm@x.com", nome: "Adm Silva" }], "USER", 7, expect.anything());
     expect(r.accepted).toBe(1);
   });
 });
@@ -116,12 +123,35 @@ describe("sendTest", () => {
     expect(await svc.sendTest({ email: "A@x.com" }, actor)).toEqual({ sent: true });
     expect(send).toHaveBeenCalledWith(expect.objectContaining({ to: "a@x.com", subject: expect.stringMatching(/^\[TESTE\] Alerta: estoque de sangue O-/) }));
   });
+  it("o e-mail de teste abre com o nome cadastrado do endereço", async () => {
+    m.dest.nomeDe.mockResolvedValue("Ana Souza");
+    const send = vi.fn(async () => {});
+    setTransport({ send });
+    await svc.sendTest({ email: "A@x.com" }, actor);
+    expect(m.dest.nomeDe).toHaveBeenCalledWith("a@x.com");
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({ text: expect.stringMatching(/^Olá, Ana Souza!\n\n/) }));
+  });
   it("endereço inválido => 400; falha do SMTP => 502 só com código", async () => {
     setTransport({ send: vi.fn(async () => { throw Object.assign(new Error("segredo@x.com"), { code: "EAUTH" }); }) });
     await expect(svc.sendTest({ email: "x" }, actor)).rejects.toMatchObject({ status: 400 });
     const err = await svc.sendTest({ email: "a@x.com" }, actor).catch((e) => e);
     expect(err).toMatchObject({ status: 502, code: "SEND_FAILED" });
     expect(JSON.stringify(err)).not.toContain("segredo@x.com");
+  });
+});
+
+describe("updateRecipient", () => {
+  it("altera o nome (normalizado) e/ou o opt-out; vazio limpa; inexistente => 404; corpo vazio => 400", async () => {
+    m.dest.update.mockResolvedValue({ optOut: false, nome: "Ana Souza" });
+    expect(await svc.updateRecipient(3, { nome: "  Ana   Souza " })).toEqual({ id: 3, optOut: false, nome: "Ana Souza" });
+    expect(m.dest.update).toHaveBeenLastCalledWith(3, { nome: "Ana Souza" });
+    await svc.updateRecipient(3, { nome: "   ", optOut: true });
+    expect(m.dest.update).toHaveBeenLastCalledWith(3, { nome: null, optOut: true });
+    await svc.updateRecipient(3, { optOut: true });
+    expect(m.dest.update).toHaveBeenLastCalledWith(3, { optOut: true });
+    m.dest.update.mockResolvedValue(null);
+    await expect(svc.updateRecipient(9, { optOut: true })).rejects.toMatchObject({ status: 404 });
+    await expect(svc.updateRecipient(3, {})).rejects.toMatchObject({ status: 400 });
   });
 });
 

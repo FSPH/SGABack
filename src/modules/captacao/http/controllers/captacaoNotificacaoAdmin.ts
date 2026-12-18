@@ -24,7 +24,7 @@ export const CaptacaoNotificacaoAdminController = {
     await service.removeRecipient(idParam(c), actor(c));
     return c.json({ success: true });
   }),
-  setOptOut: withCaptacaoErrors(async (c) => c.json(await service.setRecipientOptOut(idParam(c), await readJson(c)))),
+  setOptOut: withCaptacaoErrors(async (c) => c.json(await service.updateRecipient(idParam(c), await readJson(c)))),
   sendTest: withCaptacaoErrors(async (c) => c.json(await service.sendTest(await readJson(c), actor(c)))),
   history: withCaptacaoErrors(async (c) => c.json(await service.history(c.req.query()))),
   resend: withCaptacaoErrors(async (c) => c.json(await service.resend(idParam(c), actor(c)))),

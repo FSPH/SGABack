@@ -1,5 +1,5 @@
 /**
- * Adapter EstoqueAlertaNotifier -> e-mail interno. NÃO envia: enfileira uma linha por destinatário e por evento no outbox
+ * Adapter EstoqueAlertaNotifier -> e-mail interno. NÃO envia: enfileira uma linha por destinatário (um e-mail com todos os tipos do lote) no outbox
  * (captacao_notificacao_outbox); o worker (notificacaoInternaWorker.ts) respeita delay, lote, teto/hora e janela de horário.
  * O alerta de estoque é global, então o notifier percorre as empresas ATIVAS (forEachEmpresa) e enfileira só nas que
  * habilitaram o aviso e têm destinatários. Enfileirar com sucesso conta como "aceito"; desabilitado ou sem destinatários não falha.
@@ -17,7 +17,7 @@ import {
   CaptacaoNotificacaoOutboxModel,
   type NewNotificacao,
 } from "./CaptacaoNotificacaoInterna.ts";
-import { renderNotificacao, valuesOf } from "./notificacaoInternaTemplate.ts";
+import { renderEventos } from "./notificacaoInternaTemplate.ts";
 
 /** Executa `fn` uma vez por empresa ativa; erros por empresa vão para `onError` (mesma assinatura de forEachEmpresa). */
 export type PorEmpresa = (fn: () => Promise<void>, onError: (empresaId: number, err: unknown) => void) => Promise<void>;
@@ -31,19 +31,21 @@ export class EnfileirarAvisoError extends Error {
   }
 }
 
-/** Enfileira os avisos da EMPRESA DO CONTEXTO. Devolve quantas linhas entraram na fila. */
+/**
+ * Enfileira os avisos da EMPRESA DO CONTEXTO: UM e-mail por destinatário com TODOS os tipos do lote (e não um por tipo).
+ * Devolve quantas linhas entraram na fila.
+ */
 export async function enfileirarParaEmpresa(eventos: EstoqueCriticoEvent[]): Promise<number> {
+  if (eventos.length === 0) return 0;
   const config = await CaptacaoNotificacaoConfigModel.find();
   if (!config?.enabled) return 0;
-  const emails = await CaptacaoNotificacaoDestinatarioModel.activeEmails();
-  if (emails.length === 0) return 0;
-  const items: NewNotificacao[] = [];
-  for (const evento of eventos) {
-    const content = renderNotificacao(config, valuesOf(evento, config.timezone));
-    for (const email of emails) {
-      items.push({ kind: "ESTOQUE_CRITICO", toEmail: email, toMasked: maskEmail(email), subject: content.subject, text: content.text, html: content.html });
-    }
-  }
+  const recipients = await CaptacaoNotificacaoDestinatarioModel.activeRecipients();
+  if (recipients.length === 0) return 0;
+  // Um e-mail por destinatário; o conteúdo é montado por pessoa só por causa da saudação com o nome.
+  const items: NewNotificacao[] = recipients.map(({ email, nome }) => {
+    const content = renderEventos(config, eventos, config.timezone, nome);
+    return { kind: "ESTOQUE_CRITICO", toEmail: email, toMasked: maskEmail(email), subject: content.subject, text: content.text, html: content.html };
+  });
   return (await CaptacaoNotificacaoOutboxModel.enqueueMany(items)).count;
 }
 

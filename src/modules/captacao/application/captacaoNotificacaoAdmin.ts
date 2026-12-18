@@ -8,9 +8,9 @@ import { db } from "../../../platform/db/prisma.ts";
 import { safeErrorCode } from "../../../platform/http/logRedact.ts";
 import { getTransport } from "../../../platform/mail/mailer.ts";
 import {
-  AddRecipientsSchema, ImportCsvSchema, ImportUsersSchema, NotificacaoConfigInputSchema, SendTestSchema,
-  changedConfigFields, normalizeEmail, parseRecipientsCsv,
-  type CsvRejected, type NotificacaoConfig, type NotificacaoConfigInput, type RecipientSource,
+  AddRecipientsSchema, ImportCsvSchema, ImportUsersSchema, NotificacaoConfigInputSchema, SendTestSchema, UpdateRecipientSchema,
+  changedConfigFields, normalizeEmail, normalizeNome, parseRecipientsCsv,
+  type CsvRejected, type NotificacaoConfig, type NotificacaoConfigInput, type RecipientInput, type RecipientSource,
 } from "../domain/notificacaoInterna.ts";
 import {
   CaptacaoNotificacaoConfigModel as ConfigModel,
@@ -26,15 +26,14 @@ import { audit } from "./captacaoAudit.ts";
 import { avisarCriticosAoLigar } from "./notificacaoAoLigar.ts";
 import { CaptacaoError, notFound, parseOrThrow, validationError } from "./captacaoErrors.ts";
 
-const PageQuerySchema = z.object({
+export const PageQuerySchema = z.object({
   page: z.coerce.number().int().min(1).max(100_000).default(1),
   pageSize: z.coerce.number().int().min(1).max(100).default(20),
 });
-const HistoryQuerySchema = PageQuerySchema.extend({ status: z.enum(["PENDING", "SENDING", "SENT", "FAILED"]).optional() });
-const OptOutSchema = z.object({ optOut: z.boolean() }).strict();
+export const HistoryQuerySchema = PageQuerySchema.extend({ status: z.enum(["PENDING", "SENDING", "SENT", "FAILED"]).optional() });
 
 type Page = { page: number; pageSize: number; total: number };
-const pageOf = (q: { page: number; pageSize: number }, total: number): Page => ({ page: q.page, pageSize: q.pageSize, total });
+export const pageOf = (q: { page: number; pageSize: number }, total: number): Page => ({ page: q.page, pageSize: q.pageSize, total });
 
 // ─── Configuração ───────────────────────────────────────────────────────────
 
@@ -58,47 +57,52 @@ export async function updateConfig(body: unknown, actor: Actor): Promise<Notific
 
 // ─── Destinatários ──────────────────────────────────────────────────────────
 
-export type RecipientDto = { id: number; email: string; source: string; optOut: boolean; createdAt: string };
+export type RecipientDto = { id: number; email: string; nome: string | null; source: string; optOut: boolean; createdAt: string };
 
 export async function listRecipients(query: unknown) {
   const q = parseOrThrow(PageQuerySchema, query) as Required<z.infer<typeof PageQuerySchema>>;
   const { total, items } = await DestinatarioModel.list(q.page, q.pageSize);
-  const dto: RecipientDto[] = items.map((r) => ({ id: r.id, email: r.email, source: r.source, optOut: r.optOut, createdAt: r.createdAt.toISOString() }));
+  const dto: RecipientDto[] = items.map((r) => ({ id: r.id, email: r.email, nome: r.nome, source: r.source, optOut: r.optOut, createdAt: r.createdAt.toISOString() }));
   return { items: dto, ...pageOf(q, total) };
 }
 
 export type AddSummary = { accepted: number; duplicates: number; rejected: number };
 
-async function addAndAudit(emails: string[], source: RecipientSource, rejected: number, actor: Actor): Promise<AddSummary> {
+async function addAndAudit(recipients: RecipientInput[], source: RecipientSource, rejected: number, actor: Actor): Promise<AddSummary> {
   const created = await db().$transaction(async (tx) => {
-    const count = await DestinatarioModel.addMany(emails, source, actor.userId, tx);
+    const count = await DestinatarioModel.addMany(recipients, source, actor.userId, tx);
     if (count > 0) await audit("ADD_NOTIFICATION_RECIPIENTS", actor.userId, actor.now, [{ details: { source, count } }], tx);
     return count;
   });
-  return { accepted: created, duplicates: emails.length - created, rejected };
+  return { accepted: created, duplicates: recipients.length - created, rejected };
 }
 
-/** E-mails digitados: inválidos são recusados e contados; repetidos (na lista ou já cadastrados) são ignorados. */
+/** E-mails digitados (com nome opcional): inválidos são recusados e contados; repetidos (na lista ou já cadastrados) são ignorados. */
 export async function addRecipients(body: unknown, actor: Actor): Promise<AddSummary> {
   const { emails } = parseOrThrow(AddRecipientsSchema, body);
-  const valid = new Set<string>();
+  const valid = new Map<string, string | null>();
   let rejected = 0;
-  for (const raw of emails) {
-    const email = normalizeEmail(raw);
-    if (email) valid.add(email);
-    else rejected++;
+  for (const entry of emails) {
+    const email = normalizeEmail(typeof entry === "string" ? entry : entry.email);
+    if (!email) { rejected++; continue; }
+    const nome = typeof entry === "string" ? null : normalizeNome(entry.nome);
+    if (!valid.has(email) || (nome && !valid.get(email))) valid.set(email, nome);
   }
   if (valid.size === 0) throw validationError({ emails: "Nenhum e-mail válido" });
-  const unique = [...valid];
+  const unique = [...valid].map(([email, nome]) => ({ email, nome }));
   const summary = await addAndAudit(unique, "MANUAL", rejected, actor);
   return { ...summary, duplicates: emails.length - rejected - summary.accepted };
 }
 
-/** Usuários ATIVOS da empresa (campo e-mail), opcionalmente só os administradores da empresa. */
+/** Usuários ATIVOS da empresa (e-mail e nome do cadastro), opcionalmente só os administradores da empresa. */
 export async function importUsers(body: unknown, actor: Actor): Promise<AddSummary> {
   const { somenteAdmins } = parseOrThrow(ImportUsersSchema, body ?? {});
-  const emails = [...new Set((await DestinatarioModel.companyUserEmails(somenteAdmins)).map(normalizeEmail).filter((e): e is string => e !== null))];
-  return addAndAudit(emails, "USER", 0, actor);
+  const unique = new Map<string, RecipientInput>();
+  for (const u of await DestinatarioModel.companyUsers(somenteAdmins)) {
+    const email = normalizeEmail(u.email);
+    if (email && !unique.has(email)) unique.set(email, { email, nome: normalizeNome(u.nome) });
+  }
+  return addAndAudit([...unique.values()], "USER", 0, actor);
 }
 
 export type CsvImportResult = {
@@ -118,9 +122,10 @@ export async function importCsv(body: unknown, actor: Actor): Promise<CsvImportR
   if (parsed.totalLines === 0) throw validationError({ csv: "O arquivo está vazio" });
   const registered = await DestinatarioModel.existing(parsed.accepted);
   const fresh = parsed.accepted.filter((e) => !registered.has(e));
+  const novos: RecipientInput[] = fresh.map((email) => ({ email, nome: parsed.nomes.get(email) ?? null }));
   const base = { modo, duplicates: { lines: parsed.duplicates, alreadyRegistered: registered.size }, rejected: parsed.rejected, totalLines: parsed.totalLines };
   if (modo === "previa") return { ...base, accepted: fresh.length, gravado: false };
-  const summary = await addAndAudit(fresh, "CSV", parsed.rejected.length, actor);
+  const summary = await addAndAudit(novos, "CSV", parsed.rejected.length, actor);
   return { ...base, accepted: summary.accepted, gravado: true };
 }
 
@@ -129,15 +134,20 @@ export async function removeRecipient(id: number, actor: Actor): Promise<void> {
   await audit("REMOVE_NOTIFICATION_RECIPIENT", actor.userId, actor.now, [{}]);
 }
 
-export async function setRecipientOptOut(id: number, body: unknown): Promise<{ id: number; optOut: boolean }> {
-  const { optOut } = parseOrThrow(OptOutSchema, body);
-  if (!(await DestinatarioModel.setOptOut(id, optOut))) throw notFound("Destinatário não encontrado");
-  return { id, optOut };
+/** Altera opt-out e/ou nome (nome vazio ou null limpa). Não audita (nome é dado pessoal; mesmo critério do opt-out). */
+export async function updateRecipient(id: number, body: unknown): Promise<{ id: number; optOut: boolean; nome: string | null }> {
+  const { optOut, nome } = parseOrThrow(UpdateRecipientSchema, body);
+  const data: { optOut?: boolean; nome?: string | null } = {};
+  if (optOut !== undefined) data.optOut = optOut;
+  if (nome !== undefined) data.nome = normalizeNome(nome);
+  const updated = await DestinatarioModel.update(id, data);
+  if (!updated) throw notFound("Destinatário não encontrado");
+  return { id, ...updated };
 }
 
 // ─── Teste, histórico e reenvio ─────────────────────────────────────────────
 
-/** Envia o template atual com dados fictícios para UM endereço, na hora (fora da fila). Sem SMTP no sistema: 503 claro. */
+/** Envia o template atual com dados fictícios (e o nome cadastrado do endereço, se houver) para UM endereço, na hora (fora da fila). Sem SMTP no sistema: 503 claro. */
 export async function sendTest(body: unknown, actor: Actor): Promise<{ sent: true }> {
   const { email: raw } = parseOrThrow(SendTestSchema, body);
   const to = normalizeEmail(raw);
@@ -145,7 +155,7 @@ export async function sendTest(body: unknown, actor: Actor): Promise<{ sent: tru
   const transport = getTransport();
   if (!transport) throw new CaptacaoError(503, "MAILER_DISABLED", "Envio de e-mail não configurado (SMTP) no sistema");
   const config = await ConfigModel.get();
-  const content = renderNotificacao(config, valuesOf(sampleEvent(actor.now), config.timezone));
+  const content = renderNotificacao(config, valuesOf(sampleEvent(actor.now), config.timezone), await DestinatarioModel.nomeDe(to));
   try {
     await transport.send({ to, subject: `[TESTE] ${content.subject}`, text: content.text, html: content.html });
   } catch (err) {

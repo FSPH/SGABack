@@ -24,6 +24,9 @@ export const BOOKING_PAGE_AUDIT_ACTIONS = ["UPDATE_BOOKING_PAGE"] as const;
 /** Notificações internas por e-mail (migration 20261221000001_captacao_notificacoes_internas): só NOMES de campos e contagens, nunca e-mails. */
 export const NOTIFICACAO_AUDIT_ACTIONS = ["UPDATE_NOTIFICATION_CONFIG", "ADD_NOTIFICATION_RECIPIENTS", "REMOVE_NOTIFICATION_RECIPIENT", "RESEND_NOTIFICATION"] as const;
 
+/** Notificações internas por WhatsApp (migration 20261223000001_captacao_notificacao_whatsapp): só NOMES de campos e contagens, nunca telefones nem nomes. */
+export const WHATSAPP_NOTIFICACAO_AUDIT_ACTIONS = ["UPDATE_WHATSAPP_NOTIFICATION_CONFIG", "ADD_WHATSAPP_NOTIFICATION_RECIPIENTS", "REMOVE_WHATSAPP_NOTIFICATION_RECIPIENT", "RESEND_WHATSAPP_NOTIFICATION"] as const;
+
 /** Parâmetros das faixas de estoque (migration 20261222000001_hemovida_estoque_param): só id, tipo e NOMES dos campos alterados. */
 export const STOCK_PARAMS_AUDIT_ACTIONS = ["UPDATE_STOCK_PARAMS"] as const;
 
@@ -60,6 +63,7 @@ export const AUDIT_ACTIONS = [
   ...CAMPAIGN_INVITE_CREATE_AUDIT_ACTIONS,
   ...BOOKING_PAGE_AUDIT_ACTIONS,
   ...NOTIFICACAO_AUDIT_ACTIONS,
+  ...WHATSAPP_NOTIFICACAO_AUDIT_ACTIONS,
   ...STOCK_PARAMS_AUDIT_ACTIONS,
 ] as const;
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
