@@ -7,6 +7,9 @@ import { estoqueAlertaConfig, warnCaptacaoBootConfig } from "./application/capta
 import { createVerificarEstoque } from "./application/estoqueAlerta.ts";
 import { startRetentionJob } from "./infra/captacaoRetention.ts";
 import { startEmailWorker } from "./infra/emailWorker.ts";
+import { startNotificacaoInternaWorker } from "./infra/notificacaoInternaWorker.ts";
+import { EmailEstoqueNotifier } from "./infra/estoqueAlertaEmail.ts";
+import { isMailerEnabled } from "../../platform/mail/mailer.ts";
 import { createAlertaEstadoMemoria } from "./infra/alertaEstadoMemoria.ts";
 import { WebhookEstoqueNotifier } from "./infra/estoqueAlertaWebhook.ts";
 import { startEstoqueAlertaJob } from "./infra/estoqueAlertaJob.ts";
@@ -48,7 +51,12 @@ function startEstoqueAlerta(): JobHandle {
     return { stop: async () => {} };
   }
   const empresaId = cfg.empresaId;
-  const notifiers = cfg.webhookUrl ? [new WebhookEstoqueNotifier({ url: cfg.webhookUrl, secret: cfg.webhookSecret })] : [];
+  // Destinos: webhook (env) e e-mail interno (configuração por empresa no banco; só enfileira onde estiver habilitado).
+  // O e-mail só entra se o SMTP do sistema existir; sem webhook nem SMTP o job fica desligado.
+  const notifiers = [
+    ...(cfg.webhookUrl ? [new WebhookEstoqueNotifier({ url: cfg.webhookUrl, secret: cfg.webhookSecret })] : []),
+    ...(isMailerEnabled() ? [new EmailEstoqueNotifier()] : []),
+  ];
   const verificar = createVerificarEstoque({
     reader: { ler: () => runWithTenant(empresaId, () => queryEstoque(empresaId, true)) },
     store: createAlertaEstadoMemoria(),
@@ -61,14 +69,15 @@ function startEstoqueAlerta(): JobHandle {
 }
 
 /**
- * Envio do outbox de e-mail (sem SMTP_HOST fica desligado), retenção/LGPD diária e alerta de estoque crítico
- * (sem ESTOQUE_ALERTA_WEBHOOK_URL ou ESTOQUE_ALERTA_EMPRESA_ID fica desligado) e outbox de WhatsApp da convocação de doadores (sem EVOLUTION_API_URL fica
- * desligado). O shutdown aguarda todos.
+ * Envio do outbox de e-mail e dos avisos internos (sem SMTP_HOST ficam desligados), retenção/LGPD diária, alerta de estoque
+ * crítico (desligado sem ESTOQUE_ALERTA_WEBHOOK_URL e sem SMTP) e outbox de WhatsApp da convocação de doadores (sem
+ * EVOLUTION_API_URL fica desligado). O shutdown aguarda todos.
  */
 export function startJobs(): JobHandle[] {
   const emailWorker = startEmailWorker();
+  const notificacaoWorker = startNotificacaoInternaWorker();
   const retentionJob = startRetentionJob();
   const estoqueAlertaJob = startEstoqueAlerta();
   const convocacaoWorker = startConvocacaoWorker({ transport: getWhatsAppTransport() });
-  return [emailWorker, retentionJob, estoqueAlertaJob, convocacaoWorker];
+  return [emailWorker, notificacaoWorker, retentionJob, estoqueAlertaJob, convocacaoWorker];
 }

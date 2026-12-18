@@ -19,6 +19,8 @@ export const CAPTACAO_PERMISSION = {
   /** Convocação de doadores por WhatsApp (estoque crítico). */
   CHAMADAS_DISPARAR: "captacao.chamadas.disparar",
   CONSENTIMENTO_GERIR: "sistema.consentimento.gerir",
+  /** Notificações internas por e-mail (configuração, destinatários, histórico): só o administrador, como o consentimento. */
+  NOTIFICACOES_GERIR: "sistema.notificacoes.gerir",
 } as const;
 
 export type CaptacaoPermission = (typeof CAPTACAO_PERMISSION)[keyof typeof CAPTACAO_PERMISSION];
@@ -57,4 +59,5 @@ export const CAPTACAO_PERMISSION_DEFS: readonly PermissionDef[] = [
   d("captacao.pagina.gerir", "Captação: gerir a página pública de agendamento"),
   d("captacao.chamadas.disparar", "Captação: convocar doadores por WhatsApp quando o estoque está crítico"),
   d("sistema.consentimento.gerir", "Gerir os textos e versões de consentimento (LGPD)"),
+  d("sistema.notificacoes.gerir", "Gerir as notificações internas por e-mail (estoque crítico)"),
 ];

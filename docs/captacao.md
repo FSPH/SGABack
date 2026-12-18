@@ -732,3 +732,27 @@ Achados das revisões de LGPD/segurança dos commits `5b44618`, `f9cc29d` e `969
   decide mais. Trocar o pepper invalida o token antigo (página, disponibilidade, POST) e o link curto (`/convite-curto/<code>` -> 404, pois o hash gravado é do pepper antigo)
   até o gestor reabrir o convite (regrava o hash). O código curto não expira por data própria: vale enquanto o convite vale (a página responde CLOSED fora do período/janela).
   O log HTTP redige `/convite-curto/<code>` e `?c=<token>`.
+
+## Notificações internas por e-mail (estoque sanguíneo crítico)
+
+O alerta de estoque crítico (`estoqueAlerta.ts`) ganhou um segundo destino, **e-mail para os funcionários da fundação**, ao lado do webhook (que segue idêntico). Só o alerta
+de estoque (crítico/emergência; `estoque.normalizado` não gera e-mail). WhatsApp/Evolution fora de escopo.
+
+- **Configuração por empresa, no banco** (`captacao_notificacao_config`, migration `20261221000001_captacao_notificacoes_internas`): habilitado (padrão **false**),
+  espera aleatória entre e-mails (`delayMinMs`..`delayMaxMs`, 0..600000), lote por rodada (1..200), teto por hora (1..5000), janela de horário (`HH:MM`..`HH:MM`, fim exclusivo; início > fim
+  atravessa a meia-noite; fuso padrão `America/Maceio`), assunto e corpo (texto puro) com `{{tipoSanguineo}} {{situacao}} {{quantidade}} {{minimo}} {{ideal}} {{detectadoEm}}`
+  (variável desconhecida é recusada). **SMTP: só o do sistema** (`SMTP_*`); nada de SMTP/senha no banco. Sem `SMTP_HOST` o aviso por e-mail fica desligado.
+- **Destinatários** (`captacao_notificacao_destinatarios`, e-mail em minúsculas, único por empresa): usuários ativos da empresa (opcional só admins), digitados e CSV
+  (`,` `;` ou tab, BOM, cabeçalho opcional, máx. 2000 linhas/200 KB; prévia sem gravar ou confirmar; duplicados case-insensitive e inválidos reportados com o número da linha).
+  `optOut` = descadastrado: não recebe.
+- **Fila própria** (`captacao_notificacao_outbox`): o notifier (`estoqueAlertaEmail.ts`) só **enfileira** (1 linha por destinatário e por evento) em cada empresa ativa que habilitou; o
+  worker (`notificacaoInternaWorker.ts`) segue o desenho do `emailWorker`: claim `FOR UPDATE SKIP LOCKED` (uma linha por vez), backoff 1/5/15/60 min, FAILED na 5ª falha,
+  `lastError` só com código, SENT apaga destinatário e corpo (o histórico guarda só o endereço mascarado, `j***@dominio.com`). Respeita janela, lote, teto/hora (contado no banco) e a espera
+  aleatória (entre os envios, nunca com linha em SENDING). Desabilitado/fora da janela: a fila apenas espera. "Aceito" para o estado do alerta = enfileirado; desabilitado ou sem destinatários não falha o job;
+  falha ao enfileirar em alguma empresa falha o job (a rodada repete; pode duplicar o aviso nas empresas que já tinham enfileirado).
+- **Rotas** (só administrador, permissão `sistema.notificacoes.gerir`, no router admin da Captação, prefixo `/api/admin/captacao/notificacoes-internas`): `GET|PUT /config`;
+  `GET|POST /destinatarios`, `POST /destinatarios/importar-usuarios`, `POST /destinatarios/importar-csv` (`{csv, modo: "previa"|"confirmar"}`), `PATCH|DELETE /destinatarios/:id`;
+  `POST /teste` (envia na hora com dados fictícios; 503 `MAILER_DISABLED` sem SMTP); `GET /historico` (paginado, filtro `status`); `POST /historico/:id/reenviar`. Teste e importações têm rate limit por rede.
+- **Auditoria** (`captacao_audit_log`, só nomes de campos e contagens, nunca e-mails): `UPDATE_NOTIFICATION_CONFIG`, `ADD_NOTIFICATION_RECIPIENTS`, `REMOVE_NOTIFICATION_RECIPIENT`, `RESEND_NOTIFICATION`.
+- **Limites conhecidos**: o job de estoque é global (uma verificação por rodada) e o estado de dedupe fica em memória; ao LIGAR o aviso (desligado -> ligado) os tipos que já estão no nível de alerta são enfileirados na hora (`notificacaoAoLigar.ts`; só com SMTP; falha aí não impede salvar). Se o job ainda não tinha registrado o tipo, pode haver um segundo aviso na rodada seguinte.
+  (`ESTOQUE_ALERTA_REPETIR_HORAS`). Linhas SENT/FAILED do outbox interno ainda não têm varredura de retenção própria.
