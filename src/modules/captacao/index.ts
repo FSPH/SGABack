@@ -3,7 +3,7 @@
  * Só src/app.ts e src/index.ts importam este arquivo (ver architecture.test.ts).
  */
 import { checkConsentIntegrityAtBoot } from "./application/captacaoReadiness.ts";
-import { estoqueAlertaConfig, warnCaptacaoBootConfig } from "./application/captacaoConfig.ts";
+import { captacaoSetting, estoqueAlertaConfig, warnCaptacaoBootConfig } from "./application/captacaoConfig.ts";
 import { createVerificarEstoque } from "./application/estoqueAlerta.ts";
 import { startRetentionJob } from "./infra/captacaoRetention.ts";
 import { startEmailWorker } from "./infra/emailWorker.ts";
@@ -16,6 +16,8 @@ import { createAlertaEstadoMemoria } from "./infra/alertaEstadoMemoria.ts";
 import { WebhookEstoqueNotifier } from "./infra/estoqueAlertaWebhook.ts";
 import { startEstoqueAlertaJob } from "./infra/estoqueAlertaJob.ts";
 import { queryEstoque } from "./infra/hemovida/estoqueQuery.ts";
+import { ConvocacaoEstoqueNotifier } from "./infra/hemovida/estoqueAlertaConvocacao.ts";
+import { convocarReal } from "./infra/hemovida/convocacaoReal.ts";
 import { startConvocacaoWorker } from "./infra/hemovida/convocacaoWorker.ts";
 import { getWhatsAppTransport, isWhatsAppEnabled } from "../../platform/whatsapp/whatsapp.ts";
 import { runWithTenant } from "../../platform/tenant/tenantContext.ts";
@@ -46,6 +48,8 @@ export type JobHandle = { stop(): Promise<void> };
  * Alerta de estoque sanguíneo crítico da empresa gestora (ESTOQUE_ALERTA_EMPRESA_ID; não itera empresas): composição das portas com
  * os adapters concretos. A leitura roda em runWithTenant(gestora) porque as faixas vêm de db() escopado. Sem a empresa => desligado.
  */
+const convocacaoAutoLigada = (): boolean => captacaoSetting("convocacaoAuto") === 1 && isWhatsAppEnabled() && process.env.HEMOVIDA_DEMO !== "1";
+
 function startEstoqueAlerta(): JobHandle {
   const cfg = estoqueAlertaConfig();
   if (cfg.empresaId <= 0) {
@@ -59,6 +63,8 @@ function startEstoqueAlerta(): JobHandle {
     ...(cfg.webhookUrl ? [new WebhookEstoqueNotifier({ url: cfg.webhookUrl, secret: cfg.webhookSecret })] : []),
     ...(isMailerEnabled() ? [new EmailEstoqueNotifier()] : []),
     ...(isWhatsAppEnabled() ? [new WhatsappEstoqueNotifier()] : []),
+    // Convocação automática de doadores (desligada por padrão: HEMOVIDA_CONVOCACAO_AUTO=1 + Evolution + fora do modo demo).
+    ...(convocacaoAutoLigada() ? [new ConvocacaoEstoqueNotifier({ empresaId, convocar: convocarReal, noTenant: runWithTenant, ativo: convocacaoAutoLigada })] : []),
   ];
   const verificar = createVerificarEstoque({
     reader: { ler: () => runWithTenant(empresaId, () => queryEstoque(empresaId, true)) },

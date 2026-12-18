@@ -3,6 +3,8 @@
  *  - Só CRITICO/EMERGENCIA permitem convocar (`podeConvocar`).
  *  - Doador convocável: tipo COMPATÍVEL com o tipo em falta (pode doar para ele), situação INTERVALO CUMPRIDO (pode doar agora),
  *    WhatsApp válido e fora do cooldown (não recebeu convocação nos últimos N dias). Sem repetição.
+ *  - Ordem de envio (quem tem mais chance de vir primeiro): mesmo tipo do estoque, DDD prioritário, mais doações nos últimos 12 meses,
+ *    mais doações no total.
  *  - Mensagem com texto FIXO (P4): só o primeiro nome do doador, o tipo em falta e o nome do hemocentro.
  */
 import { BLOOD_TYPES, type BloodType } from "./captacaoCampanha.ts";
@@ -58,7 +60,28 @@ export type MotivoIgnorado =
   | "DUPLICADO"
   | "LIMITE";
 
-export type DoadorConvocavel = Pick<HemovidaDoadorDto, "registro" | "nome" | "tipoSanguineo" | "situacao" | "whatsapp">;
+export type DoadorConvocavel = Pick<HemovidaDoadorDto, "registro" | "nome" | "tipoSanguineo" | "situacao" | "whatsapp" | "doacoes" | "doacoes365">;
+
+/** DDD do WhatsApp normalizado ("55" + DDD + número, 12 ou 13 dígitos); "" se o formato não bate. */
+export function dddDoWhatsapp(whatsapp: string): string {
+  return /^55\d{10,11}$/.test(whatsapp) ? whatsapp.slice(2, 4) : "";
+}
+
+/** Comparador de prioridade (mesmo tipo > DDD prioritário > doações em 12 meses > doações totais > registro). Determinístico. */
+export function compararPrioridade(tipo: string, dddPrioritario: string) {
+  const pontos = (d: DoadorConvocavel) => [
+    Number(d.tipoSanguineo === tipo),
+    Number(dddPrioritario !== "" && dddDoWhatsapp(d.whatsapp) === dddPrioritario),
+    d.doacoes365 ?? 0,
+    d.doacoes ?? 0,
+  ];
+  return (a: DoadorConvocavel, b: DoadorConvocavel): number => {
+    const pa = pontos(a);
+    const pb = pontos(b);
+    for (let i = 0; i < pa.length; i++) if (pa[i] !== pb[i]) return pb[i] - pa[i];
+    return a.registro < b.registro ? -1 : a.registro > b.registro ? 1 : 0;
+  };
+}
 
 export type SelecaoOpts = {
   /** Tipo sanguíneo em falta (receptor). */
@@ -69,6 +92,8 @@ export type SelecaoOpts = {
   /** Registros que já receberam convocação dentro do cooldown. */
   convocadosRecente: ReadonlySet<string>;
   max?: number;
+  /** DDD (2 dígitos) que vai na frente da fila; vazio/ausente = sem prioridade de DDD. */
+  dddPrioritario?: string;
 };
 
 export type Selecao<D extends DoadorConvocavel> = {
@@ -81,7 +106,7 @@ export type Selecao<D extends DoadorConvocavel> = {
  * Filtra os doadores convocáveis.
  *  - SELECIONADOS: cada registro pedido é avaliado e, se recusado, conta no motivo (registro fora da lista da empresa = NAO_ENCONTRADO).
  *  - TODOS: o universo é quem tem tipo compatível e está apto; dentro dele, sem WhatsApp/cooldown/limite contam como ignorados
- *    (incompatíveis e inaptos não entram na conta: seriam milhares). Doadores do MESMO tipo vêm primeiro.
+ *    (incompatíveis e inaptos não entram na conta: seriam milhares). A fila segue `compararPrioridade`.
  */
 export function selecionarDestinatarios<D extends DoadorConvocavel>(doadores: readonly D[], opts: SelecaoOpts): Selecao<D> {
   const compat = new Set(tiposCompativeis(opts.tipo));
@@ -94,7 +119,7 @@ export function selecionarDestinatarios<D extends DoadorConvocavel>(doadores: re
   if (opts.todos) {
     candidatos = doadores
       .filter((d) => compat.has(d.tipoSanguineo) && d.situacao === SITUACAO_APTA)
-      .sort((a, b) => Number(b.tipoSanguineo === opts.tipo) - Number(a.tipoSanguineo === opts.tipo));
+      .sort(compararPrioridade(opts.tipo, opts.dddPrioritario ?? ""));
   } else {
     candidatos = [];
     for (const registro of opts.registros ?? []) {

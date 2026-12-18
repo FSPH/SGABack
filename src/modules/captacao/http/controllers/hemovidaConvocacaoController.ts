@@ -6,17 +6,13 @@ import type { Context } from "hono";
 import { z } from "zod";
 import type { AuthContext } from "../../../../platform/auth/authPort.ts";
 import { parseId } from "../../../../platform/http/params.ts";
-import { isWhatsAppEnabled } from "../../../../platform/whatsapp/whatsapp.ts";
-import { captacaoSetting } from "../../application/captacaoConfig.ts";
 import { notFound, parseOrThrow, readJson, withCaptacaoErrors } from "../../application/captacaoErrors.ts";
-import { createConvocar, type ConvocarInput, type ConvocarResult } from "../../application/hemovidaConvocacao.ts";
+import type { ConvocarInput, ConvocarResult } from "../../application/hemovidaConvocacao.ts";
 import type { ConvocacaoRepository } from "../../application/hemovidaConvocacaoPorts.ts";
-import { getDonors } from "../../application/hemovidaDonors.ts";
 import { BLOOD_TYPES } from "../../domain/captacaoCampanha.ts";
 import { CONVOCACAO_MODOS, MAX_DESTINATARIOS } from "../../domain/hemovidaConvocacao.ts";
 import { hemovidaConvocacaoRepository } from "../../infra/hemovida/HemovidaConvocacaoRepository.ts";
-import { hemocentroNomeReader } from "../../infra/hemovida/hemocentroNome.ts";
-import { queryEstoque } from "../../infra/hemovida/estoqueQuery.ts";
+import { convocarReal } from "../../infra/hemovida/convocacaoReal.ts";
 
 const PAGE_SIZE_MAX = 100;
 
@@ -90,14 +86,5 @@ export function createHemovidaConvocacaoController(deps: {
 /** Composição com os adapters reais. */
 export const HemovidaConvocacaoController = createHemovidaConvocacaoController({
   repo: hemovidaConvocacaoRepository,
-  convocar: createConvocar({
-    estoque: { ler: (empresaId) => queryEstoque(empresaId, true) },
-    doadores: { listar: (empresaId) => getDonors(empresaId) },
-    hemocentro: hemocentroNomeReader,
-    repo: hemovidaConvocacaoRepository,
-    clock: { now: () => new Date() },
-    cooldownDias: () => captacaoSetting("convocacaoCooldownDias"),
-    whatsappHabilitado: isWhatsAppEnabled,
-    demo: () => process.env.HEMOVIDA_DEMO === "1",
-  }),
+  convocar: convocarReal,
 });
