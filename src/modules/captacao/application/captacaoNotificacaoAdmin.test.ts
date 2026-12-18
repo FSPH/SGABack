@@ -10,7 +10,9 @@ const m = vi.hoisted(() => ({
   dest: { addMany: vi.fn(), existing: vi.fn(), list: vi.fn(), remove: vi.fn(), setOptOut: vi.fn(), companyUserEmails: vi.fn() },
   outbox: { history: vi.fn(), requeueFailed: vi.fn(), findStatus: vi.fn() },
   audit: vi.fn(),
+  aoLigar: vi.fn(),
 }));
+vi.mock("./notificacaoAoLigar.ts", () => ({ avisarCriticosAoLigar: m.aoLigar }));
 vi.mock("../infra/CaptacaoNotificacaoInterna.ts", () => ({
   CaptacaoNotificacaoConfigModel: m.config,
   CaptacaoNotificacaoDestinatarioModel: m.dest,
@@ -42,6 +44,16 @@ describe("updateConfig", () => {
     await svc.updateConfig({ ...NOTIFICACAO_CONFIG_DEFAULTS, enabled: true }, actor);
     expect(m.config.save).toHaveBeenCalledTimes(1);
     expect(m.audit).toHaveBeenCalledWith("UPDATE_NOTIFICATION_CONFIG", 7, actor.now, [{ details: { fields: ["enabled"] } }], expect.anything());
+  });
+  it("ao LIGAR (desligado -> ligado) avisa os tipos críticos agora; ligado -> ligado ou desligar não", async () => {
+    await svc.updateConfig({ ...NOTIFICACAO_CONFIG_DEFAULTS, enabled: true }, actor);
+    expect(m.aoLigar).toHaveBeenCalledTimes(1);
+    expect(m.aoLigar).toHaveBeenCalledWith(actor.now);
+    m.aoLigar.mockClear();
+    m.config.get.mockResolvedValue({ ...stored, enabled: true });
+    await svc.updateConfig({ ...NOTIFICACAO_CONFIG_DEFAULTS, enabled: true, batchSize: 10 }, actor);
+    await svc.updateConfig({ ...NOTIFICACAO_CONFIG_DEFAULTS, enabled: false }, actor);
+    expect(m.aoLigar).not.toHaveBeenCalled();
   });
   it("sem mudança não grava nem audita", async () => {
     await svc.updateConfig({ ...NOTIFICACAO_CONFIG_DEFAULTS }, actor);
