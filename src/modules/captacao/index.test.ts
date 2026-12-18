@@ -6,14 +6,12 @@ const fakeTransport = { send: vi.fn() };
 const whatsapp = { enabled: false };
 const convocacaoArgs: unknown[] = [];
 const estoqueCfg = { webhookUrl: "https://hook.example/x" as string | null, webhookSecret: undefined, intervalMs: 60_000, nivel: "CRITICO", repetirMs: 0, empresaId: 3 };
-const convocacaoAuto = { value: 0 };
 const estoqueJobArgs: { configurado: boolean; intervalMs: number }[] = [];
 const estoqueJobDeps: { verificar: () => Promise<unknown> }[] = [];
 const estoqueLeituras: { empresaId: number; force: boolean; tenant: number }[] = [];
 vi.mock("./application/captacaoConfig.ts", () => ({
   warnCaptacaoBootConfig: () => calls.push("warnCaptacaoBootConfig"),
   estoqueAlertaConfig: () => estoqueCfg,
-  captacaoSetting: () => convocacaoAuto.value,
 }));
 vi.mock("./application/captacaoReadiness.ts", () => ({
   checkConsentIntegrityAtBoot: async () => {
@@ -109,10 +107,9 @@ describe("módulo Captação (composição)", () => {
     estoqueCfg.empresaId = 3;
   });
 
-  it("convocação automática de doadores: só vira destino do alerta com HEMOVIDA_CONVOCACAO_AUTO=1 e Evolution (basta p/ o alerta subir sem webhook)", async () => {
+  it("convocação automática de doadores: só entra com Evolution (a chave da empresa é lida do banco na hora do alerta; sem Evolution o alerta sem webhook fica desligado)", async () => {
     estoqueCfg.webhookUrl = null;
     whatsapp.enabled = true;
-    convocacaoAuto.value = 0;
     estoqueJobArgs.length = 0;
     let jobs = captacao.startJobs();
     expect(estoqueJobArgs.at(-1)!.configurado).toBe(true); // WhatsApp interno
@@ -121,11 +118,6 @@ describe("módulo Captação (composição)", () => {
     jobs = captacao.startJobs();
     expect(estoqueJobArgs.at(-1)!.configurado).toBe(false);
     await Promise.all(jobs.map((j) => j.stop()));
-    convocacaoAuto.value = 1; // liga, mas sem Evolution continua desligado
-    jobs = captacao.startJobs();
-    expect(estoqueJobArgs.at(-1)!.configurado).toBe(false);
-    await Promise.all(jobs.map((j) => j.stop()));
-    convocacaoAuto.value = 0;
     estoqueCfg.webhookUrl = "https://hook.example/x";
   });
 

@@ -1,6 +1,7 @@
 import type { Context } from "hono";
 import { getOperatorId } from "../../../../platform/auth/operatorId.ts";
 import * as service from "../../application/captacaoNotificacaoWhatsappAdmin.ts";
+import * as convocacaoAuto from "../../application/captacaoConvocacaoAutomaticaAdmin.ts";
 import { CaptacaoError, readJson, withCaptacaoErrors } from "../../application/captacaoErrors.ts";
 
 const idParam = (c: Context) => Number(c.req.param("id"));
@@ -27,5 +28,7 @@ export const CaptacaoNotificacaoWhatsappAdminController = {
   updateRecipient: withCaptacaoErrors(async (c) => c.json(await service.updateRecipient(idParam(c), await readJson(c)))),
   sendTest: withCaptacaoErrors(async (c) => c.json(await service.sendTest(await readJson(c), actor(c)))),
   history: withCaptacaoErrors(async (c) => c.json(await service.history(c.req.query()))),
+  getConvocacaoAuto: withCaptacaoErrors(async (c) => c.json(await convocacaoAuto.getConvocacaoAuto())),
+  updateConvocacaoAuto: withCaptacaoErrors(async (c) => c.json(await convocacaoAuto.updateConvocacaoAuto(await readJson(c), actor(c)))),
   resend: withCaptacaoErrors(async (c) => c.json(await service.resend(idParam(c), actor(c)))),
 };

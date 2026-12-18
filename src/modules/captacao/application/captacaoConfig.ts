@@ -40,18 +40,7 @@ export const CAPTACAO_ENV = {
   convocacaoIntervaloMs: { name: "HEMOVIDA_CONVOCACAO_INTERVALO_MS", fallback: 2_000, min: 0, max: 60_000 },
   /** Dias sem nova convocação para o mesmo doador (cooldown). */
   convocacaoCooldownDias: { name: "HEMOVIDA_CONVOCACAO_COOLDOWN_DIAS", fallback: 7, min: 0, max: 365 },
-  /** 1 = convoca os doadores sozinho quando o estoque de um tipo fica crítico (0 = só convocação manual). */
-  convocacaoAuto: { name: "HEMOVIDA_CONVOCACAO_AUTO", fallback: 0, min: 0, max: 1 },
 } as const satisfies Record<string, IntSpec>;
-
-/** DDD que vai na frente da fila de convocação (2 dígitos; padrão 79; vazio = sem prioridade; inválido = padrão). */
-export function convocacaoDddPrioritario(env: NodeJS.ProcessEnv = process.env): string {
-  const raw = env.HEMOVIDA_CONVOCACAO_DDD_PRIORITARIO;
-  if (raw === undefined) return "79";
-  const v = raw.trim();
-  if (v === "") return "";
-  return /^\d{2}$/.test(v) ? v : "79";
-}
 
 export type CaptacaoEnvKey = keyof typeof CAPTACAO_ENV;
 

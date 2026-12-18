@@ -93,6 +93,7 @@ export function createPrismaMock() {
     captacaoNotificacaoWhatsappConfig: crud(),
     captacaoNotificacaoWhatsappDestinatario: crud(),
     captacaoNotificacaoWhatsappOutbox: crud(),
+    captacaoConvocacaoAutoConfig: crud(),
     captacaoAgenda: crud(),
     captacaoCampanha: crud(),
     captacaoParceiro: crud(),

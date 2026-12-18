@@ -25,6 +25,10 @@ whatsapp.delete("/destinatarios/:id", requireNumericId, ctl.removeRecipient);
 
 whatsapp.post("/teste", rateLimitByIp(whatsappTestLimiter, "notif-wa-teste"), ctl.sendTest);
 
+// Convocação automática de doadores (liga/desliga + DDD prioritário).
+whatsapp.get("/convocacao-automatica", ctl.getConvocacaoAuto);
+whatsapp.put("/convocacao-automatica", ctl.updateConvocacaoAuto);
+
 whatsapp.get("/historico", ctl.history);
 whatsapp.post("/historico/:id/reenviar", requireNumericId, ctl.resend);
 
