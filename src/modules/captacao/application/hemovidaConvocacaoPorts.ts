@@ -4,7 +4,14 @@
  */
 import type { ConvocacaoModo, ConvocacaoSituacao, DoadorConvocavel, EnvioStatus } from "../domain/hemovidaConvocacao.ts";
 
-export type { Clock, EstoqueReader } from "./estoqueAlertaPorts.ts";
+import type { EstoqueSanguineoRow } from "../domain/estoque.ts";
+
+export type { Clock } from "./estoqueAlertaPorts.ts";
+
+/** Estoque com as faixas DA EMPRESA da convocação (o alerta usa EstoqueReader, já ligado à empresa gestora). */
+export interface EstoqueEmpresaReader {
+  ler(empresaId: number): Promise<EstoqueSanguineoRow[]>;
+}
 
 export type NovaConvocacao = {
   empresaOperadoraId: number;

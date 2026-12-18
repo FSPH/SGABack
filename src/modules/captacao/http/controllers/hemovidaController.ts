@@ -10,12 +10,12 @@ import {
   deleteContato,
 } from "../../infra/hemovida/hemovidaAjustes.ts";
 import { invalidateCache } from "../../infra/hemovida/hemovidaQuery.ts";
-import { withCaptacaoErrors, readJson, parseOrThrow, notFound, CaptacaoError } from "../../application/captacaoErrors.ts";
-import { queryEstoque, invalidateEstoqueCache } from "../../infra/mysql/estoqueQuery.ts";
-import { queryParams, getParamById, updateParam } from "../../infra/mysql/estoqueParamsQuery.ts";
+import { withCaptacaoErrors, readJson, parseOrThrow, notFound } from "../../application/captacaoErrors.ts";
+import { listEstoqueParams, updateEstoqueParam } from "../../application/estoqueParamsAdmin.ts";
+import { queryEstoque } from "../../infra/hemovida/estoqueQuery.ts";
 import { agregarPorTipo, parseSituacao } from "../../domain/estoque.ts";
-import { editableOf, validateParamOrder } from "../../domain/estoqueParams.ts";
 import { parseId } from "../../../../platform/http/params.ts";
+import { getOperatorId } from "../../../../platform/auth/operatorId.ts";
 
 function empresaId(c: Context): number {
   const auth = c.get("auth") as AuthContext;
@@ -84,12 +84,17 @@ function buildCounts(all: HemovidaDoadorDto[]) {
   };
 }
 
-/** decimal(12,8): até 4 dígitos inteiros. */
-const decimalParam = z.number().finite().min(0).max(9999.99999999);
+/** decimal(10,2): até 8 dígitos inteiros e no máximo 2 casas (mais casas => 400, nunca arredondamento silencioso). */
+const decimalParam = z
+  .number()
+  .finite()
+  .min(0)
+  .max(99999999.99)
+  .refine((n) => Math.abs(n * 100 - Math.round(n * 100)) < 1e-9, { message: "Máximo de 2 casas decimais" });
 
 /**
- * PATCH parcial de tb_interface_params: só campos editáveis (id/grupo/fator são imutáveis => `strict` rejeita),
- * ao menos um campo. O resultado mesclado precisa respeitar a ordem das faixas (validateParamOrder).
+ * PATCH parcial de hemovida_estoque_param: só campos editáveis (id/grupo/fator são imutáveis => `strict` rejeita),
+ * ao menos um campo. O resultado mesclado precisa respeitar a ordem das faixas (validateParamOrder, no service).
  */
 const paramPatchSchema = z
   .object({
@@ -152,7 +157,7 @@ export const HemovidaController = {
 
   getEstoque: withCaptacaoErrors(async (c) => {
     const force = c.req.query("atualizar") === "1";
-    const itens = agregarPorTipo(await queryEstoque(force));
+    const itens = agregarPorTipo(await queryEstoque(empresaId(c), force));
     const total = itens.reduce((s, i) => s + i.quantidade, 0);
     const atualizadoEm = itens.reduce<string | null>((acc, i) => {
       if (!i.updatedAt) return acc;
@@ -164,7 +169,7 @@ export const HemovidaController = {
 
   getEstoqueCriticos: withCaptacaoErrors(async (c) => {
     // Usa cache (sem force) — leve o suficiente para o badge do nav (polling a cada 5 min)
-    const itens = agregarPorTipo(await queryEstoque());
+    const itens = agregarPorTipo(await queryEstoque(empresaId(c)));
     const criticos = itens.filter((i) => {
       const s = parseSituacao(i.situacao);
       return s === "EMERGENCIA" || s === "CRITICO";
@@ -176,26 +181,15 @@ export const HemovidaController = {
   }),
 
   getParams: withCaptacaoErrors(async (c) => {
-    return c.json(await queryParams());
+    return c.json(await listEstoqueParams(empresaId(c)));
   }),
 
+  /** Faixas da PRÓPRIA empresa (db() escopado + filtro explícito): id de outra empresa responde 404, como inexistente. */
   patchParam: withCaptacaoErrors(async (c) => {
-    // tb_interface_params é global (MySQL fsph_cms): restringe escrita à empresa configurada em ESTOQUE_PARAMS_EMPRESA_ID.
-    const empresaParamsId = Number(process.env.ESTOQUE_PARAMS_EMPRESA_ID ?? "");
-    if (!Number.isInteger(empresaParamsId) || empresaParamsId <= 0 || empresaId(c) !== empresaParamsId) {
-      throw new CaptacaoError(403, "FORBIDDEN", "Apenas a empresa gestora do Hemovida pode alterar estes parâmetros");
-    }
     const id = parseId(c.req.param("id"));
     if (id === null) throw notFound("Parâmetro não encontrado");
     const patch = parseOrThrow(paramPatchSchema, await readJson(c));
-    const atual = await getParamById(id);
-    if (!atual) throw notFound("Parâmetro não encontrado");
-    const merged = { ...editableOf(atual), ...patch };
-    const ordemInvalida = validateParamOrder(merged);
-    if (ordemInvalida) throw new CaptacaoError(400, "INVALID_ORDER", ordemInvalida);
-    if (!(await updateParam(id, merged))) throw notFound("Parâmetro não encontrado");
-    invalidateEstoqueCache();
-    return c.json({ ...atual, ...merged });
+    return c.json(await updateEstoqueParam(empresaId(c), id, patch, { userId: getOperatorId(c), now: new Date() }));
   }),
 
   exportCsv: withCaptacaoErrors(async (c) => {

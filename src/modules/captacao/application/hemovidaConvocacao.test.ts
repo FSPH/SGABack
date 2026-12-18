@@ -76,6 +76,7 @@ describe("createConvocar", () => {
   it("valida, grava convocação + envios (telefone do cadastro, texto interpolado) e responde o resumo", async () => {
     const r = await createConvocar(deps)(input());
     expect(r).toEqual({ id: 77, totalDestinatarios: 2, ignorados: 1, ignoradosPorMotivo: { TIPO_INCOMPATIVEL: 1 } });
+    expect(deps.estoque.ler).toHaveBeenCalledWith(5); // faixas da empresa da convocação
     expect(repo.convocadosDesde).toHaveBeenCalledWith(5, new Date(NOW.getTime() - 7 * DAY));
     const [conv, envios] = repo.criarLote.mock.calls[0];
     expect(conv).toEqual({

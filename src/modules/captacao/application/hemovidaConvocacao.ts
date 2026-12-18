@@ -14,12 +14,12 @@ import {
   type MotivoIgnorado,
 } from "../domain/hemovidaConvocacao.ts";
 import { CaptacaoError } from "./captacaoErrors.ts";
-import type { Clock, ConvocacaoRepository, DoadoresReader, EstoqueReader, HemocentroNomeReader } from "./hemovidaConvocacaoPorts.ts";
+import type { Clock, ConvocacaoRepository, DoadoresReader, EstoqueEmpresaReader, HemocentroNomeReader } from "./hemovidaConvocacaoPorts.ts";
 
 const DAY_MS = 86_400_000;
 
 export type ConvocarDeps = {
-  estoque: EstoqueReader;
+  estoque: EstoqueEmpresaReader;
   doadores: DoadoresReader;
   hemocentro: HemocentroNomeReader;
   repo: ConvocacaoRepository;
@@ -55,7 +55,7 @@ export function createConvocar(deps: ConvocarDeps): (input: ConvocarInput) => Pr
     // 1. O tipo precisa estar CRITICO/EMERGENCIA agora (snapshot gravado na convocação).
     let rows;
     try {
-      rows = await deps.estoque.ler();
+      rows = await deps.estoque.ler(input.empresaId);
     } catch (err) {
       console.error(`[convocacao] falha ao ler o estoque: ${safeErrorCode(err)}`);
       throw new CaptacaoError(503, "ESTOQUE_INDISPONIVEL", "Não foi possível consultar o estoque agora");

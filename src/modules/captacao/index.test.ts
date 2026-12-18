@@ -4,8 +4,10 @@ const calls: string[] = [];
 const stops = { email: vi.fn(async () => {}), retention: vi.fn(async () => {}), estoque: vi.fn(async () => {}), convocacao: vi.fn(async () => {}) };
 const fakeTransport = { send: vi.fn() };
 const convocacaoArgs: unknown[] = [];
-const estoqueCfg = { webhookUrl: "https://hook.example/x" as string | null, webhookSecret: undefined, intervalMs: 60_000, nivel: "CRITICO", repetirMs: 0 };
+const estoqueCfg = { webhookUrl: "https://hook.example/x" as string | null, webhookSecret: undefined, intervalMs: 60_000, nivel: "CRITICO", repetirMs: 0, empresaId: 3 };
 const estoqueJobArgs: { configurado: boolean; intervalMs: number }[] = [];
+const estoqueJobDeps: { verificar: () => Promise<unknown> }[] = [];
+const estoqueLeituras: { empresaId: number; force: boolean; tenant: number }[] = [];
 vi.mock("./application/captacaoConfig.ts", () => ({
   warnCaptacaoBootConfig: () => calls.push("warnCaptacaoBootConfig"),
   estoqueAlertaConfig: () => estoqueCfg,
@@ -18,11 +20,16 @@ vi.mock("./application/captacaoReadiness.ts", () => ({
 vi.mock("./infra/emailWorker.ts", () => ({ startEmailWorker: () => (calls.push("startEmailWorker"), { stop: stops.email }) }));
 vi.mock("./infra/captacaoRetention.ts", () => ({ startRetentionJob: () => (calls.push("startRetentionJob"), { stop: stops.retention }) }));
 vi.mock("./infra/estoqueAlertaJob.ts", () => ({
-  startEstoqueAlertaJob: (deps: { configurado: boolean }, intervalMs: number) => (
-    calls.push("startEstoqueAlertaJob"), estoqueJobArgs.push({ configurado: deps.configurado, intervalMs }), { stop: stops.estoque }
+  startEstoqueAlertaJob: (deps: { configurado: boolean; verificar: () => Promise<unknown> }, intervalMs: number) => (
+    calls.push("startEstoqueAlertaJob"), estoqueJobArgs.push({ configurado: deps.configurado, intervalMs }), estoqueJobDeps.push(deps), { stop: stops.estoque }
   ),
 }));
-vi.mock("./infra/mysql/estoqueQuery.ts", () => ({ queryEstoque: async () => [] }));
+vi.mock("./infra/hemovida/estoqueQuery.ts", async () => {
+  const { currentEmpresaId } = await import("../../platform/tenant/tenantContext.ts");
+  return {
+    queryEstoque: async (empresaId: number, force: boolean) => (estoqueLeituras.push({ empresaId, force, tenant: currentEmpresaId() }), []),
+  };
+});
 vi.mock("./infra/hemovida/convocacaoWorker.ts", () => ({
   startConvocacaoWorker: (opts: unknown) => (calls.push("startConvocacaoWorker"), convocacaoArgs.push(opts), { stop: stops.convocacao }),
 }));
@@ -62,6 +69,27 @@ describe("módulo Captação (composição)", () => {
     expect(estoqueJobArgs.at(-1)).toEqual({ configurado: false, intervalMs: 60_000 });
     await Promise.all(jobs.map((j) => j.stop()));
     estoqueCfg.webhookUrl = "https://hook.example/x";
+  });
+
+  it("alerta de estoque: lê as faixas da empresa gestora (ESTOQUE_ALERTA_EMPRESA_ID), sem cache e dentro do tenant dela", async () => {
+    const jobs = captacao.startJobs();
+    estoqueLeituras.length = 0;
+    await estoqueJobDeps.at(-1)!.verificar();
+    expect(estoqueLeituras).toEqual([{ empresaId: 3, force: true, tenant: 3 }]);
+    await Promise.all(jobs.map((j) => j.stop()));
+  });
+
+  it("startJobs: sem ESTOQUE_ALERTA_EMPRESA_ID o alerta de estoque não sobe (aviso) e os demais jobs sim", async () => {
+    estoqueCfg.empresaId = 0;
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    calls.length = 0;
+    const jobs = captacao.startJobs();
+    expect(calls).toEqual(["startEmailWorker", "startRetentionJob", "startConvocacaoWorker"]);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("ESTOQUE_ALERTA_EMPRESA_ID"));
+    expect(jobs).toHaveLength(4);
+    await Promise.all(jobs.map((j) => j.stop()));
+    warn.mockRestore();
+    estoqueCfg.empresaId = 3;
   });
 
   it("registra o catálogo de permissões do módulo no registry da platform", async () => {

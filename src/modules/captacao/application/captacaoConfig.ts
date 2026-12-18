@@ -32,6 +32,8 @@ export const CAPTACAO_ENV = {
   estoqueAlertaIntervalMs: { name: "ESTOQUE_ALERTA_INTERVAL_MS", fallback: 300_000, min: 60_000, max: 86_400_000 },
   /** Horas até reenviar o alerta de um tipo que continua crítico (0 = sem lembrete). */
   estoqueAlertaRepetirHoras: { name: "ESTOQUE_ALERTA_REPETIR_HORAS", fallback: 6, min: 0, max: 720 },
+  /** Empresa (empresas_operadoras.id) cujas faixas de estoque o alerta usa: o job é da empresa gestora (0 = alerta desligado). */
+  estoqueAlertaEmpresaId: { name: "ESTOQUE_ALERTA_EMPRESA_ID", fallback: 0, min: 0, max: 2_147_483_647 },
   /** Mensagens WhatsApp da convocação enviadas (+ em envio) por hora, por empresa: circuit breaker do worker (0 = sem teto). */
   convocacaoMaxPerHour: { name: "HEMOVIDA_CONVOCACAO_MAX_PER_HOUR", fallback: 60, min: 0, max: 100_000 },
   /** Pausa (ms) entre duas mensagens da convocação (evita rajada na instância Evolution). */
@@ -98,6 +100,8 @@ export type EstoqueAlertaConfig = {
   intervalMs: number;
   nivel: NivelAlerta;
   repetirMs: number;
+  /** Empresa gestora cujas faixas o alerta usa; 0 => não configurada (alerta desligado). */
+  empresaId: number;
 };
 
 /** Alerta de estoque sanguíneo crítico (ESTOQUE_ALERTA_*). Nível inválido => CRITICO (com aviso, sem valores sensíveis). */
@@ -115,6 +119,7 @@ export function estoqueAlertaConfig(env: NodeJS.ProcessEnv = process.env): Estoq
     intervalMs: captacaoSetting("estoqueAlertaIntervalMs", env),
     nivel,
     repetirMs: captacaoSetting("estoqueAlertaRepetirHoras", env) * 3_600_000,
+    empresaId: captacaoSetting("estoqueAlertaEmpresaId", env),
   };
 }
 

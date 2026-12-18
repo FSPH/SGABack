@@ -1299,6 +1299,7 @@ model EmpresaOperadora {
   hemovidaContatos              HemovidaContato[]
   hemovidaConvocacoes           HemovidaConvocacao[]
   hemovidaConvocacaoEnvios      HemovidaConvocacaoEnvio[]
+  hemovidaEstoqueParams         HemovidaEstoqueParam[]
   users                         User[]
   roles                         Role[]
   authAuditLogs                 AuthAuditLog[]
@@ -1775,4 +1776,26 @@ model HemovidaConvocacaoEnvio {
   @@index([empresaOperadoraId, registro, createdAt], map: "hemovida_conv_envio_empresa_registro_created_idx")
   @@index([convocacaoId])
   @@map("hemovida_convocacao_envio")
+}
+
+/// Faixas de estoque sanguíneo por empresa (substitui tb_interface_params do MySQL fsph_cms).
+/// 8 linhas por empresa (A/B/AB/O x +/-), semeadas sob demanda no primeiro acesso.
+model HemovidaEstoqueParam {
+  id                 Int      @id @default(autoincrement())
+  empresaOperadoraId Int      @map("empresa_operadora_id")
+  grupoabo           String
+  fatorrh            String
+  estoqueMin         Int      @default(1) @map("estoque_min")
+  estoqueEmergencia  Decimal  @default(0) @map("estoque_emergencia") @db.Decimal(10, 2)
+  estoqueCriticoMin  Decimal  @default(1) @map("estoque_critico_min") @db.Decimal(10, 2)
+  estoqueCriticoMax  Decimal  @default(5) @map("estoque_critico_max") @db.Decimal(10, 2)
+  estoqueAlertaMin   Decimal  @default(6) @map("estoque_alerta_min") @db.Decimal(10, 2)
+  estoqueAlertaMax   Decimal  @default(10) @map("estoque_alerta_max") @db.Decimal(10, 2)
+  estoqueIdeal       Decimal  @default(11) @map("estoque_ideal") @db.Decimal(10, 2)
+  atualizadoEm       DateTime @default(now()) @updatedAt @map("atualizado_em") @db.Timestamptz(3)
+
+  empresaOperadora EmpresaOperadora @relation(fields: [empresaOperadoraId], references: [id], onDelete: Cascade)
+
+  @@unique([empresaOperadoraId, grupoabo, fatorrh], map: "hemovida_estoque_param_empresa_tipo_key")
+  @@map("hemovida_estoque_param")
 }

@@ -16,7 +16,7 @@ import { BLOOD_TYPES } from "../../domain/captacaoCampanha.ts";
 import { CONVOCACAO_MODOS, MAX_DESTINATARIOS } from "../../domain/hemovidaConvocacao.ts";
 import { hemovidaConvocacaoRepository } from "../../infra/hemovida/HemovidaConvocacaoRepository.ts";
 import { hemocentroNomeReader } from "../../infra/hemovida/hemocentroNome.ts";
-import { queryEstoque } from "../../infra/mysql/estoqueQuery.ts";
+import { queryEstoque } from "../../infra/hemovida/estoqueQuery.ts";
 
 const PAGE_SIZE_MAX = 100;
 
@@ -91,7 +91,7 @@ export function createHemovidaConvocacaoController(deps: {
 export const HemovidaConvocacaoController = createHemovidaConvocacaoController({
   repo: hemovidaConvocacaoRepository,
   convocar: createConvocar({
-    estoque: { ler: () => queryEstoque(true) },
+    estoque: { ler: (empresaId) => queryEstoque(empresaId, true) },
     doadores: { listar: (empresaId) => getDonors(empresaId) },
     hemocentro: hemocentroNomeReader,
     repo: hemovidaConvocacaoRepository,

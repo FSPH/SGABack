@@ -132,6 +132,7 @@ export function createPrismaMock() {
     // Convocação de doadores (Hemovida): sem convocação por padrão.
     hemovidaConvocacao: { ...crud(), findMany: vi.fn(async () => []), count: vi.fn(async () => 0), findFirst: vi.fn(async () => null) },
     hemovidaConvocacaoEnvio: { ...crud(), findMany: vi.fn(async () => []), groupBy: vi.fn(async () => []) },
+    hemovidaEstoqueParam: { ...crud(), findMany: vi.fn(async () => []), count: vi.fn(async () => 8), findFirst: vi.fn(async () => null) },
     $queryRaw: undefined,
     $executeRaw: vi.fn(),
     $queryRawUnsafe: vi.fn(),

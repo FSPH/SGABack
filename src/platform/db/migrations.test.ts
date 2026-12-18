@@ -7,7 +7,8 @@ import {
   EXPECTED_TRIGGER_DEFS,
   EXPECTED_TRIGGERS,
 } from "./expectedDbObjects.ts";
-import { ACTION_TYPE_AUDIT_ACTIONS, AUDIT_ACTIONS as ALL_AUDIT_ACTIONS, CUSTOM_GOALS_AUDIT_ACTIONS, CAMPAIGN_INVITE_AUDIT_ACTIONS, CAMPAIGN_INVITE_CREATE_AUDIT_ACTIONS, BOOKING_PAGE_AUDIT_ACTIONS } from "../../modules/captacao/application/captacaoAudit.ts";
+import { ACTION_TYPE_AUDIT_ACTIONS, AUDIT_ACTIONS as ALL_AUDIT_ACTIONS, CUSTOM_GOALS_AUDIT_ACTIONS, CAMPAIGN_INVITE_AUDIT_ACTIONS, CAMPAIGN_INVITE_CREATE_AUDIT_ACTIONS, BOOKING_PAGE_AUDIT_ACTIONS, STOCK_PARAMS_AUDIT_ACTIONS } from "../../modules/captacao/application/captacaoAudit.ts";
+import { ESTOQUE_PARAM_DEFAULTS, FATORES_RH, GRUPOS_ABO } from "../../modules/captacao/domain/estoqueParams.ts";
 import { SHORT_CODE_ALPHABET, SHORT_CODE_LENGTH } from "../../modules/captacao/infra/captacaoToken.ts";
 import { normalizeNameKey } from "../../modules/captacao/domain/captacao.ts";
 import { BLOOD_TYPES, CAMPAIGN_ACTION_TYPES } from "../../modules/captacao/domain/captacaoCampanha.ts";
@@ -22,7 +23,7 @@ import { CONVOCACAO_MODOS, CONVOCACAO_SITUACOES, ENVIO_STATUSES } from "../../mo
 const DIR = join(process.cwd(), "prisma", "migrations");
 const read = (name: string) => readFileSync(join(DIR, name, "migration.sql"), "utf8");
 /** Ações presentes até a migration 20261205 (as de tipo de ação entram em 20261206000001, as de metas em 20261207000001 e as do convite em 20261208000001, testadas abaixo). */
-const AUDIT_ACTIONS = ALL_AUDIT_ACTIONS.filter((a) => !([...ACTION_TYPE_AUDIT_ACTIONS, ...CUSTOM_GOALS_AUDIT_ACTIONS, ...CAMPAIGN_INVITE_AUDIT_ACTIONS, ...CAMPAIGN_INVITE_CREATE_AUDIT_ACTIONS, ...BOOKING_PAGE_AUDIT_ACTIONS] as readonly string[]).includes(a));
+const AUDIT_ACTIONS = ALL_AUDIT_ACTIONS.filter((a) => !([...ACTION_TYPE_AUDIT_ACTIONS, ...CUSTOM_GOALS_AUDIT_ACTIONS, ...CAMPAIGN_INVITE_AUDIT_ACTIONS, ...CAMPAIGN_INVITE_CREATE_AUDIT_ACTIONS, ...BOOKING_PAGE_AUDIT_ACTIONS, ...STOCK_PARAMS_AUDIT_ACTIONS] as readonly string[]).includes(a));
 /** Código legado -> nome do tipo semeado (o backfill da migration 20261206000001). */
 const LEGACY_TO_NAME: Record<string, string> = {
   COLETA_EXTERNA_MOVEL: "Ação externa / móvel",
@@ -735,5 +736,51 @@ describe("20261221000001_hemovida_convocacao", () => {
     expect(code).toMatch(
       /array_append\("permission_modules", 'captacao\.chamadas\.disparar'\)\s*WHERE "code" = 'captacao' AND NOT \('captacao\.chamadas\.disparar' = ANY\("permission_modules"\)\)/,
     );
+  });
+});
+
+describe("20261222000001_hemovida_estoque_param", () => {
+  const M = "20261222000001_hemovida_estoque_param";
+  const sql = read(M).replace(/\r\n/g, "\n");
+  const code = sql.replace(/--.*$/gm, "");
+  const schema = readFileSync(join(process.cwd(), "prisma", "schema.prisma"), "utf8");
+
+  it("transacional, com lock_timeout, aditiva e idempotente, com rollback comentado", () => {
+    expect(sql).toMatch(/^BEGIN;\nSET LOCAL lock_timeout = '15s';/m);
+    expect(sql.trimEnd()).toMatch(/COMMIT;$/);
+    expect(sql).toMatch(/^-- Rollback/m);
+    expect(code).not.toMatch(/DROP |TRUNCATE|DELETE FROM|ALTER TABLE/i);
+    expect(code).not.toMatch(/CREATE TABLE (?!IF NOT EXISTS)/);
+    expect(code).not.toMatch(/CREATE (UNIQUE )?INDEX (?!IF NOT EXISTS)/);
+    expect(code.match(/ON CONFLICT/g)).toHaveLength(2);
+  });
+
+  it("CHECKs de grupo/fator == constantes do domínio; ordem das faixas e não-negativos no banco", () => {
+    const list = (constraint: string) =>
+      [...new RegExp(`"${constraint}"\\s+CHECK \\("\\w+" IN \\(([^)]*)\\)\\)`).exec(code)![1].matchAll(/'([^']+)'/g)].map((m) => m[1]);
+    expect(list("hemovida_estoque_param_grupoabo_check")).toEqual([...GRUPOS_ABO]);
+    expect(list("hemovida_estoque_param_fatorrh_check")).toEqual([...FATORES_RH]);
+    expect(code).toContain('"hemovida_estoque_param_ordem_check"');
+    expect(code).toContain('"hemovida_estoque_param_nao_negativo_check"');
+  });
+
+  it("DEFAULTs das colunas e seed == ESTOQUE_PARAM_DEFAULTS; seed cobre os 8 tipos de cada empresa", () => {
+    for (const [col, v] of Object.entries(ESTOQUE_PARAM_DEFAULTS)) expect(code).toMatch(new RegExp(`"${col}"\\s+\\w+(\\(10,2\\))?\\s+NOT NULL DEFAULT ${v},`));
+    const d = ESTOQUE_PARAM_DEFAULTS;
+    expect(code).toContain(`SELECT e."id", t."grupoabo", t."fatorrh", ${[d.estoque_min, d.estoque_emergencia, d.estoque_critico_min, d.estoque_critico_max, d.estoque_alerta_min, d.estoque_alerta_max, d.estoque_ideal].join(", ")}`);
+    const tipos = [...code.matchAll(/\('(A|B|AB|O)','([+-])'\)/g)].map((m) => `${m[1]}${m[2]}`);
+    expect(tipos).toEqual(GRUPOS_ABO.flatMap((g) => FATORES_RH.map((f) => `${g}${f}`)));
+  });
+
+  it("FK da empresa em CASCADE; único (empresa, grupo, fator) com o mesmo nome do schema.prisma", () => {
+    expect(code).toMatch(/"hemovida_estoque_param_empresa_operadora_id_fkey"\s+FOREIGN KEY \("empresa_operadora_id"\) REFERENCES "empresas_operadoras"\("id"\) ON DELETE CASCADE/);
+    expect(code).toMatch(/UNIQUE INDEX IF NOT EXISTS "hemovida_estoque_param_empresa_tipo_key"\s+ON "hemovida_estoque_param"\("empresa_operadora_id", "grupoabo", "fatorrh"\)/);
+    expect(schema).toContain('map: "hemovida_estoque_param_empresa_tipo_key"');
+  });
+
+  it("ação de auditoria nova no lookup == STOCK_PARAMS_AUDIT_ACTIONS", () => {
+    const actions = [...code.matchAll(/INSERT INTO "captacao_audit_actions" \("code"\) VALUES \('([A-Z_]+)'\)/g)].map((m) => m[1]);
+    expect(actions).toEqual([...STOCK_PARAMS_AUDIT_ACTIONS]);
+    expect([...ALL_AUDIT_ACTIONS]).toEqual(expect.arrayContaining(actions));
   });
 });

@@ -1,22 +1,7 @@
-import type { RowDataPacket } from "mysql2";
-
 /**
- * Parâmetros de estoque por tipo sanguíneo (`tb_interface_params`, MySQL fsph_cms).
- * 8 linhas fixas (A/AB/B/O x P/N): só leitura e UPDATE, nunca INSERT/DELETE.
- * Os decimais chegam do mysql2 como string; `toDto` faz a coerção.
+ * Parâmetros de estoque por tipo sanguíneo (`hemovida_estoque_param`, PostgreSQL do SGA, um conjunto por empresa).
+ * 8 linhas por empresa (A/B/AB/O x +/-): semeadas com ESTOQUE_PARAM_DEFAULTS no primeiro acesso; depois só leitura e UPDATE.
  */
-export interface EstoqueParamRow extends RowDataPacket {
-  id_param: number;
-  grupoabo: string;
-  fatorrh: string;
-  estoque_min: number | string;
-  estoque_emergencia: number | string;
-  estoque_critico_min: number | string;
-  estoque_critico_max: number | string;
-  estoque_alerta_min: number | string;
-  estoque_alerta_max: number | string;
-  estoque_ideal: number | string;
-}
 
 /** Campos editáveis (todos numéricos). Nomes iguais às colunas, também no contrato HTTP. */
 export const PARAM_FIELDS = [
@@ -39,20 +24,20 @@ export interface EstoqueParamDto extends ParamUpdate {
   fatorrh: string;
 }
 
-export function toDto(row: EstoqueParamRow): EstoqueParamDto {
-  return {
-    id_param: Number(row.id_param),
-    grupoabo: row.grupoabo,
-    fatorrh: row.fatorrh,
-    estoque_min: Number(row.estoque_min),
-    estoque_emergencia: Number(row.estoque_emergencia),
-    estoque_critico_min: Number(row.estoque_critico_min),
-    estoque_critico_max: Number(row.estoque_critico_max),
-    estoque_alerta_min: Number(row.estoque_alerta_min),
-    estoque_alerta_max: Number(row.estoque_alerta_max),
-    estoque_ideal: Number(row.estoque_ideal),
-  };
-}
+/** Grupos ABO e fatores Rh canônicos ('+'/'-'): as 8 linhas de cada empresa. */
+export const GRUPOS_ABO = ["A", "B", "AB", "O"] as const;
+export const FATORES_RH = ["+", "-"] as const;
+
+/** Faixas genéricas das linhas semeadas (mesmos valores dos DEFAULT da migration 20261222000001_hemovida_estoque_param). */
+export const ESTOQUE_PARAM_DEFAULTS: Readonly<ParamUpdate> = {
+  estoque_min: 1,
+  estoque_emergencia: 0,
+  estoque_critico_min: 1,
+  estoque_critico_max: 5,
+  estoque_alerta_min: 6,
+  estoque_alerta_max: 10,
+  estoque_ideal: 11,
+};
 
 /** Extrai só os campos editáveis de um DTO (base para mesclar um PATCH parcial). */
 export function editableOf(dto: EstoqueParamDto): ParamUpdate {

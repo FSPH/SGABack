@@ -121,6 +121,7 @@ describe("estoqueAlertaConfig (ESTOQUE_ALERTA_*)", () => {
       intervalMs: 300_000,
       nivel: "CRITICO",
       repetirMs: 6 * 3_600_000,
+      empresaId: 0,
     });
   });
 
@@ -131,6 +132,7 @@ describe("estoqueAlertaConfig (ESTOQUE_ALERTA_*)", () => {
       ESTOQUE_ALERTA_INTERVAL_MS: "60000",
       ESTOQUE_ALERTA_NIVEL: "emergencia",
       ESTOQUE_ALERTA_REPETIR_HORAS: "0",
+      ESTOQUE_ALERTA_EMPRESA_ID: "12",
     });
     expect(cfg).toEqual({
       webhookUrl: "https://hook.example/x?token=abc",
@@ -138,6 +140,7 @@ describe("estoqueAlertaConfig (ESTOQUE_ALERTA_*)", () => {
       intervalMs: 60_000,
       nivel: "EMERGENCIA",
       repetirMs: 0,
+      empresaId: 12,
     });
   });
 
@@ -153,5 +156,12 @@ describe("estoqueAlertaConfig (ESTOQUE_ALERTA_*)", () => {
     const msgs = (console.warn as any).mock.calls.map((c: unknown[]) => String(c[0]));
     expect(msgs.some((m: string) => m.includes("ESTOQUE_ALERTA_NIVEL inválido"))).toBe(true);
     expect(msgs.join("\n")).not.toContain("ftp://");
+  });
+
+  it("ESTOQUE_ALERTA_EMPRESA_ID inválido (negativo/texto) => 0 (alerta desligado), com aviso", () => {
+    expect(estoqueAlertaConfig({ ESTOQUE_ALERTA_EMPRESA_ID: "-3" }).empresaId).toBe(0);
+    expect(estoqueAlertaConfig({ ESTOQUE_ALERTA_EMPRESA_ID: "abc" }).empresaId).toBe(0);
+    const msgs = (console.warn as any).mock.calls.map((c: unknown[]) => String(c[0]));
+    expect(msgs.some((m: string) => m.includes("ESTOQUE_ALERTA_EMPRESA_ID inválido"))).toBe(true);
   });
 });

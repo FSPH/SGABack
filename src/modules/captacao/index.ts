@@ -10,9 +10,10 @@ import { startEmailWorker } from "./infra/emailWorker.ts";
 import { createAlertaEstadoMemoria } from "./infra/alertaEstadoMemoria.ts";
 import { WebhookEstoqueNotifier } from "./infra/estoqueAlertaWebhook.ts";
 import { startEstoqueAlertaJob } from "./infra/estoqueAlertaJob.ts";
-import { queryEstoque } from "./infra/mysql/estoqueQuery.ts";
+import { queryEstoque } from "./infra/hemovida/estoqueQuery.ts";
 import { startConvocacaoWorker } from "./infra/hemovida/convocacaoWorker.ts";
 import { getWhatsAppTransport } from "../../platform/whatsapp/whatsapp.ts";
+import { runWithTenant } from "../../platform/tenant/tenantContext.ts";
 import captacaoAdmin from "./http/routes/captacaoAdmin.ts";
 import captacaoPublic from "./http/routes/captacaoPublic.ts";
 import { registerPermissions } from "../../platform/auth/permissionRegistry.ts";
@@ -36,12 +37,20 @@ export function bootChecks(): void {
 
 export type JobHandle = { stop(): Promise<void> };
 
-/** Alerta de estoque sanguíneo crítico (global, empresa padrão): composição das portas com os adapters concretos. */
+/**
+ * Alerta de estoque sanguíneo crítico da empresa gestora (ESTOQUE_ALERTA_EMPRESA_ID; não itera empresas): composição das portas com
+ * os adapters concretos. A leitura roda em runWithTenant(gestora) porque as faixas vêm de db() escopado. Sem a empresa => desligado.
+ */
 function startEstoqueAlerta(): JobHandle {
   const cfg = estoqueAlertaConfig();
+  if (cfg.empresaId <= 0) {
+    console.warn("[estoqueAlerta] ESTOQUE_ALERTA_EMPRESA_ID não definida: alerta de estoque desligado");
+    return { stop: async () => {} };
+  }
+  const empresaId = cfg.empresaId;
   const notifiers = cfg.webhookUrl ? [new WebhookEstoqueNotifier({ url: cfg.webhookUrl, secret: cfg.webhookSecret })] : [];
   const verificar = createVerificarEstoque({
-    reader: { ler: () => queryEstoque(true) },
+    reader: { ler: () => runWithTenant(empresaId, () => queryEstoque(empresaId, true)) },
     store: createAlertaEstadoMemoria(),
     notifiers,
     clock: { now: () => new Date() },
@@ -53,7 +62,7 @@ function startEstoqueAlerta(): JobHandle {
 
 /**
  * Envio do outbox de e-mail (sem SMTP_HOST fica desligado), retenção/LGPD diária e alerta de estoque crítico
- * (sem ESTOQUE_ALERTA_WEBHOOK_URL fica desligado) e outbox de WhatsApp da convocação de doadores (sem EVOLUTION_API_URL fica
+ * (sem ESTOQUE_ALERTA_WEBHOOK_URL ou ESTOQUE_ALERTA_EMPRESA_ID fica desligado) e outbox de WhatsApp da convocação de doadores (sem EVOLUTION_API_URL fica
  * desligado). O shutdown aguarda todos.
  */
 export function startJobs(): JobHandle[] {

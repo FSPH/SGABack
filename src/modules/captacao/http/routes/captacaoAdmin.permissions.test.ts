@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeAll, afterAll } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { Hono } from "hono";
 import { createPrismaMock } from "../../../../test/prismaMock.ts";
 
@@ -6,11 +6,11 @@ import { createPrismaMock } from "../../../../test/prismaMock.ts";
 // fica sem decisão de RBAC). Para cada rota: cada permissão que a alcança passa (nem 401 nem 403) e qualquer outra permissão do catálogo => 403.
 let perms: string[] = [];
 const prismaMock: any = createPrismaMock();
-vi.mock("../../infra/mysql/estoqueQuery.ts", () => ({ queryEstoque: vi.fn().mockResolvedValue([]) }));
-vi.mock("../../infra/mysql/estoqueParamsQuery.ts", () => ({
-  queryParams: vi.fn().mockResolvedValue([]),
-  getParamById: vi.fn().mockResolvedValue(null),
-  updateParam: vi.fn().mockResolvedValue(false),
+vi.mock("../../infra/hemovida/estoqueQuery.ts", () => ({ queryEstoque: vi.fn().mockResolvedValue([]), invalidateEstoqueCache: vi.fn() }));
+vi.mock("../../infra/hemovida/HemovidaEstoqueParamRepository.ts", () => ({
+  queryParamsPg: vi.fn().mockResolvedValue([]),
+  getParamByIdPg: vi.fn().mockResolvedValue(null),
+  updateParamPg: vi.fn().mockResolvedValue(false),
 }));
 vi.mock("../../../../platform/db/prisma.ts", () => ({ db: () => prismaMock }));
 vi.mock("../../../../platform/auth/authMiddleware.ts", async () => ({
@@ -21,10 +21,6 @@ vi.mock("../../infra/emailWorker.ts", () => ({ notifyEmailQueued: vi.fn() }));
 const router = (await import("./captacaoAdmin.ts")).default;
 const { errorHandler } = await import("../../../../platform/http/errorHandler.ts");
 const { CAPTACAO_PERMISSION: P } = await import("../../domain/permissions.ts");
-
-// fakeAuth usa empresaId: 1; o PATCH de parâmetros exige que a empresa coincida com ESTOQUE_PARAMS_EMPRESA_ID.
-beforeAll(() => { process.env.ESTOQUE_PARAMS_EMPRESA_ID = "1"; });
-afterAll(() => { delete process.env.ESTOQUE_PARAMS_EMPRESA_ID; });
 
 const app = new Hono();
 app.onError(errorHandler);

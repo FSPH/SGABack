@@ -3,14 +3,14 @@ import { Hono } from "hono";
 import type { AuthContext } from "../../../../platform/auth/authPort.ts";
 import { createPrismaMock } from "../../../../test/prismaMock.ts";
 
-vi.mock("../../infra/mysql/estoqueQuery.ts", () => ({ queryEstoque: vi.fn(async () => []) }));
+vi.mock("../../infra/hemovida/estoqueQuery.ts", () => ({ queryEstoque: vi.fn(async () => []) }));
 vi.mock("../../infra/hemovida/hemovidaQuery.ts", () => ({ queryDoadores: vi.fn(async () => []), invalidateCache: vi.fn() }));
 // Um único mock por teste: a composição real lê/grava nele e o teste confere que NADA foi gravado.
 let prismaMock: any = createPrismaMock();
 vi.mock("../../../../platform/db/prisma.ts", () => ({ db: () => prismaMock }));
 
 const { createHemovidaConvocacaoController, HemovidaConvocacaoController } = await import("./hemovidaConvocacaoController.ts");
-const { queryEstoque } = await import("../../infra/mysql/estoqueQuery.ts");
+const { queryEstoque } = await import("../../infra/hemovida/estoqueQuery.ts");
 const { setWhatsAppTransport } = await import("../../../../platform/whatsapp/whatsapp.ts");
 const { CaptacaoError } = await import("../../application/captacaoErrors.ts");
 const { MAX_DESTINATARIOS } = await import("../../domain/hemovidaConvocacao.ts");
@@ -227,7 +227,7 @@ describe("composição real", () => {
         const res = await post({ tipoSanguineo: "A+", modo: "TODOS" }, app(HemovidaConvocacaoController));
         expect(res.status).toBe(409);
         expect(await res.json()).toMatchObject({ code: "ESTOQUE_NAO_CRITICO", situacao: sit.toUpperCase() });
-        expect(queryEstoque).toHaveBeenCalledWith(true); // força leitura fresca, sem cache
+        expect(queryEstoque).toHaveBeenCalledWith(8, true); // faixas da empresa do token, leitura fresca (sem cache)
         nadaGravado();
       });
     });

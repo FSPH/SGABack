@@ -1,26 +1,29 @@
 import { TtlCache } from "../../../../platform/cache/TtlCache.ts";
 import type { EstoqueSanguineoRow } from "../../domain/estoque.ts";
 import { computeSituacao, normalizarRh } from "../../domain/estoque.ts";
-import { queryVwestoque } from "../hemovida/hemovidaEstoqueQuery.ts";
-import { queryParams } from "./estoqueParamsQuery.ts";
+import { queryVwestoque } from "./hemovidaEstoqueQuery.ts";
+import { queryParamsPg } from "./HemovidaEstoqueParamRepository.ts";
 
 const CACHE_MS = 5 * 60_000;
 const cache = new TtlCache<EstoqueSanguineoRow[]>(CACHE_MS);
-const CACHE_KEY = "estoque_sanguineo";
-const CACHE_OWNER_ID = 0;
+/** As bolsas (vwestoque) são as mesmas para todos; as faixas são por empresa => uma entrada por empresa (dona = a empresa). */
+const cacheKey = (empresaOperadoraId: number) => `estoque_sanguineo:${empresaOperadoraId}`;
 
-/** Invalida o cache do estoque (chamar após salvar tb_interface_params para refletir na hora). */
-export function invalidateEstoqueCache(): void {
-  cache.clear();
+/** Invalida o cache do estoque da empresa (após salvar os parâmetros, para refletir na hora); sem empresa, de todas. */
+export function invalidateEstoqueCache(empresaOperadoraId?: number): void {
+  if (empresaOperadoraId === undefined) cache.clear();
+  else cache.deleteOwner(empresaOperadoraId);
 }
 
-export async function queryEstoque(force = false): Promise<EstoqueSanguineoRow[]> {
+/** Estoque por tipo com a situação calculada pelas faixas DA EMPRESA (hemovida_estoque_param). */
+export async function queryEstoque(empresaOperadoraId: number, force = false): Promise<EstoqueSanguineoRow[]> {
+  const key = cacheKey(empresaOperadoraId);
   if (!force) {
-    const cached = cache.get(CACHE_KEY);
+    const cached = cache.get(key);
     if (cached) return cached;
   }
 
-  const [bolsas, params] = await Promise.all([queryVwestoque(), queryParams()]);
+  const [bolsas, params] = await Promise.all([queryVwestoque(), queryParamsPg(empresaOperadoraId)]);
 
   const paramsMap = new Map(params.map((p) => [`${p.grupoabo.trim()}${normalizarRh(p.fatorrh)}`, p]));
 
@@ -54,6 +57,6 @@ export async function queryEstoque(force = false): Promise<EstoqueSanguineoRow[]
     if (!bolsasMap.has(key)) rows.push(toRow(p.grupoabo.trim(), p.fatorrh, 0, null));
   }
 
-  cache.set(CACHE_KEY, CACHE_OWNER_ID, rows);
+  cache.set(key, empresaOperadoraId, rows);
   return rows;
 }

@@ -21,6 +21,9 @@ export const CAMPAIGN_INVITE_CREATE_AUDIT_ACTIONS = ["CREATE_CAMPAIGN_INVITE"] a
 /** Página de agendamento (migration 20261213000001_captacao_pagina_agendamento): só os NOMES dos campos alterados. */
 export const BOOKING_PAGE_AUDIT_ACTIONS = ["UPDATE_BOOKING_PAGE"] as const;
 
+/** Parâmetros das faixas de estoque (migration 20261222000001_hemovida_estoque_param): só id, tipo e NOMES dos campos alterados. */
+export const STOCK_PARAMS_AUDIT_ACTIONS = ["UPDATE_STOCK_PARAMS"] as const;
+
 /** Mesmo conjunto do lookup captacao_audit_actions (prisma/migrations: 20261205000001_normalizacao_dominios + 20261206000001_captacao_tipos_acao + 20261207000001_captacao_metas_personalizadas + 20261208000001_captacao_convite_campanha + 20261209000001_captacao_lgpd_agregados). */
 export const AUDIT_ACTIONS = [
   "LIST_APPOINTMENTS",
@@ -53,6 +56,7 @@ export const AUDIT_ACTIONS = [
   ...CAMPAIGN_INVITE_AUDIT_ACTIONS,
   ...CAMPAIGN_INVITE_CREATE_AUDIT_ACTIONS,
   ...BOOKING_PAGE_AUDIT_ACTIONS,
+  ...STOCK_PARAMS_AUDIT_ACTIONS,
 ] as const;
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
 

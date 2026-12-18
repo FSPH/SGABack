@@ -118,9 +118,12 @@ captacaoAdmin.post("/emails/:id/reenviar", perm(P.AGENDAMENTOS_GERIR), requireNu
 // /exportar.csv deve vir ANTES de /:id para não ser capturado pelo param.
 captacaoAdmin.get("/hemovida/estoque", perm(P.AGENDAMENTOS_GERIR), hemovida.getEstoque);
 captacaoAdmin.get("/hemovida/estoque/criticos", perm(P.AGENDAMENTOS_GERIR), hemovida.getEstoqueCriticos);
-/** Parâmetros das faixas de estoque (tb_interface_params, 8 linhas fixas): leitura e UPDATE parcial, nunca INSERT/DELETE. */
+/**
+ * Parâmetros das faixas de estoque DA EMPRESA (hemovida_estoque_param, 8 linhas semeadas no 1º acesso): leitura e UPDATE parcial.
+ * O módulo comercial da Captação já corta estas rotas (a permissão é intersectada com os entitlements). O id é validado no controller.
+ */
 captacaoAdmin.get("/hemovida/params", perm(P.AGENDAMENTOS_GERIR), hemovida.getParams);
-captacaoAdmin.patch("/hemovida/params/:id", perm(P.AGENDAMENTOS_GERIR), requireNumericId, hemovida.patchParam);
+captacaoAdmin.patch("/hemovida/params/:id", perm(P.AGENDAMENTOS_GERIR), hemovida.patchParam);
 captacaoAdmin.get("/hemovida/doadores/exportar.csv", perm(P.AGENDAMENTOS_GERIR), hemovida.exportCsv);
 captacaoAdmin.get("/hemovida/doadores", perm(P.AGENDAMENTOS_GERIR), hemovida.listDonors);
 captacaoAdmin.put("/hemovida/doadores/:id/telefone", perm(P.AGENDAMENTOS_GERIR), hemovida.updatePhone);

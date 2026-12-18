@@ -75,6 +75,7 @@ export const TENANT_SCOPE: Readonly<Record<string, TenantScopeEntry>> = {
   HemovidaContato: direct,
   HemovidaConvocacao: direct,
   HemovidaConvocacaoEnvio: direct,
+  HemovidaEstoqueParam: direct,
   // Identidade (acesso de login/refresh é por dbUnscoped; dentro de uma empresa vale o filtro)
   User: direct,
   Role: direct,
