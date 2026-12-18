@@ -125,7 +125,7 @@ describe("sendTest", () => {
     setWhatsAppTransport({ send: vi.fn(async () => { throw Object.assign(new Error("5582999998888 rejeitado"), { code: "ECONNRESET" }); }) });
     await expect(svc.sendTest({ telefone: "123" }, actor)).rejects.toMatchObject({ status: 400 });
     const err = await svc.sendTest({ telefone: "82999998888" }, actor).catch((e) => e);
-    expect(err).toMatchObject({ status: 502, code: "SEND_FAILED", extra: { details: { reason: "ECONNRESET" } } });
+    expect(err).toMatchObject({ status: 502, code: "SEND_FAILED", extra: { reason: "ECONNRESET" } });
     expect(JSON.stringify(err)).not.toContain("5582999998888");
   });
 });

@@ -149,7 +149,7 @@ export async function sendTest(body: unknown, actor: Actor): Promise<{ sent: tru
     await transport.send({ to, text: `[TESTE] ${text}` });
   } catch (err) {
     console.warn(`[notificacaoWhatsapp] falha na mensagem de teste: ${safeErrorCode(err, "SEND_ERROR")}`);
-    throw new CaptacaoError(502, "SEND_FAILED", "Não foi possível enviar a mensagem de teste", undefined, { details: { reason: safeErrorCode(err, "SEND_ERROR") } });
+    throw new CaptacaoError(502, "SEND_FAILED", "Não foi possível enviar a mensagem de teste", undefined, { reason: safeErrorCode(err, "SEND_ERROR") });
   }
   return { sent: true };
 }
