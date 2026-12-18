@@ -137,6 +137,15 @@ export class CaptacaoNotificacaoOutboxModel {
     });
   }
 
+  /** Já existe aviso de estoque crítico (na fila, em envio ou enviado) criado desde `since`? Falhos não contam. */
+  static async hasRecentEstoqueAviso(since: Date): Promise<boolean> {
+    const row = await db().captacaoNotificacaoOutbox.findFirst({
+      where: { kind: "ESTOQUE_CRITICO", status: { in: ["PENDING", "SENDING", "SENT"] }, createdAt: { gte: since } },
+      select: { id: true },
+    });
+    return row !== null;
+  }
+
   /** Enviados desde `since` + em envio agora (teto/hora da empresa). */
   static countSentOrSendingSince(since: Date) {
     return db().captacaoNotificacaoOutbox.count({ where: { OR: [{ status: "SENT", sentAt: { gte: since } }, { status: "SENDING" }] } });

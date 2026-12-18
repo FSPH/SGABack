@@ -33,15 +33,20 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 
 describe("EmailEstoqueNotifier", () => {
-  it("enfileira uma linha por destinatário e por evento (renderizado, destinatário mascarado)", async () => {
+  it("vários tipos no lote: UM e-mail por destinatário com todos os tipos (destinatário mascarado)", async () => {
     models.config.find.mockResolvedValue(cfg());
     models.dest.activeEmails.mockResolvedValue(["ana@fundacao.org", "bob@fundacao.org"]);
     await new EmailEstoqueNotifier(empresas([1]), () => true).notificar([evento(), evento({ tipoSanguineo: "A+" })]);
     const items = models.outbox.enqueueMany.mock.calls[0][0];
-    expect(items).toHaveLength(4);
+    expect(items).toHaveLength(2);
     expect(items[0]).toMatchObject({ kind: "ESTOQUE_CRITICO", toEmail: "ana@fundacao.org", toMasked: "a***@fundacao.org" });
-    expect(items[0].subject).toContain("O-");
-    expect(items[2].subject).toContain("A+");
+    expect(items[1]).toMatchObject({ toEmail: "bob@fundacao.org", toMasked: "b***@fundacao.org" });
+    for (const i of items) {
+      expect(i.subject).toContain("A+, O-");
+      expect(i.text).toContain("tipo A+");
+      expect(i.text).toContain("tipo O-");
+    }
+    expect(items[0].subject).toBe(items[1].subject);
   });
 
   it("desabilitado, sem configuração ou sem destinatários: não enfileira e não falha", async () => {

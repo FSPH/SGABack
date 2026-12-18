@@ -14,6 +14,8 @@ beforeEach(() => {
     ler: async () => [row("O", "n", 8, "CRITICO"), row("A", "p", 70, "IDEAL"), row("B", "n", 4, "EMERGENCIA"), row("AB", "p", 20, "ALERTA")],
     nivel: () => "CRITICO",
     enfileirar: vi.fn(async (e: unknown[]) => e.length * 3),
+    jaAvisadoDesde: vi.fn(async () => false),
+    janelaMs: () => 6 * 3_600_000,
   };
 });
 
@@ -27,6 +29,12 @@ describe("avisarCriticosAoLigar", () => {
   it("nível EMERGENCIA: só os de emergência", async () => {
     await avisarCriticosAoLigar(now, { ...deps, nivel: () => "EMERGENCIA" });
     expect((deps.enfileirar.mock.calls[0]![0] as unknown[]).length).toBe(1);
+  });
+  it("já há aviso de estoque recente (fila/enviado) => não duplica; consulta a janela de 6 h", async () => {
+    const jaAvisadoDesde = vi.fn(async () => true);
+    expect(await avisarCriticosAoLigar(now, { ...deps, jaAvisadoDesde })).toBe(0);
+    expect(deps.enfileirar).not.toHaveBeenCalled();
+    expect(jaAvisadoDesde).toHaveBeenCalledWith(new Date(now.getTime() - 6 * 3_600_000));
   });
   it("nada crítico, sem SMTP ou estoque vazio => não enfileira", async () => {
     expect(await avisarCriticosAoLigar(now, { ...deps, ler: async () => [row("A", "p", 70, "IDEAL")] })).toBe(0);
