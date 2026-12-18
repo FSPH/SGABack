@@ -8,6 +8,8 @@ import { createVerificarEstoque } from "./application/estoqueAlerta.ts";
 import { startRetentionJob } from "./infra/captacaoRetention.ts";
 import { startEmailWorker } from "./infra/emailWorker.ts";
 import { startNotificacaoInternaWorker } from "./infra/notificacaoInternaWorker.ts";
+import { startNotificacaoWhatsappWorker } from "./infra/notificacaoWhatsappWorker.ts";
+import { WhatsappEstoqueNotifier } from "./infra/estoqueAlertaWhatsapp.ts";
 import { EmailEstoqueNotifier } from "./infra/estoqueAlertaEmail.ts";
 import { isMailerEnabled } from "../../platform/mail/mailer.ts";
 import { createAlertaEstadoMemoria } from "./infra/alertaEstadoMemoria.ts";
@@ -15,7 +17,7 @@ import { WebhookEstoqueNotifier } from "./infra/estoqueAlertaWebhook.ts";
 import { startEstoqueAlertaJob } from "./infra/estoqueAlertaJob.ts";
 import { queryEstoque } from "./infra/hemovida/estoqueQuery.ts";
 import { startConvocacaoWorker } from "./infra/hemovida/convocacaoWorker.ts";
-import { getWhatsAppTransport } from "../../platform/whatsapp/whatsapp.ts";
+import { getWhatsAppTransport, isWhatsAppEnabled } from "../../platform/whatsapp/whatsapp.ts";
 import { runWithTenant } from "../../platform/tenant/tenantContext.ts";
 import captacaoAdmin from "./http/routes/captacaoAdmin.ts";
 import captacaoPublic from "./http/routes/captacaoPublic.ts";
@@ -52,10 +54,11 @@ function startEstoqueAlerta(): JobHandle {
   }
   const empresaId = cfg.empresaId;
   // Destinos: webhook (env) e e-mail interno (configuração por empresa no banco; só enfileira onde estiver habilitado).
-  // O e-mail só entra se o SMTP do sistema existir; sem webhook nem SMTP o job fica desligado.
+  // E-mail só entra se o SMTP do sistema existir e WhatsApp só se a Evolution estiver configurada no env; sem nenhum destino o job fica desligado.
   const notifiers = [
     ...(cfg.webhookUrl ? [new WebhookEstoqueNotifier({ url: cfg.webhookUrl, secret: cfg.webhookSecret })] : []),
     ...(isMailerEnabled() ? [new EmailEstoqueNotifier()] : []),
+    ...(isWhatsAppEnabled() ? [new WhatsappEstoqueNotifier()] : []),
   ];
   const verificar = createVerificarEstoque({
     reader: { ler: () => runWithTenant(empresaId, () => queryEstoque(empresaId, true)) },
@@ -69,15 +72,16 @@ function startEstoqueAlerta(): JobHandle {
 }
 
 /**
- * Envio do outbox de e-mail e dos avisos internos (sem SMTP_HOST ficam desligados), retenção/LGPD diária, alerta de estoque
- * crítico (desligado sem ESTOQUE_ALERTA_WEBHOOK_URL e sem SMTP) e outbox de WhatsApp da convocação de doadores (sem
+ * Envio do outbox de e-mail e dos avisos internos por e-mail (sem SMTP_HOST) e por WhatsApp (sem EVOLUTION_API_URL; ficam desligados), retenção/LGPD diária, alerta de estoque
+ * crítico (desligado sem ESTOQUE_ALERTA_WEBHOOK_URL, sem SMTP e sem Evolution) e outbox de WhatsApp da convocação de doadores (sem
  * EVOLUTION_API_URL fica desligado). O shutdown aguarda todos.
  */
 export function startJobs(): JobHandle[] {
   const emailWorker = startEmailWorker();
   const notificacaoWorker = startNotificacaoInternaWorker();
+  const notificacaoWhatsappWorker = startNotificacaoWhatsappWorker();
   const retentionJob = startRetentionJob();
   const estoqueAlertaJob = startEstoqueAlerta();
   const convocacaoWorker = startConvocacaoWorker({ transport: getWhatsAppTransport() });
-  return [emailWorker, notificacaoWorker, retentionJob, estoqueAlertaJob, convocacaoWorker];
+  return [emailWorker, notificacaoWorker, notificacaoWhatsappWorker, retentionJob, estoqueAlertaJob, convocacaoWorker];
 }

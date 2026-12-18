@@ -92,6 +92,13 @@ for (const key of [
   const [method, path] = key.split(" ");
   EXPECTED[`${method} /notificacoes-internas${path}`] = only(P.NOTIFICACOES_GERIR);
 }
+for (const key of [
+  "GET /status", "GET /config", "PUT /config", "GET /destinatarios", "POST /destinatarios", "POST /destinatarios/importar-csv",
+  "PATCH /destinatarios/:id", "DELETE /destinatarios/:id", "POST /teste", "GET /historico", "POST /historico/:id/reenviar",
+]) {
+  const [method, path] = key.split(" ");
+  EXPECTED[`${method} /notificacoes-internas/whatsapp${path}`] = only(P.NOTIFICACOES_GERIR);
+}
 EXPECTED["GET /pagina"] = only(P.PAGINA_GERIR);
 EXPECTED["PUT /pagina"] = only(P.PAGINA_GERIR);
 
