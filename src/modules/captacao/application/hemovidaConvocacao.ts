@@ -28,6 +28,8 @@ export type ConvocarDeps = {
   cooldownDias: () => number;
   /** false => 503 (sem Evolution configurada, nada seria enviado). */
   whatsappHabilitado: () => boolean;
+  /** DDD que vai na frente da fila (vazio = sem prioridade). */
+  dddPrioritario?: () => string;
   /** HEMOVIDA_DEMO=1 => 409: dados fictícios nunca geram mensagem real. */
   demo: () => boolean;
 };
@@ -78,6 +80,7 @@ export function createConvocar(deps: ConvocarDeps): (input: ConvocarInput) => Pr
       todos: input.modo === "TODOS",
       registros: input.registros,
       convocadosRecente: recentes,
+      dddPrioritario: deps.dddPrioritario?.() ?? "",
     });
     if (selecao.destinatarios.length === 0) {
       throw new CaptacaoError(422, "SEM_DESTINATARIOS", "Nenhum doador elegível para esta convocação", undefined, {
