@@ -1,5 +1,6 @@
 import type { HemovidaDoacaoRow, HemovidaDoadorDto, HemovidaSituacao } from "../domain/hemovida.ts";
 import { normalizarTelefone } from "../domain/telefone.ts";
+import { normalizarRh } from "../domain/estoque.ts";
 import { queryDoadores } from "../infra/hemovida/hemovidaQuery.ts";
 import { getAjustesTelefone, getContatos } from "../infra/hemovida/hemovidaAjustes.ts";
 
@@ -9,11 +10,16 @@ function toIso(d: Date | null | undefined): string | null {
   return d ? d.toISOString().slice(0, 10) : null;
 }
 
+/**
+ * `normalizarRh` (mesma usada no estoque de bolsas) aceita as variantes reais do legado
+ * ("P"/"N", "POS"/"NEG", "+"/"-"); o antigo `r === 'NEG' ? '-' : '+'` só reconhecia "NEG" exato e
+ * classificava qualquer outra grafia de Rh negativo como positivo, escondendo esses doadores do
+ * filtro por tipo (ex.: convocação nunca encontrava ninguém para A-/B-/AB-/O-).
+ */
 function tipoSanguineo(abo: string | null, rh: string | null): string {
   const a = (abo ?? '').trim().toUpperCase();
-  const r = (rh ?? '').trim().toUpperCase();
   if (!a) return '';
-  const sinal = r === 'NEG' ? '-' : '+';
+  const sinal = normalizarRh(rh ?? '') === '-' ? '-' : '+';
   return `${a}${sinal}`;
 }
 
