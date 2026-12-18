@@ -1280,11 +1280,13 @@ model CaptacaoNotificacaoConfig {
 }
 
 /// Destinatário interno do aviso (e-mail em minúsculas, único por empresa). source: USER | MANUAL | CSV. optOut = não recebe.
+/// `nome` (opcional, até 120 caracteres): o e-mail abre com "Olá, <nome>!". Dado pessoal: nunca vai para log nem auditoria.
 model CaptacaoNotificacaoDestinatario {
   id                 Int              @id @default(autoincrement())
   empresaOperadoraId Int              @map("empresa_operadora_id")
   empresaOperadora   EmpresaOperadora @relation(fields: [empresaOperadoraId], references: [id], onDelete: Restrict)
   email              String
+  nome               String?
   source             String
   optOut             Boolean          @default(false) @map("opt_out")
   createdAt          DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)

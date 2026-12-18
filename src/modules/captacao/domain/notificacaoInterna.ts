@@ -92,7 +92,31 @@ export type RecipientSource = (typeof RECIPIENT_SOURCES)[number];
 
 export const NotificacaoEmailSchema = EmailSchema;
 
-export const AddRecipientsSchema = z.object({ emails: z.array(z.string().max(320)).min(1).max(200) }).strict();
+/** Tamanho máximo do nome do destinatário (depois de normalizado). */
+export const NOME_MAX = 120;
+
+/** Nome para o "Olá, <nome>!": sem caracteres de controle/quebras de linha, espaços colapsados, no máximo NOME_MAX; vazio => null. */
+export function normalizeNome(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  // eslint-disable-next-line no-control-regex
+  const s = raw.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, " ").replace(/\s+/g, " ").trim().slice(0, NOME_MAX).trim();
+  return s === "" ? null : s;
+}
+
+/** Destinatário já normalizado (e-mail válido em minúsculas; nome opcional). */
+export type RecipientInput = { email: string; nome: string | null };
+
+const RecipientEntrySchema = z.union([
+  z.string().max(320),
+  z.object({ email: z.string().max(320), nome: z.string().max(500).nullish() }).strict(),
+]);
+/** `emails`: texto simples (compatível) ou `{ email, nome? }`. */
+export const AddRecipientsSchema = z.object({ emails: z.array(RecipientEntrySchema).min(1).max(200) }).strict();
+/** PATCH de um destinatário: opt-out e/ou nome (null/vazio limpa o nome). */
+export const UpdateRecipientSchema = z
+  .object({ optOut: z.boolean().optional(), nome: z.string().max(500).nullable().optional() })
+  .strict()
+  .refine((v) => v.optOut !== undefined || v.nome !== undefined, { message: "Informe optOut e/ou nome" });
 export const ImportUsersSchema = z.object({ somenteAdmins: z.boolean().default(false) }).strict();
 export const SendTestSchema = z.object({ email: z.string().max(320) }).strict();
 
@@ -121,6 +145,8 @@ export type CsvRejected = { line: number; reason: "INVALID_EMAIL" | "TOO_MANY_RO
 export type CsvParseResult = {
   /** E-mails válidos, únicos (sem diferenciar maiúsculas), na ordem do arquivo. */
   accepted: string[];
+  /** Nome informado na linha do e-mail aceito (e-mail -> nome); só tem entrada quando a linha trouxe um nome. */
+  nomes: Map<string, string>;
   /** Linhas cujo e-mail já apareceu antes no arquivo. */
   duplicates: number[];
   rejected: CsvRejected[];
@@ -128,6 +154,7 @@ export type CsvParseResult = {
 };
 
 const HEADER_NAMES = new Set(["email", "e-mail", "emails", "e-mails", "mail", "correio"]);
+const NAME_HEADER_NAMES = new Set(["nome", "name", "nome completo", "contato"]);
 
 /** Separador: o que mais aparece na 1ª linha não vazia entre `;` `,` e tab (padrão `,`). */
 function detectSeparator(line: string): string {
@@ -156,12 +183,13 @@ function splitCsvLine(line: string, sep: string): string[] {
 }
 
 /**
- * Lê um CSV de e-mails: BOM ignorado, separador `,` `;` ou tab, cabeçalho opcional (coluna "email"; sem cabeçalho usa a 1ª coluna),
+ * Lê um CSV de e-mails: BOM ignorado, separador `,` `;` ou tab, cabeçalho opcional (coluna "email" e, se houver, "nome"; sem cabeçalho
+ * usa a 1ª coluna como e-mail e a 2ª, se existir, como nome),
  * linhas vazias ignoradas. Duplicados (case-insensitive) e inválidos NÃO entram em `accepted`; o número da linha é o do arquivo (1-based).
  */
 export function parseRecipientsCsv(content: string, maxRows = CSV_MAX_ROWS): CsvParseResult {
   const lines = (content.charCodeAt(0) === 0xfeff ? content.slice(1) : content).split(/\r\n|\r|\n/);
-  const result: CsvParseResult = { accepted: [], duplicates: [], rejected: [], totalLines: 0 };
+  const result: CsvParseResult = { accepted: [], nomes: new Map(), duplicates: [], rejected: [], totalLines: 0 };
   const first = lines.find((l) => l.trim() !== "");
   if (first === undefined) return result;
   const sep = detectSeparator(first);
@@ -169,6 +197,7 @@ export function parseRecipientsCsv(content: string, maxRows = CSV_MAX_ROWS): Csv
   const headerIdx = headerCells.findIndex((c) => HEADER_NAMES.has(c));
   const hasHeader = headerIdx >= 0;
   const column = hasHeader ? headerIdx : 0;
+  const nameIdx = hasHeader ? headerCells.findIndex((c) => NAME_HEADER_NAMES.has(c)) : 1;
   const headerLine = hasHeader ? lines.indexOf(first) : -1;
   const seen = new Set<string>();
   for (let i = 0; i < lines.length; i++) {
@@ -179,12 +208,15 @@ export function parseRecipientsCsv(content: string, maxRows = CSV_MAX_ROWS): Csv
       result.rejected.push({ line, reason: "TOO_MANY_ROWS" });
       continue;
     }
-    const email = normalizeEmail(splitCsvLine(lines[i], sep)[column] ?? "");
+    const cells = splitCsvLine(lines[i], sep);
+    const email = normalizeEmail(cells[column] ?? "");
     if (!email) result.rejected.push({ line, reason: "INVALID_EMAIL" });
     else if (seen.has(email)) result.duplicates.push(line);
     else {
       seen.add(email);
       result.accepted.push(email);
+      const nome = nameIdx >= 0 ? normalizeNome(cells[nameIdx]) : null;
+      if (nome && !nome.includes("@")) result.nomes.set(email, nome); // 2ª coluna com outro e-mail não é nome
     }
   }
   return result;
