@@ -77,6 +77,11 @@ services:
       HEMOVIDA_CONVOCACAO_AUTO: ${HEMOVIDA_CONVOCACAO_AUTO:-0}
       HEMOVIDA_CONVOCACAO_DDD_PRIORITARIO: ${HEMOVIDA_CONVOCACAO_DDD_PRIORITARIO:-79}
 
+      # Evolution API (WhatsApp): sem estas variáveis a tela Notificações do Sistema mostra "Evolution não configurada"
+      EVOLUTION_API_URL: ${EVOLUTION_API_URL:-}
+      EVOLUTION_API_KEY: ${EVOLUTION_API_KEY:-}
+      EVOLUTION_INSTANCE_NAME: ${EVOLUTION_INSTANCE_NAME:-}
+
       # E-mail
       SMTP_HOST: ${SMTP_HOST:-}
       SMTP_PORT: ${SMTP_PORT:-}
