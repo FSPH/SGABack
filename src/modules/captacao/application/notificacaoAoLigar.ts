@@ -9,7 +9,8 @@ import { isMailerEnabled } from "../../../platform/mail/mailer.ts";
 import { agregarPorTipo, parseSituacao, type EstoqueSanguineoRow, type SituacaoEstoque } from "../domain/estoque.ts";
 import { detectarCriticos, eventoDe, type EstoqueCriticoEvent } from "../domain/estoqueAlerta.ts";
 import { enfileirarParaEmpresa } from "../infra/estoqueAlertaEmail.ts";
-import { queryEstoque } from "../infra/mysql/estoqueQuery.ts";
+import { queryEstoque } from "../infra/hemovida/estoqueQuery.ts";
+import { currentEmpresaId } from "../../../platform/tenant/tenantContext.ts";
 import { estoqueAlertaConfig } from "./captacaoConfig.ts";
 
 export type AoLigarDeps = {
@@ -21,7 +22,7 @@ export type AoLigarDeps = {
 
 const defaultDeps: AoLigarDeps = {
   mailerAtivo: isMailerEnabled,
-  ler: () => queryEstoque(true),
+  ler: () => queryEstoque(currentEmpresaId(), true),
   nivel: () => estoqueAlertaConfig().nivel,
   enfileirar: enfileirarParaEmpresa,
 };
