@@ -3,6 +3,7 @@ import { z } from "zod";
 import type { AuthContext } from "../../../../platform/auth/authPort.ts";
 import { getDonors } from "../../application/hemovidaDonors.ts";
 import type { HemovidaDoadorDto, HemovidaSituacao, TelefoneStatus } from "../../domain/hemovida.ts";
+import { BLOOD_TYPES } from "../../domain/captacaoCampanha.ts";
 import {
   upsertAjusteTelefone,
   deleteAjusteTelefone,
@@ -27,7 +28,8 @@ function applyFilters(all: HemovidaDoadorDto[], c: Context): HemovidaDoadorDto[]
   const situacao = c.req.query("situacao") ?? '';
   const telStatus = c.req.query("telStatus") ?? '';
   const telGroup = c.req.query("telGroup") ?? '';
-  const tipo = c.req.query("tipo") ?? '';
+  const tiposRaw = (c.req.query("tipo") ?? '').split(',').map(s => s.trim().toUpperCase()).filter(Boolean);
+  const tipos = [...new Set(tiposRaw.filter(t => (BLOOD_TYPES as readonly string[]).includes(t)))];
   const search = (c.req.query("search") ?? '').toLowerCase().trim();
   const hideContacted = c.req.query("hideContacted") === '1';
   const onlyContacted = c.req.query("onlyContacted") === '1';
@@ -39,7 +41,7 @@ function applyFilters(all: HemovidaDoadorDto[], c: Context): HemovidaDoadorDto[]
     if (telGroup === 'prontos' && !d.whatsapp) return false;
     if (telGroup === 'ajuste' && d.whatsapp) return false;
     if (!telGroup && telStatus && d.telefoneStatus !== (telStatus as TelefoneStatus)) return false;
-    if (tipo && d.tipoSanguineo !== tipo) return false;
+    if (tipos.length > 0 && !tipos.includes(d.tipoSanguineo)) return false;
     if (rhNeg && !d.tipoSanguineo.includes('-')) return false;
     if (hideContacted && d.contatado) return false;
     if (onlyContacted && !d.contatado) return false;
@@ -121,7 +123,8 @@ export const HemovidaController = {
     const filtered = applyFilters(all, c);
     const total = filtered.length;
     const totalPages = Math.ceil(total / pageSize) || 1;
-    const data = filtered.slice(page * pageSize, (page + 1) * pageSize);
+    const sorted = [...filtered].sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
+    const data = sorted.slice(page * pageSize, (page + 1) * pageSize);
 
     return c.json({ data, total, page, pageSize, totalPages, counts });
   }),
