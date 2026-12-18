@@ -35,8 +35,11 @@ function compose(subjectFilled: string, text: string): EmailContent {
   return { subject, text: `${text}\n\n--\n${FOOTER}`, html };
 }
 
-export function renderNotificacao(template: NotificacaoTemplate, values: NotificacaoValues): EmailContent {
-  return compose(fillNotificacaoTemplate(template.subject, values), fillNotificacaoTemplate(template.body, values));
+/** Abertura personalizada: só quando o destinatário tem nome cadastrado (sem nome, o e-mail segue como antes). */
+const comSaudacao = (corpo: string, nome: string | null | undefined): string => (nome ? `Olá, ${nome}!\n\n${corpo}` : corpo);
+
+export function renderNotificacao(template: NotificacaoTemplate, values: NotificacaoValues, nome?: string | null): EmailContent {
+  return compose(fillNotificacaoTemplate(template.subject, values), comSaudacao(fillNotificacaoTemplate(template.body, values), nome));
 }
 
 const SEPARADOR = "\n\n----------------------------------------\n\n";
@@ -44,17 +47,17 @@ const SEPARADOR = "\n\n----------------------------------------\n\n";
 /**
  * UM e-mail para vários tipos sanguíneos: o corpo do modelo é repetido uma vez por tipo (mais grave primeiro), separado por uma linha;
  * no assunto, {{tipoSanguineo}} lista todos os tipos ("O-, B-") e {{situacao}} as situações distintas, da pior para a melhor.
- * Com um único evento é idêntico a renderNotificacao.
+ * Com um único evento é idêntico a renderNotificacao. Com `nome`, o e-mail abre UMA vez com "Olá, <nome>!" (antes dos blocos).
  */
-export function renderEventos(template: NotificacaoTemplate, events: EstoqueCriticoEvent[], timeZone: string): EmailContent {
+export function renderEventos(template: NotificacaoTemplate, events: EstoqueCriticoEvent[], timeZone: string, nome?: string | null): EmailContent {
   const ordenados = [...events].sort((a, b) => severidade(a.situacao) - severidade(b.situacao) || a.tipoSanguineo.localeCompare(b.tipoSanguineo, "pt-BR"));
   if (ordenados.length === 0) throw new Error("renderEventos sem eventos");
   const [primeiro] = ordenados;
-  if (ordenados.length === 1) return renderNotificacao(template, valuesOf(primeiro!, timeZone));
+  if (ordenados.length === 1) return renderNotificacao(template, valuesOf(primeiro!, timeZone), nome);
   const situacoes = [...new Set(ordenados.map((e) => valuesOf(e, timeZone).situacao))].join(" / ");
   const assunto: NotificacaoValues = { ...valuesOf(primeiro!, timeZone), tipoSanguineo: ordenados.map((e) => e.tipoSanguineo).join(", "), situacao: situacoes };
   const corpo = ordenados.map((e) => fillNotificacaoTemplate(template.body, valuesOf(e, timeZone))).join(SEPARADOR);
-  return compose(fillNotificacaoTemplate(template.subject, assunto), corpo);
+  return compose(fillNotificacaoTemplate(template.subject, assunto), comSaudacao(corpo, nome));
 }
 
 /** Dados fictícios para o e-mail de teste. */

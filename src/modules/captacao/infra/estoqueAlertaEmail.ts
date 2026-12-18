@@ -39,12 +39,13 @@ export async function enfileirarParaEmpresa(eventos: EstoqueCriticoEvent[]): Pro
   if (eventos.length === 0) return 0;
   const config = await CaptacaoNotificacaoConfigModel.find();
   if (!config?.enabled) return 0;
-  const emails = await CaptacaoNotificacaoDestinatarioModel.activeEmails();
-  if (emails.length === 0) return 0;
-  const content = renderEventos(config, eventos, config.timezone);
-  const items: NewNotificacao[] = emails.map((email) => ({
-    kind: "ESTOQUE_CRITICO", toEmail: email, toMasked: maskEmail(email), subject: content.subject, text: content.text, html: content.html,
-  }));
+  const recipients = await CaptacaoNotificacaoDestinatarioModel.activeRecipients();
+  if (recipients.length === 0) return 0;
+  // Um e-mail por destinatário; o conteúdo é montado por pessoa só por causa da saudação com o nome.
+  const items: NewNotificacao[] = recipients.map(({ email, nome }) => {
+    const content = renderEventos(config, eventos, config.timezone, nome);
+    return { kind: "ESTOQUE_CRITICO", toEmail: email, toMasked: maskEmail(email), subject: content.subject, text: content.text, html: content.html };
+  });
   return (await CaptacaoNotificacaoOutboxModel.enqueueMany(items)).count;
 }
 

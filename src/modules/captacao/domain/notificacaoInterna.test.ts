@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
-  NOTIFICACAO_CONFIG_DEFAULTS, NotificacaoConfigInputSchema, changedConfigFields, fillNotificacaoTemplate, isWithinWindow, maskEmail,
-  normalizeEmail, parseRecipientsCsv, randomDelayMs, sendBudget, unknownNotificacaoVars,
+  AddRecipientsSchema, NOME_MAX, NOTIFICACAO_CONFIG_DEFAULTS, NotificacaoConfigInputSchema, UpdateRecipientSchema, changedConfigFields, fillNotificacaoTemplate, isWithinWindow, maskEmail,
+  normalizeEmail, normalizeNome, parseRecipientsCsv, randomDelayMs, sendBudget, unknownNotificacaoVars,
 } from "./notificacaoInterna.ts";
 
 const valid = { ...NOTIFICACAO_CONFIG_DEFAULTS, enabled: true };
@@ -72,7 +72,7 @@ describe("parseRecipientsCsv", () => {
     expect(r.rejected).toEqual([]);
   });
   it("vazio", () => {
-    expect(parseRecipientsCsv("")).toEqual({ accepted: [], duplicates: [], rejected: [], totalLines: 0 });
+    expect(parseRecipientsCsv("")).toEqual({ accepted: [], nomes: new Map(), duplicates: [], rejected: [], totalLines: 0 });
     expect(parseRecipientsCsv("\n  \n").totalLines).toBe(0);
     expect(parseRecipientsCsv("email\n").totalLines).toBe(0);
   });
@@ -80,6 +80,35 @@ describe("parseRecipientsCsv", () => {
     const r = parseRecipientsCsv("a@x.com\nb@x.com\nc@x.com", 2);
     expect(r.accepted).toEqual(["a@x.com", "b@x.com"]);
     expect(r.rejected).toEqual([{ line: 3, reason: "TOO_MANY_ROWS" }]);
+  });
+});
+
+describe("nome do destinatário", () => {
+  it("normalizeNome: espaços, controle, tamanho; vazio e não-texto => null", () => {
+    expect(normalizeNome("  Maria   da\tSilva\n")).toBe("Maria da Silva");
+    expect(normalizeNome("   ")).toBeNull();
+    expect(normalizeNome(null)).toBeNull();
+    expect(normalizeNome(42)).toBeNull();
+    expect(normalizeNome("x".repeat(500))).toHaveLength(NOME_MAX);
+  });
+  it("CSV com cabeçalho nome/email em qualquer ordem, e sem cabeçalho (2ª coluna é o nome)", () => {
+    const a = parseRecipientsCsv("Nome;E-mail\nAna Souza;ana@x.com\n;bob@x.com\n");
+    expect(a.accepted).toEqual(["ana@x.com", "bob@x.com"]);
+    expect([...a.nomes]).toEqual([["ana@x.com", "Ana Souza"]]);
+    const b = parseRecipientsCsv('ana@x.com,"Souza, Ana"\nbob@x.com\ncy@x.com,dy@x.com');
+    expect([...b.nomes]).toEqual([["ana@x.com", "Souza, Ana"]]);
+  });
+  it("o nome da 1ª ocorrência vale; repetido não sobrescreve", () => {
+    const r = parseRecipientsCsv("email,nome\na@x.com,Primeiro\nA@x.com,Segundo");
+    expect(r.nomes.get("a@x.com")).toBe("Primeiro");
+    expect(r.duplicates).toEqual([3]);
+  });
+  it("AddRecipientsSchema aceita texto e objeto; UpdateRecipientSchema exige optOut ou nome", () => {
+    expect(AddRecipientsSchema.safeParse({ emails: ["a@x.com", { email: "b@x.com", nome: "B" }, { email: "c@x.com" }] }).success).toBe(true);
+    expect(AddRecipientsSchema.safeParse({ emails: [{ email: "b@x.com", extra: 1 }] }).success).toBe(false);
+    expect(UpdateRecipientSchema.safeParse({}).success).toBe(false);
+    expect(UpdateRecipientSchema.safeParse({ nome: null }).success).toBe(true);
+    expect(UpdateRecipientSchema.safeParse({ optOut: true, nome: "Ana" }).success).toBe(true);
   });
 });
 
