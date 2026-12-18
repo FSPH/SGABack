@@ -51,7 +51,7 @@ describe("getStatus", () => {
 describe("updateConfig", () => {
   it("valida (400 com campos; variável desconhecida), grava e audita só os NOMES dos campos alterados", async () => {
     await expect(svc.updateConfig({ ...WHATSAPP_CONFIG_DEFAULTS, batchSize: 101 }, actor)).rejects.toMatchObject({ status: 400, fields: { batchSize: expect.any(String) } });
-    await expect(svc.updateConfig({ ...WHATSAPP_CONFIG_DEFAULTS, body: "Oi {{nome}}" }, actor)).rejects.toMatchObject({ status: 400, fields: { body: expect.any(String) } });
+    await expect(svc.updateConfig({ ...WHATSAPP_CONFIG_DEFAULTS, body: "Oi {{apelido}}" }, actor)).rejects.toMatchObject({ status: 400, fields: { body: expect.any(String) } });
     await svc.updateConfig({ ...WHATSAPP_CONFIG_DEFAULTS, enabled: true }, actor);
     expect(m.config.save).toHaveBeenCalledTimes(1);
     expect(m.audit).toHaveBeenCalledWith("UPDATE_WHATSAPP_NOTIFICATION_CONFIG", 7, actor.now, [{ details: { fields: ["enabled"] } }], expect.anything());

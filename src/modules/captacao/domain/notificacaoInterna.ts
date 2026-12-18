@@ -7,7 +7,7 @@ import { z } from "zod";
 import { EmailSchema, TimeZoneSchema } from "./captacao.ts";
 
 /** Variáveis aceitas no assunto e no corpo (`{{nome}}`). */
-export const NOTIFICACAO_VARS = ["tipoSanguineo", "situacao", "quantidade", "minimo", "ideal", "detectadoEm"] as const;
+export const NOTIFICACAO_VARS = ["tipoSanguineo", "situacao", "quantidade", "minimo", "ideal", "detectadoEm", "nome"] as const;
 export type NotificacaoVar = (typeof NOTIFICACAO_VARS)[number];
 
 const VAR_RE = /\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}/g;

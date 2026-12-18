@@ -48,7 +48,7 @@ describe("WhatsappConfigInputSchema", () => {
     expect(bad({ windowStart: "08:00", windowEnd: "08:00" })).toBe(false);
   });
   it("variável desconhecida no corpo é recusada", () => {
-    const r = WhatsappConfigInputSchema.safeParse({ ...ok, body: "Oi {{nome}}" });
+    const r = WhatsappConfigInputSchema.safeParse({ ...ok, body: "Oi {{apelido}}" });
     expect(r.success).toBe(false);
   });
   it("changedWhatsappFields devolve só nomes", () => {

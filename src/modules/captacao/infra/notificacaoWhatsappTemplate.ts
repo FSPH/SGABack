@@ -2,9 +2,8 @@
  * Render do aviso interno de estoque crítico por WhatsApp (texto puro). Funções puras.
  * Os valores entram como texto; não há HTML nem assunto. Vários tipos no mesmo lote = UMA mensagem (corpo repetido por tipo).
  */
-import { fillNotificacaoTemplate } from "../domain/notificacaoInterna.ts";
 import type { EstoqueCriticoEvent } from "../domain/estoqueAlerta.ts";
-import { SEPARADOR, comSaudacao, ordenarEventos, valuesOf } from "./notificacaoInternaTemplate.ts";
+import { SEPARADOR, comSaudacao, ordenarEventos, preencher, usaNome, valuesOf } from "./notificacaoInternaTemplate.ts";
 
 const FOOTER = "Aviso interno automático do SGA.";
 
@@ -26,6 +25,6 @@ function compose(text: string, nome: string | null | undefined): string {
  */
 export function renderWhatsapp(template: WhatsappTemplate, events: EstoqueCriticoEvent[], timeZone: string, nome?: string | null): string {
   if (events.length === 0) throw new Error("renderWhatsapp sem eventos");
-  const corpo = ordenarEventos(events).map((e) => fillNotificacaoTemplate(template.body, valuesOf(e, timeZone))).join(SEPARADOR);
-  return compose(corpo, nome);
+  const corpo = ordenarEventos(events).map((e) => preencher(template.body, valuesOf(e, timeZone), nome)).join(SEPARADOR);
+  return compose(corpo, usaNome(template.body) ? null : nome);
 }
