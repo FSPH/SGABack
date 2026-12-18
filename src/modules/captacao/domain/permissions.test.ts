@@ -15,6 +15,6 @@ describe("catálogo de permissões da Captação", () => {
       expect(d.descricao.length).toBeGreaterThan(3);
     }
     const outside = CAPTACAO_PERMISSION_DEFS.filter((d) => !d.key.startsWith("captacao.")).map((d) => d.key);
-    expect(outside).toEqual(["sistema.consentimento.gerir"]);
+    expect(outside).toEqual(["sistema.consentimento.gerir", "sistema.notificacoes.gerir"]);
   });
 });

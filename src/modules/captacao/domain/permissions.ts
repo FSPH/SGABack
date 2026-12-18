@@ -17,6 +17,8 @@ export const CAPTACAO_PERMISSION = {
   TIPOSACAO_GERIR: "captacao.tiposacao.gerir",
   PAGINA_GERIR: "captacao.pagina.gerir",
   CONSENTIMENTO_GERIR: "sistema.consentimento.gerir",
+  /** Notificações internas por e-mail (configuração, destinatários, histórico): só o administrador, como o consentimento. */
+  NOTIFICACOES_GERIR: "sistema.notificacoes.gerir",
 } as const;
 
 export type CaptacaoPermission = (typeof CAPTACAO_PERMISSION)[keyof typeof CAPTACAO_PERMISSION];
@@ -53,4 +55,5 @@ export const CAPTACAO_PERMISSION_DEFS: readonly PermissionDef[] = [
   d("captacao.tiposacao.gerir", "Captação: gerir tipos de ação"),
   d("captacao.pagina.gerir", "Captação: gerir a página pública de agendamento"),
   d("sistema.consentimento.gerir", "Gerir os textos e versões de consentimento (LGPD)"),
+  d("sistema.notificacoes.gerir", "Gerir as notificações internas por e-mail (estoque crítico)"),
 ];

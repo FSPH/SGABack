@@ -7,7 +7,7 @@ import {
   EXPECTED_TRIGGER_DEFS,
   EXPECTED_TRIGGERS,
 } from "./expectedDbObjects.ts";
-import { ACTION_TYPE_AUDIT_ACTIONS, AUDIT_ACTIONS as ALL_AUDIT_ACTIONS, CUSTOM_GOALS_AUDIT_ACTIONS, CAMPAIGN_INVITE_AUDIT_ACTIONS, CAMPAIGN_INVITE_CREATE_AUDIT_ACTIONS, BOOKING_PAGE_AUDIT_ACTIONS } from "../../modules/captacao/application/captacaoAudit.ts";
+import { ACTION_TYPE_AUDIT_ACTIONS, AUDIT_ACTIONS as ALL_AUDIT_ACTIONS, CUSTOM_GOALS_AUDIT_ACTIONS, CAMPAIGN_INVITE_AUDIT_ACTIONS, CAMPAIGN_INVITE_CREATE_AUDIT_ACTIONS, BOOKING_PAGE_AUDIT_ACTIONS, NOTIFICACAO_AUDIT_ACTIONS } from "../../modules/captacao/application/captacaoAudit.ts";
 import { SHORT_CODE_ALPHABET, SHORT_CODE_LENGTH } from "../../modules/captacao/infra/captacaoToken.ts";
 import { normalizeNameKey } from "../../modules/captacao/domain/captacao.ts";
 import { BLOOD_TYPES, CAMPAIGN_ACTION_TYPES } from "../../modules/captacao/domain/captacaoCampanha.ts";
@@ -21,7 +21,7 @@ import { MEDIA_TYPES, ROOM_TYPES, TICKET_STATUSES } from "../../modules/chamada/
 const DIR = join(process.cwd(), "prisma", "migrations");
 const read = (name: string) => readFileSync(join(DIR, name, "migration.sql"), "utf8");
 /** Ações presentes até a migration 20261205 (as de tipo de ação entram em 20261206000001, as de metas em 20261207000001 e as do convite em 20261208000001, testadas abaixo). */
-const AUDIT_ACTIONS = ALL_AUDIT_ACTIONS.filter((a) => !([...ACTION_TYPE_AUDIT_ACTIONS, ...CUSTOM_GOALS_AUDIT_ACTIONS, ...CAMPAIGN_INVITE_AUDIT_ACTIONS, ...CAMPAIGN_INVITE_CREATE_AUDIT_ACTIONS, ...BOOKING_PAGE_AUDIT_ACTIONS] as readonly string[]).includes(a));
+const AUDIT_ACTIONS = ALL_AUDIT_ACTIONS.filter((a) => !([...ACTION_TYPE_AUDIT_ACTIONS, ...CUSTOM_GOALS_AUDIT_ACTIONS, ...CAMPAIGN_INVITE_AUDIT_ACTIONS, ...CAMPAIGN_INVITE_CREATE_AUDIT_ACTIONS, ...BOOKING_PAGE_AUDIT_ACTIONS, ...NOTIFICACAO_AUDIT_ACTIONS] as readonly string[]).includes(a));
 /** Código legado -> nome do tipo semeado (o backfill da migration 20261206000001). */
 const LEGACY_TO_NAME: Record<string, string> = {
   COLETA_EXTERNA_MOVEL: "Ação externa / móvel",

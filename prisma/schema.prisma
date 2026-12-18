@@ -1254,6 +1254,71 @@ model CaptacaoPaginaAgendamento {
   @@map("captacao_pagina_agendamento")
 }
 
+/// Notificações internas por e-mail (hoje só o alerta de estoque crítico): configuração POR EMPRESA (uma linha). Usa só o SMTP do sistema
+/// (env); nenhum segredo SMTP aqui. delay/lote/teto/janela regem o worker (infra/notificacaoInternaWorker.ts).
+model CaptacaoNotificacaoConfig {
+  id                 Int              @id @default(autoincrement())
+  empresaOperadoraId Int              @map("empresa_operadora_id")
+  /// Tenant (empresa operadora). Sem DEFAULT: toda escrita informa a empresa explicitamente (fail-closed).
+  empresaOperadora   EmpresaOperadora @relation(fields: [empresaOperadoraId], references: [id], onDelete: Restrict)
+  enabled            Boolean          @default(false)
+  delayMinMs         Int              @default(2000) @map("delay_min_ms")
+  delayMaxMs         Int              @default(8000) @map("delay_max_ms")
+  batchSize          Int              @default(20) @map("batch_size")
+  maxPerHour         Int              @default(100) @map("max_per_hour")
+  /// "HH:MM" no fuso `timezone`; início > fim = janela que atravessa a meia-noite.
+  windowStart        String           @default("08:00") @map("window_start")
+  windowEnd          String           @default("20:00") @map("window_end")
+  timezone           String           @default("America/Maceio")
+  subject            String           @default("Alerta: estoque de sangue {{tipoSanguineo}} em nível {{situacao}}")
+  body               String           @default("O estoque do tipo {{tipoSanguineo}} está em nível {{situacao}}.\n\nQuantidade atual: {{quantidade}}\nMínimo: {{minimo}}\nIdeal: {{ideal}}\nDetectado em: {{detectadoEm}}")
+  updatedAt          DateTime         @default(now()) @map("updated_at") @db.Timestamptz(3)
+  updatedBy          Int?             @map("updated_by")
+
+  @@unique([empresaOperadoraId])
+  @@map("captacao_notificacao_config")
+}
+
+/// Destinatário interno do aviso (e-mail em minúsculas, único por empresa). source: USER | MANUAL | CSV. optOut = não recebe.
+model CaptacaoNotificacaoDestinatario {
+  id                 Int              @id @default(autoincrement())
+  empresaOperadoraId Int              @map("empresa_operadora_id")
+  empresaOperadora   EmpresaOperadora @relation(fields: [empresaOperadoraId], references: [id], onDelete: Restrict)
+  email              String
+  source             String
+  optOut             Boolean          @default(false) @map("opt_out")
+  createdAt          DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+  createdBy          Int?             @map("created_by")
+
+  @@unique([empresaOperadoraId, email])
+  @@map("captacao_notificacao_destinatarios")
+}
+
+/// Outbox dos avisos internos (mesmo ciclo do captacao_email_outbox: PENDING -> SENDING -> SENT | PENDING (retry) | FAILED).
+/// toEmail/corpo só até o envio (SENT limpa); o histórico mostra `toMasked` (j***@dominio.com). kind: ESTOQUE_CRITICO.
+model CaptacaoNotificacaoOutbox {
+  id                 Int              @id @default(autoincrement())
+  empresaOperadoraId Int              @map("empresa_operadora_id")
+  empresaOperadora   EmpresaOperadora @relation(fields: [empresaOperadoraId], references: [id], onDelete: Restrict)
+  kind               String
+  status             String           @default("PENDING")
+  toEmail            String?          @map("to_email")
+  toMasked           String           @map("to_masked")
+  subject            String?
+  htmlBody           String?          @map("html_body")
+  textBody           String?          @map("text_body")
+  attempts           Int              @default(0)
+  nextAttemptAt      DateTime         @default(now()) @map("next_attempt_at") @db.Timestamptz(3)
+  lastError          String?          @map("last_error")
+  sentAt             DateTime?        @map("sent_at") @db.Timestamptz(3)
+  createdAt          DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt          DateTime         @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@index([empresaOperadoraId, status, nextAttemptAt])
+  @@index([empresaOperadoraId, createdAt])
+  @@map("captacao_notificacao_outbox")
+}
+
 // ----------------------------- Multi-tenant: Empresa Operadora + Identidade -----------------------------
 // Tabelas criadas pela migration 20261214000001 (sem runtime até a fatia 3). Regras de integridade (CHECKs, índices parciais,
 // FKs compostas anti cross-tenant) vivem nas migrations 20261214000001..3 e são espelhadas aqui.
@@ -1295,6 +1360,9 @@ model EmpresaOperadora {
   captacaoDoadores              CaptacaoDoador[]
   captacaoDoadorCodigos         CaptacaoDoadorCodigo[]
   captacaoPaginasAgendamento    CaptacaoPaginaAgendamento[]
+  captacaoNotificacaoConfigs    CaptacaoNotificacaoConfig[]
+  captacaoNotificacaoDestinatarios CaptacaoNotificacaoDestinatario[]
+  captacaoNotificacaoOutbox     CaptacaoNotificacaoOutbox[]
   hemovidaAjustesTelefone       HemovidaAjusteTelefone[]
   hemovidaContatos              HemovidaContato[]
   users                         User[]

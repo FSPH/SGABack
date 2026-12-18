@@ -7,6 +7,7 @@ import campanhas from "./captacaoCampanhaAdmin.ts";
 import parceiros from "./captacaoParceiroAdmin.ts";
 import tiposAcao from "./captacaoTipoAcaoAdmin.ts";
 import pagina from "./captacaoPaginaAdmin.ts";
+import notificacoes from "./captacaoNotificacaoAdmin.ts";
 import { requireNumericId } from "../../../../platform/http/params.ts";
 import {
   PERM as P,
@@ -56,6 +57,10 @@ captacaoAdmin.use(authMiddleware);
 captacaoAdmin.use("/consent-config", perm(P.CONSENTIMENTO_GERIR));
 captacaoAdmin.get("/consent-config", ctl.getConsentConfig);
 captacaoAdmin.put("/consent-config", ctl.updateConsentConfig);
+
+// ── Notificações internas por e-mail (só administrador: `sistema.notificacoes.gerir`) ─────────────────────────
+// Também ANTES do guard geral: gestão e atendimento da Captação recebem 403.
+captacaoAdmin.route("/notificacoes-internas", notificacoes);
 
 captacaoAdmin.use(requireCaptacaoAccess);
 captacaoAdmin.use(captacaoLevelMiddleware);
