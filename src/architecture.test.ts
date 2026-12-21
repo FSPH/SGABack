@@ -123,6 +123,9 @@ export const DBUNSCOPED_ALLOWLIST: readonly string[] = [
   "modules/chamada/http/middleware/publicTenant.ts",
   // Resolver das rotas PÚBLICAS da Captação: só empresaOperadoraId/slug/isActive do token do agendamento (hash) ou do código curto do convite.
   "modules/captacao/http/middleware/publicTenant.ts",
+  // Webhook de respostas do WhatsApp (Evolution): mesma situação do resolver público (sem empresa no contexto). A conversa é achada pela
+  // chave HMAC do telefone (única entre conversas abertas, global por desenho) e TODA escrita usa a empresa da conversa travada.
+  "modules/captacao/infra/hemovida/convocacaoRespostaPrisma.ts",
 ];
 const DBUNSCOPED_RE = /\bdbUnscoped\b/;
 
@@ -237,10 +240,11 @@ describe("arquitetura: fronteiras entre módulos", () => {
     expect(dbUnscopedOutsideAllowlist(files)).toEqual([]);
   });
 
-  it("allowlist de dbUnscoped: só os resolvers públicos da Chamada e da Captação são arquivos de módulo de negócio permitidos", () => {
+  it("allowlist de dbUnscoped: só os resolvers públicos da Chamada e da Captação e o webhook de respostas do WhatsApp são arquivos de módulo de negócio permitidos", () => {
     expect(DBUNSCOPED_ALLOWLIST.filter((p) => p.startsWith("modules/") && !p.startsWith("modules/identidade/") && !p.startsWith("modules/cobranca/infra/"))).toEqual([
       "modules/chamada/http/middleware/publicTenant.ts",
       "modules/captacao/http/middleware/publicTenant.ts",
+      "modules/captacao/infra/hemovida/convocacaoRespostaPrisma.ts",
     ]);
   });
 
@@ -442,5 +446,15 @@ describe("cobrança: SDK do Stripe e webhook", () => {
     expect(csrfPrefixes.filter((p) => p.startsWith("/api/webhooks") || p === "/api/*" || p === "*")).toEqual([]);
     expect(app).toMatch(/app\.route\("\/api\/webhooks\/stripe", cobranca\.routers\.webhookStripe\)/);
     expect(app).not.toMatch(/app\.use\("\/api\/webhooks[^)]*authMiddleware/);
+  });
+
+  it("app.ts: /api/webhooks/evolution (respostas do WhatsApp) montado logo após o Stripe, sem authMiddleware e fora do CSRF", () => {
+    const app = readFileSync(join(SRC, "app.ts"), "utf8");
+    const evolution = app.indexOf('app.route("/api/webhooks/evolution", captacao.routers.webhookWhatsapp)');
+    expect(evolution).toBeGreaterThan(app.indexOf('app.route("/api/webhooks/stripe"'));
+    expect(app.indexOf("app.route(", app.indexOf('app.route("/api/webhooks/stripe"') + 1)).toBe(evolution);
+    expect(app).not.toMatch(/app\.use\("\/api\/webhooks\/evolution[^)]*(authMiddleware|csrfOriginGuard)/);
+    const route = readFileSync(join(SRC, "modules/captacao/http/routes/whatsappWebhook.ts"), "utf8");
+    expect(importsOf(route).filter((spec) => /authMiddleware|originGuard/.test(spec))).toEqual([]);
   });
 });

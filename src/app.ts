@@ -89,6 +89,9 @@ app.route("/api/platform", identidade.routers.platform);
   // Webhook do Stripe: SEM authMiddleware (autentica pela assinatura HMAC) e FORA do csrfOriginGuard (servidor-a-servidor, sem cookie). /api/webhooks NUNCA entra
   // na lista de CSRF acima (architecture.test.ts garante).
   app.route("/api/webhooks/stripe", cobranca.routers.webhookStripe);
+  // Webhook da Evolution (respostas dos doadores à convocação por WhatsApp): mesmo desenho do Stripe (sem authMiddleware, fora do CSRF);
+  // autentica pelo segredo compartilhado (?token= ou X-SGA-Webhook-Secret). O log redige a querystring desta rota.
+  app.route("/api/webhooks/evolution", captacao.routers.webhookWhatsapp);
   // Público, sem authMiddleware (a empresa vem do recurso: /e/:empresa/..., token do agendamento, código curto do convite)
   app.route("/api/public/captacao", captacao.routers.public);
 

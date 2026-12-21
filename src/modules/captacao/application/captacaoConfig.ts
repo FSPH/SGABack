@@ -148,6 +148,26 @@ export function donorKeyProblem(env: NodeJS.ProcessEnv = process.env): string | 
 
 export const donorProfileEnabled = (env: NodeJS.ProcessEnv = process.env) => donorKeyProblem(env) === null;
 
+/** Tamanho mínimo dos segredos do webhook/da chave de contato do WhatsApp (mesmo piso de CAPTACAO_PEPPER/CAPTACAO_DONOR_KEY). */
+export const MIN_WHATSAPP_SECRET_LENGTH = 32;
+const WHATSAPP_SECRETS = [
+  "EVOLUTION_WEBHOOK_SECRET",
+  "EVOLUTION_WEBHOOK_SECRET_ANTERIOR",
+  "HEMOVIDA_CONTATO_HMAC_KEY",
+  "HEMOVIDA_CONTATO_HMAC_KEY_ANTERIOR",
+] as const;
+
+/**
+ * Segredos do webhook de respostas do WhatsApp DEFINIDOS mas curtos (< 32 caracteres, após trim). Ausentes não entram: sem eles o
+ * webhook já responde 503 (fail-closed). Só os nomes, nunca os valores.
+ */
+export function whatsappSecretsProblems(env: NodeJS.ProcessEnv = process.env): string[] {
+  return WHATSAPP_SECRETS.filter((name) => {
+    const v = env[name]?.trim();
+    return !!v && v.length < MIN_WHATSAPP_SECRET_LENGTH;
+  }).map((name) => `${name} curto (mínimo ${MIN_WHATSAPP_SECRET_LENGTH} caracteres)`);
+}
+
 const CAPTCHA_BYPASS_ENVS = ["development", "test"];
 
 /**
@@ -164,18 +184,20 @@ export const CAPTCHA_DISABLED_IGNORED =
 /**
  * Avisos de boot da Captação em produção. Não impedem o SGA de subir (o módulo é opcional e o POST público
  * já responde 503 enquanto faltar configuração: links => agendas com confirmação por e-mail; segredo do CAPTCHA
- * => agendas sem confirmação por e-mail). CAPTACAO_CAPTCHA_DISABLED=true em produção é ignorado, com aviso.
- * Devolve as mensagens emitidas.
+ * => agendas sem confirmação por e-mail). CAPTACAO_CAPTCHA_DISABLED=true em produção é ignorado, com aviso. Segredos do webhook do
+ * WhatsApp curtos (whatsappSecretsProblems) também só avisam. Devolve as mensagens emitidas.
  */
 export function warnCaptacaoBootConfig(env: NodeJS.ProcessEnv = process.env): string[] {
   if (env.NODE_ENV !== "production") return [];
   const links = publicLinksProblem(env);
   const captcha = captchaProblem(env);
   const ignored = env.CAPTACAO_CAPTCHA_DISABLED?.trim().toLowerCase() === "true" ? CAPTCHA_DISABLED_IGNORED : null;
+  const segredosWhatsapp = whatsappSecretsProblems(env);
   if (links) console.error(`[captacao] ${links}: o agendamento público das agendas com confirmação por e-mail responde 503 até corrigir`);
   if (captcha) console.error(`[captacao] ${captcha}: o agendamento público das agendas sem confirmação por e-mail responde 503 até corrigir`);
   if (ignored) console.error(`[captacao] ${ignored}`);
-  return [links, captcha, ignored].filter((p): p is string => p !== null);
+  for (const p of segredosWhatsapp) console.error(`[captacao] ${p}: gere um segredo forte (ex.: openssl rand -base64 48)`);
+  return [links, captcha, ignored, ...segredosWhatsapp].filter((p): p is string => p !== null);
 }
 
 /** Testes: volta a avisar sobre variáveis inválidas. */

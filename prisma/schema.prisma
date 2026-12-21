@@ -1932,7 +1932,7 @@ model HemovidaConvocacaoEnvio {
   telefone           String?
   texto              String?
   tipo               String    @default("CONVOCACAO")
-  /// chaveCanonicaWhatsapp do telefone (fica depois do envio, ao contrário do telefone).
+  /// HMAC-SHA256 (HEMOVIDA_CONTATO_HMAC_KEY) da chaveCanonicaWhatsapp do telefone (fica depois do envio, ao contrário do telefone).
   telefoneChave      String?   @map("telefone_chave")
   /// Conversa a que a resposta automática pertence (SET NULL).
   conversaId         Int?      @map("conversa_id")
@@ -1998,7 +1998,7 @@ model HemovidaConvocacaoConversa {
   @@map("hemovida_convocacao_conversa")
 }
 
-/// Bloqueio GLOBAL de contato por WhatsApp (sem empresa: quem pediu para parar não recebe de nenhuma empresa). telefoneChave =
+/// Bloqueio GLOBAL de contato por WhatsApp (sem empresa: quem pediu para parar não recebe de nenhuma empresa). telefoneChave = HMAC-SHA256 (HEMOVIDA_CONTATO_HMAC_KEY) da
 /// chaveCanonicaWhatsapp (55 + DDD + últimos 8 dígitos); chaveVersao = versão do algoritmo. motivo: PARAR | RECUSA | MANUAL (CHECK).
 /// Minimização (LGPD): só a chave, o motivo e a data.
 model HemovidaBloqueioContato {

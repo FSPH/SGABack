@@ -26,17 +26,21 @@ import { getWhatsAppTransport, isWhatsAppEnabled } from "../../platform/whatsapp
 import { runWithTenant } from "../../platform/tenant/tenantContext.ts";
 import captacaoAdmin from "./http/routes/captacaoAdmin.ts";
 import captacaoPublic from "./http/routes/captacaoPublic.ts";
+import webhookWhatsapp from "./http/routes/whatsappWebhook.ts";
 import { registerPermissions } from "../../platform/auth/permissionRegistry.ts";
 import { CAPTACAO_PERMISSION_DEFS } from "./domain/permissions.ts";
 
 /** Catálogo de permissões do módulo (a platform só enxerga o registro). */
 registerPermissions("captacao", CAPTACAO_PERMISSION_DEFS);
 
-/** Routers Hono; o prefixo e a ORDEM de montagem ficam em app.ts (admin ANTES de /api/admin). */
-export const routers = { admin: captacaoAdmin, public: captacaoPublic };
+/**
+ * Routers Hono; o prefixo e a ORDEM de montagem ficam em app.ts (admin ANTES de /api/admin; webhookWhatsapp em /api/webhooks/evolution,
+ * sem authMiddleware e fora do CSRF).
+ */
+export const routers = { admin: captacaoAdmin, public: captacaoPublic, webhookWhatsapp };
 
 /**
- * Boot: links dos e-mails (CAPTACAO_PUBLIC_BASE_URL/CONFIRM_URL) só avisam (o POST público responde 503);
+ * Boot: links dos e-mails (CAPTACAO_PUBLIC_BASE_URL/CONFIRM_URL) e segredos curtos do webhook do WhatsApp só avisam (o POST público responde 503);
  * integridade do banco (triggers do consentimento, índices parciais, CHECKs NOT VALID) só loga CRITICAL em produção,
  * não derruba.
  */

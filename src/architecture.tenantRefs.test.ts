@@ -115,6 +115,8 @@ const WRITE_FILE_ALLOWLIST: Record<string, string> = {
   "modules/captacao/infra/CaptacaoQuestionario.ts": INFRA_ROW_IDS,
   "modules/captacao/infra/hemovida/HemovidaConvocacaoRepository.ts":
     "convocacaoId é o da convocação criada na MESMA transação (nunca do corpo); criadoPorUserId vem do AuthContext (token)",
+  "modules/captacao/infra/hemovida/convocacaoRespostaPrisma.ts":
+    "webhook de respostas: empresaOperadoraId/convocacaoId/conversaId vêm da conversa TRAVADA (FOR UPDATE) na mesma transação, achada pela chave HMAC do telefone; nunca do corpo do webhook",
   "modules/chamada/application/TicketService.ts":
     "ids (serviço/unidade/totem) validados no tenant por parsePublicTicketRequest (db().x.findUnique escopado) e, no check-in, vêm de agenda/agendamento já lidos no tenant; o workflow é buscado por db() escopado",
   "modules/chamada/application/TicketStepAdminService.ts": "roomId/ticketId vêm da senha lida por db() escopado (nunca do corpo)",

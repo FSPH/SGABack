@@ -13,8 +13,12 @@ const STRIPE_KEY_RE = /\b(?:[sr]k|pk)_(?:test|live)_[A-Za-z0-9]+/g;
 const STRIPE_WEBHOOK_SECRET_RE = /\bwhsec_[A-Za-z0-9+/=_-]+/g;
 const STRIPE_ENV_RE = /\b(STRIPE_[A-Z_]+\s*[=:]\s*)[^\s,;]+/g;
 
+/** Webhook da Evolution: o segredo compartilhado pode viajar em `?token=`; a querystring inteira da rota é redigida. */
+const EVOLUTION_WEBHOOK_QUERY_RE = /(\/api\/webhooks\/evolution[^\s?#]*\?)[^\s#]*/g;
+
 export function redactSensitive(text: string): string {
   return text
+    .replace(EVOLUTION_WEBHOOK_QUERY_RE, "$1[redacted]")
     .replace(TOKEN_PATH_RE, "$1[redacted]")
     .replace(INVITE_QUERY_RE, "$1[redacted]")
     .replace(BUSCA_QUERY_RE, "$1[redacted]")

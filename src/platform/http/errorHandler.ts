@@ -5,10 +5,10 @@ import { prismaCode } from "../db/prismaErrors.ts";
 import { TenantContextError } from "../tenant/tenantContext.ts";
 
 /**
- * Rotas com dado pessoal do doador ou credenciais (identidade: hash de senha, e-mail): nem o log nem a resposta trazem a mensagem
- * crua do erro (as do Prisma carregam os argumentos da query).
+ * Rotas com dado pessoal do doador ou credenciais (identidade: hash de senha, e-mail; webhooks: segredo na querystring, telefone e
+ * texto do doador no corpo): nem o log nem a resposta trazem a mensagem crua do erro (as do Prisma carregam os argumentos da query).
  */
-const SENSITIVE_PATH_RE = /^\/api\/(?:(?:public|admin)\/captacao|auth|platform|admin\/(?:usuarios|roles|permissoes|auditoria))(\/|$)/;
+const SENSITIVE_PATH_RE = /^\/api\/(?:(?:public|admin)\/captacao|auth|platform|webhooks|admin\/(?:usuarios|roles|permissoes|auditoria))(\/|$)/;
 
 /**
  * Em rotas sensíveis loga só nome (+ código Prisma): mensagens do Prisma carregam os argumentos da query
@@ -42,7 +42,8 @@ export function errorHandler(err: Error, c: Context) {
     console.error(`❌ [API Error] ${c.req.method} ${redactSensitive(c.req.path)}: ${describeSensitive(err)}`);
     return c.json({ success: false, error: "Erro interno do servidor", code: "INTERNAL_ERROR" }, 500);
   }
-  console.error(`❌ [API Error] ${c.req.method} ${c.req.url}: ${err.message}`);
+  // URL redigida também aqui: protege segredos/tokens em querystring de rotas que ainda não estejam em SENSITIVE_PATH_RE.
+  console.error(`❌ [API Error] ${c.req.method} ${redactSensitive(c.req.url)}: ${err.message}`);
   const message = process.env.NODE_ENV === "production" ? "Erro interno do servidor" : err.message;
   return c.json({ success: false, error: message }, 500);
 }

@@ -51,12 +51,13 @@ vi.mock("./infra/hemovida/hemovidaDoadoresCompose.ts", () => ({
 vi.mock("../../platform/whatsapp/whatsapp.ts", () => ({ getWhatsAppTransport: () => fakeTransport, isWhatsAppEnabled: () => whatsapp.enabled }));
 vi.mock("./http/routes/captacaoAdmin.ts", () => ({ default: "admin-router" }));
 vi.mock("./http/routes/captacaoPublic.ts", () => ({ default: "public-router" }));
+vi.mock("./http/routes/whatsappWebhook.ts", () => ({ default: "webhook-whatsapp-router" }));
 
 const captacao = await import("./index.ts");
 
 describe("módulo Captação (composição)", () => {
-  it("expõe os routers admin e público", () => {
-    expect(captacao.routers).toEqual({ admin: "admin-router", public: "public-router" });
+  it("expõe os routers admin, público e o webhook de respostas do WhatsApp", () => {
+    expect(captacao.routers).toEqual({ admin: "admin-router", public: "public-router", webhookWhatsapp: "webhook-whatsapp-router" });
   });
 
   it("bootChecks: aviso de config e integridade do consentimento", () => {

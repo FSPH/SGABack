@@ -12,6 +12,17 @@ describe("redactSensitive: ?busca=", () => {
   });
 });
 
+describe("redactSensitive: webhook da Evolution", () => {
+  it("redige a querystring inteira (o segredo viaja em ?token=), em qualquer posição", () => {
+    expect(redactSensitive("--> POST /api/webhooks/evolution?token=s3gr3d0 200 3ms")).toBe("--> POST /api/webhooks/evolution?[redacted] 200 3ms");
+    expect(redactSensitive("<-- POST /api/webhooks/evolution/?x=1&token=abc")).toBe("<-- POST /api/webhooks/evolution/?[redacted]");
+  });
+
+  it("sem querystring nada muda", () => {
+    expect(redactSensitive("POST /api/webhooks/evolution 401")).toBe("POST /api/webhooks/evolution 401");
+  });
+});
+
 describe("redactSensitive: segredos do Stripe", () => {
   it("redige chaves (sk_/rk_/pk_), segredo de webhook e atribuições STRIPE_*", () => {
     expect(redactSensitive("erro com sk_test_51Habc123XYZ no cliente")).toBe("erro com [redacted] no cliente");
