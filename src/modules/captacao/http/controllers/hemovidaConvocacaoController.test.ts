@@ -4,7 +4,7 @@ import type { AuthContext } from "../../../../platform/auth/authPort.ts";
 import { createPrismaMock } from "../../../../test/prismaMock.ts";
 
 vi.mock("../../infra/hemovida/estoqueQuery.ts", () => ({ queryEstoque: vi.fn(async () => []) }));
-vi.mock("../../infra/hemovida/hemovidaQuery.ts", () => ({ queryDoadores: vi.fn(async () => []), invalidateCache: vi.fn() }));
+vi.mock("../../infra/hemovida/hemovidaQuery.ts", () => ({ sqlServerDoadoresFonte: { buscar: vi.fn(async () => []) } }));
 // Um único mock por teste: a composição real lê/grava nele e o teste confere que NADA foi gravado.
 let prismaMock: any = createPrismaMock();
 vi.mock("../../../../platform/db/prisma.ts", () => ({ db: () => prismaMock }));
@@ -47,6 +47,9 @@ beforeEach(() => {
   prismaMock.hemovidaAjusteTelefone = { findMany: vi.fn(async () => []) };
   prismaMock.hemovidaContato = { findMany: vi.fn(async () => []) };
   prismaMock.empresaOperadora = { findUnique: vi.fn(async () => ({ nome: "Hemose" })) };
+  // Espelho de doadores sincronizado agora há pouco (frescor ok) e vazio.
+  prismaMock.hemovidaDoadorSyncEstado = { findUnique: vi.fn(async () => ({ ultimoSucessoEm: new Date(Date.now() - 60_000), totalRegistros: 0, falhasConsecutivas: 0 })) };
+  prismaMock.$queryRaw.mockResolvedValue([]);
   vi.mocked(queryEstoque).mockReset().mockResolvedValue([]);
   source = "local";
   convocar.mockReset().mockResolvedValue({ id: 3, totalDestinatarios: 2, ignorados: 1, ignoradosPorMotivo: { COOLDOWN: 1 } });
@@ -228,6 +231,21 @@ describe("composição real", () => {
         expect(res.status).toBe(409);
         expect(await res.json()).toMatchObject({ code: "ESTOQUE_NAO_CRITICO", situacao: sit.toUpperCase() });
         expect(queryEstoque).toHaveBeenCalledWith(8, true); // faixas da empresa do token, leitura fresca (sem cache)
+        nadaGravado();
+      });
+    });
+
+    it.each([
+      ["nunca sincronizou", null, "HEMOVIDA_SYNC_PENDENTE"],
+      ["último sucesso há mais de 24 h", new Date(Date.now() - 25 * 3_600_000), "HEMOVIDA_DADOS_DESATUALIZADOS"],
+    ])("espelho de doadores %s => 503 %s antes do estoque, nada gravado", async (_l, ultimoSucessoEm, code) => {
+      await comTransporte(async () => {
+        prismaMock.hemovidaDoadorSyncEstado.findUnique.mockResolvedValue(ultimoSucessoEm ? { ultimoSucessoEm } : null);
+        vi.mocked(queryEstoque).mockResolvedValue(estoqueA("Crítico"));
+        const res = await post({ tipoSanguineo: "A+", modo: "TODOS" }, app(HemovidaConvocacaoController));
+        expect(res.status).toBe(503);
+        expect((await res.json()).code).toBe(code);
+        expect(queryEstoque).not.toHaveBeenCalled();
         nadaGravado();
       });
     });

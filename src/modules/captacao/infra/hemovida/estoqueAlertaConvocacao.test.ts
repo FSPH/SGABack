@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CaptacaoError } from "../../application/captacaoErrors.ts";
-import type { ConvocarInput, ConvocarResult } from "../../application/hemovidaConvocacao.ts";
+import { createConvocar, type ConvocarInput, type ConvocarResult } from "../../application/hemovidaConvocacao.ts";
 import type { EstoqueCriticoEvent } from "../../domain/estoqueAlerta.ts";
 import { ConvocacaoEstoqueNotifier, type ConvocacaoAutoDeps } from "./estoqueAlertaConvocacao.ts";
 
@@ -76,4 +76,32 @@ describe("ConvocacaoEstoqueNotifier", () => {
     expect(logado).not.toContain("5579999999999");
     expect(logado).not.toContain("Maria");
   });
+
+  it.each(["NUNCA", "VENCIDO"] as const)(
+    "espelho de doadores %s (gate de frescor do convocar real): pula com log de erro sem PII, não lança nem lê estoque/doadores",
+    async (bloqueio) => {
+      const ler = vi.fn();
+      const listar = vi.fn();
+      const criarLote = vi.fn();
+      const convocar = createConvocar({
+        estoque: { ler },
+        doadores: { listar },
+        espelho: { frescor: async () => ({ bloqueio }) },
+        hemocentro: { nome: async () => "Hemose" },
+        repo: { criarLote, convocadosDesde: vi.fn() } as never,
+        clock: { now: () => new Date("2026-12-18T12:00:00Z") },
+        cooldownDias: () => 7,
+        dddPrioritario: async () => "79",
+        whatsappHabilitado: () => true,
+        demo: () => false,
+      });
+      await expect(setup(convocar).notifier.notificar([ev("O-"), ev("A+")])).resolves.toBeUndefined();
+      expect([ler, listar, criarLote].map((f) => f.mock.calls.length)).toEqual([0, 0, 0]);
+      const code = bloqueio === "NUNCA" ? "HEMOVIDA_SYNC_PENDENTE" : "HEMOVIDA_DADOS_DESATUALIZADOS";
+      expect(vi.mocked(console.error).mock.calls.map((c) => String(c[0]))).toEqual([
+        `[convocacaoAuto] tipo O-: falha (${code})`,
+        `[convocacaoAuto] tipo A+: falha (${code})`,
+      ]);
+    },
+  );
 });

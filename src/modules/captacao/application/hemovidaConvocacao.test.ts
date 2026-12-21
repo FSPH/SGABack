@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { EstoqueSanguineoRow } from "../domain/estoque.ts";
 import { TEMPLATE_CONVOCACAO, type DoadorConvocavel } from "../domain/hemovidaConvocacao.ts";
 import { CaptacaoError } from "./captacaoErrors.ts";
-import { createConvocar, type ConvocarDeps } from "./hemovidaConvocacao.ts";
+import { createConvocar, createPreviaConvocacao, type ConvocarDeps } from "./hemovidaConvocacao.ts";
 import type { ConvocacaoRepository } from "./hemovidaConvocacaoPorts.ts";
 
 const NOW = new Date("2026-12-17T12:00:00.000Z");
@@ -53,6 +53,7 @@ beforeEach(() => {
     repo,
     clock: { now: () => NOW },
     cooldownDias: () => 7,
+    espelho: { frescor: vi.fn(async () => ({ bloqueio: null })) },
     whatsappHabilitado: () => true,
     demo: () => false,
   };
@@ -95,7 +96,8 @@ describe("createConvocar", () => {
     expect(envios[0].texto).toContain("Olá, Ana!");
     expect(envios[1].texto).toContain("Olá, Bruno!");
     expect(envios[1].texto).toContain("do Hemose");
-    expect(deps.doadores.listar).toHaveBeenCalledWith(5);
+    // SELECIONADOS: o espelho é lido só pelos registros pedidos
+    expect(deps.doadores.listar).toHaveBeenCalledWith(5, { registros: ["1", "2", "3"] });
     expect(deps.hemocentro.nome).toHaveBeenCalledWith(5);
   });
 
@@ -103,6 +105,8 @@ describe("createConvocar", () => {
     const r = await createConvocar(deps)(input({ modo: "TODOS", registros: undefined }));
     expect(r.totalDestinatarios).toBe(2);
     expect(repo.criarLote.mock.calls[0][0].modo).toBe("TODOS");
+    // TODOS: o espelho é lido já filtrado pelos tipos compatíveis e aptos (SQL)
+    expect(deps.doadores.listar).toHaveBeenCalledWith(5, { tipos: ["A+", "A-", "O+", "O-"], apenasAptos: true });
   });
 
   it("cooldown: doador convocado recentemente fica de fora", async () => {
@@ -282,12 +286,109 @@ describe("createConvocar: isolamento por empresa", () => {
 
   it("TODOS só alcança os doadores da empresa do token; cooldown e hemocentro também são da empresa", async () => {
     await createConvocar(deps)(input({ empresaId: EMPRESA_B, modo: "TODOS", registros: undefined }));
-    expect(deps.doadores.listar).toHaveBeenCalledWith(EMPRESA_B);
-    expect(deps.doadores.listar).not.toHaveBeenCalledWith(EMPRESA_A);
+    expect(deps.doadores.listar).toHaveBeenCalledWith(EMPRESA_B, expect.anything());
+    expect(deps.doadores.listar).not.toHaveBeenCalledWith(EMPRESA_A, expect.anything());
     expect(repo.convocadosDesde.mock.calls[0][0]).toBe(EMPRESA_B);
     expect(deps.hemocentro.nome).toHaveBeenCalledWith(EMPRESA_B);
     const [conv, envios] = repo.criarLote.mock.calls[0];
     expect(conv.empresaOperadoraId).toBe(EMPRESA_B);
     expect(envios.map((e: { registro: string }) => e.registro).sort()).toEqual(["B1", "B2"]);
+  });
+});
+
+describe("createConvocar: frescor do espelho de doadores", () => {
+  it.each([
+    ["NUNCA", "HEMOVIDA_SYNC_PENDENTE"],
+    ["VENCIDO", "HEMOVIDA_DADOS_DESATUALIZADOS"],
+  ] as const)("espelho %s => 503 %s antes de ler estoque/doadores, nada gravado", async (bloqueio, code) => {
+    deps.espelho.frescor = vi.fn(async () => ({ bloqueio }));
+    const e = await erro(createConvocar(deps)(input()));
+    expect([e.status, e.code]).toEqual([503, code]);
+    expect(deps.estoque.ler).not.toHaveBeenCalled();
+    expect(deps.doadores.listar).not.toHaveBeenCalled();
+    expect(repo.criarLote).not.toHaveBeenCalled();
+  });
+
+  it("demo e WhatsApp desligado continuam com precedência (nem consulta o frescor)", async () => {
+    deps.demo = () => true;
+    expect((await erro(createConvocar(deps)(input()))).code).toBe("DEMO_MODE");
+    deps.demo = () => false;
+    deps.whatsappHabilitado = () => false;
+    expect((await erro(createConvocar(deps)(input()))).code).toBe("WHATSAPP_DISABLED");
+    expect(deps.espelho.frescor).not.toHaveBeenCalled();
+  });
+});
+
+describe("createPreviaConvocacao (contagem do diálogo = mesma seleção do envio)", () => {
+  it("por tipo compatível: aptos, sem WhatsApp, em cooldown e elegíveis; total soma tudo; não grava nem exige WhatsApp", async () => {
+    doadores = [
+      doador("1"), doador("2", { whatsapp: "" }), doador("3", { tipoSanguineo: "O-" }), doador("4", { tipoSanguineo: "O-" }),
+      doador("5", { tipoSanguineo: "O+", situacao: "PROXIMO DO RETORNO" }), doador("6", { tipoSanguineo: "B+" }),
+    ];
+    repo.convocadosDesde.mockResolvedValue(new Set(["4"]));
+    deps.whatsappHabilitado = () => false;
+    const p = await createPreviaConvocacao(deps)({ empresaId: 5, tipoSanguineo: "A+" });
+    expect(deps.doadores.listar).toHaveBeenCalledWith(5, { tipos: ["A+", "A-", "O+", "O-"], apenasAptos: true });
+    expect(repo.convocadosDesde).toHaveBeenCalledWith(5, new Date(NOW.getTime() - 7 * DAY));
+    expect(p.tiposCompativeis).toEqual(["A+", "A-", "O+", "O-"]);
+    expect(p.porTipo).toEqual([
+      { tipoSanguineo: "A+", aptos: 2, semWhatsapp: 1, emCooldown: 0, elegiveis: 1 },
+      { tipoSanguineo: "A-", aptos: 0, semWhatsapp: 0, emCooldown: 0, elegiveis: 0 },
+      { tipoSanguineo: "O+", aptos: 0, semWhatsapp: 0, emCooldown: 0, elegiveis: 0 },
+      { tipoSanguineo: "O-", aptos: 2, semWhatsapp: 0, emCooldown: 1, elegiveis: 1 },
+    ]);
+    expect(p.total).toEqual({ tipoSanguineo: "A+", aptos: 4, semWhatsapp: 1, emCooldown: 1, elegiveis: 2, limite: 0 });
+    expect(repo.criarLote).not.toHaveBeenCalled();
+  });
+
+  it("teto de destinatários: elegíveis param no máximo e o excedente vai em `limite` (igual ao envio real)", async () => {
+    doadores = Array.from({ length: 503 }, (_, i) => doador(String(i + 1)));
+    const p = await createPreviaConvocacao(deps)({ empresaId: 5, tipoSanguineo: "A+" });
+    expect(p.total).toMatchObject({ aptos: 503, elegiveis: 500, limite: 3 });
+  });
+
+  it("tipo desconhecido: nenhum tipo compatível, tudo zero", async () => {
+    const p = await createPreviaConvocacao(deps)({ empresaId: 5, tipoSanguineo: "X" });
+    expect(p.porTipo).toEqual([]);
+    expect(p.total).toMatchObject({ aptos: 0, elegiveis: 0 });
+  });
+});
+
+describe("DDD prioritário (mesma seleção no envio real e na prévia)", () => {
+  // 3 aptos do mesmo tipo; o de DDD 11 tem menos doações, mas o DDD prioritário o põe na frente da fila.
+  const fila = () => [
+    doador("1", { whatsapp: "5579999990001", doacoes: 9 }),
+    doador("2", { whatsapp: "5511999990002", doacoes: 0 }),
+    doador("3", { whatsapp: "5579999990003", doacoes: 5 }),
+  ];
+
+  it("envio: o DDD prioritário (async) vai na frente da fila; sem a dep, ordem só por doações", async () => {
+    doadores = fila();
+    deps.dddPrioritario = vi.fn(async () => "11");
+    await createConvocar(deps)(input({ modo: "TODOS", registros: undefined }));
+    expect(repo.criarLote.mock.calls[0][1].map((e: { registro: string }) => e.registro)).toEqual(["2", "1", "3"]);
+
+    repo.criarLote.mockClear();
+    delete deps.dddPrioritario;
+    await createConvocar(deps)(input({ modo: "TODOS", registros: undefined }));
+    expect(repo.criarLote.mock.calls[0][1].map((e: { registro: string }) => e.registro)).toEqual(["1", "3", "2"]);
+  });
+
+  it("prévia: o DDD prioritário decide quem cabe no teto (mesma ordem do envio)", async () => {
+    // 499 do mesmo tipo + 2 compatíveis disputando a última vaga: sem DDD vence quem doou mais (O+); com DDD 11 vence o O-.
+    doadores = [
+      ...Array.from({ length: 499 }, (_, i) => doador(String(i + 1), { whatsapp: "5579999990000", doacoes: 3 })),
+      doador("OP", { tipoSanguineo: "O+", whatsapp: "5579999990000", doacoes: 9 }),
+      doador("ON", { tipoSanguineo: "O-", whatsapp: "5511999990000", doacoes: 0 }),
+    ];
+    const elegiveis = (p: Awaited<ReturnType<ReturnType<typeof createPreviaConvocacao>>>, t: string) =>
+      p.porTipo.find((x) => x.tipoSanguineo === t)?.elegiveis;
+    const semDdd = await createPreviaConvocacao(deps)({ empresaId: 5, tipoSanguineo: "A+" });
+    expect([elegiveis(semDdd, "O+"), elegiveis(semDdd, "O-")]).toEqual([1, 0]);
+
+    deps.dddPrioritario = () => "11";
+    const comDdd = await createPreviaConvocacao(deps)({ empresaId: 5, tipoSanguineo: "A+" });
+    expect([elegiveis(comDdd, "O+"), elegiveis(comDdd, "O-")]).toEqual([0, 1]);
+    expect(comDdd.total).toMatchObject({ elegiveis: 500, limite: 1 });
   });
 });

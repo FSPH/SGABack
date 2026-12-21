@@ -33,6 +33,9 @@ describe("captacaoConfig", () => {
     expect(captacaoSetting("convocacaoMaxPerHour", {})).toBe(60);
     expect(captacaoSetting("convocacaoIntervaloMs", {})).toBe(2000);
     expect(captacaoSetting("convocacaoCooldownDias", {})).toBe(7);
+    expect(captacaoSetting("hemovidaSyncIntervaloMin", {})).toBe(15);
+    expect(captacaoSetting("hemovidaSyncStaleMaxHoras", {})).toBe(24);
+    expect(captacaoSetting("hemovidaSyncManualCooldownMin", {})).toBe(5);
   });
 
   it("CAPTACAO_CONFIRM_TTL_MINUTES: 5..1440; fora da faixa => 30", () => {

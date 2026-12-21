@@ -2,34 +2,53 @@
  * Caso de uso: convocar doadores por WhatsApp para um tipo sanguíneo com estoque crítico (padrão outbox).
  * O request só valida e grava (convocação + envios PENDING numa transação) e responde 202; quem envia é o convocacaoWorker.
  * Nunca aceita telefone do cliente: o destinatário é resolvido pelo `registro` contra os doadores DA EMPRESA do token.
+ * Os doadores vêm do ESPELHO (Postgres): sem sync com sucesso (ou com defasagem acima do teto) a convocação responde 503.
+ * A prévia (contagem do diálogo) usa a MESMA seleção do envio real (`selecionarParaConvocacao`): a contagem e o envio não divergem.
  */
 import { safeErrorCode } from "../../../platform/http/logRedact.ts";
 import { agregarPorTipo, parseSituacao } from "../domain/estoque.ts";
 import {
+  SITUACAO_APTA,
   TEMPLATE_CONVOCACAO,
   montarMensagem,
   podeConvocar,
   selecionarDestinatarios,
+  tiposCompativeis,
   type ConvocacaoModo,
+  type DoadorConvocavel,
   type MotivoIgnorado,
+  type Selecao,
 } from "../domain/hemovidaConvocacao.ts";
 import { CaptacaoError } from "./captacaoErrors.ts";
-import type { Clock, ConvocacaoRepository, DoadoresReader, EstoqueEmpresaReader, HemocentroNomeReader } from "./hemovidaConvocacaoPorts.ts";
+import type {
+  Clock,
+  ConvocacaoRepository,
+  DoadoresReader,
+  EstoqueEmpresaReader,
+  FrescorEspelhoReader,
+  HemocentroNomeReader,
+} from "./hemovidaConvocacaoPorts.ts";
 
 const DAY_MS = 86_400_000;
 
-export type ConvocarDeps = {
-  estoque: EstoqueEmpresaReader;
+/** O que a seleção de destinatários precisa (envio real e prévia). */
+export type SelecaoDeps = {
   doadores: DoadoresReader;
-  hemocentro: HemocentroNomeReader;
-  repo: ConvocacaoRepository;
+  repo: Pick<ConvocacaoRepository, "convocadosDesde">;
   clock: Clock;
   /** Dias de cooldown por doador. */
   cooldownDias: () => number;
-  /** false => 503 (sem Evolution configurada, nada seria enviado). */
-  whatsappHabilitado: () => boolean;
   /** DDD que vai na frente da fila (vazio = sem prioridade). */
   dddPrioritario?: () => string | Promise<string>;
+};
+
+export type ConvocarDeps = SelecaoDeps & {
+  estoque: EstoqueEmpresaReader;
+  hemocentro: HemocentroNomeReader;
+  repo: ConvocacaoRepository;
+  espelho: FrescorEspelhoReader;
+  /** false => 503 (sem Evolution configurada, nada seria enviado). */
+  whatsappHabilitado: () => boolean;
   /** HEMOVIDA_DEMO=1 => 409: dados fictícios nunca geram mensagem real. */
   demo: () => boolean;
 };
@@ -49,10 +68,49 @@ export type ConvocarResult = {
   ignoradosPorMotivo: Partial<Record<MotivoIgnorado, number>>;
 };
 
+/** 503 quando o espelho nunca sincronizou ou está velho demais (o WhatsApp iria para quem talvez já não seja elegível). */
+async function exigirEspelhoFresco(espelho: FrescorEspelhoReader): Promise<void> {
+  const { bloqueio } = await espelho.frescor();
+  if (bloqueio === "NUNCA") {
+    throw new CaptacaoError(503, "HEMOVIDA_SYNC_PENDENTE", "A base de doadores ainda não foi sincronizada com o Hemovida");
+  }
+  if (bloqueio === "VENCIDO") {
+    throw new CaptacaoError(503, "HEMOVIDA_DADOS_DESATUALIZADOS", "A base de doadores está desatualizada: a convocação fica bloqueada até o próximo sync");
+  }
+}
+
+type PedidoSelecao = { empresaId: number; tipoSanguineo: string; modo: ConvocacaoModo; registros?: readonly string[] };
+
+/** Fonte única da seleção: lê o recorte do espelho + cooldown e aplica a regra do domínio (envio real e prévia). */
+export async function selecionarParaConvocacao(
+  deps: SelecaoDeps,
+  pedido: PedidoSelecao,
+): Promise<{ doadores: DoadorConvocavel[]; recentes: ReadonlySet<string>; selecao: Selecao<DoadorConvocavel> }> {
+  const todos = pedido.modo === "TODOS";
+  const agora = deps.clock.now();
+  const [doadores, recentes, dddPrioritario] = await Promise.all([
+    deps.doadores.listar(
+      pedido.empresaId,
+      todos ? { tipos: tiposCompativeis(pedido.tipoSanguineo), apenasAptos: true } : { registros: pedido.registros ?? [] },
+    ),
+    deps.repo.convocadosDesde(pedido.empresaId, new Date(agora.getTime() - deps.cooldownDias() * DAY_MS)),
+    deps.dddPrioritario?.() ?? "",
+  ]);
+  const selecao = selecionarDestinatarios(doadores, {
+    tipo: pedido.tipoSanguineo,
+    todos,
+    registros: pedido.registros,
+    convocadosRecente: recentes,
+    dddPrioritario,
+  });
+  return { doadores, recentes, selecao };
+}
+
 export function createConvocar(deps: ConvocarDeps): (input: ConvocarInput) => Promise<ConvocarResult> {
   return async function convocar(input) {
     if (deps.demo()) throw new CaptacaoError(409, "DEMO_MODE", "Modo demonstração: a convocação por WhatsApp está desativada");
     if (!deps.whatsappHabilitado()) throw new CaptacaoError(503, "WHATSAPP_DISABLED", "Envio por WhatsApp não configurado");
+    await exigirEspelhoFresco(deps.espelho);
 
     // 1. O tipo precisa estar CRITICO/EMERGENCIA agora (snapshot gravado na convocação).
     let rows;
@@ -69,19 +127,10 @@ export function createConvocar(deps: ConvocarDeps): (input: ConvocarInput) => Pr
     }
 
     // 2. Doadores da empresa + cooldown; 3. seleção (regras no domínio).
-    const agora = deps.clock.now();
-    const [doadores, recentes, hemocentro] = await Promise.all([
-      deps.doadores.listar(input.empresaId),
-      deps.repo.convocadosDesde(input.empresaId, new Date(agora.getTime() - deps.cooldownDias() * DAY_MS)),
+    const [{ selecao }, hemocentro] = await Promise.all([
+      selecionarParaConvocacao(deps, input),
       deps.hemocentro.nome(input.empresaId),
     ]);
-    const selecao = selecionarDestinatarios(doadores, {
-      tipo: input.tipoSanguineo,
-      todos: input.modo === "TODOS",
-      registros: input.registros,
-      convocadosRecente: recentes,
-      dddPrioritario: (await deps.dddPrioritario?.()) ?? "",
-    });
     if (selecao.destinatarios.length === 0) {
       throw new CaptacaoError(422, "SEM_DESTINATARIOS", "Nenhum doador elegível para esta convocação", undefined, {
         ignorados: selecao.totalIgnorados,
@@ -111,6 +160,57 @@ export function createConvocar(deps: ConvocarDeps): (input: ConvocarInput) => Pr
       totalDestinatarios: selecao.destinatarios.length,
       ignorados: selecao.totalIgnorados,
       ignoradosPorMotivo: selecao.ignorados,
+    };
+  };
+}
+
+export type PreviaTipo = { tipoSanguineo: string; aptos: number; semWhatsapp: number; emCooldown: number; elegiveis: number };
+
+export type PreviaConvocacao = {
+  tipoSanguineo: string;
+  tiposCompativeis: string[];
+  /** Um item por tipo compatível (mesma ordem de tiposCompativeis). */
+  porTipo: PreviaTipo[];
+  /** elegiveis = quantos receberiam a mensagem no modo TODOS agora (já com cooldown e teto); limite = cortados pelo teto. */
+  total: PreviaTipo & { limite: number };
+};
+
+/**
+ * Prévia da convocação no modo TODOS (contagem do diálogo numa chamada): aptos (intervalo cumprido) por tipo compatível, quantos
+ * estão sem WhatsApp, em cooldown e quantos seriam chamados. Mesma seleção do envio real; não grava nada nem exige WhatsApp.
+ */
+export function createPreviaConvocacao(deps: SelecaoDeps): (input: { empresaId: number; tipoSanguineo: string }) => Promise<PreviaConvocacao> {
+  return async function previa(input) {
+    const tipos = tiposCompativeis(input.tipoSanguineo);
+    const { doadores, recentes, selecao } = await selecionarParaConvocacao(deps, { ...input, modo: "TODOS" });
+    const porTipo = new Map<string, PreviaTipo>(
+      tipos.map((t) => [t, { tipoSanguineo: t, aptos: 0, semWhatsapp: 0, emCooldown: 0, elegiveis: 0 }]),
+    );
+    for (const d of doadores) {
+      const item = porTipo.get(d.tipoSanguineo);
+      if (!item || d.situacao !== SITUACAO_APTA) continue;
+      item.aptos++;
+      if (!d.whatsapp) item.semWhatsapp++;
+      else if (recentes.has(d.registro)) item.emCooldown++;
+    }
+    for (const d of selecao.destinatarios) {
+      const item = porTipo.get(d.tipoSanguineo);
+      if (item) item.elegiveis++;
+    }
+    const itens = [...porTipo.values()];
+    const soma = (k: "aptos" | "semWhatsapp" | "emCooldown" | "elegiveis") => itens.reduce((acc, i) => acc + i[k], 0);
+    return {
+      tipoSanguineo: input.tipoSanguineo,
+      tiposCompativeis: tipos,
+      porTipo: itens,
+      total: {
+        tipoSanguineo: input.tipoSanguineo,
+        aptos: soma("aptos"),
+        semWhatsapp: soma("semWhatsapp"),
+        emCooldown: soma("emCooldown"),
+        elegiveis: soma("elegiveis"),
+        limite: selecao.ignorados.LIMITE ?? 0,
+      },
     };
   };
 }
