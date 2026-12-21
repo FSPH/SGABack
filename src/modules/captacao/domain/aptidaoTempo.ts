@@ -88,12 +88,14 @@ export function nomesCompativeis(informado: string, cadastrado: string): boolean
 
 const resultado = (c: CandidatoAptidao): AptidaoTempoResult => {
   const apto = (c.situacao ?? "").trim().toUpperCase() === SITUACAO_APTA;
+  const semCpf = cpfDoDocumento(c.documento) === null;
   return {
     found: true,
     status: apto ? "APTO" : "INAPTO_TEMPO",
     proximaDoacao: apto ? null : c.proximaDoacao,
-    semCpfNoBanco: cpfDoDocumento(c.documento) === null,
-    maeMascarada: mascararNomeMae(c.nomeMae),
+    semCpfNoBanco: semCpf,
+    // Nome da mãe só é devolvido quando o cadastro não tem CPF (único caso em que serve de confirmação extra).
+    maeMascarada: semCpf ? mascararNomeMae(c.nomeMae) : null,
   };
 };
 
