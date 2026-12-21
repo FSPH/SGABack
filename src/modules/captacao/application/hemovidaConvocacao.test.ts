@@ -353,3 +353,42 @@ describe("createPreviaConvocacao (contagem do diálogo = mesma seleção do envi
     expect(p.total).toMatchObject({ aptos: 0, elegiveis: 0 });
   });
 });
+
+describe("DDD prioritário (mesma seleção no envio real e na prévia)", () => {
+  // 3 aptos do mesmo tipo; o de DDD 11 tem menos doações, mas o DDD prioritário o põe na frente da fila.
+  const fila = () => [
+    doador("1", { whatsapp: "5579999990001", doacoes: 9 }),
+    doador("2", { whatsapp: "5511999990002", doacoes: 0 }),
+    doador("3", { whatsapp: "5579999990003", doacoes: 5 }),
+  ];
+
+  it("envio: o DDD prioritário (async) vai na frente da fila; sem a dep, ordem só por doações", async () => {
+    doadores = fila();
+    deps.dddPrioritario = vi.fn(async () => "11");
+    await createConvocar(deps)(input({ modo: "TODOS", registros: undefined }));
+    expect(repo.criarLote.mock.calls[0][1].map((e: { registro: string }) => e.registro)).toEqual(["2", "1", "3"]);
+
+    repo.criarLote.mockClear();
+    delete deps.dddPrioritario;
+    await createConvocar(deps)(input({ modo: "TODOS", registros: undefined }));
+    expect(repo.criarLote.mock.calls[0][1].map((e: { registro: string }) => e.registro)).toEqual(["1", "3", "2"]);
+  });
+
+  it("prévia: o DDD prioritário decide quem cabe no teto (mesma ordem do envio)", async () => {
+    // 499 do mesmo tipo + 2 compatíveis disputando a última vaga: sem DDD vence quem doou mais (O+); com DDD 11 vence o O-.
+    doadores = [
+      ...Array.from({ length: 499 }, (_, i) => doador(String(i + 1), { whatsapp: "5579999990000", doacoes: 3 })),
+      doador("OP", { tipoSanguineo: "O+", whatsapp: "5579999990000", doacoes: 9 }),
+      doador("ON", { tipoSanguineo: "O-", whatsapp: "5511999990000", doacoes: 0 }),
+    ];
+    const elegiveis = (p: Awaited<ReturnType<ReturnType<typeof createPreviaConvocacao>>>, t: string) =>
+      p.porTipo.find((x) => x.tipoSanguineo === t)?.elegiveis;
+    const semDdd = await createPreviaConvocacao(deps)({ empresaId: 5, tipoSanguineo: "A+" });
+    expect([elegiveis(semDdd, "O+"), elegiveis(semDdd, "O-")]).toEqual([1, 0]);
+
+    deps.dddPrioritario = () => "11";
+    const comDdd = await createPreviaConvocacao(deps)({ empresaId: 5, tipoSanguineo: "A+" });
+    expect([elegiveis(comDdd, "O+"), elegiveis(comDdd, "O-")]).toEqual([0, 1]);
+    expect(comDdd.total).toMatchObject({ elegiveis: 500, limite: 1 });
+  });
+});

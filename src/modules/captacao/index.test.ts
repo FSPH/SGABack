@@ -43,6 +43,10 @@ vi.mock("./infra/hemovida/doadoresSyncJob.ts", () => ({
 vi.mock("./infra/hemovida/hemovidaDoadoresCompose.ts", () => ({
   doadoresSyncJobDeps: () => "sync-deps",
   syncIntervaloMs: () => 900_000,
+  // convocacaoReal (gatilho automático do alerta de estoque) compõe o convocar com os readers do espelho.
+  convocaveisReader: { listar: async () => [] },
+  frescorEspelho: { frescor: async () => ({ bloqueio: null }) },
+  dddPrioritarioEmpresa: async () => "",
 }));
 vi.mock("../../platform/whatsapp/whatsapp.ts", () => ({ getWhatsAppTransport: () => fakeTransport, isWhatsAppEnabled: () => whatsapp.enabled }));
 vi.mock("./http/routes/captacaoAdmin.ts", () => ({ default: "admin-router" }));
