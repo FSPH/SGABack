@@ -1,6 +1,8 @@
 import { getHemovidaPool } from "./hemovidaPool.ts";
 import type { HemovidaDoacaoRow } from "../../domain/hemovida.ts";
 import { TtlCache } from "../../../../platform/cache/TtlCache.ts";
+import type { DoadoresFonte } from "../../application/hemovidaDoadoresPorts.ts";
+import { paraDoadorOrigem, type HemovidaDoacaoRow as LinhaLegado } from "./hemovidaDoacaoRow.ts";
 
 // SQL embutido para evitar leitura de arquivo em disco no bundle de produção (esbuild gera um único index.js).
 const SQL = `
@@ -87,3 +89,12 @@ export async function queryDoadores(force = false): Promise<HemovidaDoacaoRow[]>
 export function invalidateCache(): void {
   cache.deleteOwner(CACHE_OWNER_ID);
 }
+
+/** Adapter da fonte do sync: lê o legado SEM cache (o espelho é o cache). Erros do driver sobem (o sync loga só o código). */
+export const sqlServerDoadoresFonte: DoadoresFonte = {
+  async buscar() {
+    const pool = await getHemovidaPool();
+    const result = await pool.request().query<LinhaLegado>(`SET DATEFORMAT ${DATEFORMAT};\n${SQL}`);
+    return (result.recordset as LinhaLegado[]).map(paraDoadorOrigem);
+  },
+};

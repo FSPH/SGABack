@@ -17,6 +17,8 @@ import { WebhookEstoqueNotifier } from "./infra/estoqueAlertaWebhook.ts";
 import { startEstoqueAlertaJob } from "./infra/estoqueAlertaJob.ts";
 import { queryEstoque } from "./infra/hemovida/estoqueQuery.ts";
 import { startConvocacaoWorker } from "./infra/hemovida/convocacaoWorker.ts";
+import { startDoadoresSyncJob } from "./infra/hemovida/doadoresSyncJob.ts";
+import { doadoresSyncJobDeps, syncIntervaloMs } from "./infra/hemovida/hemovidaDoadoresCompose.ts";
 import { getWhatsAppTransport, isWhatsAppEnabled } from "../../platform/whatsapp/whatsapp.ts";
 import { runWithTenant } from "../../platform/tenant/tenantContext.ts";
 import captacaoAdmin from "./http/routes/captacaoAdmin.ts";
@@ -73,8 +75,9 @@ function startEstoqueAlerta(): JobHandle {
 
 /**
  * Envio do outbox de e-mail e dos avisos internos por e-mail (sem SMTP_HOST) e por WhatsApp (sem EVOLUTION_API_URL; ficam desligados), retenção/LGPD diária, alerta de estoque
- * crítico (desligado sem ESTOQUE_ALERTA_WEBHOOK_URL, sem SMTP e sem Evolution) e outbox de WhatsApp da convocação de doadores (sem
- * EVOLUTION_API_URL fica desligado). O shutdown aguarda todos.
+ * crítico (desligado sem ESTOQUE_ALERTA_WEBHOOK_URL, sem SMTP e sem Evolution), outbox de WhatsApp da convocação de doadores (sem
+ * EVOLUTION_API_URL fica desligado) e sync do espelho de doadores do Hemovida (sem HEMOVIDA_DB_SERVER e fora do demo fica desligado).
+ * O shutdown aguarda todos.
  */
 export function startJobs(): JobHandle[] {
   const emailWorker = startEmailWorker();
@@ -83,5 +86,6 @@ export function startJobs(): JobHandle[] {
   const retentionJob = startRetentionJob();
   const estoqueAlertaJob = startEstoqueAlerta();
   const convocacaoWorker = startConvocacaoWorker({ transport: getWhatsAppTransport() });
-  return [emailWorker, notificacaoWorker, notificacaoWhatsappWorker, retentionJob, estoqueAlertaJob, convocacaoWorker];
+  const doadoresSyncJob = startDoadoresSyncJob(doadoresSyncJobDeps(), { intervalMs: syncIntervaloMs() });
+  return [emailWorker, notificacaoWorker, notificacaoWhatsappWorker, retentionJob, estoqueAlertaJob, convocacaoWorker, doadoresSyncJob];
 }
