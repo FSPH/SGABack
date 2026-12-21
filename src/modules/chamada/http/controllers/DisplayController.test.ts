@@ -100,10 +100,10 @@ describe("DisplayController.getDisplayData", () => {
     const lastWhere = prisma.ticket.findMany.mock.calls[0][0].where;
     expect(lastWhere.serviceId).toEqual({ in: [5] });
     expect(lastWhere.status).toEqual({ not: "waiting" });
-    expect(lastWhere.OR[0]).toEqual({ roomId: { in: [7] } });
-    // "chamada por uma sala do painel" vem da linha do tempo (inclui o chamar próxima), não de coluna CSV
-    expect(lastWhere.OR[1]).toEqual({ events: { some: { eventType: { in: ["called", "recalled"] }, roomId: { in: [7] } } } });
-    expect(lastWhere.OR).toHaveLength(2);
+    // só senhas que estão AGORA numa sala do painel: o histórico de quem já passou por elas e seguiu para outra sala não volta
+    expect(lastWhere.roomId).toEqual({ in: [7] });
+    expect(lastWhere.OR).toBeUndefined();
+    expect(JSON.stringify(lastWhere)).not.toContain("events");
   });
 
   it("painel só de salas: fila de espera limitada aos serviços dessas salas", async () => {
