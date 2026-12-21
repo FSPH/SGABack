@@ -27,6 +27,9 @@ export const NOTIFICACAO_AUDIT_ACTIONS = ["UPDATE_NOTIFICATION_CONFIG", "ADD_NOT
 /** Notificações internas por WhatsApp (migration 20261223000001_captacao_notificacao_whatsapp): só NOMES de campos e contagens, nunca telefones nem nomes. */
 export const WHATSAPP_NOTIFICACAO_AUDIT_ACTIONS = ["UPDATE_WHATSAPP_NOTIFICATION_CONFIG", "ADD_WHATSAPP_NOTIFICATION_RECIPIENTS", "REMOVE_WHATSAPP_NOTIFICATION_RECIPIENT", "RESEND_WHATSAPP_NOTIFICATION"] as const;
 
+/** Convocação automática de doadores (migration 20261224000001_captacao_convocacao_automatica): só NOMES dos campos alterados. */
+export const CONVOCACAO_AUTO_AUDIT_ACTIONS = ["UPDATE_CONVOCACAO_AUTOMATICA"] as const;
+
 /** Parâmetros das faixas de estoque (migration 20261222000001_hemovida_estoque_param): só id, tipo e NOMES dos campos alterados. */
 export const STOCK_PARAMS_AUDIT_ACTIONS = ["UPDATE_STOCK_PARAMS"] as const;
 
@@ -65,6 +68,7 @@ export const AUDIT_ACTIONS = [
   ...NOTIFICACAO_AUDIT_ACTIONS,
   ...WHATSAPP_NOTIFICACAO_AUDIT_ACTIONS,
   ...STOCK_PARAMS_AUDIT_ACTIONS,
+  ...CONVOCACAO_AUTO_AUDIT_ACTIONS,
 ] as const;
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
 

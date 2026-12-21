@@ -168,3 +168,4 @@ describe("estoqueAlertaConfig (ESTOQUE_ALERTA_*)", () => {
     expect(msgs.some((m: string) => m.includes("ESTOQUE_ALERTA_EMPRESA_ID inválido"))).toBe(true);
   });
 });
+

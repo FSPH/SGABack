@@ -8,6 +8,7 @@ import type { DoadoresReader, FrescorEspelhoReader } from "../../application/hem
 import type { DoadoresFonte } from "../../application/hemovidaDoadoresPorts.ts";
 import { createSincronizarDoadores, createStatusSync } from "../../application/hemovidaDoadoresSync.ts";
 import { createListarDoadores, HEMOVIDA_TIMEZONE } from "../../application/hemovidaDonors.ts";
+import { CaptacaoConvocacaoAutomaticaModel } from "../CaptacaoConvocacaoAutomatica.ts";
 import type { DoadoresSyncJobDeps } from "./doadoresSyncJob.ts";
 import { demoDoadoresFonte } from "./demoDoadoresFonte.ts";
 import { hemovidaAjustesReader } from "./hemovidaAjustes.ts";
@@ -68,12 +69,16 @@ export const convocaveisReader: DoadoresReader = {
 /** Frescor do espelho para o gate da convocação. */
 export const frescorEspelho: FrescorEspelhoReader = { frescor: () => statusSync.frescor() };
 
-/** Prévia da convocação (contagem do diálogo) com os mesmos adapters do envio. */
+/** DDD prioritário da empresa (tela); lido no contexto de tenant de quem convoca (requisição manual ou gatilho automático). */
+export const dddPrioritarioEmpresa = async (): Promise<string> => (await CaptacaoConvocacaoAutomaticaModel.get()).dddPrioritario;
+
+/** Prévia da convocação (contagem do diálogo) com os mesmos adapters do envio (inclusive a ordem por DDD prioritário, que decide quem cabe no teto). */
 export const previaConvocacao = createPreviaConvocacao({
   doadores: convocaveisReader,
   repo: hemovidaConvocacaoRepository,
   clock,
   cooldownDias: () => captacaoSetting("convocacaoCooldownDias"),
+  dddPrioritario: dddPrioritarioEmpresa,
 });
 
 /** O sync só faz sentido com o legado configurado ou no modo demo. */

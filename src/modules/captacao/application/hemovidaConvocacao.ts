@@ -38,6 +38,8 @@ export type SelecaoDeps = {
   clock: Clock;
   /** Dias de cooldown por doador. */
   cooldownDias: () => number;
+  /** DDD que vai na frente da fila (vazio = sem prioridade). */
+  dddPrioritario?: () => string | Promise<string>;
 };
 
 export type ConvocarDeps = SelecaoDeps & {
@@ -86,18 +88,20 @@ export async function selecionarParaConvocacao(
 ): Promise<{ doadores: DoadorConvocavel[]; recentes: ReadonlySet<string>; selecao: Selecao<DoadorConvocavel> }> {
   const todos = pedido.modo === "TODOS";
   const agora = deps.clock.now();
-  const [doadores, recentes] = await Promise.all([
+  const [doadores, recentes, dddPrioritario] = await Promise.all([
     deps.doadores.listar(
       pedido.empresaId,
       todos ? { tipos: tiposCompativeis(pedido.tipoSanguineo), apenasAptos: true } : { registros: pedido.registros ?? [] },
     ),
     deps.repo.convocadosDesde(pedido.empresaId, new Date(agora.getTime() - deps.cooldownDias() * DAY_MS)),
+    deps.dddPrioritario?.() ?? "",
   ]);
   const selecao = selecionarDestinatarios(doadores, {
     tipo: pedido.tipoSanguineo,
     todos,
     registros: pedido.registros,
     convocadosRecente: recentes,
+    dddPrioritario,
   });
   return { doadores, recentes, selecao };
 }

@@ -1345,6 +1345,23 @@ model CaptacaoNotificacaoWhatsappConfig {
   @@map("captacao_notif_wa_config")
 }
 
+/// Convocação AUTOMÁTICA de doadores por WhatsApp (liga/desliga e DDD prioritário pela tela): configuração POR EMPRESA (uma linha).
+/// Sem linha = desligada, DDD 79. A Evolution (URL, chave, instância) continua só no env do servidor.
+model CaptacaoConvocacaoAutoConfig {
+  id                 Int              @id @default(autoincrement())
+  empresaOperadoraId Int              @map("empresa_operadora_id")
+  /// Tenant (empresa operadora). Sem DEFAULT: toda escrita informa a empresa explicitamente (fail-closed).
+  empresaOperadora   EmpresaOperadora @relation(fields: [empresaOperadoraId], references: [id], onDelete: Restrict)
+  enabled            Boolean          @default(false)
+  /// DDD (2 dígitos) que vai na frente da fila; "" = sem prioridade.
+  dddPrioritario     String           @default("79") @map("ddd_prioritario")
+  updatedAt          DateTime         @default(now()) @map("updated_at") @db.Timestamptz(3)
+  updatedBy          Int?             @map("updated_by")
+
+  @@unique([empresaOperadoraId], map: "captacao_conv_auto_config_empresa_key")
+  @@map("captacao_convocacao_auto_config")
+}
+
 /// Destinatário interno do aviso por WhatsApp (telefone normalizado: 55 + DDD + celular, só dígitos; único por empresa).
 /// source: MANUAL | CSV. optOut = não recebe.
 model CaptacaoNotificacaoWhatsappDestinatario {
@@ -1432,6 +1449,7 @@ model EmpresaOperadora {
   captacaoNotificacaoWhatsappConfigs       CaptacaoNotificacaoWhatsappConfig[]
   captacaoNotificacaoWhatsappDestinatarios CaptacaoNotificacaoWhatsappDestinatario[]
   captacaoNotificacaoWhatsappOutbox        CaptacaoNotificacaoWhatsappOutbox[]
+  captacaoConvocacaoAutoConfigs            CaptacaoConvocacaoAutoConfig[]
   hemovidaAjustesTelefone       HemovidaAjusteTelefone[]
   hemovidaContatos              HemovidaContato[]
   hemovidaConvocacoes           HemovidaConvocacao[]

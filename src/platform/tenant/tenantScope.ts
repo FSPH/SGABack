@@ -63,6 +63,7 @@ export const TENANT_SCOPE: Readonly<Record<string, TenantScopeEntry>> = {
   CaptacaoNotificacaoWhatsappConfig: direct,
   CaptacaoNotificacaoWhatsappDestinatario: direct,
   CaptacaoNotificacaoWhatsappOutbox: direct,
+  CaptacaoConvocacaoAutoConfig: direct,
   CaptacaoAgendaRegra: via("agenda", "CaptacaoAgenda"),
   CaptacaoBloqueio: via("agenda", "CaptacaoAgenda"),
   CaptacaoCampanhaMeta: via("campanha", "CaptacaoCampanha"),

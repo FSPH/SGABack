@@ -106,6 +106,7 @@ const WRITE_FILE_ALLOWLIST: Record<string, string> = {
   "modules/captacao/infra/CaptacaoPaginaAgendamento.ts": FROM_AUTH,
   "modules/captacao/infra/CaptacaoNotificacaoInterna.ts": `${FROM_AUTH}; updatedBy/createdBy são só o operador (sem relação)`,
   "modules/captacao/infra/CaptacaoNotificacaoWhatsapp.ts": `${FROM_AUTH}; updatedBy/createdBy são só o operador (sem relação)`,
+  "modules/captacao/infra/CaptacaoConvocacaoAutomatica.ts": `${FROM_AUTH}; updatedBy é só o operador (sem relação)`,
   "modules/captacao/infra/CaptacaoAgenda.ts": INFRA_ROW_IDS,
   "modules/captacao/infra/CaptacaoAgendamento.ts": INFRA_ROW_IDS,
   "modules/captacao/infra/CaptacaoAuditLog.ts": `${INFRA_ROW_IDS}; auditoria grava ids de linhas já resolvidas`,

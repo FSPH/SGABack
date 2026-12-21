@@ -17,6 +17,8 @@ const doador = (registro: string, over: Partial<DoadorConvocavel> = {}): DoadorC
   tipoSanguineo: "A+",
   situacao: "INTERVALO CUMPRIDO",
   whatsapp: "5579999990000",
+  doacoes: 0,
+  doacoes365: 0,
   ...over,
 });
 

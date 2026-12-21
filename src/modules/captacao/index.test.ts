@@ -117,6 +117,20 @@ describe("módulo Captação (composição)", () => {
     estoqueCfg.empresaId = 3;
   });
 
+  it("convocação automática de doadores: só entra com Evolution (a chave da empresa é lida do banco na hora do alerta; sem Evolution o alerta sem webhook fica desligado)", async () => {
+    estoqueCfg.webhookUrl = null;
+    whatsapp.enabled = true;
+    estoqueJobArgs.length = 0;
+    let jobs = captacao.startJobs();
+    expect(estoqueJobArgs.at(-1)!.configurado).toBe(true); // WhatsApp interno
+    await Promise.all(jobs.map((j) => j.stop()));
+    whatsapp.enabled = false;
+    jobs = captacao.startJobs();
+    expect(estoqueJobArgs.at(-1)!.configurado).toBe(false);
+    await Promise.all(jobs.map((j) => j.stop()));
+    estoqueCfg.webhookUrl = "https://hook.example/x";
+  });
+
   it("registra o catálogo de permissões do módulo no registry da platform", async () => {
     const { listPermissions } = await import("../../platform/auth/permissionRegistry.ts");
     const { CAPTACAO_PERMISSION_DEFS } = await import("./domain/permissions.ts");

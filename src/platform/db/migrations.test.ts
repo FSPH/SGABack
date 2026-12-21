@@ -8,7 +8,8 @@ import {
   EXPECTED_TRIGGERS,
 } from "./expectedDbObjects.ts";
 import { WHATSAPP_CONFIG_DEFAULTS, WHATSAPP_LIMITS, WHATSAPP_SOURCES } from "../../modules/captacao/domain/notificacaoWhatsapp.ts";
-import { ACTION_TYPE_AUDIT_ACTIONS, AUDIT_ACTIONS as ALL_AUDIT_ACTIONS, CUSTOM_GOALS_AUDIT_ACTIONS, CAMPAIGN_INVITE_AUDIT_ACTIONS, CAMPAIGN_INVITE_CREATE_AUDIT_ACTIONS, BOOKING_PAGE_AUDIT_ACTIONS, NOTIFICACAO_AUDIT_ACTIONS, WHATSAPP_NOTIFICACAO_AUDIT_ACTIONS, STOCK_PARAMS_AUDIT_ACTIONS } from "../../modules/captacao/application/captacaoAudit.ts";
+import { CONVOCACAO_AUTO_DEFAULTS } from "../../modules/captacao/domain/convocacaoAutomatica.ts";
+import { ACTION_TYPE_AUDIT_ACTIONS, AUDIT_ACTIONS as ALL_AUDIT_ACTIONS, CUSTOM_GOALS_AUDIT_ACTIONS, CAMPAIGN_INVITE_AUDIT_ACTIONS, CAMPAIGN_INVITE_CREATE_AUDIT_ACTIONS, BOOKING_PAGE_AUDIT_ACTIONS, NOTIFICACAO_AUDIT_ACTIONS, WHATSAPP_NOTIFICACAO_AUDIT_ACTIONS, STOCK_PARAMS_AUDIT_ACTIONS, CONVOCACAO_AUTO_AUDIT_ACTIONS } from "../../modules/captacao/application/captacaoAudit.ts";
 import { ESTOQUE_PARAM_DEFAULTS, FATORES_RH, GRUPOS_ABO } from "../../modules/captacao/domain/estoqueParams.ts";
 import { SHORT_CODE_ALPHABET, SHORT_CODE_LENGTH } from "../../modules/captacao/infra/captacaoToken.ts";
 import { normalizeNameKey } from "../../modules/captacao/domain/captacao.ts";
@@ -24,7 +25,7 @@ import { CONVOCACAO_MODOS, CONVOCACAO_SITUACOES, ENVIO_STATUSES } from "../../mo
 const DIR = join(process.cwd(), "prisma", "migrations");
 const read = (name: string) => readFileSync(join(DIR, name, "migration.sql"), "utf8");
 /** Ações presentes até a migration 20261205 (as de tipo de ação entram em 20261206000001, as de metas em 20261207000001 e as do convite em 20261208000001, testadas abaixo). */
-const AUDIT_ACTIONS = ALL_AUDIT_ACTIONS.filter((a) => !([...ACTION_TYPE_AUDIT_ACTIONS, ...CUSTOM_GOALS_AUDIT_ACTIONS, ...CAMPAIGN_INVITE_AUDIT_ACTIONS, ...CAMPAIGN_INVITE_CREATE_AUDIT_ACTIONS, ...BOOKING_PAGE_AUDIT_ACTIONS, ...NOTIFICACAO_AUDIT_ACTIONS, ...WHATSAPP_NOTIFICACAO_AUDIT_ACTIONS, ...STOCK_PARAMS_AUDIT_ACTIONS] as readonly string[]).includes(a));
+const AUDIT_ACTIONS = ALL_AUDIT_ACTIONS.filter((a) => !([...ACTION_TYPE_AUDIT_ACTIONS, ...CUSTOM_GOALS_AUDIT_ACTIONS, ...CAMPAIGN_INVITE_AUDIT_ACTIONS, ...CAMPAIGN_INVITE_CREATE_AUDIT_ACTIONS, ...BOOKING_PAGE_AUDIT_ACTIONS, ...NOTIFICACAO_AUDIT_ACTIONS, ...WHATSAPP_NOTIFICACAO_AUDIT_ACTIONS, ...STOCK_PARAMS_AUDIT_ACTIONS, ...CONVOCACAO_AUTO_AUDIT_ACTIONS] as readonly string[]).includes(a));
 /** Código legado -> nome do tipo semeado (o backfill da migration 20261206000001). */
 const LEGACY_TO_NAME: Record<string, string> = {
   COLETA_EXTERNA_MOVEL: "Ação externa / móvel",
@@ -840,15 +841,47 @@ describe("20261223000001_captacao_notificacao_whatsapp", () => {
   });
 });
 
-describe("20261224000001_hemovida_doador_espelho", () => {
-  const M = "20261224000001_hemovida_doador_espelho";
+describe("20261224000001_captacao_convocacao_automatica", () => {
+  const M = "20261224000001_captacao_convocacao_automatica";
+  const sql = read(M).replace(/\r\n/g, "\n");
+  const code = sql.replace(/--.*$/gm, "");
+  const schema = readFileSync(join(process.cwd(), "prisma", "schema.prisma"), "utf8");
+
+  it("aditiva, idempotente e transacional (depois de 20261223000001_captacao_notificacao_whatsapp)", () => {
+    const names = readdirSync(DIR, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name).sort();
+    expect(names.indexOf(M)).toBeGreaterThan(names.indexOf("20261223000001_captacao_notificacao_whatsapp"));
+    expect(sql).toMatch(/^BEGIN;\nSET LOCAL lock_timeout = '15s';/m);
+    expect(sql.trimEnd()).toMatch(/COMMIT;$/);
+    expect(code).not.toMatch(/\bDROP TABLE\b/);
+    expect(code).not.toMatch(/CREATE TABLE (?!IF NOT EXISTS)/);
+    expect(code).not.toMatch(/CREATE (UNIQUE )?INDEX (?!IF NOT EXISTS)/);
+  });
+
+  it("nomes de índice/constraint com até 63 caracteres e iguais ao map: do schema.prisma; padrões == defaults do domínio", () => {
+    for (const n of [...code.matchAll(/(?:INDEX IF NOT EXISTS|CONSTRAINT) "([^"]+)"/g)].map((x) => x[1])) expect(n.length, n).toBeLessThanOrEqual(63);
+    expect(code).toContain('"captacao_conv_auto_config_empresa_key"');
+    expect(schema).toContain('map: "captacao_conv_auto_config_empresa_key"');
+    expect(code).toContain('"enabled" BOOLEAN NOT NULL DEFAULT false,');
+    expect(code).toContain(`"ddd_prioritario" TEXT NOT NULL DEFAULT '${CONVOCACAO_AUTO_DEFAULTS.dddPrioritario}',`);
+    expect(code).toContain("FOREIGN KEY (\"empresa_operadora_id\") REFERENCES \"empresas_operadoras\"(\"id\") ON DELETE RESTRICT");
+  });
+
+  it("ações de auditoria novas no lookup == CONVOCACAO_AUTO_AUDIT_ACTIONS", () => {
+    const actions = [...code.matchAll(/^\s+\('([A-Z_]+)'\),?$/gm)].map((x) => x[1]);
+    expect(actions).toEqual([...CONVOCACAO_AUTO_AUDIT_ACTIONS]);
+    expect([...ALL_AUDIT_ACTIONS]).toEqual(expect.arrayContaining(actions));
+  });
+});
+
+describe("20261224000002_hemovida_doador_espelho", () => {
+  const M = "20261224000002_hemovida_doador_espelho";
   const sql = read(M).replace(/\r\n/g, "\n");
   const code = sql.replace(/--.*$/gm, "");
   const schema = readFileSync(join(process.cwd(), "prisma", "schema.prisma"), "utf8");
 
   it("migration NOVA depois da última, transacional, com lock_timeout, aditiva e idempotente, com rollback comentado", () => {
     const names = readdirSync(DIR, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name).sort();
-    expect(names.indexOf(M)).toBeGreaterThan(names.indexOf("20261223000001_captacao_notificacao_whatsapp"));
+    expect(names.indexOf(M)).toBeGreaterThan(names.indexOf("20261224000001_captacao_convocacao_automatica"));
     expect(sql).toMatch(/^BEGIN;\nSET LOCAL lock_timeout = '15s';/m);
     expect(sql.trimEnd()).toMatch(/COMMIT;$/);
     expect(sql).toMatch(/^-- Rollback/m);
@@ -892,5 +925,25 @@ describe("20261224000001_hemovida_doador_espelho", () => {
       expect(code).toContain(`"${n}"`);
       expect(schema).toContain(`map: "${n}"`);
     }
+  });
+});
+
+describe("migrations 20261224: sem colisão entre captacao_convocacao_automatica e hemovida_doador_espelho", () => {
+  const nomes = (m: string) =>
+    [...read(m).replace(/--.*$/gm, "").matchAll(/(?:INDEX IF NOT EXISTS|CONSTRAINT|CREATE TABLE IF NOT EXISTS) "([^"]+)"/g)].map((x) => x[1]);
+
+  it("prefixos de timestamp únicos por pasta (sem duas migrations com o mesmo prefixo nesta janela)", () => {
+    const names = readdirSync(DIR, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name);
+    expect(names.filter((n) => n.startsWith("20261224000001_"))).toEqual(["20261224000001_captacao_convocacao_automatica"]);
+    expect(names.filter((n) => n.startsWith("20261224000002_"))).toEqual(["20261224000002_hemovida_doador_espelho"]);
+    expect(names).not.toContain("20261224000001_hemovida_doador_espelho");
+  });
+
+  it("nomes de tabela/índice/constraint não se repetem entre as duas", () => {
+    const a = nomes("20261224000001_captacao_convocacao_automatica");
+    const b = nomes("20261224000002_hemovida_doador_espelho");
+    expect(a.length).toBeGreaterThan(0);
+    expect(b.length).toBeGreaterThan(0);
+    expect(a.filter((n) => b.includes(n))).toEqual([]);
   });
 });

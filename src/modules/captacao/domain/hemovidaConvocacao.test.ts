@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { BLOOD_TYPES } from "./captacaoCampanha.ts";
 import {
   MAX_DESTINATARIOS,
+  dddDoWhatsapp,
   TEMPLATE_CONVOCACAO,
   montarMensagem,
   podeConvocar,
@@ -17,6 +18,8 @@ const doador = (registro: string, over: Partial<DoadorConvocavel> = {}): DoadorC
   tipoSanguineo: "A+",
   situacao: "INTERVALO CUMPRIDO",
   whatsapp: `5579999${registro.padStart(6, "0")}`,
+  doacoes: 0,
+  doacoes365: 0,
   ...over,
 });
 
@@ -203,5 +206,57 @@ describe("montarMensagem", () => {
     expect(primeiroNome("joÃO pedro")).toBe("João");
     expect(primeiroNome("")).toBe("doador(a)");
     expect(primeiroNome("ÉRICA")).toBe("Érica");
+  });
+});
+
+describe("dddDoWhatsapp", () => {
+  it.each([["5579991234567", "79"], ["557932145566", "79"], ["5511987654321", "11"], ["", ""], ["79991234567", ""], ["55799", ""], ["5579abc1234567", ""]])("%s -> %s", (w, ddd) => {
+    expect(dddDoWhatsapp(w)).toBe(ddd);
+  });
+});
+
+describe("ordem da fila (TODOS): mesmo tipo > DDD prioritário > doações 12 meses > doações totais > registro", () => {
+  const ordem = (docs: DoadorConvocavel[], ddd = "79") =>
+    selecionarDestinatarios(docs, { tipo: "A+", todos: true, convocadosRecente: NENHUM, dddPrioritario: ddd }).destinatarios.map((d) => d.registro);
+
+  it("mesmo tipo primeiro, mesmo que o compatível seja do DDD prioritário e mais recorrente", () => {
+    const docs = [
+      doador("1", { tipoSanguineo: "O-", whatsapp: "5579991111111", doacoes365: 9, doacoes: 30 }),
+      doador("2", { tipoSanguineo: "A+", whatsapp: "5511991111111", doacoes365: 0, doacoes: 1 }),
+    ];
+    expect(ordem(docs)).toEqual(["2", "1"]);
+  });
+
+  it("dentro do tipo: DDD 79 antes dos outros, mesmo com menos doações", () => {
+    const docs = [
+      doador("1", { whatsapp: "5511991111111", doacoes365: 8, doacoes: 20 }),
+      doador("2", { whatsapp: "5579991111111", doacoes365: 1, doacoes: 2 }),
+    ];
+    expect(ordem(docs)).toEqual(["2", "1"]);
+  });
+
+  it("mesmo DDD: mais doações em 12 meses; empate: mais doações totais; empate: registro", () => {
+    const w = "5579991111111";
+    const docs = [
+      doador("5", { whatsapp: w, doacoes365: 1, doacoes: 3 }),
+      doador("4", { whatsapp: w, doacoes365: 3, doacoes: 3 }),
+      doador("3", { whatsapp: w, doacoes365: 1, doacoes: 9 }),
+      doador("2", { whatsapp: w, doacoes365: 1, doacoes: 9 }),
+    ];
+    expect(ordem(docs)).toEqual(["4", "2", "3", "5"]);
+  });
+
+  it("sem DDD prioritário (vazio) a prioridade de DDD não existe", () => {
+    const docs = [
+      doador("1", { whatsapp: "5511991111111", doacoes365: 5 }),
+      doador("2", { whatsapp: "5579991111111", doacoes365: 1 }),
+    ];
+    expect(ordem(docs, "")).toEqual(["1", "2"]);
+  });
+
+  it("não altera o array de entrada", () => {
+    const docs = [doador("2"), doador("1")];
+    ordem(docs);
+    expect(docs.map((d) => d.registro)).toEqual(["2", "1"]);
   });
 });
