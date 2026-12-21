@@ -782,3 +782,12 @@ Além da convocação manual (`POST /hemovida/convocacoes`), o alerta de estoque
 - **Ordem da fila (quem tem mais chance de vir primeiro):** 1) mesmo tipo do estoque em falta; 2) DDD prioritário (configurado na tela, padrão `79`; vazio = sem prioridade); 3) mais doações nos últimos 12 meses; 4) mais doações no total; 5) registro (desempate estável). O mesmo vale para a convocação manual em modo `TODOS`. Os envios são gravados nessa ordem e o worker os reivindica por `created_at, id`.
 - **Ritmo:** só enfileira; o `convocacaoWorker` envia com teto por hora (`HEMOVIDA_CONVOCACAO_MAX_PER_HOUR`, 60) e pausa (`HEMOVIDA_CONVOCACAO_INTERVALO_MS`).
 - **Falhas:** o notifier nunca lança (não faz o job repetir e-mail/WhatsApp interno). `SEM_DESTINATARIOS`, `ESTOQUE_NAO_CRITICO` e demo são tratados como normais. Logs só com tipo e código, sem nome/telefone.
+
+## Aptidão por tempo no agendamento público
+
+`POST /api/public/captacao/e/:empresa/doador/aptidao-tempo` (limite: 10 consultas/10 min por IP). Corpo `{ nome, birthDate: "YYYY-MM-DD", cpf? }`; resposta `{ found, status: "APTO" | "INAPTO_TEMPO" | null, proximaDoacao, semCpfNoBanco }`.
+
+- Consulta a query do Hemovida (cache de 10 min) e usa `Situacao_Retorno` (`INTERVALO CUMPRIDO` = apto). O CPF é extraído do campo `documento` (que mistura RG/CPF) só quando passa na validação de CPF.
+- Casa por data de nascimento + nome compatível (mesmo primeiro e último nome). Cadastro com CPF exige o mesmo CPF informado; divergência, ausência ou ambiguidade => `found: false` (a rota não serve de oráculo de quem é doador).
+- `semCpfNoBanco: true`: doador encontrado por nome+nascimento sem CPF válido no cadastro; o front avisa para cadastrar o CPF no local e o agendamento continua.
+- Inapto por tempo é só aviso: não bloqueia. Modo demo ou Hemovida indisponível => `found: false` (nunca 5xx). Nome, CPF e nascimento não vão a log.

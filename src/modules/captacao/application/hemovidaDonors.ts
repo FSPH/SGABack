@@ -18,7 +18,7 @@ function tipoSanguineo(abo: string | null, rh: string | null): string {
 }
 
 /** Deduplica por `registro` mantendo a linha com dtatend mais recente (igual ao server.js original). */
-function deduplicar(rows: HemovidaDoacaoRow[]): HemovidaDoacaoRow[] {
+export function deduplicar(rows: HemovidaDoacaoRow[]): HemovidaDoacaoRow[] {
   const map = new Map<string, HemovidaDoacaoRow>();
   for (const r of rows) {
     const key = String(r.registro);

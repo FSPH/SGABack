@@ -19,6 +19,8 @@ export const readLimiter = createRateLimiter({ windowMs: 60_000, max: 120 });
 export const availabilityLimiter = createRateLimiter({ windowMs: 60_000, max: 30 });
 export const createLimiter = createRateLimiter({ windowMs: 10 * 60_000, max: 10 });
 export const tokenLimiter = createRateLimiter({ windowMs: 10 * 60_000, max: 30 });
+/** Aptidão por tempo (consulta ao Hemovida por nome + nascimento + CPF): restrita, por rede. */
+export const aptidaoLimiter = createRateLimiter({ windowMs: 10 * 60_000, max: 10 });
 /** Cadastro de doador (pedido de código, verificação, exclusão): por rede; por lookup_key no controller. */
 export const donorLimiter = createRateLimiter({ windowMs: 10 * 60_000, max: 10 });
 
@@ -33,6 +35,7 @@ export function resetPublicRateLimits() {
   createLimiter.reset();
   tokenLimiter.reset();
   donorLimiter.reset();
+  aptidaoLimiter.reset();
   inviteLimiter.reset();
   inviteShortLimiter.reset();
   donorCodeKeyLimiter.reset();
@@ -93,6 +96,7 @@ const donorBody = bodyLimit({
   maxSize: MAX_BODY_BYTES,
   onError: (c) => c.json({ error: "Corpo da requisição muito grande", code: "PAYLOAD_TOO_LARGE" }, 413),
 });
+empresaScoped.post("/doador/aptidao-tempo", publicPostGuard, rateLimitByIp(aptidaoLimiter, "aptidao"), donorBody, tenantFromEmpresaPath, ctl.aptidaoTempo);
 empresaScoped.post("/doadores/codigo", publicPostGuard, donorIp, donorBody, tenantFromEmpresaPath, ctl.requestDonorCode);
 empresaScoped.post("/doadores/verificar", publicPostGuard, donorIp, donorBody, tenantFromEmpresaPath, ctl.verifyDonorCode);
 empresaScoped.post("/doadores/excluir", publicPostGuard, donorIp, donorBody, tenantFromEmpresaPath, ctl.eraseDonor);

@@ -1,0 +1,34 @@
+import { describe, it, expect, vi } from "vitest";
+import { verificarAptidaoTempo } from "./captacaoAptidaoTempo.ts";
+
+const row = (o: Record<string, unknown> = {}) =>
+  ({
+    registro: 1,
+    doador: "MARIA DA SILVA",
+    dtnasc: new Date("1990-05-10T00:00:00Z"),
+    documento: "52998224725",
+    Situacao_Retorno: "AGUARDANDO INTERVALO",
+    Proxima_Doacao: new Date("2027-01-15T00:00:00Z"),
+    dtatend: new Date("2026-10-01T00:00:00Z"),
+    ...o,
+  }) as never;
+const IN = { nome: "Maria da Silva", birthDate: "1990-05-10", cpf: "52998224725" };
+
+describe("verificarAptidaoTempo", () => {
+  it("responde com a situação do Hemovida", async () => {
+    const r = await verificarAptidaoTempo(IN, { demo: () => false, ler: async () => [row()] });
+    expect(r).toEqual({ found: true, status: "INAPTO_TEMPO", proximaDoacao: "2027-01-15", semCpfNoBanco: false });
+  });
+  it("modo demo não responde por pessoa real", async () => {
+    const ler = vi.fn(async () => [row()]);
+    expect((await verificarAptidaoTempo(IN, { demo: () => true, ler })).found).toBe(false);
+    expect(ler).not.toHaveBeenCalled();
+  });
+  it("Hemovida fora do ar => não encontrado, sem PII no log", async () => {
+    const err = vi.spyOn(console, "error").mockImplementation(() => {});
+    const r = await verificarAptidaoTempo(IN, { demo: () => false, ler: async () => { throw new Error("falhou Maria 52998224725"); } });
+    expect(r.found).toBe(false);
+    expect(JSON.stringify(err.mock.calls)).not.toContain("52998224725");
+    err.mockRestore();
+  });
+});
