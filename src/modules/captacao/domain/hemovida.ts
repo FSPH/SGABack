@@ -39,6 +39,8 @@ export interface HemovidaDoacaoRow {
   documento: string | null;
   dtnasc: Date | null;
   celular: string | null;
+  /** Nome da mãe (dbo.doador.nomemae). Só serve à confirmação MASCARADA do agendamento; nunca entra em DTO. */
+  nomemae?: string | null;
   Ndoacao: number | null;
   doacao365: number | null;
   grupoabo: string | null;

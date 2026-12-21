@@ -19,6 +19,8 @@ export type CandidatoAptidao = {
   situacao: string | null;
   /** AAAA-MM-DD */
   proximaDoacao: string | null;
+  /** Nome da mãe do cadastro (só entra na resposta MASCARADO). */
+  nomeMae?: string | null;
 };
 
 export type AptidaoTempoResult = {
@@ -26,9 +28,20 @@ export type AptidaoTempoResult = {
   status: "APTO" | "INAPTO_TEMPO" | null;
   proximaDoacao: string | null;
   semCpfNoBanco: boolean;
+  /** Nome da mãe mascarado ("M**** D* S****") para o doador confirmar; null se não há ou não achou. */
+  maeMascarada: string | null;
 };
 
-export const APTIDAO_NAO_ENCONTRADA: AptidaoTempoResult = { found: false, status: null, proximaDoacao: null, semCpfNoBanco: false };
+export const APTIDAO_NAO_ENCONTRADA: AptidaoTempoResult = { found: false, status: null, proximaDoacao: null, semCpfNoBanco: false, maeMascarada: null };
+
+const MAE_MAX = 120;
+
+/** "Maria da Silva" -> "M**** D* S****": 1ª letra de cada palavra e asteriscos do mesmo tamanho; vazio/nulo -> null. */
+export function mascararNomeMae(nome: string | null | undefined): string | null {
+  const limpo = (nome ?? "").replace(/\s+/g, " ").trim().slice(0, MAE_MAX).toUpperCase();
+  if (!limpo) return null;
+  return limpo.split(" ").map((p) => (p.length <= 1 ? p : p[0] + "*".repeat(p.length - 1))).join(" ");
+}
 
 export const SITUACAO_APTA = "INTERVALO CUMPRIDO";
 
@@ -80,6 +93,7 @@ const resultado = (c: CandidatoAptidao): AptidaoTempoResult => {
     status: apto ? "APTO" : "INAPTO_TEMPO",
     proximaDoacao: apto ? null : c.proximaDoacao,
     semCpfNoBanco: cpfDoDocumento(c.documento) === null,
+    maeMascarada: mascararNomeMae(c.nomeMae),
   };
 };
 

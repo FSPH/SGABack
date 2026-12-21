@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { AptidaoTempoSchema, casarDoador, cpfDoDocumento, nomesCompativeis, type CandidatoAptidao } from "./aptidaoTempo.ts";
+import { AptidaoTempoSchema, casarDoador, mascararNomeMae, cpfDoDocumento, nomesCompativeis, type CandidatoAptidao } from "./aptidaoTempo.ts";
 
 const CPF = "52998224725";
 const cand = (o: Partial<CandidatoAptidao> = {}): CandidatoAptidao => ({
@@ -21,6 +21,19 @@ describe("cpfDoDocumento", () => {
   });
 });
 
+describe("mascararNomeMae", () => {
+  it("mantém a 1ª letra de cada palavra e mascara o resto", () => {
+    expect(mascararNomeMae("Maria da  Silva")).toBe("M**** D* S****");
+  });
+  it("vazio ou nulo vira null", () => {
+    expect(mascararNomeMae("  ")).toBeNull();
+    expect(mascararNomeMae(null)).toBeNull();
+  });
+  it("limita a 120 caracteres", () => {
+    expect(mascararNomeMae("A".repeat(300))?.length).toBe(120);
+  });
+});
+
 describe("nomesCompativeis", () => {
   it("ignora acento/caixa e aceita nome do meio omitido", () => {
     expect(nomesCompativeis("maria jose da silva", "MARIA JOSÉ DA SILVA")).toBe(true);
@@ -34,7 +47,7 @@ describe("nomesCompativeis", () => {
 
 describe("casarDoador", () => {
   it("apto por CPF", () => {
-    expect(casarDoador([cand()], IN)).toEqual({ found: true, status: "APTO", proximaDoacao: null, semCpfNoBanco: false });
+    expect(casarDoador([cand()], IN)).toEqual({ found: true, status: "APTO", proximaDoacao: null, semCpfNoBanco: false, maeMascarada: null });
   });
   it("inapto por tempo traz a próxima doação", () => {
     const r = casarDoador([cand({ situacao: "AGUARDANDO INTERVALO", proximaDoacao: "2027-01-15" })], IN);

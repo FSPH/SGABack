@@ -17,7 +17,12 @@ const IN = { nome: "Maria da Silva", birthDate: "1990-05-10", cpf: "52998224725"
 describe("verificarAptidaoTempo", () => {
   it("responde com a situação do Hemovida", async () => {
     const r = await verificarAptidaoTempo(IN, { demo: () => false, ler: async () => [row()] });
-    expect(r).toEqual({ found: true, status: "INAPTO_TEMPO", proximaDoacao: "2027-01-15", semCpfNoBanco: false });
+    expect(r).toEqual({ found: true, status: "INAPTO_TEMPO", proximaDoacao: "2027-01-15", semCpfNoBanco: false, maeMascarada: null });
+  });
+  it("devolve o nome da mãe só mascarado", async () => {
+    const r = await verificarAptidaoTempo(IN, { demo: () => false, ler: async () => [row({ nomemae: "Ana da Costa" })] });
+    expect(r.maeMascarada).toBe("A** D* C****");
+    expect(JSON.stringify(r)).not.toContain("COSTA");
   });
   it("modo demo não responde por pessoa real", async () => {
     const ler = vi.fn(async () => [row()]);

@@ -785,9 +785,10 @@ Além da convocação manual (`POST /hemovida/convocacoes`), o alerta de estoque
 
 ## Aptidão por tempo no agendamento público
 
-`POST /api/public/captacao/e/:empresa/doador/aptidao-tempo` (limite: 10 consultas/10 min por IP). Corpo `{ nome, birthDate: "YYYY-MM-DD", cpf? }`; resposta `{ found, status: "APTO" | "INAPTO_TEMPO" | null, proximaDoacao, semCpfNoBanco }`.
+`POST /api/public/captacao/e/:empresa/doador/aptidao-tempo` (limite: 10 consultas/10 min por IP). Corpo `{ nome, birthDate: "YYYY-MM-DD", cpf? }`; resposta `{ found, status: "APTO" | "INAPTO_TEMPO" | null, proximaDoacao, semCpfNoBanco, maeMascarada }`.
 
 - Consulta a query do Hemovida (cache de 10 min) e usa `Situacao_Retorno` (`INTERVALO CUMPRIDO` = apto). O CPF é extraído do campo `documento` (que mistura RG/CPF) só quando passa na validação de CPF.
 - Casa por data de nascimento + nome compatível (mesmo primeiro e último nome). Cadastro com CPF exige o mesmo CPF informado; divergência, ausência ou ambiguidade => `found: false` (a rota não serve de oráculo de quem é doador).
+- `maeMascarada`: nome da mãe do cadastro mascarado ("M**** D* S****"; 1ª letra de cada palavra) para o doador confirmar que é ele; só vem com `found: true`, nunca em claro nem em log.
 - `semCpfNoBanco: true`: doador encontrado por nome+nascimento sem CPF válido no cadastro; o front avisa para cadastrar o CPF no local e o agendamento continua.
 - Inapto por tempo é só aviso: não bloqueia. Modo demo ou Hemovida indisponível => `found: false` (nunca 5xx). Nome, CPF e nascimento não vão a log.

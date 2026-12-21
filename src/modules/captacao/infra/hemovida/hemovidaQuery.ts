@@ -11,6 +11,7 @@ SELECT DISTINCT
        D.numident AS documento,
        D.dtnasc,
        D.celular,
+       D.nomemae AS nomemae,
        Q.Ndoacao,
        V.Ndoacao AS doacao365,
        I.grupoabo,

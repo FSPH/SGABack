@@ -24,6 +24,7 @@ export const toCandidato = (r: HemovidaDoacaoRow): CandidatoAptidao => ({
   documento: r.documento ?? null,
   situacao: r.Situacao_Retorno ?? null,
   proximaDoacao: isoDate(r.Proxima_Doacao),
+  nomeMae: r.nomemae ?? null,
 });
 
 export async function verificarAptidaoTempo(input: AptidaoTempoInput, deps: AptidaoTempoDeps = defaultDeps): Promise<AptidaoTempoResult> {
