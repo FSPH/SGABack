@@ -119,10 +119,13 @@ captacaoAdmin.delete("/agendamentos/:id", perm(P.AGENDAMENTOS_GERIR), requireNum
 captacaoAdmin.post("/emails/:id/reenviar", perm(P.AGENDAMENTOS_GERIR), requireNumericId, ctl.resendEmail);
 
 // ── Hemovida (convocação de doadores) ─────────────────────────────────────────
-// Exige captacao.agendamentos.gerir: dados do SQL Server hemovida são sensíveis (histórico de doações).
+// Exige captacao.agendamentos.gerir (dados do hemovida são sensíveis), salvo as leituras do fluxo de convocação (gerir OU disparar).
 // /exportar.csv deve vir ANTES de /:id para não ser capturado pelo param.
-captacaoAdmin.get("/hemovida/estoque", perm(P.AGENDAMENTOS_GERIR), hemovida.getEstoque);
-captacaoAdmin.get("/hemovida/estoque/criticos", perm(P.AGENDAMENTOS_GERIR), hemovida.getEstoqueCriticos);
+/** Leituras do fluxo de convocação (estoque que abre o diálogo + lista/contagem/status do espelho): gerir OU disparar. */
+const readDonorsForConvocation = anyOf(P.AGENDAMENTOS_GERIR, P.CHAMADAS_DISPARAR);
+/** Estoque: a página de estoque carrega antes de abrir o diálogo de convocação (quem só dispara precisa ler). */
+captacaoAdmin.get("/hemovida/estoque", readDonorsForConvocation, hemovida.getEstoque);
+captacaoAdmin.get("/hemovida/estoque/criticos", readDonorsForConvocation, hemovida.getEstoqueCriticos);
 /**
  * Parâmetros das faixas de estoque DA EMPRESA (hemovida_estoque_param, 8 linhas semeadas no 1º acesso): leitura e UPDATE parcial.
  * O módulo comercial da Captação já corta estas rotas (a permissão é intersectada com os entitlements). O id é validado no controller.
@@ -130,14 +133,16 @@ captacaoAdmin.get("/hemovida/estoque/criticos", perm(P.AGENDAMENTOS_GERIR), hemo
 captacaoAdmin.get("/hemovida/params", perm(P.AGENDAMENTOS_GERIR), hemovida.getParams);
 captacaoAdmin.patch("/hemovida/params/:id", perm(P.AGENDAMENTOS_GERIR), hemovida.patchParam);
 captacaoAdmin.get("/hemovida/doadores/exportar.csv", perm(P.AGENDAMENTOS_GERIR), hemovida.exportCsv);
-captacaoAdmin.get("/hemovida/doadores", perm(P.AGENDAMENTOS_GERIR), hemovida.listDonors);
+/** Lista do espelho: a tela de doadores (gerir) e o passo 2 do diálogo de convocação (disparar). */
+captacaoAdmin.get("/hemovida/doadores", readDonorsForConvocation, hemovida.listDonors);
 /**
  * Espelho de doadores (Postgres): rotas LITERAIS antes das de `/doadores/:id/...`. contagem = prévia da convocação por tipo compatível
- * (diálogo, uma chamada); sync = status (GET) e sync manual (POST: 202/409/429). Mesma permissão da lista.
- * PENDENTE (security-engineer): o diálogo de convocação é de CHAMADAS_DISPARAR, mas a lista/contagem exigem AGENDAMENTOS_GERIR.
+ * (diálogo, uma chamada); sync = status (GET) e sync manual (POST: 202/409/429).
+ * Leituras usadas pelo diálogo de convocação (lista, contagem, status): gestão de agendamentos OU quem dispara a convocação.
+ * O sync manual (carga cheia do legado) e o resto da tela de doadores (export, ajustes, contatos) seguem só com AGENDAMENTOS_GERIR.
  */
-captacaoAdmin.get("/hemovida/doadores/contagem", perm(P.AGENDAMENTOS_GERIR), hemovida.contagem);
-captacaoAdmin.get("/hemovida/doadores/sync", perm(P.AGENDAMENTOS_GERIR), hemovida.syncStatus);
+captacaoAdmin.get("/hemovida/doadores/contagem", readDonorsForConvocation, hemovida.contagem);
+captacaoAdmin.get("/hemovida/doadores/sync", readDonorsForConvocation, hemovida.syncStatus);
 captacaoAdmin.post("/hemovida/doadores/sync", perm(P.AGENDAMENTOS_GERIR), hemovida.syncForcar);
 captacaoAdmin.put("/hemovida/doadores/:id/telefone", perm(P.AGENDAMENTOS_GERIR), hemovida.updatePhone);
 captacaoAdmin.delete("/hemovida/doadores/:id/telefone", perm(P.AGENDAMENTOS_GERIR), hemovida.deletePhone);

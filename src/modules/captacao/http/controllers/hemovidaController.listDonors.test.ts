@@ -204,7 +204,35 @@ describe("GET /doadores/exportar.csv", () => {
     expect(res.headers.get("Content-Type")).toContain("text/csv");
     expect([...bytes.slice(0, 3)]).toEqual([0xef, 0xbb, 0xbf]); // BOM UTF-8 (Excel)
     expect(text).toContain("registro;nome;tipo;doacoes;ultimaDoacao;proximaDoacao;dias;situacao;telefone;status;contatado\r\n");
-    expect(text).toContain('1;"ANA";A+;1;;;-3;INTERVALO CUMPRIDO;(79) 99999-9999;ok;nao');
+    expect(res.headers.get("Cache-Control")).toBe("no-store");
+    expect(text).toContain('"1";"ANA";"A+";"1";"";"";"-3";"INTERVALO CUMPRIDO";"(79) 99999-9999";"ok";"nao"');
     expect(text).not.toMatch(/documento/i);
+  });
+
+  it("escapa aspas internas e neutraliza fórmula (= + - @ TAB CR) em todas as colunas de texto", async () => {
+    listar.mockResolvedValue([
+      doador("1", 'ANA "BIA" SILVA', "A+"),
+      doador("2", '=HYPERLINK("http://x","clique")', "O-", { telefoneFormatado: "+55 79 99999-9999" }),
+      doador("@3", "-JOAO", "B+"),
+    ]);
+    const text = new TextDecoder().decode(await (await makeApp().request("/donors/csv")).arrayBuffer());
+    const [, l1, l2, l3] = text.split("\r\n");
+    expect(l1.split(";")[1]).toBe('"ANA ""BIA"" SILVA"');
+    expect(l2.split(";").slice(0, 2)).toEqual(['"2"', '"\'=HYPERLINK(""http://x"",""clique"")"']);
+    expect(l2).toContain('"\'+55 79 99999-9999"');
+    expect(l3.split(";").slice(0, 2)).toEqual(['"\'@3"', '"\'-JOAO"']);
+  });
+});
+
+describe("csvCell", () => {
+  it("aspas sempre; aspas internas duplicadas; prefixo ' em texto que vira fórmula; número sem prefixo; nulo vazio", async () => {
+    const { csvCell } = await import("./hemovidaController.ts");
+    expect(csvCell("ANA")).toBe('"ANA"');
+    expect(csvCell('A"B')).toBe('"A""B"');
+    for (const p of ["=", "+", "-", "@", "\t", "\r"]) expect(csvCell(`${p}1`)).toBe(`"'${p}1"`);
+    expect(csvCell("a=b")).toBe('"a=b"');
+    expect(csvCell(-3)).toBe('"-3"');
+    expect(csvCell(null)).toBe('""');
+    expect(csvCell(undefined)).toBe('""');
   });
 });

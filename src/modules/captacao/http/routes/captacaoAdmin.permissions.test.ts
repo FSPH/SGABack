@@ -64,18 +64,20 @@ const EXPECTED: Record<string, string[]> = {
   "POST /emails/:id/reenviar": bookingsManage,
   // Hemovida
   "GET /hemovida/doadores/exportar.csv": bookingsManage,
-  "GET /hemovida/doadores": bookingsManage,
-  // Espelho de doadores: mesma permissão da lista (divergência com CHAMADAS_DISPARAR do diálogo pendente de decisão de segurança).
-  "GET /hemovida/doadores/contagem": bookingsManage,
-  "GET /hemovida/doadores/sync": bookingsManage,
+  // Leituras do diálogo de convocação (lista, contagem, status do espelho): gestão de agendamentos OU disparo da convocação.
+  "GET /hemovida/doadores": only(P.AGENDAMENTOS_GERIR, P.CHAMADAS_DISPARAR),
+  "GET /hemovida/doadores/contagem": only(P.AGENDAMENTOS_GERIR, P.CHAMADAS_DISPARAR),
+  "GET /hemovida/doadores/sync": only(P.AGENDAMENTOS_GERIR, P.CHAMADAS_DISPARAR),
+  // Sync manual (carga cheia do legado): só gestão de agendamentos.
   "POST /hemovida/doadores/sync": bookingsManage,
   "PUT /hemovida/doadores/:id/telefone": bookingsManage,
   "DELETE /hemovida/doadores/:id/telefone": bookingsManage,
   "POST /hemovida/doadores/:id/contato": bookingsManage,
   "DELETE /hemovida/doadores/:id/contato": bookingsManage,
-  // Estoque sanguíneo (MySQL / Hemovida fsph_cms)
-  "GET /hemovida/estoque": bookingsManage,
-  "GET /hemovida/estoque/criticos": bookingsManage,
+  // Estoque sanguíneo (MySQL / Hemovida fsph_cms): a página carrega antes do diálogo de convocação => gerir OU disparar.
+  "GET /hemovida/estoque": only(P.AGENDAMENTOS_GERIR, P.CHAMADAS_DISPARAR),
+  "GET /hemovida/estoque/criticos": only(P.AGENDAMENTOS_GERIR, P.CHAMADAS_DISPARAR),
+  // Parâmetros das faixas: só gestão.
   "GET /hemovida/params": bookingsManage,
   "PATCH /hemovida/params/:id": bookingsManage,
   // Convocação de doadores por WhatsApp (estoque crítico)

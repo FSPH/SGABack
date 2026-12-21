@@ -72,6 +72,19 @@ function cooldown(c: Context, segundos: number, disponivelEm?: Date): CaptacaoEr
   });
 }
 
+/** Texto que o Excel/Sheets interpretaria como fórmula (CSV injection). */
+const CSV_FORMULA = /^[=+\-@\t\r]/;
+
+/**
+ * Célula do CSV exportado: sempre entre aspas, aspas internas duplicadas e texto iniciado por = + - @ TAB CR prefixado com `'`
+ * (não executa como fórmula). Número (ex.: dias negativos) não é texto do legado e vai sem prefixo; null/undefined => vazio.
+ */
+export function csvCell(v: string | number | null | undefined): string {
+  if (v == null) return '""';
+  const s = typeof v === "number" ? String(v) : CSV_FORMULA.test(v) ? `'${v}` : v;
+  return `"${s.replace(/"/g, '""')}"`;
+}
+
 const contagemQuerySchema = z.object({ tipoSanguineo: z.enum(BLOOD_TYPES) }).strict();
 
 export type HemovidaControllerDeps = {
@@ -139,16 +152,18 @@ export function createHemovidaDoadoresController(deps: HemovidaControllerDeps) {
       const header = "registro;nome;tipo;doacoes;ultimaDoacao;proximaDoacao;dias;situacao;telefone;status;contatado\r\n";
       const rows = donors.map((d) =>
         [
-          d.registro, `"${d.nome}"`, d.tipoSanguineo, d.doacoes,
-          d.ultimaDoacao ?? '', d.proximaDoacao ?? '', d.diasParaRetorno ?? '',
+          d.registro, d.nome, d.tipoSanguineo, d.doacoes,
+          d.ultimaDoacao, d.proximaDoacao, d.diasParaRetorno,
           d.situacao, d.telefoneFormatado, d.telefoneStatus, d.contatado ? 'sim' : 'nao',
-        ].join(";")
+        ].map(csvCell).join(";")
       ).join("\r\n");
       const bom = "\uFEFF";
       return new Response(bom + header + rows, {
         headers: {
           "Content-Type": "text/csv; charset=utf-8",
           "Content-Disposition": `attachment; filename="doadores.csv"`,
+          // Dado pessoal: o download não fica em cache de navegador/proxy.
+          "Cache-Control": "no-store",
         },
       });
     }),
