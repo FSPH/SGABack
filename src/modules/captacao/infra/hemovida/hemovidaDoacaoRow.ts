@@ -3,7 +3,7 @@ import { cpfDoDocumento, mascararNomeMae } from "../../domain/aptidaoTempo.ts";
 import { tipoSanguineo, type DoadorOrigem } from "../../domain/hemovidaDoador.ts";
 import { cpfHasherFromEnv, type CpfHasher } from "./cpfHash.ts";
 
-/** Shape bruto de uma linha do recordset. `documento` (numident) e `nomemae` só servem para derivar cpfHash/maeMascarada: nunca são gravados em claro. */
+/** Shape bruto de uma linha do recordset. `documento` (numident) e `nomemae` (coluna `maedoa` do legado) só servem para derivar cpfHash/maeMascarada: nunca são gravados em claro. */
 export interface HemovidaDoacaoRow {
   registro: string | number;
   doador: string | null;

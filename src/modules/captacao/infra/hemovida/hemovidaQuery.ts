@@ -1,7 +1,7 @@
 /**
  * Adapter `DoadoresFonte` do SQL Server legado (Hemovida): os doadores ELEGÍVEIS para o sync do espelho. Sem cache (o espelho no
  * Postgres é o cache). Situação/dias para retorno não vêm daqui: dependem de hoje e são derivados na leitura do espelho.
- * numident e nomemae saem em consultas SEPARADAS (uma por coluna) só para virar cpfHash (HMAC) e nome da mãe mascarado; nunca são
+ * numident e maedoa (nome da mãe) saem em consultas SEPARADAS (uma por coluna) só para virar cpfHash (HMAC) e nome da mãe mascarado; nunca são
  * gravados em claro. Ficam fora da query principal de propósito: se uma coluna falhar (nome/tipo diferente no legado), o sync dos
  * doadores continua e só aquele dado fica sem preencher (cpfHash NULL = não conferido).
  */
@@ -70,7 +70,7 @@ const DATEFORMAT = process.env.HEMOVIDA_DB_DATEFORMAT ?? "dmy";
 type Pool = Awaited<ReturnType<typeof getHemovidaPool>>;
 
 /** Colunas lidas à parte (nome fixo no código, nunca vindo de entrada). */
-type ColunaIdentidade = "numident" | "nomemae";
+type ColunaIdentidade = "numident" | "maedoa";
 
 /**
  * registro -> valor de UMA coluna de dbo.doador. CAST para NVARCHAR (compara e mantém acentos, aceita text/ntext). Falha => null e
@@ -98,7 +98,7 @@ export const sqlServerDoadoresFonte: DoadoresFonte = {
     const pool = await getHemovidaPool();
     const result = await pool.request().query<HemovidaDoacaoRow>(`SET DATEFORMAT ${DATEFORMAT};\n${SQL}`);
     const rows = result.recordset as HemovidaDoacaoRow[];
-    const [documentos, maes] = await Promise.all([lerColuna(pool, "numident"), lerColuna(pool, "nomemae")]);
+    const [documentos, maes] = await Promise.all([lerColuna(pool, "numident"), lerColuna(pool, "maedoa")]);
     // Sem a coluna do CPF não dá para saber quem tem CPF: nada de hash (NULL = não conferido), em vez de "sem CPF" para todos.
     const hasher = documentos ? cpfHasherFromEnv() : null;
     return rows.map((r) => {
