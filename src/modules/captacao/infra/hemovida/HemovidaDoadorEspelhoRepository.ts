@@ -31,17 +31,18 @@ export function conteudoHash(r: RegistroEspelho): string {
     .update(JSON.stringify([
       r.nome, r.dtNasc, r.tipoSanguineo, r.doacoes, r.doacoes365, r.ultimaDoacao, r.proximaDoacao,
       r.telefoneOriginal, r.telefoneNumero, r.telefoneFormatado, r.telefoneStatus, r.telefoneMotivo, r.whatsapp, r.ddd, r.busca,
+      r.cpfHash ?? null, r.maeMascarada ?? null,
     ]))
     .digest("hex");
 }
 
 const COLUNAS = Prisma.raw(`"registro", "nome", "data_nascimento", "tipo_sanguineo", "doacoes", "doacoes_365", "ultima_doacao",
   "proxima_doacao", "telefone_original", "telefone_numero", "telefone_formatado", "telefone_status", "telefone_motivo", "whatsapp",
-  "ddd", "busca", "conteudo_hash", "atualizado_em"`);
+  "ddd", "busca", "cpf_hash", "mae_mascarada", "conteudo_hash", "atualizado_em"`);
 
 const ATUALIZAVEIS = ["nome", "data_nascimento", "tipo_sanguineo", "doacoes", "doacoes_365", "ultima_doacao", "proxima_doacao",
   "telefone_original", "telefone_numero", "telefone_formatado", "telefone_status", "telefone_motivo", "whatsapp", "ddd", "busca",
-  "conteudo_hash", "atualizado_em"];
+  "cpf_hash", "mae_mascarada", "conteudo_hash", "atualizado_em"];
 const SET_EXCLUDED = Prisma.raw(ATUALIZAVEIS.map((c) => `"${c}" = EXCLUDED."${c}"`).join(", "));
 
 function loteStaging(tx: Prisma.TransactionClient, lote: readonly RegistroEspelho[], agora: Date) {
@@ -53,6 +54,7 @@ function loteStaging(tx: Prisma.TransactionClient, lote: readonly RegistroEspelh
       ${col("doacoes")}::int[], ${col("doacoes365")}::int[], ${col("ultimaDoacao")}::text[]::date[], ${col("proximaDoacao")}::text[]::date[],
       ${col("telefoneOriginal")}::text[], ${col("telefoneNumero")}::text[], ${col("telefoneFormatado")}::text[], ${col("telefoneStatus")}::text[],
       ${col("telefoneMotivo")}::text[], ${col("whatsapp")}::text[], ${col("ddd")}::text[], ${col("busca")}::text[],
+      ${lote.map((r) => r.cpfHash ?? null)}::text[], ${lote.map((r) => r.maeMascarada ?? null)}::text[],
       ${lote.map(conteudoHash)}::text[]
     ) AS u`;
 }
@@ -126,3 +128,23 @@ export const hemovidaDoadorEspelhoRepository: EspelhoWriter & EspelhoReader = {
     return rows as RegistroEspelho[];
   },
 };
+
+/** Candidato da aptidão por tempo: só o necessário (nunca CPF em claro nem nome da mãe completo). */
+export interface CandidatoEspelho {
+  registro: string;
+  nome: string;
+  dtNasc: string | null;
+  proximaDoacao: string | null;
+  cpfHash: string | null;
+  maeMascarada: string | null;
+}
+
+/** Doadores do espelho com a data de nascimento exata (índice dedicado): poucas linhas por dia de nascimento. */
+export async function buscarCandidatosPorNascimento(dtNasc: string): Promise<CandidatoEspelho[]> {
+  return db().$queryRaw<CandidatoEspelho[]>`
+    SELECT "registro", "nome", to_char("data_nascimento", 'YYYY-MM-DD') AS "dtNasc",
+           to_char("proxima_doacao", 'YYYY-MM-DD') AS "proximaDoacao", "cpf_hash" AS "cpfHash", "mae_mascarada" AS "maeMascarada"
+    FROM "hemovida_doador_espelho"
+    WHERE "data_nascimento" = ${dtNasc}::date
+    ORDER BY "registro"`;
+}

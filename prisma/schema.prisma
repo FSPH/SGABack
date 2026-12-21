@@ -2050,7 +2050,7 @@ model HemovidaEstoqueParam {
 /// Espelho (Postgres) dos doadores ELEGÍVEIS do Hemovida (SQL Server legado), mantido pelo job de sync (full refresh periódico:
 /// upsert por hash de conteúdo + remoção de quem saiu). GLOBAL: a base do hemocentro é compartilhada entre as empresas (sem empresa);
 /// ajustes de telefone e contatos seguem por empresa (hemovida_ajuste_telefone / hemovida_contato) e são aplicados na leitura.
-/// Minimização (LGPD): SEM documento (numident). Situação de retorno, dias para retorno e idade NÃO são gravados (dependem de hoje):
+/// Minimização (LGPD): SEM documento (numident) em claro; só cpf_hash (HMAC) e mae_mascarada. Situação de retorno, dias para retorno e idade NÃO são gravados (dependem de hoje):
 /// são derivados na leitura. telefone_* = normalização do celular do legado (DDD padrão do env). busca = texto minúsculo p/ ILIKE.
 /// O índice GIN trigram de `busca` exige a extensão pg_trgm (a migration cria se puder; sem ela a busca cai em ILIKE sem índice).
 model HemovidaDoadorEspelho {
@@ -2071,12 +2071,17 @@ model HemovidaDoadorEspelho {
   whatsapp          String
   ddd               String
   busca             String
+  /// HMAC-SHA256 (CAPTACAO_PEPPER) do CPF do cadastro do legado; '' = conferido sem CPF válido; null = ainda não conferido. Nunca o CPF em claro.
+  cpfHash           String?   @map("cpf_hash")
+  /// Nome da mãe MASCARADO ("M**** D* S****"); o nome completo nunca é guardado.
+  maeMascarada      String?   @map("mae_mascarada")
   conteudoHash      String    @map("conteudo_hash")
   atualizadoEm      DateTime  @default(now()) @map("atualizado_em") @db.Timestamptz(3)
 
   @@index([tipoSanguineo, proximaDoacao], map: "hemovida_doador_espelho_tipo_proxima_idx")
   @@index([proximaDoacao], map: "hemovida_doador_espelho_proxima_idx")
   @@index([ddd], map: "hemovida_doador_espelho_ddd_idx")
+  @@index([dataNascimento], map: "hemovida_doador_espelho_nascimento_idx")
   @@index([nome, registro], map: "hemovida_doador_espelho_nome_registro_idx")
   @@index([busca(ops: raw("gin_trgm_ops"))], type: Gin, map: "hemovida_doador_espelho_busca_trgm_idx")
   @@map("hemovida_doador_espelho")
