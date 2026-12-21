@@ -839,3 +839,58 @@ describe("20261223000001_captacao_notificacao_whatsapp", () => {
     expect([...ALL_AUDIT_ACTIONS]).toEqual(expect.arrayContaining(actions));
   });
 });
+
+describe("20261224000001_hemovida_doador_espelho", () => {
+  const M = "20261224000001_hemovida_doador_espelho";
+  const sql = read(M).replace(/\r\n/g, "\n");
+  const code = sql.replace(/--.*$/gm, "");
+  const schema = readFileSync(join(process.cwd(), "prisma", "schema.prisma"), "utf8");
+
+  it("migration NOVA depois da última, transacional, com lock_timeout, aditiva e idempotente, com rollback comentado", () => {
+    const names = readdirSync(DIR, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name).sort();
+    expect(names.indexOf(M)).toBeGreaterThan(names.indexOf("20261223000001_captacao_notificacao_whatsapp"));
+    expect(sql).toMatch(/^BEGIN;\nSET LOCAL lock_timeout = '15s';/m);
+    expect(sql.trimEnd()).toMatch(/COMMIT;$/);
+    expect(sql).toMatch(/^-- Rollback/m);
+    expect(code).not.toMatch(/TRUNCATE|DELETE FROM|DROP TABLE|DROP COLUMN|^\s*UPDATE /im);
+    expect(code).not.toMatch(/CREATE TABLE (?!IF NOT EXISTS)/);
+    expect(code).not.toMatch(/CREATE (UNIQUE )?INDEX (?!IF NOT EXISTS)/);
+    expect(code.match(/ON CONFLICT DO NOTHING/g)).toHaveLength(1);
+  });
+
+  it("pg_trgm opcional: a criação da extensão não derruba o deploy e o índice trigram só nasce se a extensão existir", () => {
+    expect(code).toMatch(/CREATE EXTENSION IF NOT EXISTS pg_trgm;\nEXCEPTION WHEN insufficient_privilege[^\n]*THEN\n\s+RAISE WARNING/);
+    expect(code).toMatch(/IF EXISTS \(SELECT 1 FROM pg_extension WHERE extname = 'pg_trgm'\) THEN\n\s+EXECUTE 'CREATE INDEX IF NOT EXISTS "hemovida_doador_espelho_busca_trgm_idx" '/);
+    // ordem: extensão -> tabelas/índices -> seed
+    expect(code.indexOf("CREATE EXTENSION")).toBeLessThan(code.indexOf("CREATE TABLE"));
+    expect(code.lastIndexOf("CREATE TABLE")).toBeLessThan(code.indexOf("INSERT INTO"));
+  });
+
+  it("minimização (LGPD) e escopo global: sem documento/numident e sem empresa_operadora_id nas 3 tabelas", () => {
+    expect(code).not.toMatch(/documento|numident|empresa_operadora_id/i);
+    expect(schema).not.toMatch(/model HemovidaDoadorEspelho \{[^}]*documento/);
+  });
+
+  it("CHECKs: telefone_status, linha única do estado (id = 1, semeada), status/origem do log", () => {
+    expect(code).toContain(`CHECK ("telefone_status" IN ('ok', 'corrigido', 'fixo', 'invalido'))`);
+    expect(code).toContain(`CHECK ("id" = 1)`);
+    expect(code).toContain(`CHECK ("ultimo_status" IS NULL OR "ultimo_status" IN ('SUCESSO', 'FALHA', 'ABORTADO'))`);
+    expect(code).toContain(`CHECK ("origem" IN ('AGENDADO', 'MANUAL', 'CLI'))`);
+    expect(code).toContain(`CHECK ("status" IN ('EM_ANDAMENTO', 'SUCESSO', 'FALHA', 'ABORTADO'))`);
+    expect(code).toContain(`INSERT INTO "hemovida_doador_sync_estado" ("id") VALUES (1) ON CONFLICT DO NOTHING;`);
+  });
+
+  it("FKs do solicitante em SET NULL; nomes de índice/constraint <= 63 caracteres e iguais aos map: do schema.prisma", () => {
+    expect(code.match(/FOREIGN KEY \("solicitado_por_(user|empresa)_id"\) REFERENCES "(users|empresas_operadoras)"\("id"\) ON DELETE SET NULL/g)).toHaveLength(2);
+    const nomes = [...code.matchAll(/(?:INDEX IF NOT EXISTS|CONSTRAINT) "([^"]+)"/g)].map((x) => x[1]);
+    expect(nomes.length).toBeGreaterThan(10);
+    for (const n of nomes) expect(n.length, n).toBeLessThanOrEqual(63);
+    for (const n of [
+      "hemovida_doador_espelho_tipo_proxima_idx", "hemovida_doador_espelho_proxima_idx", "hemovida_doador_espelho_ddd_idx",
+      "hemovida_doador_espelho_nome_registro_idx", "hemovida_doador_espelho_busca_trgm_idx", "hemovida_doador_sync_execucao_iniciado_idx",
+    ]) {
+      expect(code).toContain(`"${n}"`);
+      expect(schema).toContain(`map: "${n}"`);
+    }
+  });
+});

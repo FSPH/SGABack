@@ -82,6 +82,9 @@ export const TENANT_SCOPE: Readonly<Record<string, TenantScopeEntry>> = {
   HemovidaConvocacao: direct,
   HemovidaConvocacaoEnvio: direct,
   HemovidaEstoqueParam: direct,
+  HemovidaDoadorEspelho: globalScope("espelho da base de doadores do hemocentro, compartilhada entre as empresas (ajustes/contatos por empresa ficam em tabelas próprias)"),
+  HemovidaDoadorSyncEstado: globalScope("estado único (id = 1) do sync do espelho global de doadores"),
+  HemovidaDoadorSyncExecucao: globalScope("log das rodadas do sync do espelho global de doadores (empresa solicitante opcional e explícita)"),
   // Identidade (acesso de login/refresh é por dbUnscoped; dentro de uma empresa vale o filtro)
   User: direct,
   Role: direct,
