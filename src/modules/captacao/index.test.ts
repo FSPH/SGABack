@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from "vitest";
 
 const calls: string[] = [];
-const stops = { email: vi.fn(async () => {}), notificacao: vi.fn(async () => {}), notificacaoWa: vi.fn(async () => {}), retention: vi.fn(async () => {}), estoque: vi.fn(async () => {}), convocacao: vi.fn(async () => {}) };
+const stops = { email: vi.fn(async () => {}), notificacao: vi.fn(async () => {}), notificacaoWa: vi.fn(async () => {}), retention: vi.fn(async () => {}), estoque: vi.fn(async () => {}), convocacao: vi.fn(async () => {}), doadoresSync: vi.fn(async () => {}) };
 const fakeTransport = { send: vi.fn() };
 const whatsapp = { enabled: false };
 const convocacaoArgs: unknown[] = [];
@@ -36,6 +36,18 @@ vi.mock("./infra/hemovida/estoqueQuery.ts", async () => {
 vi.mock("./infra/hemovida/convocacaoWorker.ts", () => ({
   startConvocacaoWorker: (opts: unknown) => (calls.push("startConvocacaoWorker"), convocacaoArgs.push(opts), { stop: stops.convocacao }),
 }));
+const syncJobArgs: unknown[] = [];
+vi.mock("./infra/hemovida/doadoresSyncJob.ts", () => ({
+  startDoadoresSyncJob: (deps: unknown, opts: unknown) => (calls.push("startDoadoresSyncJob"), syncJobArgs.push({ deps, opts }), { stop: stops.doadoresSync }),
+}));
+vi.mock("./infra/hemovida/hemovidaDoadoresCompose.ts", () => ({
+  doadoresSyncJobDeps: () => "sync-deps",
+  syncIntervaloMs: () => 900_000,
+  // convocacaoReal (gatilho automático do alerta de estoque) compõe o convocar com os readers do espelho.
+  convocaveisReader: { listar: async () => [] },
+  frescorEspelho: { frescor: async () => ({ bloqueio: null }) },
+  dddPrioritarioEmpresa: async () => "",
+}));
 vi.mock("../../platform/whatsapp/whatsapp.ts", () => ({ getWhatsAppTransport: () => fakeTransport, isWhatsAppEnabled: () => whatsapp.enabled }));
 vi.mock("./http/routes/captacaoAdmin.ts", () => ({ default: "admin-router" }));
 vi.mock("./http/routes/captacaoPublic.ts", () => ({ default: "public-router" }));
@@ -53,11 +65,12 @@ describe("módulo Captação (composição)", () => {
     expect(calls).toEqual(["warnCaptacaoBootConfig", "checkConsentIntegrityAtBoot"]);
   });
 
-  it("startJobs: worker de e-mail, avisos internos por e-mail e WhatsApp, retenção, alerta de estoque e convocação WhatsApp, nessa ordem; os handles param os seis", async () => {
+  it("startJobs: worker de e-mail, avisos internos por e-mail e WhatsApp, retenção, alerta de estoque, convocação WhatsApp e sync do espelho de doadores, nessa ordem; os handles param os sete", async () => {
     calls.length = 0;
     const jobs = captacao.startJobs();
-    expect(calls).toEqual(["startEmailWorker", "startNotificacaoInternaWorker", "startNotificacaoWhatsappWorker", "startRetentionJob", "startEstoqueAlertaJob", "startConvocacaoWorker"]);
+    expect(calls).toEqual(["startEmailWorker", "startNotificacaoInternaWorker", "startNotificacaoWhatsappWorker", "startRetentionJob", "startEstoqueAlertaJob", "startConvocacaoWorker", "startDoadoresSyncJob"]);
     expect(convocacaoArgs.at(-1)).toEqual({ transport: fakeTransport });
+    expect(syncJobArgs.at(-1)).toEqual({ deps: "sync-deps", opts: { intervalMs: 900_000 } });
     expect(estoqueJobArgs.at(-1)).toEqual({ configurado: true, intervalMs: 60_000 });
     await Promise.all(jobs.map((j) => j.stop()));
     expect(stops.email).toHaveBeenCalledTimes(1);
@@ -66,6 +79,7 @@ describe("módulo Captação (composição)", () => {
     expect(stops.retention).toHaveBeenCalledTimes(1);
     expect(stops.estoque).toHaveBeenCalledTimes(1);
     expect(stops.convocacao).toHaveBeenCalledTimes(1);
+    expect(stops.doadoresSync).toHaveBeenCalledTimes(1);
   });
 
   it("startJobs: sem ESTOQUE_ALERTA_WEBHOOK_URL o alerta de estoque sobe desligado (sem destinos)", async () => {
@@ -99,9 +113,9 @@ describe("módulo Captação (composição)", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     calls.length = 0;
     const jobs = captacao.startJobs();
-    expect(calls).toEqual(["startEmailWorker", "startNotificacaoInternaWorker", "startNotificacaoWhatsappWorker", "startRetentionJob", "startConvocacaoWorker"]);
+    expect(calls).toEqual(["startEmailWorker", "startNotificacaoInternaWorker", "startNotificacaoWhatsappWorker", "startRetentionJob", "startConvocacaoWorker", "startDoadoresSyncJob"]);
     expect(warn).toHaveBeenCalledWith(expect.stringContaining("ESTOQUE_ALERTA_EMPRESA_ID"));
-    expect(jobs).toHaveLength(6);
+    expect(jobs).toHaveLength(7);
     await Promise.all(jobs.map((j) => j.stop()));
     warn.mockRestore();
     estoqueCfg.empresaId = 3;

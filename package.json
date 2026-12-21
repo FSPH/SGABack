@@ -46,6 +46,7 @@
     "db:verify": "tsx scripts/db-verify.ts",
     "captacao:consent-report": "tsx scripts/captacao-consent-report.ts",
     "captacao:consent-seed": "tsx scripts/captacao-consent-seed.ts",
+    "hemovida:sync": "tsx scripts/hemovida-sync.ts",
     "captacao:import-estoque-params": "tsx scripts/import-estoque-params-mysql.ts",
     "captacao:consent-seed:prod": "node dist/captacao-consent-seed.js",
     "videos:migrate": "tsx scripts/videos-migrate-namespace.ts",

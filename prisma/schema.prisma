@@ -1455,6 +1455,7 @@ model EmpresaOperadora {
   hemovidaConvocacoes           HemovidaConvocacao[]
   hemovidaConvocacaoEnvios      HemovidaConvocacaoEnvio[]
   hemovidaEstoqueParams         HemovidaEstoqueParam[]
+  hemovidaDoadorSyncExecucoes   HemovidaDoadorSyncExecucao[]
   users                         User[]
   roles                         Role[]
   authAuditLogs                 AuthAuditLog[]
@@ -1493,6 +1494,7 @@ model User {
   overrides           UserPermissionOverride[]
   refreshTokens       RefreshToken[]
   hemovidaConvocacoes HemovidaConvocacao[]
+  hemovidaDoadorSyncExecucoes HemovidaDoadorSyncExecucao[]
 
   /// Redundante com users_email_lower_key (índice funcional, só em SQL), mantido para não reescrever o histórico.
   @@unique([empresaOperadoraId, email])
@@ -1953,4 +1955,85 @@ model HemovidaEstoqueParam {
 
   @@unique([empresaOperadoraId, grupoabo, fatorrh], map: "hemovida_estoque_param_empresa_tipo_key")
   @@map("hemovida_estoque_param")
+}
+
+/// Espelho (Postgres) dos doadores ELEGÍVEIS do Hemovida (SQL Server legado), mantido pelo job de sync (full refresh periódico:
+/// upsert por hash de conteúdo + remoção de quem saiu). GLOBAL: a base do hemocentro é compartilhada entre as empresas (sem empresa);
+/// ajustes de telefone e contatos seguem por empresa (hemovida_ajuste_telefone / hemovida_contato) e são aplicados na leitura.
+/// Minimização (LGPD): SEM documento (numident). Situação de retorno, dias para retorno e idade NÃO são gravados (dependem de hoje):
+/// são derivados na leitura. telefone_* = normalização do celular do legado (DDD padrão do env). busca = texto minúsculo p/ ILIKE.
+/// O índice GIN trigram de `busca` exige a extensão pg_trgm (a migration cria se puder; sem ela a busca cai em ILIKE sem índice).
+model HemovidaDoadorEspelho {
+  registro          String    @id
+  nome              String
+  dataNascimento    DateTime? @map("data_nascimento") @db.Date
+  tipoSanguineo     String    @map("tipo_sanguineo")
+  doacoes           Int
+  doacoes365        Int       @map("doacoes_365")
+  ultimaDoacao      DateTime? @map("ultima_doacao") @db.Date
+  proximaDoacao     DateTime? @map("proxima_doacao") @db.Date
+  telefoneOriginal  String    @map("telefone_original")
+  telefoneNumero    String    @map("telefone_numero")
+  telefoneFormatado String    @map("telefone_formatado")
+  /// ok | corrigido | fixo | invalido (CHECK); "manual" só existe na leitura (ajuste da empresa).
+  telefoneStatus    String    @map("telefone_status")
+  telefoneMotivo    String    @map("telefone_motivo")
+  whatsapp          String
+  ddd               String
+  busca             String
+  conteudoHash      String    @map("conteudo_hash")
+  atualizadoEm      DateTime  @default(now()) @map("atualizado_em") @db.Timestamptz(3)
+
+  @@index([tipoSanguineo, proximaDoacao], map: "hemovida_doador_espelho_tipo_proxima_idx")
+  @@index([proximaDoacao], map: "hemovida_doador_espelho_proxima_idx")
+  @@index([ddd], map: "hemovida_doador_espelho_ddd_idx")
+  @@index([nome, registro], map: "hemovida_doador_espelho_nome_registro_idx")
+  @@index([busca(ops: raw("gin_trgm_ops"))], type: Gin, map: "hemovida_doador_espelho_busca_trgm_idx")
+  @@map("hemovida_doador_espelho")
+}
+
+/// Estado do sync do espelho de doadores: linha única (id = 1, CHECK; semeada na migration). lease_ate = lease da rodada em curso
+/// (UPDATE condicional atômico: vale entre réplicas). ultimo_sucesso_em = frescor do espelho (a convocação bloqueia se passar do teto).
+/// ultimo_erro_codigo é só um código (safeErrorCode), nunca a mensagem do driver. ultimo_sync_manual_em = cooldown do sync manual.
+model HemovidaDoadorSyncEstado {
+  id                 Int       @id @db.SmallInt
+  leaseAte           DateTime? @map("lease_ate") @db.Timestamptz(3)
+  execucaoAtualId    BigInt?   @map("execucao_atual_id")
+  ultimaTentativaEm  DateTime? @map("ultima_tentativa_em") @db.Timestamptz(3)
+  ultimoSucessoEm    DateTime? @map("ultimo_sucesso_em") @db.Timestamptz(3)
+  /// SUCESSO | FALHA | ABORTADO (CHECK)
+  ultimoStatus       String?   @map("ultimo_status")
+  ultimoErroCodigo   String?   @map("ultimo_erro_codigo")
+  totalRegistros     Int       @default(0) @map("total_registros")
+  falhasConsecutivas Int       @default(0) @map("falhas_consecutivas")
+  ultimoSyncManualEm DateTime? @map("ultimo_sync_manual_em") @db.Timestamptz(3)
+  updatedAt          DateTime  @default(now()) @map("updated_at") @db.Timestamptz(3)
+
+  @@map("hemovida_doador_sync_estado")
+}
+
+/// Log append-only das rodadas de sync do espelho (o job apaga as com mais de 30 dias). origem: AGENDADO | MANUAL | CLI;
+/// status: EM_ANDAMENTO | SUCESSO | FALHA | ABORTADO (CHECKs). Quem pediu o sync manual (usuário/empresa) fica com SET NULL ao excluir.
+model HemovidaDoadorSyncExecucao {
+  id                     BigInt    @id @default(autoincrement())
+  origem                 String
+  status                 String
+  solicitadoPorUserId    Int?      @map("solicitado_por_user_id")
+  solicitadoPorEmpresaId Int?      @map("solicitado_por_empresa_id")
+  iniciadoEm             DateTime  @default(now()) @map("iniciado_em") @db.Timestamptz(3)
+  finalizadoEm           DateTime? @map("finalizado_em") @db.Timestamptz(3)
+  duracaoMs              Int?      @map("duracao_ms")
+  lidosOrigem            Int       @default(0) @map("lidos_origem")
+  unicos                 Int       @default(0)
+  inseridos              Int       @default(0)
+  atualizados            Int       @default(0)
+  removidos              Int       @default(0)
+  inalterados            Int       @default(0)
+  erroCodigo             String?   @map("erro_codigo")
+
+  solicitadoPor        User?             @relation(fields: [solicitadoPorUserId], references: [id], onDelete: SetNull)
+  solicitadoPorEmpresa EmpresaOperadora? @relation(fields: [solicitadoPorEmpresaId], references: [id], onDelete: SetNull)
+
+  @@index([iniciadoEm(sort: Desc)], map: "hemovida_doador_sync_execucao_iniciado_idx")
+  @@map("hemovida_doador_sync_execucao")
 }

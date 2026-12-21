@@ -51,10 +51,14 @@ describe("TENANT_SCOPE x schema (dmmf)", () => {
     for (const name of CHAMADA_SCOPED_MODELS) expect(SCOPED_MODELS.has(name), name).toBe(true);
   });
 
-  it("a Captação inteira está escopada: todo model Captacao*/Hemovida* não-global está em SCOPED_MODELS, e só o catálogo de ações é global (fatia 5)", () => {
+  it("a Captação inteira está escopada: todo model Captacao*/Hemovida* não-global está em SCOPED_MODELS, e só o catálogo de ações e o espelho de doadores do Hemovida são globais (fatia 5)", () => {
     const captacao = Object.keys(TENANT_SCOPE).filter((n) => n.startsWith("Captacao") || n.startsWith("Hemovida"));
     const globals = captacao.filter((n) => TENANT_SCOPE[n].kind === "global");
-    expect(globals).toEqual(["CaptacaoAuditAction"]);
+    // O espelho de doadores do Hemovida (e o estado/log do sync dele) é base compartilhada: global, sem empresa_operadora_id.
+    expect(globals).toEqual(["CaptacaoAuditAction", "HemovidaDoadorEspelho", "HemovidaDoadorSyncEstado", "HemovidaDoadorSyncExecucao"]);
+    for (const name of globals.filter((n) => n.startsWith("Hemovida"))) {
+      expect(models.find((m) => m.name === name)!.fields.some((f) => f.name === "empresaOperadoraId"), name).toBe(false);
+    }
     expect(captacao.filter((n) => !globals.includes(n)).sort()).toEqual([...CAPTACAO_SCOPED_MODELS].sort());
     for (const name of CAPTACAO_SCOPED_MODELS) expect(SCOPED_MODELS.has(name), name).toBe(true);
     expect(SCOPED_MODELS.has("CaptacaoAuditAction")).toBe(false);
