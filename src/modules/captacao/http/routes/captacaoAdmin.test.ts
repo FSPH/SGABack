@@ -232,6 +232,31 @@ describe("agendas", () => {
     prismaMock.captacaoAgenda.deleteMany.mockRejectedValueOnce(Object.assign(new Error("fk"), { code: "P2003" }));
     expect((await (await call("DELETE", "/agendas/1")).json()).code).toBe("HAS_APPOINTMENTS");
   });
+
+  it("excluir: FK da convocação por WhatsApp (RESTRICT) => 409 AGENDA_EM_CONVOCACAO, não a mensagem da prova de consentimento", async () => {
+    const fk = () => Object.assign(new Error("fk"), { code: "P2003" });
+    // convocação vinculada
+    prismaMock.captacaoAgendamento.count.mockResolvedValue(0);
+    prismaMock.hemovidaConvocacao.count.mockResolvedValueOnce(2);
+    prismaMock.captacaoConvocacaoAutoConfig.count.mockResolvedValueOnce(0);
+    prismaMock.captacaoAgenda.deleteMany.mockRejectedValueOnce(fk());
+    const res = await call("DELETE", "/agendas/1");
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({ error: expect.stringMatching(/convocações/), code: "AGENDA_EM_CONVOCACAO" });
+    expect(prismaMock.hemovidaConvocacao.count).toHaveBeenCalledWith({ where: { agendaId: 1 } });
+
+    // configurada na convocação automática
+    prismaMock.hemovidaConvocacao.count.mockResolvedValueOnce(0);
+    prismaMock.captacaoConvocacaoAutoConfig.count.mockResolvedValueOnce(1);
+    prismaMock.captacaoAgenda.deleteMany.mockRejectedValueOnce(fk());
+    expect((await (await call("DELETE", "/agendas/1")).json()).code).toBe("AGENDA_EM_CONVOCACAO");
+
+    // nada de convocação => continua HAS_CONSENT_PROOF
+    prismaMock.hemovidaConvocacao.count.mockResolvedValueOnce(0);
+    prismaMock.captacaoConvocacaoAutoConfig.count.mockResolvedValueOnce(0);
+    prismaMock.captacaoAgenda.deleteMany.mockRejectedValueOnce(fk());
+    expect((await (await call("DELETE", "/agendas/1")).json()).code).toBe("HAS_CONSENT_PROOF");
+  });
 });
 
 describe("regras, bloqueios e preview", () => {

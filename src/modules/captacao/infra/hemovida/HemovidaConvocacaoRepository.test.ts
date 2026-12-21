@@ -42,6 +42,7 @@ describe("HemovidaConvocacaoRepository", () => {
       modo: "TODOS" as const,
       template: "t",
       criadoPorUserId: null,
+      agendaId: 31,
     };
     const r = await repo.criarLote(conv, [
       { registro: "1", telefone: "551", texto: "a", telefoneChave: "k:551" },
@@ -85,6 +86,27 @@ describe("HemovidaConvocacaoRepository", () => {
     const args = prismaMock.hemovidaConvocacao.findMany.mock.calls[0][0];
     expect(args).toMatchObject({ where: { empresaOperadoraId: EMPRESA }, skip: 10, take: 10 });
     expect(args.select).not.toHaveProperty("template");
+    // a agenda do link vai no resumo (só id e nome)
+    expect(args.select.agenda).toEqual({ select: { id: true, name: true } });
+  });
+
+  it("listar: contadores contam SÓ os envios de CONVOCACAO (respostas automáticas fora) + contagem dos estados das conversas", async () => {
+    prismaMock.hemovidaConvocacao.count.mockResolvedValue(1);
+    prismaMock.hemovidaConvocacao.findMany.mockResolvedValue([{ id: 5, agenda: { id: 31, name: "Doação" } }]);
+    prismaMock.hemovidaConvocacaoConversa.groupBy.mockResolvedValue([
+      { convocacaoId: 5, estado: "CONFIRMADA", _count: { _all: 2 } },
+      { convocacaoId: 5, estado: "BLOQUEADA", _count: { _all: 1 } },
+      { convocacaoId: 5, estado: "DESCONHECIDO", _count: { _all: 9 } },
+    ]);
+    const r = await repo.listar(EMPRESA, 0, 20);
+    expect(prismaMock.hemovidaConvocacaoEnvio.groupBy.mock.calls[0][0].where).toEqual({ convocacaoId: { in: [5] }, tipo: "CONVOCACAO" });
+    expect(prismaMock.hemovidaConvocacaoConversa.groupBy.mock.calls[0][0]).toEqual({
+      by: ["convocacaoId", "estado"],
+      where: { convocacaoId: { in: [5] } },
+      _count: { _all: true },
+    });
+    expect(r.data[0].agenda).toEqual({ id: 31, name: "Doação" });
+    expect(r.data[0].respostas).toEqual({ AGUARDANDO_RESPOSTA: 0, CONFIRMADA: 2, RECUSADA: 0, BLOQUEADA: 1, EXPIRADA: 0, SUBSTITUIDA: 0 });
   });
 
   it("listar vazio: sem groupBy, 1 página", async () => {
@@ -93,10 +115,11 @@ describe("HemovidaConvocacaoRepository", () => {
     expect(prismaMock.hemovidaConvocacaoEnvio.groupBy).not.toHaveBeenCalled();
   });
 
-  it("detalhe: da empresa; envios SEM telefone/texto; contadores", async () => {
+  it("detalhe: da empresa; envios SEM telefone/texto; contadores só de CONVOCACAO", async () => {
+    const c = (status: string, conversa: string | null = null) => ({ tipo: "CONVOCACAO", status, conversaIniciada: conversa ? { estado: conversa } : null });
     prismaMock.hemovidaConvocacao.findFirst.mockResolvedValue({
       id: 5,
-      envios: [{ status: "SENT" }, { status: "SENT" }, { status: "PENDING" }, { status: "CANCELED" }],
+      envios: [c("SENT"), c("SENT"), c("PENDING"), c("CANCELED"), { tipo: "RESPOSTA_SIM", status: "SENT", conversaIniciada: null }],
     });
     const r = await repo.detalhe(5, EMPRESA);
     expect(r?.contadores).toEqual({ PENDING: 1, SENDING: 0, SENT: 2, FAILED: 0, CANCELED: 1 });
@@ -104,6 +127,34 @@ describe("HemovidaConvocacaoRepository", () => {
     expect(args.where).toEqual({ id: 5, empresaOperadoraId: EMPRESA });
     expect(args.select.envios.select).not.toHaveProperty("telefone");
     expect(args.select.envios.select).not.toHaveProperty("texto");
+  });
+
+  it("detalhe: cada envio expõe o tipo; conversaEstado só no envio de CONVOCACAO; respostas contadas por estado (LGPD: só o estado)", async () => {
+    prismaMock.hemovidaConvocacao.findFirst.mockResolvedValue({
+      id: 5,
+      agenda: { id: 31, name: "Doação" },
+      envios: [
+        { id: 1, registro: "R1", tipo: "CONVOCACAO", status: "SENT", conversaIniciada: { estado: "CONFIRMADA" } },
+        { id: 2, registro: "R2", tipo: "CONVOCACAO", status: "SENT", conversaIniciada: { estado: "BLOQUEADA" } },
+        { id: 3, registro: "R3", tipo: "CONVOCACAO", status: "PENDING", conversaIniciada: null },
+        { id: 4, registro: "R1", tipo: "RESPOSTA_SIM", status: "SENT", conversaIniciada: null },
+      ],
+    });
+    const r = await repo.detalhe(5, EMPRESA);
+    expect(r?.agenda).toEqual({ id: 31, name: "Doação" });
+    expect(r?.envios.map((e) => [e.id, e.tipo, e.conversaEstado])).toEqual([
+      [1, "CONVOCACAO", "CONFIRMADA"],
+      [2, "CONVOCACAO", "BLOQUEADA"],
+      [3, "CONVOCACAO", null],
+      [4, "RESPOSTA_SIM", null],
+    ]);
+    expect(r?.envios[0]).not.toHaveProperty("conversaIniciada");
+    expect(r?.respostas).toMatchObject({ CONFIRMADA: 1, BLOQUEADA: 1, AGUARDANDO_RESPOSTA: 0 });
+    expect(r?.contadores).toMatchObject({ SENT: 2, PENDING: 1 });
+    // só o estado da conversa: nem o motivo do bloqueio nem nada que o doador escreveu
+    const args = prismaMock.hemovidaConvocacao.findFirst.mock.calls[0][0];
+    expect(args.select.envios.select.conversaIniciada).toEqual({ select: { estado: true } });
+    expect(args.select.envios.select.tipo).toBe(true);
   });
 
   it("detalhe inexistente => null", async () => {

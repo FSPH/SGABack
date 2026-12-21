@@ -776,9 +776,29 @@ Mesmo aviso do e-mail interno, agora também por **WhatsApp via Evolution API**,
 
 Além da convocação manual (`POST /hemovida/convocacoes`), o alerta de estoque pode convocar os doadores sozinho.
 
-- **Liga/desliga:** pela tela (Notificações do Sistema → WhatsApp), por empresa, na tabela `captacao_convocacao_auto_config` (sem linha = desligada). Rotas `GET/PUT /api/admin/captacao/notificacoes-internas/whatsapp/convocacao-automatica` (permissão `sistema.notificacoes.gerir`; PUT `{ enabled, dddPrioritario }`; resposta `{ enabled, dddPrioritario, updatedAt, whatsappConfigured }`; auditoria `UPDATE_CONVOCACAO_AUTOMATICA`, só nomes de campos). Além da chave, exige Evolution configurada no env e fora do modo demo (`HEMOVIDA_DEMO`). Roda na empresa gestora (`ESTOQUE_ALERTA_EMPRESA_ID`). **Ao ligar não se envia nada na hora:** o próximo ciclo do job de estoque convoca os tipos que estiverem críticos.
+- **Liga/desliga:** pela tela (Notificações do Sistema → WhatsApp), por empresa, na tabela `captacao_convocacao_auto_config` (sem linha = desligada). Rotas `GET/PUT /api/admin/captacao/notificacoes-internas/whatsapp/convocacao-automatica` (permissão `sistema.notificacoes.gerir`; PUT `{ enabled, dddPrioritario, agendaId? }`; resposta `{ enabled, dddPrioritario, agendaId, agenda, bloqueio, agendasElegiveis, updatedAt, whatsappConfigured }`; auditoria `UPDATE_CONVOCACAO_AUTOMATICA`, só nomes de campos). Além da chave, exige Evolution configurada no env e fora do modo demo (`HEMOVIDA_DEMO`). Roda na empresa gestora (`ESTOQUE_ALERTA_EMPRESA_ID`). **Ao ligar não se envia nada na hora:** o próximo ciclo do job de estoque convoca os tipos que estiverem críticos.
 - **Quando:** o job de estoque (a cada `ESTOQUE_ALERTA_INTERVAL_MS`) já deduplica: só dispara quando o tipo entra/piora em crítico e, enquanto continua crítico, a cada `ESTOQUE_ALERTA_REPETIR_HORAS` (6 h). Não é a cada rodada. Além disso, o cooldown por doador (`HEMOVIDA_CONVOCACAO_COOLDOWN_DIAS`, 7) evita falar com a mesma pessoa de novo.
 - **Quem:** modo `TODOS` — doadores de tipo compatível, aptos (`INTERVALO CUMPRIDO`), com WhatsApp válido e fora do cooldown, até 500 por convocação.
 - **Ordem da fila (quem tem mais chance de vir primeiro):** 1) mesmo tipo do estoque em falta; 2) DDD prioritário (configurado na tela, padrão `79`; vazio = sem prioridade); 3) mais doações nos últimos 12 meses; 4) mais doações no total; 5) registro (desempate estável). O mesmo vale para a convocação manual em modo `TODOS`. Os envios são gravados nessa ordem e o worker os reivindica por `created_at, id`.
 - **Ritmo:** só enfileira; o `convocacaoWorker` envia com teto por hora (`HEMOVIDA_CONVOCACAO_MAX_PER_HOUR`, 60) e pausa (`HEMOVIDA_CONVOCACAO_INTERVALO_MS`).
 - **Falhas:** o notifier nunca lança (não faz o job repetir e-mail/WhatsApp interno). `SEM_DESTINATARIOS`, `ESTOQUE_NAO_CRITICO` e demo são tratados como normais. Logs só com tipo e código, sem nome/telefone.
+
+### Agenda e link de agendamento da convocação (migration `20261226000001_hemovida_convocacao_agenda_restrict`)
+
+- **Agenda obrigatória.** `POST /hemovida/convocacoes` exige `agendaId`; a agenda precisa ser **convocável** na empresa do token: existe nela (de outra empresa = inexistente),
+  `ACTIVE` e, se for de campanha, campanha de público aberto e oferecendo vagas agora (status/período/janela de inscrição, a mesma regra da oferta pública). Senão 422
+  `{ code: "AGENDA_INDISPONIVEL", fields: { agendaId }, motivo: NAO_ENCONTRADA | INATIVA | CAMPANHA_FECHADA | FORA_DA_JANELA }`. `GET /hemovida/convocacoes/agendas`
+  (gerir OU disparar) lista só as convocáveis: `{ data: [{ id, slug, name, unidade, campanha: { nome } | null }] }`.
+- **Convocação automática.** `agendaId` ausente mantém a salva; `null` só com `enabled=false`; ligada sem agenda => 400; agenda não convocável => 422 (mesmo corpo).
+  `bloqueio` no GET: `AGENDA_AUSENTE` | `AGENDA_INDISPONIVEL` | null. O job, ligado sem agenda convocável, não convoca e loga `AGENDA_NAO_CONFIGURADA` / `AGENDA_INDISPONIVEL`
+  no máximo 1x/hora por empresa.
+- **FKs RESTRICT.** Agenda com convocação (ou configurada na automática) não é excluída: 409 `AGENDA_EM_CONVOCACAO` (inative-a). As colunas seguem nullable (legado NULL).
+- **Link da resposta SIM.** Token de 32 bytes base64url; no banco só o sha256 (`hemovida_convocacao_conversa.link_token_hash`) e `link_expira_em` (7 dias), gravados na
+  transação da mensagem. O token em claro só existe no texto da resposta (apagado no SENT/FAILED). URL: `<origem de CAPTACAO_PUBLIC_BASE_URL>/#/agendar/<agenda>?empresa=<empresa>&cv=<token>`.
+  Agenda que deixou de ser convocável (ou sem `CAPTACAO_PUBLIC_BASE_URL`) => `RESPOSTA_SIM_SEM_AGENDA` com a vitrine `<origem>/#/agendar?empresa=<empresa>`.
+- **Prefill público.** `GET /api/public/captacao/e/:empresa/convocacao/:token` (rate limit por rede, 30/10 min) -> `{ agendaSlug, prefill: { name?, phone?, birthDate? } }`
+  lido do espelho (telefone com o ajuste da empresa; sem CPF/e-mail, que o espelho não tem); doador fora do espelho => `prefill: {}`. Token inválido, expirado, de outra empresa
+  ou de convocação sem agenda => sempre o mesmo 404 `{ error: "Link inválido ou expirado", code: "LINK_INVALIDO" }`.
+- **Prévia** (`GET /hemovida/doadores/contagem`): `bloqueados` por tipo e no total e `mensagemExemplo` (texto real do envio com o nome fictício "Maria").
+- **Histórico.** Resumo e detalhe ganham `agenda: { id, name } | null` e `respostas` (contagem por estado da conversa); `contadores` contam só envios `CONVOCACAO`; cada envio
+  do detalhe traz `tipo` e `conversaEstado` (só no envio de CONVOCACAO). Nunca o texto do doador nem o motivo do bloqueio.

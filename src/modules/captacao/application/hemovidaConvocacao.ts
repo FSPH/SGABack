@@ -7,6 +7,8 @@
  * Bloqueio de contato: o telefone de cada doador vira a chave HMAC (TelefoneChaveHasher, atual + anterior da rotação) e quem está no
  * bloqueio global sai como BLOQUEADO; cada envio grava a chave (telefoneChave) para o worker rechecar o bloqueio e abrir a conversa.
  * Sem a chave HMAC configurada não há bloqueio possível (o webhook que bloqueia também exige a chave): a seleção segue sem ele.
+ * Agenda: toda convocação nova leva a agenda do link da resposta SIM (`agendaId`), que precisa ser CONVOCÁVEL na empresa do pedido
+ * (application/convocacaoAgenda.ts); senão 422 AGENDA_INDISPONIVEL com o motivo.
  */
 import { safeErrorCode } from "../../../platform/http/logRedact.ts";
 import { agregarPorTipo, parseSituacao } from "../domain/estoque.ts";
@@ -23,6 +25,7 @@ import {
   type Selecao,
 } from "../domain/hemovidaConvocacao.ts";
 import { CaptacaoError } from "./captacaoErrors.ts";
+import type { AgendaConvocavel } from "./convocacaoAgenda.ts";
 import type { ConsultaBloqueioContato, TelefoneChaveHasher } from "./convocacaoConversaPorts.ts";
 import type {
   Clock,
@@ -34,6 +37,9 @@ import type {
 } from "./hemovidaConvocacaoPorts.ts";
 
 const DAY_MS = 86_400_000;
+
+/** Nome fictício da mensagem de exemplo da prévia (nunca o nome de um doador real). */
+export const NOME_EXEMPLO = "Maria";
 
 /** O que a seleção de destinatários precisa (envio real e prévia). */
 export type SelecaoDeps = {
@@ -49,9 +55,13 @@ export type SelecaoDeps = {
   bloqueios: ConsultaBloqueioContato;
 };
 
-export type ConvocarDeps = SelecaoDeps & {
+/** Prévia: a seleção + o nome do hemocentro (mensagem de exemplo). */
+export type PreviaDeps = SelecaoDeps & { hemocentro: HemocentroNomeReader };
+
+export type ConvocarDeps = PreviaDeps & {
   estoque: EstoqueEmpresaReader;
-  hemocentro: HemocentroNomeReader;
+  /** Agenda do link (convocável na empresa do pedido). */
+  agendas: Pick<AgendaConvocavel, "exigir">;
   repo: ConvocacaoRepository;
   espelho: FrescorEspelhoReader;
   /** false => 503 (sem Evolution configurada, nada seria enviado). */
@@ -66,6 +76,8 @@ export type ConvocarInput = {
   tipoSanguineo: string;
   modo: ConvocacaoModo;
   registros?: readonly string[];
+  /** Agenda cujo link vai na resposta SIM (obrigatória; validada contra a empresa). */
+  agendaId: number;
 };
 
 export type ConvocarResult = {
@@ -148,6 +160,8 @@ export function createConvocar(deps: ConvocarDeps): (input: ConvocarInput) => Pr
     if (deps.demo()) throw new CaptacaoError(409, "DEMO_MODE", "Modo demonstração: a convocação por WhatsApp está desativada");
     if (!deps.whatsappHabilitado()) throw new CaptacaoError(503, "WHATSAPP_DISABLED", "Envio por WhatsApp não configurado");
     await exigirEspelhoFresco(deps.espelho);
+    // 0. Agenda do link: existe NA EMPRESA, ativa e (se de campanha) aberta ao público e com inscrições abertas.
+    await deps.agendas.exigir(input.empresaId, input.agendaId);
 
     // 1. O tipo precisa estar CRITICO/EMERGENCIA agora (snapshot gravado na convocação).
     let rows;
@@ -185,6 +199,7 @@ export function createConvocar(deps: ConvocarDeps): (input: ConvocarInput) => Pr
         modo: input.modo,
         template: TEMPLATE_CONVOCACAO,
         criadoPorUserId: input.userId,
+        agendaId: input.agendaId,
       },
       selecao.destinatarios.map((d) => ({
         registro: d.registro,
@@ -214,6 +229,8 @@ export type PreviaTipo = {
 
 export type PreviaConvocacao = {
   tipoSanguineo: string;
+  /** Como a mensagem chega ao doador, com um nome FICTÍCIO fixo (nunca o de um doador real). */
+  mensagemExemplo: string;
   tiposCompativeis: string[];
   /** Um item por tipo compatível (mesma ordem de tiposCompativeis). */
   porTipo: PreviaTipo[];
@@ -224,11 +241,15 @@ export type PreviaConvocacao = {
 /**
  * Prévia da convocação no modo TODOS (contagem do diálogo numa chamada): aptos (intervalo cumprido) por tipo compatível, quantos
  * estão sem WhatsApp, bloqueados, em cooldown e quantos seriam chamados. Mesma seleção do envio real; não grava nada nem exige WhatsApp.
+ * `mensagemExemplo`: o mesmo montarMensagem do envio, com NOME_EXEMPLO.
  */
-export function createPreviaConvocacao(deps: SelecaoDeps): (input: { empresaId: number; tipoSanguineo: string }) => Promise<PreviaConvocacao> {
+export function createPreviaConvocacao(deps: PreviaDeps): (input: { empresaId: number; tipoSanguineo: string }) => Promise<PreviaConvocacao> {
   return async function previa(input) {
     const tipos = tiposCompativeis(input.tipoSanguineo);
-    const { doadores, recentes, bloqueados, selecao } = await selecionarParaConvocacao(deps, { ...input, modo: "TODOS" });
+    const [{ doadores, recentes, bloqueados, selecao }, hemocentro] = await Promise.all([
+      selecionarParaConvocacao(deps, { ...input, modo: "TODOS" }),
+      deps.hemocentro.nome(input.empresaId),
+    ]);
     const porTipo = new Map<string, PreviaTipo>(
       tipos.map((t) => [t, { tipoSanguineo: t, aptos: 0, semWhatsapp: 0, bloqueados: 0, emCooldown: 0, elegiveis: 0 }]),
     );
@@ -248,6 +269,7 @@ export function createPreviaConvocacao(deps: SelecaoDeps): (input: { empresaId: 
     const soma = (k: "aptos" | "semWhatsapp" | "bloqueados" | "emCooldown" | "elegiveis") => itens.reduce((acc, i) => acc + i[k], 0);
     return {
       tipoSanguineo: input.tipoSanguineo,
+      mensagemExemplo: montarMensagem(NOME_EXEMPLO, input.tipoSanguineo, hemocentro),
       tiposCompativeis: tipos,
       porTipo: itens,
       total: {

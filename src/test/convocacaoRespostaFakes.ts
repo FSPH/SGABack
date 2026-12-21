@@ -52,7 +52,11 @@ export function criarCenarioResposta() {
     envios: [] as NovaRespostaEnvio[],
     bloqueios: new Map<string, { versao: number; motivo: MotivoBloqueio }>(),
     cancelados: [] as string[],
+    /** Chaves cujos links de agendamento foram revogados (bloqueio do contato). */
+    linksRevogados: [] as string[],
     salvos: [] as Array<{ id: number } & AtualizacaoConversa>,
+    /** Links gravados na conversa (só hash + validade). */
+    linksGravados: [] as Array<{ id: number; empresaOperadoraId: number; tokenHash: string; expiraEm: Date }>,
     buscas: [] as string[][],
     desdeRecente: null as Date | null,
     /** Simula outra entrega da mesma mensagem registrando primeiro (registrar devolve null). */
@@ -77,6 +81,9 @@ export function criarCenarioResposta() {
         c.conversa = a.conversa;
         c.respondidaEm = a.respondidaEm;
         c.encerradaEm = a.encerradaEm;
+      },
+      async gravarLink({ id, empresaOperadoraId }, { tokenHash, expiraEm }) {
+        s.linksGravados.push({ id, empresaOperadoraId, tokenHash, expiraEm });
       },
     },
     inbox: {
@@ -104,13 +111,16 @@ export function criarCenarioResposta() {
       async cancelarPendentes(chave) {
         s.cancelados.push(chave);
       },
+      async revogarLinks(chave) {
+        s.linksRevogados.push(chave);
+      },
     },
   };
 
   const uow: UnidadeDeTrabalho = {
     async transacao(fn) {
       s.transacoes++;
-      const snap = { envios: s.envios.length, inbox: new Map(s.inbox), bloqueios: new Map(s.bloqueios), cancelados: s.cancelados.length, salvos: s.salvos.length };
+      const snap = { envios: s.envios.length, inbox: new Map(s.inbox), bloqueios: new Map(s.bloqueios), cancelados: s.cancelados.length, linksRevogados: s.linksRevogados.length, salvos: s.salvos.length, linksGravados: s.linksGravados.length };
       try {
         return await fn(repos);
       } catch (e) {
@@ -118,7 +128,9 @@ export function criarCenarioResposta() {
         s.inbox = snap.inbox;
         s.bloqueios = snap.bloqueios;
         s.cancelados.length = snap.cancelados;
+        s.linksRevogados.length = snap.linksRevogados;
         s.salvos.length = snap.salvos;
+        s.linksGravados.length = snap.linksGravados;
         throw e;
       }
     },

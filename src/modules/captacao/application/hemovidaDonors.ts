@@ -41,6 +41,13 @@ function preFiltro(f: FiltrosDoadores, hojeKey: string, ajustados: Iterable<stri
   return out;
 }
 
+/** Telefone efetivo do doador NA EMPRESA: o ajuste manual dela (normalizado com o DDD padrão) ou o do espelho. */
+function telefoneEfetivo(r: RegistroEspelho, ajuste: string | undefined, dddPadrao: string) {
+  return ajuste
+    ? { ...normalizarTelefone(ajuste, dddPadrao), status: "manual" as const, motivo: "número corrigido manualmente" }
+    : { numero: r.telefoneNumero, formatado: r.telefoneFormatado, status: r.telefoneStatus, motivo: r.telefoneMotivo, whatsapp: r.whatsapp };
+}
+
 function montarDto(
   r: RegistroEspelho,
   ajuste: string | undefined,
@@ -48,9 +55,7 @@ function montarDto(
   hojeKey: string,
   dddPadrao: string,
 ): HemovidaDoadorDto {
-  const tel = ajuste
-    ? { ...normalizarTelefone(ajuste, dddPadrao), status: "manual" as const, motivo: "número corrigido manualmente" }
-    : { numero: r.telefoneNumero, formatado: r.telefoneFormatado, status: r.telefoneStatus, motivo: r.telefoneMotivo, whatsapp: r.whatsapp };
+  const tel = telefoneEfetivo(r, ajuste, dddPadrao);
   return {
     registro: r.registro,
     nome: r.nome,
@@ -88,3 +93,20 @@ export function createListarDoadores(deps: ListarDoadoresDeps) {
 }
 
 export type ListarDoadores = ReturnType<typeof createListarDoadores>;
+
+/** Dados do doador para pré-preencher o agendamento (link da convocação): só nome, telefone e nascimento (o espelho não tem CPF/e-mail). */
+export type DadosDoadorPrefill = { nome: string; telefone: string; dataNascimento: string | null };
+
+/**
+ * Leitura de UM doador do espelho para o prefill, com o telefone já ajustado pela empresa (a mesma regra do telefone de listarDoadores:
+ * `telefoneEfetivo`). null = o doador saiu do espelho.
+ */
+export function createLerDadosPrefill(deps: Pick<ListarDoadoresDeps, "espelho" | "ajustes" | "dddPadrao">) {
+  return async function lerDadosPrefill(empresaId: number, registro: string): Promise<DadosDoadorPrefill | null> {
+    const [[r], ajustes] = await Promise.all([deps.espelho.listar({ registros: [registro] }), deps.ajustes.ajustesTelefone(empresaId)]);
+    if (!r || r.registro !== registro) return null;
+    return { nome: r.nome, telefone: telefoneEfetivo(r, ajustes.get(registro), deps.dddPadrao()).numero, dataNascimento: r.dtNasc };
+  };
+}
+
+export type LerDadosPrefill = ReturnType<typeof createLerDadosPrefill>;

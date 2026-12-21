@@ -7,13 +7,14 @@ import { createPreviaConvocacao } from "../../application/hemovidaConvocacao.ts"
 import type { DoadoresReader, FrescorEspelhoReader } from "../../application/hemovidaConvocacaoPorts.ts";
 import type { DoadoresFonte } from "../../application/hemovidaDoadoresPorts.ts";
 import { createSincronizarDoadores, createStatusSync } from "../../application/hemovidaDoadoresSync.ts";
-import { createListarDoadores, HEMOVIDA_TIMEZONE } from "../../application/hemovidaDonors.ts";
+import { createLerDadosPrefill, createListarDoadores, HEMOVIDA_TIMEZONE } from "../../application/hemovidaDonors.ts";
 import { CaptacaoConvocacaoAutomaticaModel } from "../CaptacaoConvocacaoAutomatica.ts";
 import type { DoadoresSyncJobDeps } from "./doadoresSyncJob.ts";
 import { demoDoadoresFonte } from "./demoDoadoresFonte.ts";
 import { bloqueioContatoConsulta } from "./bloqueioContatoConsulta.ts";
 import { hemovidaAjustesReader } from "./hemovidaAjustes.ts";
 import { hemovidaConvocacaoRepository } from "./HemovidaConvocacaoRepository.ts";
+import { hemocentroNomeReader } from "./hemocentroNome.ts";
 import { hemovidaDoadorEspelhoRepository } from "./HemovidaDoadorEspelhoRepository.ts";
 import { hemovidaDoadorSyncRepository } from "./HemovidaDoadorSyncRepository.ts";
 import { sqlServerDoadoresFonte } from "./hemovidaQuery.ts";
@@ -42,6 +43,9 @@ export const listarDoadores = createListarDoadores({
   timeZone: HEMOVIDA_TIMEZONE,
   dddPadrao,
 });
+
+/** Um doador para o prefill do link da convocação (mesmo espelho, ajustes e DDD padrão da lista). */
+export const lerDadosPrefill = createLerDadosPrefill({ espelho: hemovidaDoadorEspelhoRepository, ajustes: hemovidaAjustesReader, dddPadrao });
 
 export const sincronizarDoadores = createSincronizarDoadores({
   fonte,
@@ -83,6 +87,7 @@ export const previaConvocacao = createPreviaConvocacao({
   dddPrioritario: dddPrioritarioEmpresa,
   hasher: telefoneChaveHmac,
   bloqueios: bloqueioContatoConsulta,
+  hemocentro: hemocentroNomeReader,
 });
 
 /** O sync só faz sentido com o legado configurado ou no modo demo. */

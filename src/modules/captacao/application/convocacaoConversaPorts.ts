@@ -37,6 +37,8 @@ export interface ConversaRepository {
   /** Conversa mais recente (qualquer estado) criada desde `desde`: só para o PARAR sem conversa aberta saber empresa/convocação. */
   buscarRecente(chaves: readonly string[], desde: Date): Promise<ConversaPersistida | null>;
   salvar(id: number, atualizacao: AtualizacaoConversa): Promise<void>;
+  /** Grava SÓ o hash do token do link de agendamento e a validade na conversa (mesma transação da mensagem). */
+  gravarLink(conversa: Pick<ConversaPersistida, "id" | "empresaOperadoraId">, link: Pick<LinkEmitido, "tokenHash" | "expiraEm">): Promise<void>;
 }
 
 export interface InboundIdempotencia {
@@ -71,6 +73,11 @@ export interface BloqueioContatoRepository {
   bloquear(telefoneChave: string, chaveVersao: number, motivo: MotivoBloqueio): Promise<boolean>;
   /** Cancela (CANCELED) os envios ainda PENDING para o telefone, de QUALQUER empresa (quem pediu para parar não recebe de ninguém). */
   cancelarPendentes(telefoneChave: string): Promise<void>;
+  /**
+   * Revoga (zera hash e validade) o link de agendamento de TODAS as conversas da chave, de qualquer empresa: o bloqueio é do telefone,
+   * então nenhum link já enviado a ele continua expondo o prefill (inclui a conversa CONFIRMADA anterior quando o PARAR cai noutra).
+   */
+  revogarLinks(telefoneChave: string): Promise<void>;
 }
 
 /**
@@ -117,12 +124,25 @@ export interface TelefoneChaveHasher {
 }
 
 /**
- * Link de agendamento da resposta SIM. Nesta fatia é um stub (infra/hemovida/linkAgendamentoStub.ts): a fatia 4 liga a agenda da
- * convocação (agendaId) e emite o link (token com hash em hemovida_convocacao_conversa.link_token_hash).
+ * Link emitido para a resposta SIM: `url` (com o token em claro) só vai para o TEXTO da resposta (apagado no SENT/FAILED); o banco
+ * recebe só `tokenHash` (sha256) e `expiraEm` (ConversaRepository.gravarLink, na transação da mensagem).
+ */
+export type LinkEmitido = { url: string; tokenHash: string; expiraEm: Date };
+
+/**
+ * Link de agendamento da resposta SIM (adapter real em infra/hemovida/linkAgendamentoReal.ts). A empresa é a da conversa (o webhook não
+ * tem empresa no contexto).
  */
 export interface LinkAgendamento {
-  /** Há vaga/agenda para oferecer? `false` => resposta RESPOSTA_SIM_SEM_AGENDA. */
-  disponibilidade(agendaId: number | null): Promise<boolean>;
-  /** Efeito EMITIR_LINK do domínio (dentro da mesma transação). */
-  emitir(conversa: ConversaPersistida, agora: Date): Promise<void>;
+  /** A agenda da convocação está convocável agora (e há links públicos)? `false` => resposta RESPOSTA_SIM_SEM_AGENDA. */
+  disponibilidade(conversa: Pick<ConversaPersistida, "empresaOperadoraId" | "agendaId">): Promise<boolean>;
+  /** Efeito EMITIR_LINK do domínio: gera o token e monta a URL. null = não deu para montar (cai na RESPOSTA_SIM_SEM_AGENDA). */
+  emitir(conversa: ConversaPersistida, agora: Date): Promise<LinkEmitido | null>;
+  /** Vitrine geral de agendas da empresa (texto da RESPOSTA_SIM_SEM_AGENDA); null sem links públicos configurados. */
+  vitrine(empresaId: number): Promise<string | null>;
+}
+
+/** Prefill do agendamento pelo link da convocação: a conversa do token (hash) DENTRO da empresa, com o link ainda válido e não usado. */
+export interface ConversaPorLinkReader {
+  buscar(empresaId: number, tokenHash: string, agora: Date): Promise<{ registro: string; agendaSlug: string | null } | null>;
 }

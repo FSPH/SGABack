@@ -524,7 +524,7 @@ model CaptacaoAgenda {
   bloqueios              CaptacaoBloqueio[]
   agendamentos           CaptacaoAgendamento[]
   consentVersions        CaptacaoConsentVersion[]
-  /// Convocações de doadores por WhatsApp que levam o link desta agenda (SET NULL ao excluir a agenda). Migration 20261225000001.
+  /// Convocações de doadores por WhatsApp que levam o link desta agenda (RESTRICT: agenda com convocação não é excluída). Migrations 20261225000001 e 20261226000001.
   hemovidaConvocacoes    HemovidaConvocacao[]
   convocacaoAutoConfigs  CaptacaoConvocacaoAutoConfig[]
 
@@ -1358,9 +1358,10 @@ model CaptacaoConvocacaoAutoConfig {
   enabled            Boolean          @default(false)
   /// DDD (2 dígitos) que vai na frente da fila; "" = sem prioridade.
   dddPrioritario     String           @default("79") @map("ddd_prioritario")
-  /// Agenda cujo link vai na resposta SIM. Nullable no banco (linhas antigas); o código novo exige. SET NULL ao excluir a agenda.
+  /// Agenda cujo link vai na resposta SIM. Nullable no banco (linhas antigas); a configuração LIGADA exige (aplicação). RESTRICT: agenda
+  /// configurada não é excluída (409 AGENDA_EM_CONVOCACAO; migration 20261226000001).
   agendaId           Int?             @map("agenda_id")
-  agenda             CaptacaoAgenda?  @relation(fields: [agendaId], references: [id], onDelete: SetNull, map: "captacao_conv_auto_config_agenda_id_fkey")
+  agenda             CaptacaoAgenda?  @relation(fields: [agendaId], references: [id], onDelete: Restrict, map: "captacao_conv_auto_config_agenda_id_fkey")
   updatedAt          DateTime         @default(now()) @map("updated_at") @db.Timestamptz(3)
   updatedBy          Int?             @map("updated_by")
 
@@ -1906,13 +1907,14 @@ model HemovidaConvocacao {
   totalDestinatarios Int      @map("total_destinatarios")
   /// Só no login local (no barramento o id é externo, sem linha em users). SET NULL ao excluir o usuário.
   criadoPorUserId    Int?     @map("criado_por_user_id")
-  /// Agenda cujo link vai na resposta SIM. Nullable no banco (convocações antigas ficam NULL); o código novo exige. SET NULL ao excluir a agenda.
+  /// Agenda cujo link vai na resposta SIM. Nullable no banco (convocações antigas ficam NULL); o código novo exige. RESTRICT: agenda com
+  /// convocação não é excluída (409 AGENDA_EM_CONVOCACAO; migration 20261226000001).
   agendaId           Int?     @map("agenda_id")
   createdAt          DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
 
   empresaOperadora EmpresaOperadora             @relation(fields: [empresaOperadoraId], references: [id], onDelete: Restrict)
   criadoPor        User?                        @relation(fields: [criadoPorUserId], references: [id], onDelete: SetNull)
-  agenda           CaptacaoAgenda?              @relation(fields: [agendaId], references: [id], onDelete: SetNull)
+  agenda           CaptacaoAgenda?              @relation(fields: [agendaId], references: [id], onDelete: Restrict)
   envios           HemovidaConvocacaoEnvio[]
   conversas        HemovidaConvocacaoConversa[]
 

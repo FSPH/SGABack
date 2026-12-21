@@ -1,15 +1,15 @@
 /**
- * Caso de uso `processarRespostaDoador` composto com os adapters reais (usado pelo webhook da Evolution). O link de agendamento ainda
- * é o stub (fatia 4 troca por um adapter real).
+ * Caso de uso `processarRespostaDoador` composto com os adapters reais (usado pelo webhook da Evolution), inclusive o link de
+ * agendamento real (agenda convocável + token com só o hash no banco).
  */
 import { createProcessarRespostaDoador } from "../../application/convocacaoResposta.ts";
 import { unidadeDeTrabalhoResposta } from "./convocacaoRespostaPrisma.ts";
-import { linkAgendamentoStub } from "./linkAgendamentoStub.ts";
+import { linkAgendamentoReal } from "./linkAgendamentoReal.ts";
 import { telefoneChaveHmac } from "./telefoneChaveHmac.ts";
 
 export const processarRespostaDoadorReal = createProcessarRespostaDoador({
   uow: unidadeDeTrabalhoResposta,
   hasher: telefoneChaveHmac,
-  link: linkAgendamentoStub,
+  link: linkAgendamentoReal,
   clock: { now: () => new Date() },
 });

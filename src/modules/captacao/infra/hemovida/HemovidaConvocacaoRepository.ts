@@ -8,11 +8,12 @@
 import { Prisma } from "@prisma/client";
 import { db } from "../../../../platform/db/prisma.ts";
 import { currentEmpresaId } from "../../../../platform/tenant/tenantContext.ts";
-import type { FilaEnvio } from "../../domain/convocacaoConversa.ts";
+import { ESTADOS_CONVERSA, type EstadoConversa, type FilaEnvio, type TipoEnvio } from "../../domain/convocacaoConversa.ts";
 import { ENVIO_STATUSES, type EnvioStatus } from "../../domain/hemovidaConvocacao.ts";
 import type {
   ClaimOpts,
   ContadoresEnvio,
+  ContadoresResposta,
   ConvocacaoDetalhe,
   ConvocacaoRepository,
   ConvocacaoResumo,
@@ -40,23 +41,45 @@ const convocacaoSelect = {
   modo: true,
   totalDestinatarios: true,
   createdAt: true,
+  agenda: { select: { id: true, name: true } },
 } as const;
 
 function contadoresVazios(): ContadoresEnvio {
   return Object.fromEntries(ENVIO_STATUSES.map((s) => [s, 0])) as ContadoresEnvio;
 }
 
+function respostasVazias(): ContadoresResposta {
+  return Object.fromEntries(ESTADOS_CONVERSA.map((s) => [s, 0])) as ContadoresResposta;
+}
+
+/** Contadores por status SÓ dos envios de CONVOCACAO (as respostas automáticas da conversa não são destinatários). */
 async function contadoresPorConvocacao(ids: number[]): Promise<Map<number, ContadoresEnvio>> {
   const out = new Map(ids.map((id) => [id, contadoresVazios()]));
   if (ids.length === 0) return out;
   const groups = await db().hemovidaConvocacaoEnvio.groupBy({
     by: ["convocacaoId", "status"],
-    where: { convocacaoId: { in: ids } },
+    where: { convocacaoId: { in: ids }, tipo: TIPO_DA_FILA.CONVOCACAO },
     _count: { _all: true },
   });
   for (const g of groups) {
     const c = out.get(g.convocacaoId);
     if (c && g.status in c) c[g.status as EnvioStatus] = g._count._all;
+  }
+  return out;
+}
+
+/** Contagem dos estados das conversas por convocação (só números: nada do que o doador escreveu nem o motivo do bloqueio). */
+async function respostasPorConvocacao(ids: number[]): Promise<Map<number, ContadoresResposta>> {
+  const out = new Map(ids.map((id) => [id, respostasVazias()]));
+  if (ids.length === 0) return out;
+  const groups = await db().hemovidaConvocacaoConversa.groupBy({
+    by: ["convocacaoId", "estado"],
+    where: { convocacaoId: { in: ids } },
+    _count: { _all: true },
+  });
+  for (const g of groups) {
+    const c = out.get(g.convocacaoId);
+    if (c && g.estado in c) c[g.estado as EstadoConversa] = g._count._all;
   }
   return out;
 }
@@ -103,9 +126,14 @@ export const hemovidaConvocacaoRepository: ConvocacaoRepository = {
         take: pageSize,
       }),
     ]);
-    const contadores = await contadoresPorConvocacao(rows.map((r) => r.id));
+    const ids = rows.map((r) => r.id);
+    const [contadores, respostas] = await Promise.all([contadoresPorConvocacao(ids), respostasPorConvocacao(ids)]);
     return {
-      data: rows.map((r) => ({ ...r, contadores: contadores.get(r.id) ?? contadoresVazios() })),
+      data: rows.map((r) => ({
+        ...r,
+        contadores: contadores.get(r.id) ?? contadoresVazios(),
+        respostas: respostas.get(r.id) ?? respostasVazias(),
+      })),
       total,
       page,
       pageSize,
@@ -120,15 +148,32 @@ export const hemovidaConvocacaoRepository: ConvocacaoRepository = {
         ...convocacaoSelect,
         template: true,
         envios: {
-          select: { id: true, registro: true, status: true, attempts: true, lastError: true, sentAt: true, createdAt: true },
+          select: {
+            id: true,
+            registro: true,
+            tipo: true,
+            status: true,
+            attempts: true,
+            lastError: true,
+            sentAt: true,
+            createdAt: true,
+            conversaIniciada: { select: { estado: true } },
+          },
           orderBy: { id: "asc" },
         },
       },
     });
     if (!row) return null;
     const contadores = contadoresVazios();
-    for (const e of row.envios) if (e.status in contadores) contadores[e.status as EnvioStatus]++;
-    return { ...row, contadores };
+    const respostas = respostasVazias();
+    const envios = row.envios.map(({ conversaIniciada, ...e }) => {
+      const tipo = e.tipo as TipoEnvio;
+      const conversaEstado = tipo === "CONVOCACAO" ? ((conversaIniciada?.estado as EstadoConversa | undefined) ?? null) : null;
+      if (tipo === "CONVOCACAO" && e.status in contadores) contadores[e.status as EnvioStatus]++;
+      if (conversaEstado && conversaEstado in respostas) respostas[conversaEstado]++;
+      return { ...e, tipo, conversaEstado };
+    });
+    return { ...row, envios, contadores, respostas };
   },
 
   /**

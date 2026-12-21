@@ -950,6 +950,39 @@ describe("migrations 20261224: sem colisão entre captacao_convocacao_automatica
   });
 });
 
+describe("20261226000001_hemovida_convocacao_agenda_restrict", () => {
+  const M = "20261226000001_hemovida_convocacao_agenda_restrict";
+  const sql = read(M).replace(/\r\n/g, "\n");
+  const code = sql.replace(/--.*$/gm, "");
+  const schema = readFileSync(join(process.cwd(), "prisma", "schema.prisma"), "utf8");
+
+  it("migration NOVA depois da conversa, transacional, com lock_timeout, idempotente, sem tocar dados, com rollback comentado", () => {
+    const names = readdirSync(DIR, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name).sort();
+    expect(names.indexOf(M)).toBeGreaterThan(names.indexOf("20261225000001_hemovida_convocacao_conversa"));
+    expect(names.filter((n) => n.startsWith("20261226000001_"))).toEqual([M]);
+    expect(sql).toMatch(/^BEGIN;\nSET LOCAL lock_timeout = '15s';/m);
+    expect(sql.trimEnd()).toMatch(/COMMIT;$/);
+    expect(sql).toMatch(/^-- Rollback/m);
+    expect(code).not.toMatch(/TRUNCATE|DELETE FROM|DROP TABLE|DROP COLUMN|^\s*UPDATE /im);
+    expect(code).not.toMatch(/ADD COLUMN (?!IF NOT EXISTS)/);
+    expect(code).not.toMatch(/CREATE (UNIQUE )?INDEX (?!IF NOT EXISTS)/);
+    for (const m of code.matchAll(/ADD CONSTRAINT "([^"]+)"/g)) expect(code).toContain(`DROP CONSTRAINT IF EXISTS "${m[1]}";`);
+  });
+
+  it("agenda_id continua NULLABLE (legado NULL; a exigência é da aplicação) e sem CHECK", () => {
+    expect(code.match(/ADD COLUMN IF NOT EXISTS "agenda_id" INTEGER;/g)).toHaveLength(2);
+    expect(code).not.toMatch(/NOT NULL|CHECK/);
+  });
+
+  it("as duas FKs de agenda viram RESTRICT, com os nomes do schema.prisma (que também diz Restrict)", () => {
+    expect(code).toMatch(/"hemovida_convocacao_agenda_id_fkey"\s+FOREIGN KEY \("agenda_id"\) REFERENCES "captacao_agendas"\("id"\) ON DELETE RESTRICT/);
+    expect(code).toMatch(/"captacao_conv_auto_config_agenda_id_fkey"\s+FOREIGN KEY \("agenda_id"\) REFERENCES "captacao_agendas"\("id"\) ON DELETE RESTRICT/);
+    expect(code).not.toMatch(/SET NULL/);
+    expect(schema).toMatch(/agenda\s+CaptacaoAgenda\?\s+@relation\(fields: \[agendaId\], references: \[id\], onDelete: Restrict\)/);
+    expect(schema).toMatch(/onDelete: Restrict, map: "captacao_conv_auto_config_agenda_id_fkey"/);
+  });
+});
+
 describe("20261225000001_hemovida_convocacao_conversa", () => {
   const M = "20261225000001_hemovida_convocacao_conversa";
   const sql = read(M).replace(/\r\n/g, "\n");

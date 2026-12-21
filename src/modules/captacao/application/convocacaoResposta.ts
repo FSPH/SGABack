@@ -11,9 +11,15 @@
  * PARAR sem conversa aberta: procura a conversa mais recente da chave (últimos 90 dias) só para saber empresa/convocação e responder
  * nela; sem nenhuma, bloqueia "em silêncio" (sem confirmação: o envio exige empresa e convocação, e não sabemos de onde o número veio).
  * Confirmação de bloqueio só quando o bloqueio é NOVO: quem manda PARAR de novo não recebe outra mensagem.
+ * Todo bloqueio (PARAR, recusa de permanência, PARAR em silêncio) também revoga os links de agendamento já emitidos ao telefone (todas
+ * as conversas da chave, qualquer empresa), junto com o cancelamento dos pendentes: o prefill do link deixa de expor os dados.
+ *
+ * Link (EMITIR_LINK, sempre antes da RESPOSTA_SIM no domínio): a porta gera o token e a URL; aqui grava SÓ o hash + validade na conversa
+ * (mesma transação) e a URL vai apenas para o texto da RESPOSTA_SIM. Sem link emitido (ex.: agenda sumiu entre a disponibilidade e a
+ * emissão) a resposta vira RESPOSTA_SIM_SEM_AGENDA, que leva a vitrine geral de agendas da empresa.
  */
 import { hashMensagem, type MensagemRecebida } from "../../../platform/whatsapp/inbound.ts";
-import { conversaAberta, transicionar, type Efeito, type Transicao } from "../domain/convocacaoConversa.ts";
+import { conversaAberta, transicionar, type Efeito, type TipoResposta, type Transicao } from "../domain/convocacaoConversa.ts";
 import { textoResposta } from "../domain/convocacaoRespostaTexto.ts";
 import { classificarResposta, type Classificacao } from "../domain/respostaDoador.ts";
 import type { Clock } from "./estoqueAlertaPorts.ts";
@@ -21,6 +27,7 @@ import type {
   ChaveTelefone,
   ConversaPersistida,
   LinkAgendamento,
+  LinkEmitido,
   RepositoriosResposta,
   TelefoneChaveHasher,
   UnidadeDeTrabalho,
@@ -55,33 +62,46 @@ export function createProcessarRespostaDoador(deps: ProcessarRespostaDeps): Proc
   /** Mesma decisão do domínio (passo 3 do transicionar): prazo vencido não processa a classificação. */
   const expirou = (c: ConversaPersistida, agora: Date) => agora.getTime() > c.conversa.expiraEm.getTime();
 
+  /** Contato bloqueado: cancela os envios pendentes e revoga os links de agendamento já emitidos, em todas as chaves de busca. */
+  async function cancelarDoContato(ctx: Contexto) {
+    for (const chave of ctx.busca) {
+      await ctx.repos.bloqueios.cancelarPendentes(chave);
+      await ctx.repos.bloqueios.revogarLinks(chave);
+    }
+  }
+
   async function executarEfeitos(ctx: Contexto, alvo: ConversaPersistida, efeitos: readonly Efeito[], inboxId: bigint) {
     let bloqueioNovo = true;
+    let link: LinkEmitido | null = null;
     for (const efeito of efeitos) {
       switch (efeito.tipo) {
         case "BLOQUEAR_CONTATO":
           bloqueioNovo = await ctx.repos.bloqueios.bloquear(ctx.chave.chave, ctx.chave.versao, efeito.motivo);
           break;
         case "CANCELAR_PENDENTES":
-          for (const chave of ctx.busca) await ctx.repos.bloqueios.cancelarPendentes(chave);
+          await cancelarDoContato(ctx);
           break;
         case "EMITIR_LINK":
-          await deps.link.emitir(alvo, ctx.agora);
+          link = await deps.link.emitir(alvo, ctx.agora);
+          if (link) await ctx.repos.conversas.gravarLink(alvo, link);
           break;
-        case "ENVIAR_RESPOSTA":
+        case "ENVIAR_RESPOSTA": {
           if (efeito.resposta === "CONFIRMA_BLOQUEIO" && !bloqueioNovo) break;
+          const tipo: TipoResposta = efeito.resposta === "RESPOSTA_SIM" && !link ? "RESPOSTA_SIM_SEM_AGENDA" : efeito.resposta;
+          const url = tipo === "RESPOSTA_SIM" ? link!.url : tipo === "RESPOSTA_SIM_SEM_AGENDA" ? await deps.link.vitrine(alvo.empresaOperadoraId) : null;
           await ctx.repos.envios.enfileirar({
             empresaOperadoraId: alvo.empresaOperadoraId,
             convocacaoId: alvo.convocacaoId,
             registro: alvo.registro,
-            tipo: efeito.resposta,
+            tipo,
             telefone: ctx.mensagem.telefone,
             telefoneChave: ctx.chave.chave,
             conversaId: alvo.id,
             origemInboundId: inboxId,
-            texto: textoResposta(efeito.resposta),
+            texto: textoResposta(tipo, url),
           });
           break;
+        }
       }
     }
   }
@@ -110,7 +130,7 @@ export function createProcessarRespostaDoador(deps: ProcessarRespostaDeps): Proc
     const inboxId = await ctx.repos.inbox.registrar(ctx.hash, "PROCESSADO", ctx.mensagem.recebidaEm);
     if (inboxId === null) return "DUPLICADO";
     await ctx.repos.bloqueios.bloquear(ctx.chave.chave, ctx.chave.versao, "PARAR");
-    for (const chave of ctx.busca) await ctx.repos.bloqueios.cancelarPendentes(chave);
+    await cancelarDoContato(ctx);
     return "PROCESSADO";
   }
 
@@ -133,7 +153,7 @@ export function createProcessarRespostaDoador(deps: ProcessarRespostaDeps): Proc
       if (!aberta) return classificacao === "PARAR" ? pararSemConversaAberta(ctx) : ignorar();
 
       const podeEmitirLink = classificacao === "SIM" && aberta.conversa.estado === "AGUARDANDO_RESPOSTA" && !expirou(aberta, agora);
-      const agendaDisponivel = podeEmitirLink ? await deps.link.disponibilidade(aberta.agendaId) : false;
+      const agendaDisponivel = podeEmitirLink ? await deps.link.disponibilidade(aberta) : false;
       return aplicar(ctx, aberta, classificacao, transicionar(aberta.conversa, { classificacao, agora, agendaDisponivel }));
     });
   };

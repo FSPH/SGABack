@@ -151,6 +151,8 @@ captacaoAdmin.delete("/hemovida/doadores/:id/contato", perm(P.AGENDAMENTOS_GERIR
 /** Convocação por WhatsApp (estoque crítico): o POST só enfileira (202), o envio é do convocacaoWorker. */
 captacaoAdmin.post("/hemovida/convocacoes", perm(P.CHAMADAS_DISPARAR), convocacoes.convocar);
 captacaoAdmin.get("/hemovida/convocacoes", perm(P.CHAMADAS_DISPARAR), convocacoes.listar);
+/** Agendas convocáveis (select do diálogo): gerir OU disparar, como as outras leituras do fluxo de convocação. ANTES de `/:id`. */
+captacaoAdmin.get("/hemovida/convocacoes/agendas", readDonorsForConvocation, convocacoes.agendas);
 captacaoAdmin.get("/hemovida/convocacoes/:id", perm(P.CHAMADAS_DISPARAR), requireNumericId, convocacoes.detalhe);
 
 export default captacaoAdmin;

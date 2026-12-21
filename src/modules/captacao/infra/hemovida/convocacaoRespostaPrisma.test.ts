@@ -5,7 +5,7 @@ import { Prisma } from "@prisma/client";
 function criarTx() {
   return {
     $queryRaw: vi.fn(async (..._args: unknown[]): Promise<unknown[]> => []),
-    hemovidaConvocacaoConversa: { update: vi.fn(async () => ({})) },
+    hemovidaConvocacaoConversa: { update: vi.fn(async () => ({})), updateMany: vi.fn(async () => ({ count: 1 })) },
     hemovidaWhatsappInbox: { findUnique: vi.fn(async (): Promise<unknown> => null) },
     hemovidaConvocacaoEnvio: { create: vi.fn(async () => ({ id: 1 })), updateMany: vi.fn(async () => ({ count: 2 })) },
     hemovidaBloqueioContato: { createMany: vi.fn(async () => ({ count: 1 })) },
@@ -103,6 +103,15 @@ describe("convocacaoRespostaPrisma", () => {
     });
   });
 
+  it("gravarLink: só o hash do token + validade, na conversa da empresa dela (nada do token em claro)", async () => {
+    const expiraEm = new Date("2026-12-28T12:00:00.000Z");
+    await repositoriosResposta(tx as never).conversas.gravarLink({ id: 10, empresaOperadoraId: 2 }, { tokenHash: "abc123", expiraEm });
+    expect(tx.hemovidaConvocacaoConversa.updateMany).toHaveBeenCalledWith({
+      where: { id: 10, empresaOperadoraId: 2 },
+      data: { linkTokenHash: "abc123", linkExpiraEm: expiraEm },
+    });
+  });
+
   it("inbox: jaProcessada pelo hash; registrar com ON CONFLICT DO NOTHING (corrida => null)", async () => {
     const repos = repositoriosResposta(tx as never);
     expect(await repos.inbox.jaProcessada("h")).toBe(false);
@@ -132,6 +141,14 @@ describe("convocacaoRespostaPrisma", () => {
     expect(tx.hemovidaConvocacaoEnvio.updateMany).toHaveBeenCalledWith({
       where: { telefoneChave: "k", status: "PENDING" },
       data: { status: "CANCELED", lastError: "CONTATO_BLOQUEADO", telefone: null, texto: null },
+    });
+  });
+
+  it("revogarLinks: conversas da chave (todas as empresas) com link ativo perdem hash e validade; nada mais da conversa muda", async () => {
+    await repositoriosResposta(tx as never).bloqueios.revogarLinks("k");
+    expect(tx.hemovidaConvocacaoConversa.updateMany).toHaveBeenCalledWith({
+      where: { telefoneChave: "k", linkTokenHash: { not: null } },
+      data: { linkTokenHash: null, linkExpiraEm: null },
     });
   });
 });

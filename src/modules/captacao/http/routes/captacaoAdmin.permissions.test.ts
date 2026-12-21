@@ -83,6 +83,8 @@ const EXPECTED: Record<string, string[]> = {
   // Convocação de doadores por WhatsApp (estoque crítico)
   "POST /hemovida/convocacoes": only(P.CHAMADAS_DISPARAR),
   "GET /hemovida/convocacoes": only(P.CHAMADAS_DISPARAR),
+  // Agendas convocáveis do diálogo: leitura do fluxo de convocação => gerir OU disparar.
+  "GET /hemovida/convocacoes/agendas": only(P.AGENDAMENTOS_GERIR, P.CHAMADAS_DISPARAR),
   "GET /hemovida/convocacoes/:id": only(P.CHAMADAS_DISPARAR),
 };
 for (const [method, path] of [

@@ -3,7 +3,6 @@ import { describe, expect, it } from "vitest";
 import { ContatoHmacNaoConfiguradoError } from "../../application/convocacaoConversaPorts.ts";
 import { CHAVE_WHATSAPP_VERSAO } from "../../domain/telefone.ts";
 import { createTelefoneChaveHmac } from "./telefoneChaveHmac.ts";
-import { linkAgendamentoStub } from "./linkAgendamentoStub.ts";
 
 const env = (over: Record<string, string> = {}) => ({ HEMOVIDA_CONTATO_HMAC_KEY: "chave-atual", ...over }) as NodeJS.ProcessEnv;
 const esperado = (key: string, canonica: string) => createHmac("sha256", key).update(canonica).digest("hex");
@@ -37,13 +36,5 @@ describe("telefoneChaveHmac", () => {
     expect(() => h.calcularChave("5579999998888")).toThrow(ContatoHmacNaoConfiguradoError);
     expect(() => h.chavesBusca("5579999998888")).toThrow(ContatoHmacNaoConfiguradoError);
     expect(createTelefoneChaveHmac(env()).configurado()).toBe(true);
-  });
-});
-
-describe("linkAgendamentoStub (até a fatia 4)", () => {
-  it("nunca há agenda disponível e emitir é no-op", async () => {
-    expect(await linkAgendamentoStub.disponibilidade(7)).toBe(false);
-    expect(await linkAgendamentoStub.disponibilidade(null)).toBe(false);
-    await expect(linkAgendamentoStub.emitir({} as never, new Date())).resolves.toBeUndefined();
   });
 });

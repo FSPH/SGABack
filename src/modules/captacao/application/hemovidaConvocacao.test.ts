@@ -1,8 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { EstoqueSanguineoRow } from "../domain/estoque.ts";
-import { TEMPLATE_CONVOCACAO, type DoadorConvocavel } from "../domain/hemovidaConvocacao.ts";
+import { TEMPLATE_CONVOCACAO, montarMensagem, type DoadorConvocavel } from "../domain/hemovidaConvocacao.ts";
 import { CaptacaoError } from "./captacaoErrors.ts";
-import { createConvocar, createPreviaConvocacao, type ConvocarDeps } from "./hemovidaConvocacao.ts";
+import { agendaIndisponivel } from "./convocacaoAgenda.ts";
+import { NOME_EXEMPLO, createConvocar, createPreviaConvocacao, type ConvocarDeps } from "./hemovidaConvocacao.ts";
 import type { ConvocacaoRepository } from "./hemovidaConvocacaoPorts.ts";
 import { fakeHasher } from "../../../test/convocacaoRespostaFakes.ts";
 
@@ -54,6 +55,7 @@ beforeEach(() => {
     estoque: { ler: vi.fn(async () => estoque) },
     doadores: { listar: vi.fn(async () => doadores) },
     hemocentro: { nome: vi.fn(async () => "Hemose") },
+    agendas: { exigir: vi.fn(async () => ({}) as never) },
     repo,
     clock: { now: () => NOW },
     cooldownDias: () => 7,
@@ -72,6 +74,7 @@ const input = (over: Record<string, unknown> = {}) => ({
   tipoSanguineo: "A+",
   modo: "SELECIONADOS" as const,
   registros: ["1", "2", "3"],
+  agendaId: 31,
   ...over,
 });
 
@@ -96,7 +99,9 @@ describe("createConvocar", () => {
       modo: "SELECIONADOS",
       template: TEMPLATE_CONVOCACAO,
       criadoPorUserId: 9,
+      agendaId: 31,
     });
+    expect(deps.agendas.exigir).toHaveBeenCalledWith(5, 31); // agenda conferida na empresa do pedido
     expect(envios).toHaveLength(2);
     expect(envios[0]).toMatchObject({ registro: "1", telefone: "5579999990000" });
     expect(envios[0].texto).toContain("Olá, Ana!");
@@ -233,6 +238,30 @@ describe("createConvocar: ordem das guardas (nada é lido/gravado antes delas)",
   });
 });
 
+describe("createConvocar: agenda do link (agendaId)", () => {
+  it.each(["NAO_ENCONTRADA", "INATIVA", "CAMPANHA_FECHADA", "FORA_DA_JANELA"] as const)(
+    "agenda %s: 422 AGENDA_INDISPONIVEL com o motivo e o campo; nada lido do estoque/doadores nem gravado",
+    async (motivo) => {
+      deps.agendas.exigir = vi.fn(async () => {
+        throw agendaIndisponivel(motivo);
+      });
+      const e = await erro(createConvocar(deps)(input()));
+      expect([e.status, e.code]).toEqual([422, "AGENDA_INDISPONIVEL"]);
+      expect(e.extra).toEqual({ motivo });
+      expect(e.fields).toEqual({ agendaId: expect.any(String) });
+      expect(deps.estoque.ler).not.toHaveBeenCalled();
+      expect(deps.doadores.listar).not.toHaveBeenCalled();
+      expect(repo.criarLote).not.toHaveBeenCalled();
+    },
+  );
+
+  it("a agenda é validada depois das guardas de ambiente (demo/WhatsApp/espelho)", async () => {
+    deps.whatsappHabilitado = () => false;
+    await erro(createConvocar(deps)(input()));
+    expect(deps.agendas.exigir).not.toHaveBeenCalled();
+  });
+});
+
 describe("createConvocar: cooldown (janela de N dias contra o histórico de envios)", () => {
   // Simula o contrato do repositório: devolve quem tem envio com createdAt >= desde (ver HemovidaConvocacaoRepository.test).
   const comHistorico = (diasAtras: number) =>
@@ -337,6 +366,10 @@ describe("createPreviaConvocacao (contagem do diálogo = mesma seleção do envi
     expect(deps.doadores.listar).toHaveBeenCalledWith(5, { tipos: ["A+", "A-", "O+", "O-"], apenasAptos: true });
     expect(repo.convocadosDesde).toHaveBeenCalledWith(5, new Date(NOW.getTime() - 7 * DAY));
     expect(p.tiposCompativeis).toEqual(["A+", "A-", "O+", "O-"]);
+    expect(p.mensagemExemplo).toBe(montarMensagem(NOME_EXEMPLO, "A+", "Hemose"));
+    expect(p.mensagemExemplo).toContain("Olá, Maria!");
+    expect(p.mensagemExemplo).not.toMatch(/Ana|Bruno/); // nunca o nome de um doador real
+    expect(deps.hemocentro.nome).toHaveBeenCalledWith(5);
     expect(p.porTipo).toEqual([
       { tipoSanguineo: "A+", aptos: 2, semWhatsapp: 1, bloqueados: 0, emCooldown: 0, elegiveis: 1 },
       { tipoSanguineo: "A-", aptos: 0, semWhatsapp: 0, bloqueados: 0, emCooldown: 0, elegiveis: 0 },

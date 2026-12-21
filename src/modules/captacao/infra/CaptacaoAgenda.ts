@@ -105,6 +105,15 @@ export class CaptacaoAgendaModel {
     return db().captacaoAgendamento.count({ where: { agendaId } });
   }
 
+  /** Convocações por WhatsApp + configuração da convocação automática que apontam para a agenda (FKs RESTRICT, migration 20261226000001). */
+  static async countConvocacaoRefs(agendaId: number): Promise<number> {
+    const [convocacoes, config] = await Promise.all([
+      db().hemovidaConvocacao.count({ where: { agendaId } }),
+      db().captacaoConvocacaoAutoConfig.count({ where: { agendaId } }),
+    ]);
+    return convocacoes + config;
+  }
+
   /**
    * `SELECT ... FOR UPDATE` na linha da agenda (padrão de RoomModel.claim): serializa criação de
    * agendamento, troca de questionário e publicação. Retorna false se a agenda não existe.

@@ -36,7 +36,7 @@ function montar(parser: InboundParser = createEvolutionGoInbound({ env, now: () 
   const processarReal = createProcessarRespostaDoador({
     uow: cen.uow,
     hasher: fakeHasher,
-    link: { disponibilidade: async () => false, emitir: async () => {} },
+    link: { disponibilidade: async () => false, emitir: async () => null, vitrine: async () => null },
     clock: { now: () => AGORA },
   });
   const router = createWhatsappWebhookRouter({

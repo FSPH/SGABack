@@ -6,8 +6,9 @@
  * hemovida_conv_conversa_aberta_telefone_key: no máximo uma conversa aberta por chave, em todas as empresas). Regras deste arquivo:
  *  - leitura de conversa: só pela chave (nunca por id vindo do cliente), devolvendo a empresa dona da linha;
  *  - toda escrita em tabela escopada (conversa, envio) usa o id da conversa travada ou grava empresaOperadoraId EXPLÍCITO dela;
- *  - bloqueio e inbox são tabelas globais (sem empresa); o cancelamento de pendentes é deliberadamente de TODAS as empresas
- *    (quem pediu para parar não recebe de ninguém) e só troca o status/limpa telefone e texto, filtrando pela chave.
+ *  - bloqueio e inbox são tabelas globais (sem empresa); o cancelamento de pendentes e a revogação dos links de agendamento são
+ *    deliberadamente de TODAS as empresas (quem pediu para parar não recebe de ninguém) e só trocam o status/limpam telefone e texto,
+ *    ou zeram hash/validade do link, filtrando pela chave.
  */
 import type { Prisma } from "@prisma/client";
 import { dbUnscoped } from "../../../../platform/db/prisma.ts";
@@ -100,6 +101,14 @@ export function repositoriosResposta(tx: Prisma.TransactionClient): Repositorios
           },
         });
       },
+
+      /** Só o hash do token (o token em claro vive só no texto da resposta, apagado no SENT/FAILED). Empresa da conversa explícita. */
+      async gravarLink({ id, empresaOperadoraId }, { tokenHash, expiraEm }) {
+        await tx.hemovidaConvocacaoConversa.updateMany({
+          where: { id, empresaOperadoraId },
+          data: { linkTokenHash: tokenHash, linkExpiraEm: expiraEm },
+        });
+      },
     },
 
     inbox: {
@@ -151,6 +160,14 @@ export function repositoriosResposta(tx: Prisma.TransactionClient): Repositorios
         await tx.hemovidaConvocacaoEnvio.updateMany({
           where: { telefoneChave, status: "PENDING" },
           data: { status: "CANCELED", lastError: "CONTATO_BLOQUEADO", telefone: null, texto: null },
+        });
+      },
+
+      /** Mesma linha do cancelamento: pela chave, em todas as empresas, e só zera hash/validade do link (nada mais da conversa muda). */
+      async revogarLinks(telefoneChave) {
+        await tx.hemovidaConvocacaoConversa.updateMany({
+          where: { telefoneChave, linkTokenHash: { not: null } },
+          data: { linkTokenHash: null, linkExpiraEm: null },
         });
       },
     },

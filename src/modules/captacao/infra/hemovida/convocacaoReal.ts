@@ -6,6 +6,7 @@ import { isWhatsAppEnabled } from "../../../../platform/whatsapp/whatsapp.ts";
 import { captacaoSetting } from "../../application/captacaoConfig.ts";
 import { createConvocar } from "../../application/hemovidaConvocacao.ts";
 import { hemovidaConvocacaoRepository } from "./HemovidaConvocacaoRepository.ts";
+import { agendaConvocavel } from "./agendaConvocacaoPrisma.ts";
 import { bloqueioContatoConsulta } from "./bloqueioContatoConsulta.ts";
 import { hemocentroNomeReader } from "./hemocentroNome.ts";
 import { queryEstoque } from "./estoqueQuery.ts";
@@ -17,6 +18,7 @@ export const convocarReal = createConvocar({
   doadores: convocaveisReader,
   espelho: frescorEspelho,
   hemocentro: hemocentroNomeReader,
+  agendas: agendaConvocavel,
   repo: hemovidaConvocacaoRepository,
   clock: { now: () => new Date() },
   cooldownDias: () => captacaoSetting("convocacaoCooldownDias"),

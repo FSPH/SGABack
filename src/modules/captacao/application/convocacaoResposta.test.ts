@@ -2,15 +2,27 @@ import { beforeEach, describe, expect, it } from "vitest";
 import type { MensagemRecebida } from "../../../platform/whatsapp/inbound.ts";
 import { textoResposta } from "../domain/convocacaoRespostaTexto.ts";
 import { conversaFake as conversa, criarCenarioResposta, fakeHasher as hasher, TEL_DOADOR as TEL } from "../../../test/convocacaoRespostaFakes.ts";
-import { ContatoHmacNaoConfiguradoError } from "./convocacaoConversaPorts.ts";
+import { ContatoHmacNaoConfiguradoError, type LinkEmitido } from "./convocacaoConversaPorts.ts";
 import { createProcessarRespostaDoador, JANELA_PARAR_SEM_CONVERSA_DIAS } from "./convocacaoResposta.ts";
 
 const AGORA = new Date("2026-12-21T12:00:00.000Z");
+const LINK: LinkEmitido = { url: "https://site/#/agendar/doacao?empresa=hemose&cv=TOKEN_EM_CLARO", tokenHash: "hash-do-token", expiraEm: new Date("2026-12-28T12:00:00.000Z") };
+const VITRINE = "https://site/#/agendar?empresa=hemose";
 
 /** Cenário do fake + o que a porta LinkAgendamento recebeu. */
 function criarCenario() {
   const base = criarCenarioResposta();
-  return { ...base, s: Object.assign(base.s, { links: [] as number[], disponibilidade: [] as Array<number | null>, agendaDisponivel: true }) };
+  return {
+    ...base,
+    s: Object.assign(base.s, {
+      links: [] as number[],
+      disponibilidade: [] as Array<number | null>,
+      agendaDisponivel: true,
+      /** O que `emitir` devolve (null = não deu para montar o link). */
+      linkEmitido: LINK as LinkEmitido | null,
+      vitrine: VITRINE as string | null,
+    }),
+  };
 }
 
 const msg = (texto: string, over: Partial<MensagemRecebida> = {}): MensagemRecebida => ({
@@ -32,8 +44,9 @@ beforeEach(() => {
     hasher,
     clock: { now: () => AGORA },
     link: {
-      disponibilidade: async (agendaId) => (cen.s.disponibilidade.push(agendaId), cen.s.agendaDisponivel),
-      emitir: async (c) => void cen.s.links.push(c.id),
+      disponibilidade: async (c) => (cen.s.disponibilidade.push(c.agendaId), cen.s.agendaDisponivel),
+      emitir: async (c) => (cen.s.links.push(c.id), cen.s.linkEmitido),
+      vitrine: async () => cen.s.vitrine,
     },
   });
 });
@@ -50,9 +63,12 @@ describe("processarRespostaDoador", () => {
     expect(cen.s.envios).toEqual([
       {
         empresaOperadoraId: 2, convocacaoId: 5, registro: "R1", tipo: "RESPOSTA_SIM", telefone: TEL, telefoneChave: `k:${TEL}`,
-        conversaId: 10, origemInboundId: 1n, texto: textoResposta("RESPOSTA_SIM"),
+        conversaId: 10, origemInboundId: 1n, texto: textoResposta("RESPOSTA_SIM", LINK.url),
       },
     ]);
+    // Só o hash + validade vão para a conversa; o token em claro só existe no texto da resposta (apagado no SENT/FAILED).
+    expect(cen.s.linksGravados).toEqual([{ id: 10, empresaOperadoraId: 2, tokenHash: "hash-do-token", expiraEm: LINK.expiraEm }]);
+    expect(cen.s.envios[0].texto).toContain(LINK.url);
     expect([...cen.s.inbox.values()].map((i) => i.resultado)).toEqual(["PROCESSADO"]);
     expect(cen.s.buscas).toEqual([[`k:${TEL}`, `old:${TEL}`]]);
   });
@@ -62,7 +78,28 @@ describe("processarRespostaDoador", () => {
     cen.s.conversas.push(conversa());
     expect(await processar(msg("sim"))).toBe("PROCESSADO");
     expect(cen.s.links).toEqual([]);
+    expect(cen.s.linksGravados).toEqual([]);
     expect(cen.s.envios.map((e) => e.tipo)).toEqual(["RESPOSTA_SIM_SEM_AGENDA"]);
+    // aponta para a vitrine geral de agendas da empresa
+    expect(cen.s.envios[0].texto).toBe(textoResposta("RESPOSTA_SIM_SEM_AGENDA", VITRINE));
+  });
+
+  it("SIM com agenda disponível, mas o link não sai (agenda sumiu no meio): CONFIRMADA com RESPOSTA_SIM_SEM_AGENDA (vitrine), nada gravado", async () => {
+    cen.s.linkEmitido = null;
+    cen.s.conversas.push(conversa());
+    expect(await processar(msg("sim"))).toBe("PROCESSADO");
+    expect(cen.s.links).toEqual([10]);
+    expect(cen.s.linksGravados).toEqual([]);
+    expect(cen.s.salvos[0].conversa.estado).toBe("CONFIRMADA");
+    expect(cen.s.envios.map((e) => [e.tipo, e.texto])).toEqual([["RESPOSTA_SIM_SEM_AGENDA", textoResposta("RESPOSTA_SIM_SEM_AGENDA", VITRINE)]]);
+  });
+
+  it("SIM sem agenda e sem links públicos configurados (vitrine null): texto padrão, sem URL", async () => {
+    cen.s.agendaDisponivel = false;
+    cen.s.vitrine = null;
+    cen.s.conversas.push(conversa());
+    await processar(msg("sim"));
+    expect(cen.s.envios[0].texto).toBe(textoResposta("RESPOSTA_SIM_SEM_AGENDA"));
   });
 
   it("NAO: RECUSADA/PENDENTE (continua aberta: encerradaEm null), pergunta de permanência; agenda não é consultada", async () => {
@@ -71,6 +108,7 @@ describe("processarRespostaDoador", () => {
     expect(cen.s.disponibilidade).toEqual([]);
     expect(cen.s.salvos[0]).toMatchObject({ conversa: { estado: "RECUSADA", permanencia: "PENDENTE" }, respondidaEm: AGORA, encerradaEm: null });
     expect(cen.s.envios.map((e) => e.tipo)).toEqual(["RESPOSTA_NAO"]);
+    expect(cen.s.linksRevogados).toEqual([]); // sem bloqueio, nada é revogado
   });
 
   it("NAO na pergunta de permanência: bloqueio RECUSA, cancela pendentes (todas as chaves) e confirma; respondidaEm original mantida", async () => {
@@ -79,6 +117,8 @@ describe("processarRespostaDoador", () => {
     expect(await processar(msg("nao"))).toBe("PROCESSADO");
     expect(cen.s.bloqueios.get(`k:${TEL}`)).toEqual({ versao: 1, motivo: "RECUSA" });
     expect(cen.s.cancelados).toEqual([`k:${TEL}`, `old:${TEL}`]);
+    // recusa de permanência também revoga os links de agendamento do telefone (todas as chaves de busca)
+    expect(cen.s.linksRevogados).toEqual([`k:${TEL}`, `old:${TEL}`]);
     expect(cen.s.envios.map((e) => e.tipo)).toEqual(["CONFIRMA_BLOQUEIO"]);
     expect(cen.s.salvos[0]).toMatchObject({ conversa: { estado: "BLOQUEADA" }, respondidaEm: antes, encerradaEm: AGORA });
   });
@@ -130,10 +170,11 @@ describe("processarRespostaDoador", () => {
     expect(cen.s.bloqueios.size).toBe(0);
   });
 
-  it("PARAR com conversa aberta: BLOQUEADA, bloqueio PARAR, cancela pendentes e confirma", async () => {
+  it("PARAR com conversa aberta: BLOQUEADA, bloqueio PARAR, cancela pendentes, revoga os links e confirma", async () => {
     cen.s.conversas.push(conversa());
     expect(await processar(msg("PARAR"))).toBe("PROCESSADO");
     expect(cen.s.bloqueios.get(`k:${TEL}`)).toEqual({ versao: 1, motivo: "PARAR" });
+    expect(cen.s.linksRevogados).toEqual([`k:${TEL}`, `old:${TEL}`]);
     expect(cen.s.envios.map((e) => e.tipo)).toEqual(["CONFIRMA_BLOQUEIO"]);
   });
 
@@ -143,6 +184,8 @@ describe("processarRespostaDoador", () => {
     expect(cen.s.desdeRecente).toEqual(new Date(AGORA.getTime() - JANELA_PARAR_SEM_CONVERSA_DIAS * 86_400_000));
     expect(cen.s.salvos[0]).toMatchObject({ id: 11, conversa: { estado: "BLOQUEADA" }, encerradaEm: new Date("2026-12-20T13:00:00.000Z") });
     expect(cen.s.envios).toEqual([expect.objectContaining({ tipo: "CONFIRMA_BLOQUEIO", conversaId: 11, empresaOperadoraId: 2 })]);
+    // PARAR depois do SIM: o link já emitido na conversa CONFIRMADA é revogado
+    expect(cen.s.linksRevogados).toEqual([`k:${TEL}`, `old:${TEL}`]);
   });
 
   it("PARAR repetido (contato já bloqueado): não confirma de novo", async () => {
@@ -158,6 +201,7 @@ describe("processarRespostaDoador", () => {
     expect(await processar(msg("parar"))).toBe("PROCESSADO");
     expect(cen.s.bloqueios.get(`k:${TEL}`)).toEqual({ versao: 1, motivo: "PARAR" });
     expect(cen.s.cancelados).toEqual([`k:${TEL}`, `old:${TEL}`]);
+    expect(cen.s.linksRevogados).toEqual([`k:${TEL}`, `old:${TEL}`]);
     expect(cen.s.envios).toEqual([]);
     expect(cen.s.salvos).toEqual([]);
     expect([...cen.s.inbox.values()].map((i) => i.resultado)).toEqual(["PROCESSADO"]);
@@ -174,7 +218,7 @@ describe("processarRespostaDoador", () => {
       uow: cen.uow,
       hasher: { configurado: () => false, calcularChave: () => { throw new ContatoHmacNaoConfiguradoError(); }, chavesBusca: () => [] },
       clock: { now: () => AGORA },
-      link: { disponibilidade: async () => false, emitir: async () => {} },
+      link: { disponibilidade: async () => false, emitir: async () => null, vitrine: async () => null },
     });
     await expect(p(msg("sim"))).rejects.toBeInstanceOf(ContatoHmacNaoConfiguradoError);
     expect(cen.s.transacoes).toBe(0);
@@ -189,7 +233,7 @@ describe("processarRespostaDoador", () => {
       },
       hasher,
       clock: { now: () => AGORA },
-      link: { disponibilidade: async () => true, emitir: async () => {} },
+      link: { disponibilidade: async () => true, emitir: async () => null, vitrine: async () => null },
     });
     await expect(p(msg("não"))).rejects.toThrow("db fora");
     expect(cen.s.inbox.size).toBe(0);

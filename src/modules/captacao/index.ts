@@ -17,7 +17,7 @@ import { WebhookEstoqueNotifier } from "./infra/estoqueAlertaWebhook.ts";
 import { startEstoqueAlertaJob } from "./infra/estoqueAlertaJob.ts";
 import { queryEstoque } from "./infra/hemovida/estoqueQuery.ts";
 import { ConvocacaoEstoqueNotifier } from "./infra/hemovida/estoqueAlertaConvocacao.ts";
-import { CaptacaoConvocacaoAutomaticaModel } from "./infra/CaptacaoConvocacaoAutomatica.ts";
+import { estadoConvocacaoAuto } from "./application/captacaoConvocacaoAutomaticaAdmin.ts";
 import { convocarReal } from "./infra/hemovida/convocacaoReal.ts";
 import { startConvocacaoWorker } from "./infra/hemovida/convocacaoWorker.ts";
 import { startDoadoresSyncJob } from "./infra/hemovida/doadoresSyncJob.ts";
@@ -72,7 +72,7 @@ function startEstoqueAlerta(): JobHandle {
     ...(isWhatsAppEnabled() ? [new WhatsappEstoqueNotifier()] : []),
     // Convocação automática de doadores: precisa de Evolution e fora do modo demo (env); quem LIGA é a empresa, na tela (banco; desligada por padrão).
     ...(convocacaoAutoDisponivel()
-      ? [new ConvocacaoEstoqueNotifier({ empresaId, convocar: convocarReal, noTenant: runWithTenant, disponivel: convocacaoAutoDisponivel, ligada: async () => (await CaptacaoConvocacaoAutomaticaModel.get()).enabled })]
+      ? [new ConvocacaoEstoqueNotifier({ empresaId, convocar: convocarReal, noTenant: runWithTenant, disponivel: convocacaoAutoDisponivel, estado: estadoConvocacaoAuto })]
       : []),
   ];
   const verificar = createVerificarEstoque({

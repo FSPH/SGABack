@@ -2,7 +2,7 @@
  * Portas da convocação de doadores por WhatsApp (adapters em infra/hemovida, composição em index.ts / controller).
  * Estoque e relógio reusam as portas do alerta de estoque.
  */
-import type { FilaEnvio, TipoEnvio } from "../domain/convocacaoConversa.ts";
+import type { EstadoConversa, FilaEnvio, TipoEnvio } from "../domain/convocacaoConversa.ts";
 import type { ConvocacaoModo, ConvocacaoSituacao, DoadorConvocavel, EnvioStatus } from "../domain/hemovidaConvocacao.ts";
 
 import type { EstoqueSanguineoRow } from "../domain/estoque.ts";
@@ -22,6 +22,8 @@ export type NovaConvocacao = {
   modo: ConvocacaoModo;
   template: string;
   criadoPorUserId: number | null;
+  /** Agenda do link da resposta SIM (já validada como convocável na empresa). */
+  agendaId: number;
 };
 
 /**
@@ -41,7 +43,11 @@ export type EnvioReivindicado = {
   attempts: number;
 };
 
+/** Status dos envios de CONVOCACAO (as respostas automáticas da conversa não entram). */
 export type ContadoresEnvio = Record<EnvioStatus, number>;
+
+/** Estados das conversas da convocação (uma por envio de CONVOCACAO que chegou ao doador). */
+export type ContadoresResposta = Record<EstadoConversa, number>;
 
 export type ConvocacaoResumo = {
   id: number;
@@ -51,13 +57,21 @@ export type ConvocacaoResumo = {
   modo: string;
   totalDestinatarios: number;
   createdAt: Date;
+  /** Agenda do link (null nas convocações antigas). */
+  agenda: { id: number; name: string } | null;
   contadores: ContadoresEnvio;
+  respostas: ContadoresResposta;
 };
 
-/** Envio no histórico: sem telefone nem texto (LGPD); lastError é só um código. */
+/**
+ * Envio no histórico: sem telefone nem texto (LGPD); lastError é só um código. `conversaEstado` só no envio de CONVOCACAO (estado da
+ * conversa aberta por ele; null antes do SENT). Nunca o texto que o doador escreveu nem o motivo do bloqueio.
+ */
 export type EnvioHistorico = {
   id: number;
   registro: string;
+  tipo: TipoEnvio;
+  conversaEstado: EstadoConversa | null;
   status: string;
   attempts: number;
   lastError: string | null;
