@@ -40,6 +40,12 @@ export const CAPTACAO_ENV = {
   convocacaoIntervaloMs: { name: "HEMOVIDA_CONVOCACAO_INTERVALO_MS", fallback: 2_000, min: 0, max: 60_000 },
   /** Dias sem nova convocação para o mesmo doador (cooldown). */
   convocacaoCooldownDias: { name: "HEMOVIDA_CONVOCACAO_COOLDOWN_DIAS", fallback: 7, min: 0, max: 365 },
+  /** Minutos entre dois syncs (full refresh) do espelho de doadores a partir do legado. */
+  hemovidaSyncIntervaloMin: { name: "HEMOVIDA_SYNC_INTERVALO_MINUTOS", fallback: 15, min: 1, max: 1440 },
+  /** Horas sem sync com sucesso até BLOQUEAR a convocação (o espelho ficaria velho demais para mandar WhatsApp). */
+  hemovidaSyncStaleMaxHoras: { name: "HEMOVIDA_SYNC_STALE_MAX_HORAS", fallback: 24, min: 1, max: 720 },
+  /** Minutos entre dois syncs MANUAIS (botão "Atualizar"), vale entre réplicas (0 = sem cooldown). */
+  hemovidaSyncManualCooldownMin: { name: "HEMOVIDA_SYNC_MANUAL_COOLDOWN_MIN", fallback: 5, min: 0, max: 1440 },
 } as const satisfies Record<string, IntSpec>;
 
 export type CaptacaoEnvKey = keyof typeof CAPTACAO_ENV;
