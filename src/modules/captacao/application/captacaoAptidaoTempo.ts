@@ -3,7 +3,7 @@
  * Nunca falha o agendamento: demo, Hemovida fora do ar ou sem configuração => "não encontrado". Nada de nome/CPF/nascimento em log.
  */
 import { safeErrorCode } from "../../../platform/http/logRedact.ts";
-import { APTIDAO_NAO_ENCONTRADA, casarDoador, type AptidaoTempoInput, type AptidaoTempoResult, type CandidatoAptidao } from "../domain/aptidaoTempo.ts";
+import { APTIDAO_NAO_ENCONTRADA, casarDoador, cpfDoDocumento, nomesCompativeis, type AptidaoTempoInput, type AptidaoTempoResult, type CandidatoAptidao } from "../domain/aptidaoTempo.ts";
 import { situacaoRetorno } from "../domain/hemovidaDoador.ts";
 import { buscarPorNascimento, type AptidaoLegadoRow } from "../infra/hemovida/aptidaoLegacyQuery.ts";
 import { HEMOVIDA_TIMEZONE } from "./hemovidaDonors.ts";
@@ -45,11 +45,29 @@ export function toCandidatos(rows: AptidaoLegadoRow[], hojeKey: string): Candida
   });
 }
 
+/**
+ * Só contagens, nunca nome, CPF ou nascimento: separa "a consulta não trouxe ninguém" de "trouxe, mas nome/CPF não casam".
+ */
+function logDiagnostico(candidatos: CandidatoAptidao[], input: AptidaoTempoInput, found: boolean): void {
+  const nomeOk = candidatos.filter((c) => nomesCompativeis(input.nome, c.nome));
+  const comCpf = nomeOk.filter((c) => cpfDoDocumento(c.documento) !== null);
+  const cpfIgual = input.cpf ? comCpf.filter((c) => cpfDoDocumento(c.documento) === input.cpf!.replace(/\D/g, "")).length : 0;
+  console.info(
+    `[aptidaoTempo] found=${found} cadastrosNoNascimento=${candidatos.length} nomeCompativel=${nomeOk.length} comCpfValido=${comCpf.length} cpfIgual=${cpfIgual}`,
+  );
+}
+
 export async function verificarAptidaoTempo(input: AptidaoTempoInput, deps: AptidaoTempoDeps = defaultDeps): Promise<AptidaoTempoResult> {
-  if (deps.demo()) return APTIDAO_NAO_ENCONTRADA;
+  if (deps.demo()) {
+    console.info("[aptidaoTempo] motivo=demo (HEMOVIDA_DEMO=1): sempre não encontrado");
+    return APTIDAO_NAO_ENCONTRADA;
+  }
   try {
     const rows = await deps.ler(input.birthDate);
-    return casarDoador(toCandidatos(rows, deps.hoje()), input);
+    const candidatos = toCandidatos(rows, deps.hoje());
+    const resultado = casarDoador(candidatos, input);
+    logDiagnostico(candidatos, input, resultado.found);
+    return resultado;
   } catch (err) {
     console.warn(`[aptidaoTempo] Hemovida indisponível: ${safeErrorCode(err)}`);
     return APTIDAO_NAO_ENCONTRADA;
