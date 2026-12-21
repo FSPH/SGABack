@@ -2,7 +2,8 @@
  * Espelho de doadores do Hemovida (regras puras, sem I/O nem relógio: "hoje" sempre chega por parâmetro como chave YYYY-MM-DD).
  *  - O sync lê os doadores elegíveis do legado, deduplica por registro e grava o espelho (`RegistroEspelho`) com o telefone já normalizado.
  *  - Situação de retorno, dias para retorno e idade dependem de hoje: são DERIVADOS NA LEITURA, nunca congelados no espelho.
- *  - Minimização (LGPD): o documento (numident) não entra no espelho.
+ *  - Minimização (LGPD): o documento (numident) não entra no espelho; só o HMAC do CPF (cpfHash) e o nome da mãe MASCARADO,
+ *    usados pela aptidão por tempo do agendamento.
  */
 import type { HemovidaSituacao } from "./hemovida.ts";
 import { normalizarRh } from "./estoque.ts";
@@ -21,6 +22,10 @@ export interface DoadorEspelho {
   doacoes365: number;
   ultimaDoacao: string | null;
   proximaDoacao: string | null;
+  /** HMAC do CPF extraído do documento. "" = conferido, sem CPF válido no cadastro; null = não conferido (linha antiga ou sem pepper). */
+  cpfHash?: string | null;
+  /** Nome da mãe mascarado ("M**** D* S****"); o nome completo nunca é guardado. */
+  maeMascarada?: string | null;
 }
 
 /** Linha da origem antes de deduplicar: `atendidoEm` (epoch ms do atendimento) decide qual linha do registro fica. */
@@ -46,6 +51,9 @@ export interface RegistroEspelho {
   whatsapp: string;
   ddd: string;
   busca: string;
+  /** Só gravados/lidos pela aptidão por tempo; a listagem da tela/convocação não os seleciona. */
+  cpfHash?: string | null;
+  maeMascarada?: string | null;
 }
 
 /**
@@ -96,6 +104,8 @@ export function paraRegistroEspelho(d: DoadorEspelho, dddPadrao: string): Regist
     whatsapp: tel.whatsapp,
     ddd: tel.numero.slice(0, 2),
     busca: textoBusca({ nome: d.nome, registro: d.registro, telefoneFormatado: tel.formatado, telefoneOriginal: d.celular }),
+    cpfHash: d.cpfHash ?? null,
+    maeMascarada: d.maeMascarada ?? null,
   };
 }
 
