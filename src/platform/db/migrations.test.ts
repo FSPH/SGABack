@@ -18,6 +18,7 @@ import { GOAL_LIMITS } from "../../modules/captacao/domain/captacaoMetas.ts";
 import { legacyActionTypeCode } from "../../modules/captacao/domain/captacaoTipoAcao.ts";
 import { MEDIA_TYPES, ROOM_TYPES, TICKET_STATUSES } from "../../modules/chamada/domain/domains.ts";
 import { CONVOCACAO_MODOS, CONVOCACAO_SITUACOES, ENVIO_STATUSES } from "../../modules/captacao/domain/hemovidaConvocacao.ts";
+import { ESTADOS_CONVERSA, MOTIVOS_BLOQUEIO, PERMANENCIAS, RESULTADOS_INBOX, TIPOS_ENVIO } from "../../modules/captacao/domain/convocacaoConversa.ts";
 
 /**
  * Revisão estática de prisma/migrations (a execução real contra Postgres roda no job `migrations` do CI).
@@ -945,5 +946,88 @@ describe("migrations 20261224: sem colisão entre captacao_convocacao_automatica
     expect(a.length).toBeGreaterThan(0);
     expect(b.length).toBeGreaterThan(0);
     expect(a.filter((n) => b.includes(n))).toEqual([]);
+  });
+});
+
+describe("20261225000001_hemovida_convocacao_conversa", () => {
+  const M = "20261225000001_hemovida_convocacao_conversa";
+  const sql = read(M).replace(/\r\n/g, "\n");
+  const code = sql.replace(/--.*$/gm, "");
+  const schema = readFileSync(join(process.cwd(), "prisma", "schema.prisma"), "utf8");
+  const list = (constraint: string) =>
+    [...new RegExp(`"${constraint}"\\s+CHECK \\([\\s\\S]*?"\\w+" IN \\(([^)]*)\\)`).exec(code)![1].matchAll(/'([^']+)'/g)].map((m) => m[1]);
+
+  it("migration NOVA depois da última, transacional, com lock_timeout, idempotente, com rollback comentado", () => {
+    const names = readdirSync(DIR, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name).sort();
+    expect(names.indexOf(M)).toBeGreaterThan(names.indexOf("20261224000002_hemovida_doador_espelho"));
+    expect(names.filter((n) => n.startsWith("20261225000001_"))).toEqual([M]);
+    expect(sql).toMatch(/^BEGIN;\nSET LOCAL lock_timeout = '15s';/m);
+    expect(sql.trimEnd()).toMatch(/COMMIT;$/);
+    expect(sql).toMatch(/^-- Rollback/m);
+    expect(code).not.toMatch(/TRUNCATE|DELETE FROM|DROP TABLE|DROP COLUMN|^\s*UPDATE /im);
+    expect(code).not.toMatch(/CREATE TABLE (?!IF NOT EXISTS)/);
+    expect(code).not.toMatch(/CREATE (UNIQUE )?INDEX (?!IF NOT EXISTS)/);
+    expect(code).not.toMatch(/ADD COLUMN (?!IF NOT EXISTS)/);
+    // toda constraint adicionada por ALTER é recriável (DROP IF EXISTS antes do ADD)
+    for (const m of code.matchAll(/ADD CONSTRAINT "([^"]+)"/g)) expect(code).toContain(`DROP CONSTRAINT IF EXISTS "${m[1]}";`);
+  });
+
+  it("CHECKs == constantes do domínio (estado, permanência, motivo, resultado, tipo e status do envio)", () => {
+    expect(list("hemovida_conv_conversa_estado_check")).toEqual([...ESTADOS_CONVERSA]);
+    expect(list("hemovida_conv_conversa_permanencia_check")).toEqual([...PERMANENCIAS]);
+    expect(list("hemovida_bloqueio_contato_motivo_check")).toEqual([...MOTIVOS_BLOQUEIO]);
+    expect(list("hemovida_whatsapp_inbox_resultado_check")).toEqual([...RESULTADOS_INBOX]);
+    expect(list("hemovida_convocacao_envio_tipo_check")).toEqual([...TIPOS_ENVIO]);
+    expect(list("hemovida_convocacao_envio_status_check")).toEqual([...ENVIO_STATUSES, "CANCELED"]);
+    // permanência só quando RECUSADA (com IS NOT NULL: NULL IN (...) passaria no CHECK)
+    expect(code).toMatch(/"estado" = 'RECUSADA' AND "permanencia" IS NOT NULL AND "permanencia" IN/);
+    expect(code).toMatch(/OR \("estado" <> 'RECUSADA' AND "permanencia" IS NULL\)/);
+  });
+
+  it("bloqueio GLOBAL (sem empresa) com UNIQUE no telefone; inbox com hash único", () => {
+    const bloqueio = /CREATE TABLE IF NOT EXISTS "hemovida_bloqueio_contato" \(([\s\S]*?)\n\);/.exec(code)![1];
+    expect(bloqueio).not.toMatch(/empresa_operadora_id/);
+    expect(bloqueio).toMatch(/PRIMARY KEY \("telefone_chave"\)/);
+    expect(code).toMatch(/UNIQUE INDEX IF NOT EXISTS "hemovida_whatsapp_inbox_mensagem_hash_key"\s+ON "hemovida_whatsapp_inbox"\("mensagem_hash"\)/);
+  });
+
+  it("uma conversa aberta por telefone e UNIQUE (convocação, registro) só para tipo CONVOCACAO (o índice total antigo cai)", () => {
+    expect(code).toMatch(
+      /UNIQUE INDEX IF NOT EXISTS "hemovida_conv_conversa_aberta_telefone_key"\s+ON "hemovida_convocacao_conversa"\("telefone_chave"\)\s+WHERE \("estado" = 'AGUARDANDO_RESPOSTA' OR \("estado" = 'RECUSADA' AND "permanencia" = 'PENDENTE'\)\);/,
+    );
+    expect(code).toContain('DROP INDEX IF EXISTS "hemovida_convocacao_envio_convocacao_id_registro_key";');
+    expect(code).toMatch(
+      /UNIQUE INDEX IF NOT EXISTS "hemovida_conv_envio_convocacao_registro_key"\s+ON "hemovida_convocacao_envio"\("convocacao_id", "registro"\)\s+WHERE \("tipo" = 'CONVOCACAO'\);/,
+    );
+    expect(code.indexOf("DROP INDEX IF EXISTS")).toBeLessThan(code.indexOf('"hemovida_conv_envio_convocacao_registro_key"'));
+    expect(schema).toMatch(/@@unique\(\[convocacaoId, registro\], map: "hemovida_conv_envio_convocacao_registro_key", where: raw\("tipo = 'CONVOCACAO'"\)\)/);
+    expect(schema).not.toMatch(/@@unique\(\[convocacaoId, registro\]\)/);
+  });
+
+  it("FKs: conversa CASCADE com convocação/envio e RESTRICT com a empresa; envio -> conversa/inbox e agenda em SET NULL", () => {
+    expect(code).toMatch(/FOREIGN KEY \("empresa_operadora_id"\) REFERENCES "empresas_operadoras"\("id"\) ON DELETE RESTRICT/);
+    expect(code).toMatch(/FOREIGN KEY \("convocacao_id"\) REFERENCES "hemovida_convocacao"\("id"\) ON DELETE CASCADE/);
+    expect(code).toMatch(/FOREIGN KEY \("envio_id"\) REFERENCES "hemovida_convocacao_envio"\("id"\) ON DELETE CASCADE/);
+    expect(code).toMatch(/FOREIGN KEY \("conversa_id"\) REFERENCES "hemovida_convocacao_conversa"\("id"\) ON DELETE SET NULL/);
+    expect(code).toMatch(/FOREIGN KEY \("origem_inbound_id"\) REFERENCES "hemovida_whatsapp_inbox"\("id"\) ON DELETE SET NULL/);
+    expect(code.match(/FOREIGN KEY \("agenda_id"\) REFERENCES "captacao_agendas"\("id"\) ON DELETE SET NULL/g)).toHaveLength(2);
+    // agenda_id nullable (o legado fica NULL; a exigência é da aplicação)
+    expect(code.match(/ADD COLUMN IF NOT EXISTS "agenda_id" INTEGER;/g)).toHaveLength(2);
+  });
+
+  it("nomes de índice/constraint <= 63 caracteres e os explícitos iguais aos map: do schema.prisma", () => {
+    const nomes = [...code.matchAll(/(?:INDEX IF NOT EXISTS|CONSTRAINT(?: IF EXISTS)?) "([^"]+)"/g)].map((x) => x[1]);
+    expect(nomes.length).toBeGreaterThan(20);
+    for (const n of nomes) expect(n.length, n).toBeLessThanOrEqual(63);
+    for (const n of [
+      "hemovida_conv_conversa_envio_id_key", "hemovida_conv_conversa_aberta_telefone_key", "hemovida_conv_conversa_link_token_hash_key",
+      "hemovida_conv_conversa_convocacao_id_idx", "hemovida_conv_conversa_empresa_created_idx", "hemovida_conv_envio_convocacao_registro_key",
+      "hemovida_conv_envio_conversa_id_idx", "hemovida_conv_envio_origem_inbound_id_idx", "captacao_conv_auto_config_agenda_id_idx",
+      "hemovida_conv_envio_conversa_id_fkey", "hemovida_conv_envio_origem_inbound_id_fkey", "captacao_conv_auto_config_agenda_id_fkey",
+      "hemovida_conv_conversa_empresa_operadora_id_fkey", "hemovida_conv_conversa_convocacao_id_fkey", "hemovida_conv_conversa_envio_id_fkey",
+    ]) {
+      expect(code).toContain(`"${n}"`);
+      expect(schema).toContain(`map: "${n}"`);
+    }
   });
 });

@@ -104,3 +104,21 @@ export function normalizarTelefone(bruto: unknown, dddPadrao: string | number = 
   if (partes.length > 1 && out.status === 'ok') { out.status = 'corrigido'; out.motivo = 'múltiplos números no campo — melhor encontrado'; }
   return out;
 }
+
+/**
+ * Versão do algoritmo de `chaveCanonicaWhatsapp` (gravada junto da chave: `chave_versao`). Se a regra mudar, sobe a versão e as
+ * chaves antigas podem ser recalculadas sem ambiguidade.
+ */
+export const CHAVE_WHATSAPP_VERSAO = 1;
+
+/**
+ * Chave canônica de um celular brasileiro para casar o número do WhatsApp (que pode vir com ou sem o nono dígito, ex.: o JID da
+ * Evolution "557999998888") com o número para o qual a convocação foi enviada ("5579999998888"): "55" + DDD + os ÚLTIMOS 8 dígitos
+ * do número local (o nono dígito variável é descartado). Aceita qualquer formato (com DDI/máscara/sufixo "@s.whatsapp.net"): a
+ * normalização é a de `normalizarUm`. Número que não normaliza (vazio, curto, DDD inexistente...) => "" (sem chave).
+ */
+export function chaveCanonicaWhatsapp(digitos: string): string {
+  const { numero } = normalizarUm(soDigitos(digitos));
+  if (numero.length < 10) return '';
+  return '55' + numero.slice(0, 2) + numero.slice(-8);
+}
