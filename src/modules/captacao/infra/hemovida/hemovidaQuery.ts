@@ -1,10 +1,12 @@
 /**
  * Adapter `DoadoresFonte` do SQL Server legado (Hemovida): os doadores ELEGÍVEIS para o sync do espelho. Sem cache (o espelho no
- * Postgres é o cache) e sem documento (numident fora do SELECT: minimização). Situação/dias para retorno não vêm daqui: dependem de
+ * Postgres é o cache). numident e nomemae saem do legado só para virar cpfHash (HMAC) e nome da mãe mascarado: nunca são gravados em
+ * claro. Situação/dias para retorno não vêm daqui: dependem de
  * hoje e são derivados na leitura do espelho.
  */
 import { getHemovidaPool } from "./hemovidaPool.ts";
 import type { DoadoresFonte } from "../../application/hemovidaDoadoresPorts.ts";
+import { cpfHasherFromEnv } from "./cpfHash.ts";
 import { paraDoadorOrigem, type HemovidaDoacaoRow } from "./hemovidaDoacaoRow.ts";
 
 // SQL embutido para evitar leitura de arquivo em disco no bundle de produção (esbuild gera um único index.js).
@@ -15,6 +17,8 @@ SELECT DISTINCT
        R.Proxima_Doacao,
        D.dtnasc,
        D.celular,
+       D.numident AS documento,
+       D.nomemae AS nomemae,
        Q.Ndoacao,
        V.Ndoacao AS doacao365,
        I.grupoabo,
@@ -68,6 +72,7 @@ export const sqlServerDoadoresFonte: DoadoresFonte = {
   async buscar() {
     const pool = await getHemovidaPool();
     const result = await pool.request().query<HemovidaDoacaoRow>(`SET DATEFORMAT ${DATEFORMAT};\n${SQL}`);
-    return (result.recordset as HemovidaDoacaoRow[]).map(paraDoadorOrigem);
+    const hasher = cpfHasherFromEnv();
+    return (result.recordset as HemovidaDoacaoRow[]).map((r) => paraDoadorOrigem(r, hasher));
   },
 };

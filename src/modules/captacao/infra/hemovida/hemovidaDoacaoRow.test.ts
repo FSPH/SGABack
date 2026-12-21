@@ -13,14 +13,24 @@ describe("paraDoadorOrigem (linha do legado -> domínio)", () => {
     expect(paraDoadorOrigem(row())).toEqual({
       registro: "123", nome: "MARIA", dtNasc: "1990-05-10", celular: "79999887766", tipoSanguineo: "AB-",
       doacoes: 4, doacoes365: 0, ultimaDoacao: "2026-09-20", proximaDoacao: "2026-12-20",
-      atendidoEm: new Date("2026-09-20T10:00:00Z").getTime(),
+      cpfHash: null, maeMascarada: null, atendidoEm: new Date("2026-09-20T10:00:00Z").getTime(),
     });
     expect(paraDoadorOrigem(row({ doador: null, celular: null, Ndoacao: null, dtnasc: null, Proxima_Doacao: null, Ultima_Doacao: null, dtatend: null })))
       .toMatchObject({ nome: "", celular: "", doacoes: 0, dtNasc: null, proximaDoacao: null, ultimaDoacao: null, atendidoEm: null });
   });
 
-  it("nunca carrega documento (minimização)", () => {
-    expect(paraDoadorOrigem({ ...row(), documento: "12345678" } as HemovidaDoacaoRow)).not.toHaveProperty("documento");
+  it("nunca carrega documento nem nome da mãe em claro: só HMAC do CPF e nome mascarado", () => {
+    const hasher = (cpf: string) => `h:${cpf}`;
+    const o = paraDoadorOrigem({ ...row(), documento: "CPF 529.982.247-25", nomemae: "Ana da Costa" }, hasher);
+    expect(o).not.toHaveProperty("documento");
+    expect(o).not.toHaveProperty("nomemae");
+    expect(o.cpfHash).toBe("h:52998224725");
+    expect(o.maeMascarada).toBe("A** D* C****");
+    expect(JSON.stringify(o)).not.toContain("COSTA");
+  });
+  it("RG (sem CPF válido) ou sem pepper => sem hash", () => {
+    expect(paraDoadorOrigem({ ...row(), documento: "1029296" }, (c) => c).cpfHash).toBeNull();
+    expect(paraDoadorOrigem({ ...row(), documento: "52998224725" }, null).cpfHash).toBeNull();
   });
 });
 

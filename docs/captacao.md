@@ -787,8 +787,9 @@ Além da convocação manual (`POST /hemovida/convocacoes`), o alerta de estoque
 
 `POST /api/public/captacao/e/:empresa/doador/aptidao-tempo` (limite: 10 consultas/10 min por IP). Corpo `{ nome, birthDate: "YYYY-MM-DD", cpf? }`; resposta `{ found, status: "APTO" | "INAPTO_TEMPO" | null, proximaDoacao, semCpfNoBanco, maeMascarada }`.
 
-- Consulta a query do Hemovida (cache de 10 min) e usa `Situacao_Retorno` (`INTERVALO CUMPRIDO` = apto). O CPF é extraído do campo `documento` (que mistura RG/CPF) só quando passa na validação de CPF.
+- Lê o ESPELHO de doadores (Postgres, `hemovida_doador_espelho`), nunca o legado no request. Colunas próprias: `cpf_hash` (HMAC-SHA256 com `CAPTACAO_PEPPER` do CPF extraído do `documento`, que mistura RG/CPF, só quando passa na validação de CPF) e `mae_mascarada`. O CPF e o nome da mãe em claro nunca são gravados. A situação (`INTERVALO CUMPRIDO` = apto) é derivada de hoje a partir de `proxima_doacao`.
+- Sem `CAPTACAO_PEPPER` (ausente ou < 32 caracteres) o sync não gera `cpf_hash` e a rota responde `found: false`. Depois de configurar o pepper, rode um sync para preencher o espelho (linhas antigas ficam sem hash até lá).
 - Casa por data de nascimento + nome compatível (mesmo primeiro e último nome). Cadastro com CPF exige o mesmo CPF informado; divergência, ausência ou ambiguidade => `found: false` (a rota não serve de oráculo de quem é doador).
-- `maeMascarada`: nome da mãe do cadastro mascarado ("M**** D* S****"; 1ª letra de cada palavra) para o doador confirmar que é ele; só vem com `found: true`, nunca em claro nem em log.
+- `maeMascarada`: nome da mãe do cadastro (já mascarado no sync) ("M**** D* S****"; 1ª letra de cada palavra) para o doador confirmar que é ele; só vem com `found: true` e **somente quando o cadastro não tem CPF**; nunca em claro nem em log.
 - `semCpfNoBanco: true`: doador encontrado por nome+nascimento sem CPF válido no cadastro; o front avisa para cadastrar o CPF no local e o agendamento continua.
-- Inapto por tempo é só aviso: não bloqueia. Modo demo ou Hemovida indisponível => `found: false` (nunca 5xx). Nome, CPF e nascimento não vão a log.
+- Inapto por tempo é só aviso: não bloqueia. Modo demo, sem pepper ou erro de leitura => `found: false` (nunca 5xx). Nome, CPF e nascimento não vão a log.

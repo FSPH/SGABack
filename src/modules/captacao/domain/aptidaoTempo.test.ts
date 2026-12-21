@@ -2,15 +2,18 @@ import { describe, it, expect } from "vitest";
 import { AptidaoTempoSchema, casarDoador, mascararNomeMae, cpfDoDocumento, nomesCompativeis, type CandidatoAptidao } from "./aptidaoTempo.ts";
 
 const CPF = "52998224725";
+/** HMAC do CPF no espelho (aqui, um valor opaco qualquer). */
+const CHAVE = "hash-cpf-maria";
 const cand = (o: Partial<CandidatoAptidao> = {}): CandidatoAptidao => ({
   nome: "MARIA JOSÉ DA SILVA",
   nascimento: "1990-05-10",
-  documento: `Doc. ${CPF}`,
+  cpfChave: CHAVE,
+  maeMascarada: null,
   situacao: "INTERVALO CUMPRIDO",
   proximaDoacao: null,
   ...o,
 });
-const IN = { nome: "Maria da Silva", birthDate: "1990-05-10", cpf: CPF };
+const IN = { nome: "Maria da Silva", birthDate: "1990-05-10", cpfChave: CHAVE };
 
 describe("cpfDoDocumento", () => {
   it("extrai CPF válido de texto misto e ignora RG/CPF inválido", () => {
@@ -54,11 +57,11 @@ describe("casarDoador", () => {
     expect(r).toMatchObject({ found: true, status: "INAPTO_TEMPO", proximaDoacao: "2027-01-15" });
   });
   it("sem CPF no banco: casa por nome e nascimento e marca semCpfNoBanco", () => {
-    const r = casarDoador([cand({ documento: "Doc. 1029296" })], IN);
+    const r = casarDoador([cand({ cpfChave: null })], IN);
     expect(r).toMatchObject({ found: true, status: "APTO", semCpfNoBanco: true });
   });
   it("CPF informado diferente do cadastrado => não encontrado (sem oráculo)", () => {
-    expect(casarDoador([cand()], { ...IN, cpf: "11144477735" }).found).toBe(false);
+    expect(casarDoador([cand()], { ...IN, cpfChave: "hash-outra-pessoa" }).found).toBe(false);
     expect(casarDoador([cand()], { nome: IN.nome, birthDate: IN.birthDate }).found).toBe(false);
   });
   it("nascimento diferente ou nome diferente => não encontrado", () => {
@@ -66,8 +69,8 @@ describe("casarDoador", () => {
     expect(casarDoador([cand()], { ...IN, nome: "Joana Pereira" }).found).toBe(false);
   });
   it("ambíguo sem CPF para desempatar => não encontrado; CPF desempata", () => {
-    const a = cand({ documento: "1" });
-    const b = cand({ documento: "2" });
+    const a = cand({ cpfChave: null });
+    const b = cand({ cpfChave: null });
     expect(casarDoador([a, b], IN).found).toBe(false);
     expect(casarDoador([a, cand()], IN)).toMatchObject({ found: true, semCpfNoBanco: false });
   });

@@ -44,6 +44,6 @@ export function gerarDemo(hoje: Date = new Date()): HemovidaDoacaoRow[] {
 
 export const demoDoadoresFonte: DoadoresFonte = {
   async buscar() {
-    return gerarDemo().map(paraDoadorOrigem);
+    return gerarDemo().map((r) => paraDoadorOrigem(r, null));
   },
 };

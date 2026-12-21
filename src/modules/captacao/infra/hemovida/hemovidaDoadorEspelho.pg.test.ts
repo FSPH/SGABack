@@ -63,7 +63,27 @@ describe.skipIf(!PG_URL)("espelho de doadores (Postgres real)", () => {
     const [primeiro] = await repo.hemovidaDoadorEspelhoRepository.listar({ registros: ["1"] });
     expect(primeiro).toMatchObject({ registro: "1", dtNasc: null, proximaDoacao: null, ultimaDoacao: null });
     const [segundo] = await repo.hemovidaDoadorEspelhoRepository.listar({ registros: ["2"] });
-    expect(segundo).toEqual(reg("2"));
+    const { cpfHash: _cpf, maeMascarada: _mae, ...esperado } = reg("2"); // eslint-disable-line @typescript-eslint/no-unused-vars
+    expect(segundo).toEqual(esperado); // a listagem da tela/convocação não carrega cpf_hash nem mae_mascarada
+  });
+
+  it("aptidão: grava cpf_hash e mãe mascarada (nulos ok), busca por nascimento exato e atualiza quando mudam", async () => {
+    const repoE = repo.hemovidaDoadorEspelhoRepository;
+    await repoE.substituirTudo([
+      reg("1", { cpfHash: "h1", maeMascarada: "A** D* C****" }),
+      reg("2"),
+      reg("3", { dtNasc: "1991-01-01", cpfHash: "h3" }),
+    ], T0);
+    const achados = await repo.buscarCandidatosPorNascimento("1990-05-10");
+    expect(achados.map((c) => [c.registro, c.cpfHash, c.maeMascarada])).toEqual([["1", "h1", "A** D* C****"], ["2", null, null]]);
+    expect(achados[0]).toMatchObject({ nome: "DOADOR 1", dtNasc: "1990-05-10", proximaDoacao: "2026-12-20" });
+    expect(await repo.buscarCandidatosPorNascimento("2000-01-01")).toEqual([]);
+
+    const r = await repoE.substituirTudo([
+      reg("1", { cpfHash: "h1-novo", maeMascarada: "A** D* C****" }), reg("2"), reg("3", { dtNasc: "1991-01-01", cpfHash: "h3" }),
+    ], new Date(T0.getTime() + 1000));
+    expect(r).toEqual({ inseridos: 0, atualizados: 1, removidos: 0, inalterados: 2 });
+    expect((await repo.buscarCandidatosPorNascimento("1990-05-10"))[0].cpfHash).toBe("h1-novo");
   });
 
   it("listar: ordem estável por registro (independe da ordem de inserção/física das linhas)", async () => {
