@@ -80,16 +80,10 @@ export class DisplayController {
 
       // Filtro único de alocação, aplicado em todas as consultas do painel.
       const serviceCond = serviceIds.length > 0 ? { serviceId: { in: serviceIds } } : unitScope !== null ? { unitId: unitScope } : {};
-      // Senha está numa sala do painel OU foi chamada por uma delas (linha do tempo ticket_events: toda chamada,
-      // inclusive o "chamar próxima", grava o evento com a sala; substitui a antiga coluna CSV called_rooms).
-      const calledInPanelRooms = roomIds.length > 0
-        ? {
-            OR: [
-              { roomId: { in: roomIds } },
-              { events: { some: { eventType: { in: ["called", "recalled"] }, roomId: { in: roomIds } } } },
-            ]
-          }
-        : {};
+      // Painel com salas só lista senhas que estão AGORA numa sala dele. Antes entrava também quem "já foi chamado por uma delas" (linha do
+      // tempo ticket_events): quando a próxima sala do fluxo (ex.: Pré-Triagem) chamava a senha, ela voltava ao painel da sala anterior
+      // com o horário e o nome da OUTRA sala, e o painel a anunciava.
+      const inPanelRooms = roomIds.length > 0 ? { roomId: { in: roomIds } } : {};
 
       // Current call (most recently called ticket in this panel that is still in "called" status)
       const currentCall = await prisma.ticket.findFirst({
@@ -113,7 +107,7 @@ export class DisplayController {
           createdAt: { gte: startOfDay },
           ...serviceCond,
           ...(currentCall ? { id: { not: currentCall.id } } : {}),
-          ...calledInPanelRooms,
+          ...inPanelRooms,
           ...foraDasSalasDeOutros,
         },
         orderBy: { calledAt: "desc" },
