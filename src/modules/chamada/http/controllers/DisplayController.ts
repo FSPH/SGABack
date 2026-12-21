@@ -1,6 +1,7 @@
 import { Context } from "hono";
 import { db } from "../../../../platform/db/prisma.ts";
 import { getStartOfToday } from "../../domain/dateUtils";
+import { etapasExclusivas, foraDeSalasExclusivas } from "../../domain/painelEscopo.ts";
 import { loadPriorityCatalog, resolvePriorityInfo } from "../../domain/priorityInfo.ts";
 
 function parsePlaylist(raw: string | null): unknown[] {
@@ -60,6 +61,23 @@ export class DisplayController {
 
       const startOfDay = getStartOfToday();
 
+      // Exclusividade de sala: painel SEM salas (só serviços/unidade) não mostra as salas escolhidas em OUTRO painel ativo da mesma empresa.
+      // Painel com salas não muda (só as dele).
+      const salasExclusivas: number[] =
+        roomIds.length === 0
+          ? [
+              ...new Set<number>(
+                (
+                  await prisma.displayPanelRoom.findMany({
+                    where: { panelId: { not: panelId }, panel: { isActive: true, empresaOperadoraId: settings.empresaOperadoraId } },
+                    select: { roomId: true },
+                  })
+                ).map((r: { roomId: number }) => r.roomId),
+              ),
+            ]
+          : [];
+      const foraDasSalasDeOutros = foraDeSalasExclusivas(salasExclusivas);
+
       // Filtro único de alocação, aplicado em todas as consultas do painel.
       const serviceCond = serviceIds.length > 0 ? { serviceId: { in: serviceIds } } : unitScope !== null ? { unitId: unitScope } : {};
       // Senha está numa sala do painel OU foi chamada por uma delas (linha do tempo ticket_events: toda chamada,
@@ -81,6 +99,7 @@ export class DisplayController {
           createdAt: { gte: startOfDay },
           ...serviceCond,
           ...(roomIds.length > 0 ? { roomId: { in: roomIds } } : {}),
+          ...foraDasSalasDeOutros,
         },
         orderBy: { calledAt: "desc" },
         include: { service: true, room: true }
@@ -95,6 +114,7 @@ export class DisplayController {
           ...serviceCond,
           ...(currentCall ? { id: { not: currentCall.id } } : {}),
           ...calledInPanelRooms,
+          ...foraDasSalasDeOutros,
         },
         orderBy: { calledAt: "desc" },
         take: 5,
@@ -138,9 +158,23 @@ export class DisplayController {
         take: 100,
         include: { service: true }
       });
+      // Painel sem salas: quem espera numa etapa de workflow que só tem salas exclusivas de outro painel não é "próxima senha" daqui.
+      const etapasDeOutros =
+        salasExclusivas.length > 0
+          ? etapasExclusivas(
+              (
+                await prisma.workflowStep.findMany({
+                  where: { workflowStepRooms: { some: { roomId: { in: salasExclusivas } } } },
+                  select: { workflowId: true, stepOrder: true, workflowStepRooms: { select: { roomId: true } } },
+                })
+              ).map((w: any) => ({ workflowId: w.workflowId, stepOrder: w.stepOrder, roomIds: w.workflowStepRooms.map((r: any) => r.roomId) })),
+              new Set(salasExclusivas),
+            )
+          : new Map<number, Set<number>>();
       const nextCalls = waitingCandidates
         .filter((t: any) => {
-          if (roomIds.length === 0 || !t.workflowId) return true;
+          if (roomIds.length === 0) return !(t.workflowId && etapasDeOutros.get(t.workflowId)?.has(t.currentStep ?? 1));
+          if (!t.workflowId) return true;
           const steps = panelStepsMap.get(t.workflowId);
           return !!steps && steps.includes(t.currentStep ?? 1);
         })
