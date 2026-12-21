@@ -1,6 +1,6 @@
 -- Hemovida espelho: dados para a aptidão por tempo do agendamento público, sem consultar o legado a cada request.
---  * cpf_hash: HMAC-SHA256 (CAPTACAO_PEPPER) do CPF extraído do documento do legado; NULL = cadastro sem CPF válido (ou sem pepper).
---    O CPF em claro nunca é gravado.
+--  * cpf_hash: HMAC-SHA256 (CAPTACAO_PEPPER) do CPF extraído do documento do legado; '' = conferido, sem CPF válido; NULL = ainda não
+--    conferido (linha anterior a esta migration ou sync sem pepper). O CPF em claro nunca é gravado.
 --  * mae_mascarada: nome da mãe MASCARADO ("M**** D* S****"); o nome completo nunca é gravado.
 --  * índice por data de nascimento: a consulta do agendamento busca por nascimento exato.
 -- As linhas já existentes ficam com NULL até o próximo sync (conteudo_hash passa a incluir os campos novos, então o sync as reescreve).

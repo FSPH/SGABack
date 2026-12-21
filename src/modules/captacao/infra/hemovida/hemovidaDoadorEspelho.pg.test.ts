@@ -71,16 +71,16 @@ describe.skipIf(!PG_URL)("espelho de doadores (Postgres real)", () => {
     const repoE = repo.hemovidaDoadorEspelhoRepository;
     await repoE.substituirTudo([
       reg("1", { cpfHash: "h1", maeMascarada: "A** D* C****" }),
-      reg("2"),
+      reg("2", { cpfHash: "" }),
       reg("3", { dtNasc: "1991-01-01", cpfHash: "h3" }),
     ], T0);
     const achados = await repo.buscarCandidatosPorNascimento("1990-05-10");
-    expect(achados.map((c) => [c.registro, c.cpfHash, c.maeMascarada])).toEqual([["1", "h1", "A** D* C****"], ["2", null, null]]);
+    expect(achados.map((c) => [c.registro, c.cpfHash, c.maeMascarada])).toEqual([["1", "h1", "A** D* C****"], ["2", "", null]]);
     expect(achados[0]).toMatchObject({ nome: "DOADOR 1", dtNasc: "1990-05-10", proximaDoacao: "2026-12-20" });
     expect(await repo.buscarCandidatosPorNascimento("2000-01-01")).toEqual([]);
 
     const r = await repoE.substituirTudo([
-      reg("1", { cpfHash: "h1-novo", maeMascarada: "A** D* C****" }), reg("2"), reg("3", { dtNasc: "1991-01-01", cpfHash: "h3" }),
+      reg("1", { cpfHash: "h1-novo", maeMascarada: "A** D* C****" }), reg("2", { cpfHash: "" }), reg("3", { dtNasc: "1991-01-01", cpfHash: "h3" }),
     ], new Date(T0.getTime() + 1000));
     expect(r).toEqual({ inseridos: 0, atualizados: 1, removidos: 0, inalterados: 2 });
     expect((await repo.buscarCandidatosPorNascimento("1990-05-10"))[0].cpfHash).toBe("h1-novo");

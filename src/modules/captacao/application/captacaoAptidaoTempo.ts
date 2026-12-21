@@ -28,12 +28,15 @@ const defaultDeps: AptidaoTempoDeps = {
   hasher: () => cpfHasherFromEnv(),
 };
 
-/** Situação derivada de hoje, como na leitura da tela de doadores. */
+/**
+ * Situação derivada de hoje, como na leitura da tela de doadores. Linha com cpf_hash NULL ainda não foi conferida pelo sync (migration
+ * recente ou sync sem pepper): é ignorada, senão todo mundo pareceria "sem CPF no banco". "" = conferido sem CPF válido.
+ */
 export function toCandidatos(rows: CandidatoEspelho[], hojeKey: string): CandidatoAptidao[] {
-  return rows.map((r) => ({
+  return rows.filter((r) => r.cpfHash !== null).map((r) => ({
     nome: r.nome,
     nascimento: r.dtNasc,
-    cpfChave: r.cpfHash,
+    cpfChave: r.cpfHash === "" ? null : r.cpfHash,
     situacao: situacaoRetorno(r.proximaDoacao, hojeKey),
     proximaDoacao: r.proximaDoacao,
     maeMascarada: r.maeMascarada,

@@ -10,10 +10,10 @@ const row = (over: Partial<HemovidaDoacaoRow> = {}): HemovidaDoacaoRow => ({
 
 describe("paraDoadorOrigem (linha do legado -> domínio)", () => {
   it("registro em texto, datas como chave do dia (UTC do mssql), tipo normalizado, nulos com padrão", () => {
-    expect(paraDoadorOrigem(row())).toEqual({
+    expect(paraDoadorOrigem(row(), (c) => c)).toEqual({
       registro: "123", nome: "MARIA", dtNasc: "1990-05-10", celular: "79999887766", tipoSanguineo: "AB-",
       doacoes: 4, doacoes365: 0, ultimaDoacao: "2026-09-20", proximaDoacao: "2026-12-20",
-      cpfHash: null, maeMascarada: null, atendidoEm: new Date("2026-09-20T10:00:00Z").getTime(),
+      cpfHash: "", maeMascarada: null, atendidoEm: new Date("2026-09-20T10:00:00Z").getTime(),
     });
     expect(paraDoadorOrigem(row({ doador: null, celular: null, Ndoacao: null, dtnasc: null, Proxima_Doacao: null, Ultima_Doacao: null, dtatend: null })))
       .toMatchObject({ nome: "", celular: "", doacoes: 0, dtNasc: null, proximaDoacao: null, ultimaDoacao: null, atendidoEm: null });
@@ -28,8 +28,8 @@ describe("paraDoadorOrigem (linha do legado -> domínio)", () => {
     expect(o.maeMascarada).toBe("A** D* C****");
     expect(JSON.stringify(o)).not.toContain("COSTA");
   });
-  it("RG (sem CPF válido) ou sem pepper => sem hash", () => {
-    expect(paraDoadorOrigem({ ...row(), documento: "1029296" }, (c) => c).cpfHash).toBeNull();
+  it("RG (sem CPF válido) => \"\" (conferido, sem CPF); sem pepper => null (não conferido)", () => {
+    expect(paraDoadorOrigem({ ...row(), documento: "1029296" }, (c) => c).cpfHash).toBe("");
     expect(paraDoadorOrigem({ ...row(), documento: "52998224725" }, null).cpfHash).toBeNull();
   });
 });

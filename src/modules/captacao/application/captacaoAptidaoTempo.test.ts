@@ -22,7 +22,7 @@ describe("verificarAptidaoTempo", () => {
     expect(r).toEqual({ found: true, status: "INAPTO_TEMPO", proximaDoacao: "2027-01-15", semCpfNoBanco: false, maeMascarada: null });
   });
   it("sem CPF no cadastro, devolve o nome da mãe só mascarado", async () => {
-    const r = await verificarAptidaoTempo(IN, deps(async () => [row({ cpfHash: null, maeMascarada: "A** D* C****" })]));
+    const r = await verificarAptidaoTempo(IN, deps(async () => [row({ cpfHash: "", maeMascarada: "A** D* C****" })]));
     expect(r.semCpfNoBanco).toBe(true);
     expect(r.maeMascarada).toBe("A** D* C****");
     expect(JSON.stringify(r)).not.toContain("COSTA");
@@ -36,6 +36,10 @@ describe("verificarAptidaoTempo", () => {
     const ler = vi.fn(async () => [row()] as never[]);
     expect((await verificarAptidaoTempo(IN, deps(ler, true))).found).toBe(false);
     expect(ler).not.toHaveBeenCalled();
+  });
+  it("linha ainda não conferida pelo sync (cpf_hash NULL) é ignorada: não vira \"sem CPF no banco\"", async () => {
+    const r = await verificarAptidaoTempo(IN, deps(async () => [row({ cpfHash: null })]));
+    expect(r).toEqual({ found: false, status: null, proximaDoacao: null, semCpfNoBanco: false, maeMascarada: null });
   });
   it("sem CAPTACAO_PEPPER (sem hasher) => não encontrado, sem ler o espelho", async () => {
     const ler = vi.fn(async () => [row()] as never[]);

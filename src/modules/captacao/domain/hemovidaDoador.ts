@@ -22,7 +22,7 @@ export interface DoadorEspelho {
   doacoes365: number;
   ultimaDoacao: string | null;
   proximaDoacao: string | null;
-  /** HMAC do CPF extraído do documento (null: sem CPF válido no cadastro, ou sem pepper). */
+  /** HMAC do CPF extraído do documento. "" = conferido, sem CPF válido no cadastro; null = não conferido (linha antiga ou sem pepper). */
   cpfHash?: string | null;
   /** Nome da mãe mascarado ("M**** D* S****"); o nome completo nunca é guardado. */
   maeMascarada?: string | null;

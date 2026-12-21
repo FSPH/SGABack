@@ -1981,7 +1981,7 @@ model HemovidaDoadorEspelho {
   whatsapp          String
   ddd               String
   busca             String
-  /// HMAC-SHA256 (CAPTACAO_PEPPER) do CPF do cadastro do legado; null sem CPF válido. Nunca o CPF em claro.
+  /// HMAC-SHA256 (CAPTACAO_PEPPER) do CPF do cadastro do legado; '' = conferido sem CPF válido; null = ainda não conferido. Nunca o CPF em claro.
   cpfHash           String?   @map("cpf_hash")
   /// Nome da mãe MASCARADO ("M**** D* S****"); o nome completo nunca é guardado.
   maeMascarada      String?   @map("mae_mascarada")

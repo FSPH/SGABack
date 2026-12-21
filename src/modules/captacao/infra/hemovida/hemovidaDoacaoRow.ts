@@ -23,7 +23,10 @@ export interface HemovidaDoacaoRow {
 /** DATE do mssql chega como Date em UTC (meia-noite): a chave do dia é a parte de data do ISO. */
 const chaveDia = (d: Date | null | undefined): string | null => (d ? d.toISOString().slice(0, 10) : null);
 
-/** `hasher` null (sem CAPTACAO_PEPPER) => sem hash de CPF; o nome da mãe sai sempre mascarado. */
+/**
+ * `cpfHash`: HMAC do CPF; "" = conferido e sem CPF válido no cadastro; null = NÃO conferido (sem CAPTACAO_PEPPER). A distinção evita tratar
+ * como "sem CPF" um cadastro que só não foi processado. O nome da mãe sai sempre mascarado.
+ */
 export function paraDoadorOrigem(row: HemovidaDoacaoRow, hasher: CpfHasher | null = cpfHasherFromEnv()): DoadorOrigem {
   const cpf = cpfDoDocumento(row.documento);
   return {
@@ -36,7 +39,7 @@ export function paraDoadorOrigem(row: HemovidaDoacaoRow, hasher: CpfHasher | nul
     doacoes365: row.doacao365 ?? 0,
     ultimaDoacao: chaveDia(row.Ultima_Doacao),
     proximaDoacao: chaveDia(row.Proxima_Doacao),
-    cpfHash: cpf && hasher ? hasher(cpf) : null,
+    cpfHash: !hasher ? null : cpf ? hasher(cpf) : "",
     maeMascarada: mascararNomeMae(row.nomemae),
     atendidoEm: row.dtatend ? row.dtatend.getTime() : null,
   };
