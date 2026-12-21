@@ -65,6 +65,10 @@ const EXPECTED: Record<string, string[]> = {
   // Hemovida
   "GET /hemovida/doadores/exportar.csv": bookingsManage,
   "GET /hemovida/doadores": bookingsManage,
+  // Espelho de doadores: mesma permissão da lista (divergência com CHAMADAS_DISPARAR do diálogo pendente de decisão de segurança).
+  "GET /hemovida/doadores/contagem": bookingsManage,
+  "GET /hemovida/doadores/sync": bookingsManage,
+  "POST /hemovida/doadores/sync": bookingsManage,
   "PUT /hemovida/doadores/:id/telefone": bookingsManage,
   "DELETE /hemovida/doadores/:id/telefone": bookingsManage,
   "POST /hemovida/doadores/:id/contato": bookingsManage,

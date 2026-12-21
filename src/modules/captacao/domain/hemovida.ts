@@ -34,24 +34,6 @@ export interface HemovidaSyncStatus {
   syncManualDisponivelEm: string | null;
 }
 
-/** Shape bruto de uma linha do recordset SQL Server. */
-export interface HemovidaDoacaoRow {
-  registro: string | number;
-  doador: string;
-  Proxima_Doacao: Date | null;
-  documento: string | null;
-  dtnasc: Date | null;
-  celular: string | null;
-  Ndoacao: number | null;
-  doacao365: number | null;
-  grupoabo: string | null;
-  fatorrh: string | null;
-  dtatend: Date | null;
-  Ultima_Doacao: Date | null;
-  Dias_Para_Retorno: number | null;
-  Situacao_Retorno: string | null;
-}
-
 /** DTO público da API (sem dados de saúde brutos; apenas classificação e telefone normalizado). */
 export interface HemovidaDoadorDto {
   registro: string;

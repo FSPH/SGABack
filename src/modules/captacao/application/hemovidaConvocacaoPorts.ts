@@ -81,9 +81,20 @@ export interface ConvocacaoRepository {
   marcarFalha(id: number, erro: string, now: Date): Promise<void>;
 }
 
-/** Doadores da empresa (com telefone já normalizado e situação de retorno). */
+/**
+ * Recorte de doadores pedido à leitura (o banco pré-filtra; a seleção do domínio continua decidindo cada motivo):
+ * TODOS => tipos compatíveis aptos agora; SELECIONADOS => só os registros pedidos (os de fora viram NAO_ENCONTRADO/TIPO_INCOMPATIVEL).
+ */
+export type FiltroConvocaveis = { tipos: readonly string[]; apenasAptos: true } | { registros: readonly string[] };
+
+/** Doadores da empresa (com telefone já normalizado e situação de retorno), lidos do espelho. */
 export interface DoadoresReader {
-  listar(empresaId: number): Promise<DoadorConvocavel[]>;
+  listar(empresaId: number, filtro: FiltroConvocaveis): Promise<DoadorConvocavel[]>;
+}
+
+/** Frescor do espelho de doadores: a convocação não usa dado velho demais (ou nunca sincronizado). */
+export interface FrescorEspelhoReader {
+  frescor(): Promise<{ bloqueio: "NUNCA" | "VENCIDO" | null }>;
 }
 
 /** Nome do hemocentro usado na mensagem (nome da empresa operadora). */

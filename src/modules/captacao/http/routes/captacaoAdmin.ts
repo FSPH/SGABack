@@ -131,6 +131,14 @@ captacaoAdmin.get("/hemovida/params", perm(P.AGENDAMENTOS_GERIR), hemovida.getPa
 captacaoAdmin.patch("/hemovida/params/:id", perm(P.AGENDAMENTOS_GERIR), hemovida.patchParam);
 captacaoAdmin.get("/hemovida/doadores/exportar.csv", perm(P.AGENDAMENTOS_GERIR), hemovida.exportCsv);
 captacaoAdmin.get("/hemovida/doadores", perm(P.AGENDAMENTOS_GERIR), hemovida.listDonors);
+/**
+ * Espelho de doadores (Postgres): rotas LITERAIS antes das de `/doadores/:id/...`. contagem = prévia da convocação por tipo compatível
+ * (diálogo, uma chamada); sync = status (GET) e sync manual (POST: 202/409/429). Mesma permissão da lista.
+ * PENDENTE (security-engineer): o diálogo de convocação é de CHAMADAS_DISPARAR, mas a lista/contagem exigem AGENDAMENTOS_GERIR.
+ */
+captacaoAdmin.get("/hemovida/doadores/contagem", perm(P.AGENDAMENTOS_GERIR), hemovida.contagem);
+captacaoAdmin.get("/hemovida/doadores/sync", perm(P.AGENDAMENTOS_GERIR), hemovida.syncStatus);
+captacaoAdmin.post("/hemovida/doadores/sync", perm(P.AGENDAMENTOS_GERIR), hemovida.syncForcar);
 captacaoAdmin.put("/hemovida/doadores/:id/telefone", perm(P.AGENDAMENTOS_GERIR), hemovida.updatePhone);
 captacaoAdmin.delete("/hemovida/doadores/:id/telefone", perm(P.AGENDAMENTOS_GERIR), hemovida.deletePhone);
 captacaoAdmin.post("/hemovida/doadores/:id/contato", perm(P.AGENDAMENTOS_GERIR), hemovida.markContacted);

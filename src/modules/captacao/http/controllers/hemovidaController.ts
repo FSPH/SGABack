@@ -1,8 +1,14 @@
+/**
+ * HTTP da tela de doadores do Hemovida e do estoque. Fino: lê/valida a query, chama os casos de uso (espelho no Postgres) e responde.
+ * A lista NUNCA consulta o legado no request: vem do espelho; `atualizar=1` é aceito por compatibilidade e ignorado (o sync manual é
+ * POST /doadores/sync, que responde 202 e roda em segundo plano).
+ */
 import type { Context } from "hono";
 import { z } from "zod";
 import type { AuthContext } from "../../../../platform/auth/authPort.ts";
-import { getDonors } from "../../application/hemovidaDonors.ts";
-import type { HemovidaDoadorDto, HemovidaSituacao, TelefoneStatus } from "../../domain/hemovida.ts";
+import { createRateLimiter, type RateLimiter } from "../../../../platform/http/rateLimit.ts";
+import { safeErrorCode } from "../../../../platform/http/logRedact.ts";
+import type { HemovidaSituacao, TelefoneStatus } from "../../domain/hemovida.ts";
 import { BLOOD_TYPES } from "../../domain/captacaoCampanha.ts";
 import {
   upsertAjusteTelefone,
@@ -10,79 +16,142 @@ import {
   upsertContato,
   deleteContato,
 } from "../../infra/hemovida/hemovidaAjustes.ts";
-import { invalidateCache } from "../../infra/hemovida/hemovidaQuery.ts";
-import { withCaptacaoErrors, readJson, parseOrThrow, notFound } from "../../application/captacaoErrors.ts";
+import { withCaptacaoErrors, readJson, parseOrThrow, notFound, CaptacaoError } from "../../application/captacaoErrors.ts";
 import { listEstoqueParams, updateEstoqueParam } from "../../application/estoqueParamsAdmin.ts";
+import { contarDoadores, filtrarDoadores, paginar, type FiltrosDoadores } from "../../application/hemovidaDoadoresConsulta.ts";
+import type { SincronizarDoadores, StatusSync } from "../../application/hemovidaDoadoresSync.ts";
+import type { ListarDoadores } from "../../application/hemovidaDonors.ts";
+import type { PreviaConvocacao } from "../../application/hemovidaConvocacao.ts";
 import { queryEstoque } from "../../infra/hemovida/estoqueQuery.ts";
 import { agregarPorTipo, parseSituacao } from "../../domain/estoque.ts";
 import { parseId } from "../../../../platform/http/params.ts";
 import { getOperatorId } from "../../../../platform/auth/operatorId.ts";
+import { listarDoadores, previaConvocacao, sincronizarDoadores, statusSync } from "../../infra/hemovida/hemovidaDoadoresCompose.ts";
 
-function empresaId(c: Context): number {
+function authOf(c: Context): AuthContext {
   const auth = c.get("auth") as AuthContext;
   if (auth.empresaId == null) throw new Error("empresaId ausente no contexto de auth");
-  return auth.empresaId;
+  return auth;
 }
 
-function applyFilters(all: HemovidaDoadorDto[], c: Context): HemovidaDoadorDto[] {
-  const situacao = c.req.query("situacao") ?? '';
-  const telStatus = c.req.query("telStatus") ?? '';
-  const telGroup = c.req.query("telGroup") ?? '';
-  const tiposRaw = (c.req.query("tipo") ?? '').split(',').map(s => s.trim().toUpperCase()).filter(Boolean);
-  const tipos = [...new Set(tiposRaw.filter(t => (BLOOD_TYPES as readonly string[]).includes(t)))];
-  const search = (c.req.query("search") ?? '').toLowerCase().trim();
-  const hideContacted = c.req.query("hideContacted") === '1';
-  const onlyContacted = c.req.query("onlyContacted") === '1';
-  const rhNeg = c.req.query("rhNeg") === '1';
-  const ddd = (c.req.query("ddd") ?? '').replace(/\D/g, '').slice(0, 2);
+const empresaId = (c: Context): number => authOf(c).empresaId!;
 
-  return all.filter((d) => {
-    if (situacao && d.situacao !== (situacao as HemovidaSituacao)) return false;
-    if (telGroup === 'prontos' && !d.whatsapp) return false;
-    if (telGroup === 'ajuste' && d.whatsapp) return false;
-    if (!telGroup && telStatus && d.telefoneStatus !== (telStatus as TelefoneStatus)) return false;
-    if (tipos.length > 0 && !tipos.includes(d.tipoSanguineo)) return false;
-    if (rhNeg && !d.tipoSanguineo.includes('-')) return false;
-    if (hideContacted && d.contatado) return false;
-    if (onlyContacted && !d.contatado) return false;
-    if (ddd && !d.telefoneNumero.startsWith(ddd)) return false;
-    if (search && !d.nome.toLowerCase().includes(search) && !d.registro.includes(search)
-        && !d.telefoneFormatado.includes(search) && !d.telefoneOriginal.includes(search)) return false;
-    return true;
+const SITUACOES: readonly HemovidaSituacao[] = ["INTERVALO CUMPRIDO", "PROXIMO DO RETORNO", "AGUARDANDO INTERVALO"];
+const TEL_STATUS: readonly TelefoneStatus[] = ["ok", "corrigido", "fixo", "invalido", "manual"];
+
+/** Filtros da lista a partir da query (valor desconhecido é ignorado, como antes: nunca 400 por filtro). */
+export function filtrosDaQuery(c: Context): FiltrosDoadores {
+  const q = (k: string) => c.req.query(k) ?? "";
+  const situacao = q("situacao") as HemovidaSituacao;
+  const telStatus = q("telStatus") as TelefoneStatus;
+  const telGroup = q("telGroup");
+  const tiposRaw = q("tipo").split(",").map((s) => s.trim().toUpperCase()).filter(Boolean);
+  const tipos = [...new Set(tiposRaw.filter((t) => (BLOOD_TYPES as readonly string[]).includes(t)))];
+  const search = q("search").toLowerCase().trim();
+  const ddd = q("ddd").replace(/\D/g, "").slice(0, 2);
+  return {
+    ...(SITUACOES.includes(situacao) ? { situacao } : {}),
+    ...(TEL_STATUS.includes(telStatus) ? { telStatus } : {}),
+    ...(telGroup === "prontos" || telGroup === "ajuste" ? { telGroup } : {}),
+    ...(tipos.length > 0 ? { tipos } : {}),
+    ...(search ? { search } : {}),
+    ...(q("hideContacted") === "1" ? { hideContacted: true } : {}),
+    ...(q("onlyContacted") === "1" ? { onlyContacted: true } : {}),
+    ...(q("rhNeg") === "1" ? { rhNeg: true } : {}),
+    ...(ddd ? { ddd } : {}),
+  };
+}
+
+/** 429 com Retry-After (segundos, mínimo 1). */
+function cooldown(c: Context, segundos: number, disponivelEm?: Date): CaptacaoError {
+  const retryAfterSeconds = Math.max(1, segundos);
+  c.header("Retry-After", String(retryAfterSeconds));
+  return new CaptacaoError(429, "SYNC_COOLDOWN", "Aguarde para pedir outra atualização da base de doadores", undefined, {
+    retryAfterSeconds,
+    ...(disponivelEm ? { disponivelEm: disponivelEm.toISOString() } : {}),
   });
 }
 
-function buildCounts(all: HemovidaDoadorDto[]) {
-  const c = {
-    CUMPRIDO: 0, PROXIMO: 0, AGUARDANDO: 0, total: 0,
-    prontos: 0, ajuste: 0, invalidos: 0,
-    contatados: 0, prontosNoCumprido: 0,
-    somadiasAguardando: 0, countAguardando: 0,
-  };
-  for (const d of all) {
-    c.total++;
-    if (d.situacao === 'INTERVALO CUMPRIDO') {
-      c.CUMPRIDO++;
-      if (d.whatsapp) c.prontosNoCumprido++;
-    } else if (d.situacao === 'PROXIMO DO RETORNO') {
-      c.PROXIMO++;
-    } else {
-      c.AGUARDANDO++;
-      if (d.diasParaRetorno != null && d.diasParaRetorno > 0) {
-        c.somadiasAguardando += d.diasParaRetorno;
-        c.countAguardando++;
-      }
-    }
-    if (d.whatsapp) c.prontos++;
-    else if (d.telefoneStatus === 'invalido' || d.telefoneStatus === 'fixo') c.invalidos++;
-    else c.ajuste++;
-    if (d.contatado) c.contatados++;
-  }
-  const mediaDiasAguardando = c.countAguardando > 0 ? Math.round(c.somadiasAguardando / c.countAguardando) : 0;
+const contagemQuerySchema = z.object({ tipoSanguineo: z.enum(BLOOD_TYPES) }).strict();
+
+export type HemovidaControllerDeps = {
+  listar: ListarDoadores;
+  status: StatusSync;
+  sync: SincronizarDoadores;
+  previa: (input: { empresaId: number; tipoSanguineo: string }) => Promise<PreviaConvocacao>;
+  /** Segundo freio do sync manual, por usuário e por réplica (o cooldown que vale entre réplicas é o do banco). */
+  syncLimiter: RateLimiter;
+};
+
+/** Handlers que dependem do espelho (lista, contagem, status/sync). */
+export function createHemovidaDoadoresController(deps: HemovidaControllerDeps) {
   return {
-    CUMPRIDO: c.CUMPRIDO, PROXIMO: c.PROXIMO, AGUARDANDO: c.AGUARDANDO, total: c.total,
-    prontos: c.prontos, ajuste: c.ajuste, invalidos: c.invalidos,
-    contatados: c.contatados, prontosNoCumprido: c.prontosNoCumprido, mediaDiasAguardando,
+    listDonors: withCaptacaoErrors(async (c) => {
+      const page = Math.max(0, parseInt(c.req.query("page") ?? "0", 10) || 0);
+      const pageSize = Math.min(200, Math.max(1, parseInt(c.req.query("pageSize") ?? "50", 10) || 50));
+      // contagens=0: só a página filtrada (pré-filtro no banco); padrão 1 mantém os contadores do topo (base inteira da empresa).
+      const comContagens = c.req.query("contagens") !== "0";
+      const filtros = filtrosDaQuery(c);
+      const id = empresaId(c);
+      const [doadores, sync] = await Promise.all([
+        comContagens ? deps.listar(id) : deps.listar(id, filtros),
+        deps.status.status(),
+      ]);
+      const counts = comContagens ? contarDoadores(doadores) : null;
+      const filtrados = comContagens ? filtrarDoadores(doadores, filtros) : doadores;
+      return c.json({ ...paginar(filtrados, page, pageSize), counts, sync });
+    }),
+
+    /** Contagem do diálogo de convocação numa chamada: por tipo compatível + total (mesma seleção do envio). */
+    contagem: withCaptacaoErrors(async (c) => {
+      const { tipoSanguineo } = parseOrThrow(contagemQuerySchema, c.req.query());
+      const [previa, sync] = await Promise.all([deps.previa({ empresaId: empresaId(c), tipoSanguineo }), deps.status.status()]);
+      return c.json({ ...previa, sync });
+    }),
+
+    syncStatus: withCaptacaoErrors(async (c) => c.json(await deps.status.status())),
+
+    /** Força um sync: 202 em andamento; 409 se já há rodada; 429 (Retry-After) no cooldown manual (banco) ou no limiter por usuário. */
+    syncForcar: withCaptacaoErrors(async (c) => {
+      const auth = authOf(c);
+      const chave = `${auth.source}:${auth.userId}`;
+      const hit = deps.syncLimiter.hit(chave);
+      if (hit.allowed === false) throw cooldown(c, hit.retryAfterSeconds);
+      const inicio = await deps.sync.iniciar({
+        origem: "MANUAL",
+        // No barramento o id é externo (sem linha em users): não vai para a FK.
+        userId: auth.source === "local" ? auth.userId : null,
+        empresaId: auth.empresaId,
+      });
+      if (inicio.iniciado === false) {
+        if (inicio.motivo === "EM_ANDAMENTO") {
+          throw new CaptacaoError(409, "SYNC_EM_ANDAMENTO", "Já há uma atualização da base de doadores em andamento");
+        }
+        throw cooldown(c, Math.ceil((inicio.disponivelEm.getTime() - Date.now()) / 1000), inicio.disponivelEm);
+      }
+      // Fora do request: o resultado fica no status (GET /doadores/sync). Falha inesperada só como código.
+      void inicio.executar().catch((err) => console.error(`[hemovidaSync] falha no sync manual: ${safeErrorCode(err)}`));
+      return c.json({ execucaoId: String(inicio.execucaoId), emAndamento: true }, 202);
+    }),
+
+    exportCsv: withCaptacaoErrors(async (c) => {
+      const donors = await deps.listar(empresaId(c));
+      const header = "registro;nome;tipo;doacoes;ultimaDoacao;proximaDoacao;dias;situacao;telefone;status;contatado\r\n";
+      const rows = donors.map((d) =>
+        [
+          d.registro, `"${d.nome}"`, d.tipoSanguineo, d.doacoes,
+          d.ultimaDoacao ?? '', d.proximaDoacao ?? '', d.diasParaRetorno ?? '',
+          d.situacao, d.telefoneFormatado, d.telefoneStatus, d.contatado ? 'sim' : 'nao',
+        ].join(";")
+      ).join("\r\n");
+      const bom = "\uFEFF";
+      return new Response(bom + header + rows, {
+        headers: {
+          "Content-Type": "text/csv; charset=utf-8",
+          "Content-Disposition": `attachment; filename="doadores.csv"`,
+        },
+      });
+    }),
   };
 }
 
@@ -112,37 +181,20 @@ const paramPatchSchema = z
   .strict()
   .refine((b) => Object.keys(b).length > 0, { message: "Informe ao menos um campo" });
 
-export const HemovidaController = {
-  listDonors: withCaptacaoErrors(async (c) => {
-    const force = c.req.query("atualizar") === "1";
-    const page = Math.max(0, parseInt(c.req.query("page") ?? '0', 10));
-    const pageSize = Math.min(200, Math.max(1, parseInt(c.req.query("pageSize") ?? '50', 10)));
-
-    const all = await getDonors(empresaId(c), force);
-    const counts = buildCounts(all);
-    const filtered = applyFilters(all, c);
-    const total = filtered.length;
-    const totalPages = Math.ceil(total / pageSize) || 1;
-    const sorted = [...filtered].sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
-    const data = sorted.slice(page * pageSize, (page + 1) * pageSize);
-
-    return c.json({ data, total, page, pageSize, totalPages, counts });
-  }),
-
+/** Handlers sem dependência do espelho (ajustes/contatos e estoque). */
+const hemovidaBaseController = {
   updatePhone: withCaptacaoErrors(async (c) => {
     const registro = c.req.param("id");
     const body = await readJson(c) as { numero?: unknown };
     const numero = String(body.numero ?? '').trim();
     if (!numero) return c.json({ error: "numero obrigatório" }, 400);
     await upsertAjusteTelefone(registro, empresaId(c), numero);
-    invalidateCache();
     return c.json({ ok: true });
   }),
 
   deletePhone: withCaptacaoErrors(async (c) => {
     const registro = c.req.param("id");
     await deleteAjusteTelefone(registro, empresaId(c));
-    invalidateCache();
     return c.json({ ok: true });
   }),
 
@@ -194,23 +246,19 @@ export const HemovidaController = {
     const patch = parseOrThrow(paramPatchSchema, await readJson(c));
     return c.json(await updateEstoqueParam(empresaId(c), id, patch, { userId: getOperatorId(c), now: new Date() }));
   }),
+};
 
-  exportCsv: withCaptacaoErrors(async (c) => {
-    const donors = await getDonors(empresaId(c));
-    const header = "registro;nome;tipo;doacoes;ultimaDoacao;proximaDoacao;dias;situacao;telefone;status;contatado\r\n";
-    const rows = donors.map((d) =>
-      [
-        d.registro, `"${d.nome}"`, d.tipoSanguineo, d.doacoes,
-        d.ultimaDoacao ?? '', d.proximaDoacao ?? '', d.diasParaRetorno ?? '',
-        d.situacao, d.telefoneFormatado, d.telefoneStatus, d.contatado ? 'sim' : 'nao',
-      ].join(";")
-    ).join("\r\n");
-    const bom = "﻿";
-    return new Response(bom + header + rows, {
-      headers: {
-        "Content-Type": "text/csv; charset=utf-8",
-        "Content-Disposition": `attachment; filename="doadores.csv"`,
-      },
-    });
+/** Sync manual: até 3 pedidos por usuário a cada 5 min nesta réplica (o cooldown entre réplicas é o do banco). */
+const SYNC_LIMITER_JANELA_MS = 5 * 60_000;
+
+/** Composição com os adapters reais. */
+export const HemovidaController = {
+  ...hemovidaBaseController,
+  ...createHemovidaDoadoresController({
+    listar: listarDoadores,
+    status: statusSync,
+    sync: sincronizarDoadores,
+    previa: previaConvocacao,
+    syncLimiter: createRateLimiter({ windowMs: SYNC_LIMITER_JANELA_MS, max: 3 }),
   }),
 };

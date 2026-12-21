@@ -1,8 +1,11 @@
+/**
+ * Adapter `DoadoresFonte` do SQL Server legado (Hemovida): os doadores ELEGÍVEIS para o sync do espelho. Sem cache (o espelho no
+ * Postgres é o cache) e sem documento (numident fora do SELECT: minimização). Situação/dias para retorno não vêm daqui: dependem de
+ * hoje e são derivados na leitura do espelho.
+ */
 import { getHemovidaPool } from "./hemovidaPool.ts";
-import type { HemovidaDoacaoRow } from "../../domain/hemovida.ts";
-import { TtlCache } from "../../../../platform/cache/TtlCache.ts";
 import type { DoadoresFonte } from "../../application/hemovidaDoadoresPorts.ts";
-import { paraDoadorOrigem, type HemovidaDoacaoRow as LinhaLegado } from "./hemovidaDoacaoRow.ts";
+import { paraDoadorOrigem, type HemovidaDoacaoRow } from "./hemovidaDoacaoRow.ts";
 
 // SQL embutido para evitar leitura de arquivo em disco no bundle de produção (esbuild gera um único index.js).
 const SQL = `
@@ -10,7 +13,6 @@ SELECT DISTINCT
        D.registro,
        D.doador,
        R.Proxima_Doacao,
-       D.numident AS documento,
        D.dtnasc,
        D.celular,
        Q.Ndoacao,
@@ -18,15 +20,7 @@ SELECT DISTINCT
        I.grupoabo,
        I.fatorrh,
        DO.dtatend,
-       U.Ultima_Doacao,
-       DATEDIFF(DAY, CAST(GETDATE() AS DATE), CAST(R.Proxima_Doacao AS DATE)) AS Dias_Para_Retorno,
-       CASE
-           WHEN CAST(R.Proxima_Doacao AS DATE) <= CAST(GETDATE() AS DATE)
-                THEN 'INTERVALO CUMPRIDO'
-           WHEN CAST(R.Proxima_Doacao AS DATE) <= DATEADD(DAY, 7, CAST(GETDATE() AS DATE))
-                THEN 'PROXIMO DO RETORNO'
-           ELSE 'AGUARDANDO INTERVALO'
-       END AS Situacao_Retorno
+       U.Ultima_Doacao
 FROM dbo.doador D
      INNER JOIN dbo.doacao DO
              ON D.registro = DO.doador
@@ -68,33 +62,12 @@ WHERE I.resultado = 'liberado'
 ORDER BY DO.dtatend;
 `;
 const DATEFORMAT = process.env.HEMOVIDA_DB_DATEFORMAT ?? "dmy";
-const CACHE_MS = parseInt(process.env.HEMOVIDA_CACHE_MINUTOS ?? "10", 10) * 60_000;
 
-const cache = new TtlCache<HemovidaDoacaoRow[]>(CACHE_MS);
-const CACHE_KEY = "hemovida_doadores";
-const CACHE_OWNER_ID = 0; // módulo-nível (não é por usuário/empresa)
-
-export async function queryDoadores(force = false): Promise<HemovidaDoacaoRow[]> {
-  if (!force) {
-    const cached = cache.get(CACHE_KEY);
-    if (cached) return cached;
-  }
-  const pool = await getHemovidaPool();
-  const result = await pool.request().query<HemovidaDoacaoRow>(`SET DATEFORMAT ${DATEFORMAT};\n${SQL}`);
-  const rows = result.recordset as HemovidaDoacaoRow[];
-  cache.set(CACHE_KEY, CACHE_OWNER_ID, rows);
-  return rows;
-}
-
-export function invalidateCache(): void {
-  cache.deleteOwner(CACHE_OWNER_ID);
-}
-
-/** Adapter da fonte do sync: lê o legado SEM cache (o espelho é o cache). Erros do driver sobem (o sync loga só o código). */
+/** Erros do driver sobem (o sync loga e grava só o código, nunca a mensagem). */
 export const sqlServerDoadoresFonte: DoadoresFonte = {
   async buscar() {
     const pool = await getHemovidaPool();
-    const result = await pool.request().query<LinhaLegado>(`SET DATEFORMAT ${DATEFORMAT};\n${SQL}`);
-    return (result.recordset as LinhaLegado[]).map(paraDoadorOrigem);
+    const result = await pool.request().query<HemovidaDoacaoRow>(`SET DATEFORMAT ${DATEFORMAT};\n${SQL}`);
+    return (result.recordset as HemovidaDoacaoRow[]).map(paraDoadorOrigem);
   },
 };

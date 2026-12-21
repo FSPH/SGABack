@@ -11,12 +11,12 @@ import { captacaoSetting } from "../../application/captacaoConfig.ts";
 import { notFound, parseOrThrow, readJson, withCaptacaoErrors } from "../../application/captacaoErrors.ts";
 import { createConvocar, type ConvocarInput, type ConvocarResult } from "../../application/hemovidaConvocacao.ts";
 import type { ConvocacaoRepository } from "../../application/hemovidaConvocacaoPorts.ts";
-import { getDonors } from "../../application/hemovidaDonors.ts";
 import { BLOOD_TYPES } from "../../domain/captacaoCampanha.ts";
 import { CONVOCACAO_MODOS, MAX_DESTINATARIOS } from "../../domain/hemovidaConvocacao.ts";
 import { hemovidaConvocacaoRepository } from "../../infra/hemovida/HemovidaConvocacaoRepository.ts";
 import { hemocentroNomeReader } from "../../infra/hemovida/hemocentroNome.ts";
 import { queryEstoque } from "../../infra/hemovida/estoqueQuery.ts";
+import { convocaveisReader, frescorEspelho } from "../../infra/hemovida/hemovidaDoadoresCompose.ts";
 
 const PAGE_SIZE_MAX = 100;
 
@@ -92,7 +92,8 @@ export const HemovidaConvocacaoController = createHemovidaConvocacaoController({
   repo: hemovidaConvocacaoRepository,
   convocar: createConvocar({
     estoque: { ler: (empresaId) => queryEstoque(empresaId, true) },
-    doadores: { listar: (empresaId) => getDonors(empresaId) },
+    doadores: convocaveisReader,
+    espelho: frescorEspelho,
     hemocentro: hemocentroNomeReader,
     repo: hemovidaConvocacaoRepository,
     clock: { now: () => new Date() },

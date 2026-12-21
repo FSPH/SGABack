@@ -3,19 +3,22 @@
  * rodadas entre réplicas é o lease no banco). Configuração lida do env a cada uso (CAPTACAO_ENV).
  */
 import { captacaoSetting } from "../../application/captacaoConfig.ts";
+import { createPreviaConvocacao } from "../../application/hemovidaConvocacao.ts";
+import type { DoadoresReader, FrescorEspelhoReader } from "../../application/hemovidaConvocacaoPorts.ts";
 import type { DoadoresFonte } from "../../application/hemovidaDoadoresPorts.ts";
 import { createSincronizarDoadores, createStatusSync } from "../../application/hemovidaDoadoresSync.ts";
 import { createListarDoadores, HEMOVIDA_TIMEZONE } from "../../application/hemovidaDonors.ts";
 import type { DoadoresSyncJobDeps } from "./doadoresSyncJob.ts";
 import { demoDoadoresFonte } from "./demoDoadoresFonte.ts";
 import { hemovidaAjustesReader } from "./hemovidaAjustes.ts";
+import { hemovidaConvocacaoRepository } from "./HemovidaConvocacaoRepository.ts";
 import { hemovidaDoadorEspelhoRepository } from "./HemovidaDoadorEspelhoRepository.ts";
 import { hemovidaDoadorSyncRepository } from "./HemovidaDoadorSyncRepository.ts";
 import { sqlServerDoadoresFonte } from "./hemovidaQuery.ts";
 
 const MIN = 60_000;
 /** Validade do lease: bem acima da rodada mais lenta (timeout da query do legado 120 s + escrita). */
-export const SYNC_LEASE_MS = 10 * MIN;
+const SYNC_LEASE_MS = 10 * MIN;
 /** Retenção do log de execuções. */
 export const SYNC_LOG_RETENCAO_MS = 30 * 24 * 60 * MIN;
 
@@ -54,6 +57,23 @@ export const statusSync = createStatusSync({
   intervaloMs: syncIntervaloMs,
   bloqueioMs: () => captacaoSetting("hemovidaSyncStaleMaxHoras") * 60 * MIN,
   manualCooldownMs,
+});
+
+/** Doadores convocáveis lidos do espelho: TODOS => tipos compatíveis aptos (SQL); SELECIONADOS => só os registros pedidos. */
+export const convocaveisReader: DoadoresReader = {
+  listar: (empresaId, filtro) =>
+    listarDoadores(empresaId, "registros" in filtro ? { registros: filtro.registros } : { tipos: filtro.tipos, situacao: "INTERVALO CUMPRIDO" }),
+};
+
+/** Frescor do espelho para o gate da convocação. */
+export const frescorEspelho: FrescorEspelhoReader = { frescor: () => statusSync.frescor() };
+
+/** Prévia da convocação (contagem do diálogo) com os mesmos adapters do envio. */
+export const previaConvocacao = createPreviaConvocacao({
+  doadores: convocaveisReader,
+  repo: hemovidaConvocacaoRepository,
+  clock,
+  cooldownDias: () => captacaoSetting("convocacaoCooldownDias"),
 });
 
 /** O sync só faz sentido com o legado configurado ou no modo demo. */
