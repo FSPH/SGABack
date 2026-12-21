@@ -267,3 +267,17 @@ describe("confirmação e exclusão do agendamento", () => {
     expect(prismaMock.captacaoDoador.deleteMany).toHaveBeenCalledWith({ where: { lookupKey: hasher.donorLookupKey(CPF, EMAIL) } });
   });
 });
+
+describe("POST /doador/aptidao-tempo", () => {
+  const BODY = { nome: "Maria da Silva", birthDate: "1990-05-10", cpf: CPF };
+  it("valida o corpo (400) e responde 200 sem Hemovida configurado", async () => {
+    expect((await request("POST", "/doador/aptidao-tempo", { nome: "M", birthDate: "x" })).status).toBe(400);
+    const res = await request("POST", "/doador/aptidao-tempo", BODY);
+    expect(res.status).toBe(200);
+    expect((await res.json()).found).toBe(false);
+  });
+  it("limita a 10 consultas por IP", async () => {
+    for (let i = 0; i < 10; i++) await request("POST", "/doador/aptidao-tempo", BODY);
+    expect((await request("POST", "/doador/aptidao-tempo", BODY)).status).toBe(429);
+  });
+});

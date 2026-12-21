@@ -23,6 +23,8 @@ import { verifyCaptcha } from "../../infra/captacaoCaptcha.ts";
 import { getPublicInvite, resolveInviteShortCode } from "../../application/captacaoConvite.ts";
 import { assertDonorProfileEnabled, eraseDonorWithCode, requestDonorCode, verifyDonorCode } from "../../application/captacaoDonor.ts";
 import { CaptacaoError, parseOrThrow, readJson, withCaptacaoErrors } from "../../application/captacaoErrors.ts";
+import { AptidaoTempoSchema, type AptidaoTempoInput } from "../../domain/aptidaoTempo.ts";
+import { verificarAptidaoTempo } from "../../application/captacaoAptidaoTempo.ts";
 import { DonorCodeRequestSchema, DonorCodeVerifySchema, type DonorCodeRequestInput, type DonorCodeVerifyInput } from "../../domain/captacao.ts";
 import { agendaDeliveryPolicy } from "../../domain/captacaoDelivery.ts";
 import { CaptacaoPepperError, captacaoHasherFromEnv, requireCaptacaoHasher } from "../../infra/captacaoToken.ts";
@@ -155,6 +157,12 @@ export const CaptacaoPublicController = {
     await requestDonorCode(input, { ipHash: hasher.ipHash(clientIp(c)), now: new Date() });
     return c.json({ ok: true }, 202);
   }),
+
+  /**
+   * Aptidão do doador POR TEMPO (nome + nascimento + CPF opcional) contra o Hemovida: só informa, o agendamento segue. 200 sempre que o corpo
+   * for válido; "não achou" e "CPF divergente" têm a mesma resposta (sem oráculo). Nada do corpo vai para log.
+   */
+  aptidaoTempo: withCaptacaoErrors(async (c) => c.json(await verificarAptidaoTempo(parseOrThrow(AptidaoTempoSchema, await readJson(c)) as AptidaoTempoInput))),
 
   /** Código PREFILL válido => dados para pré-preencher; qualquer falha => 400 INVALID_CODE. */
   verifyDonorCode: withCaptacaoErrors(async (c) => {
