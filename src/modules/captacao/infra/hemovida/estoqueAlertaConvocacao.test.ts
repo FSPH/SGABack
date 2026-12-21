@@ -92,6 +92,8 @@ describe("ConvocacaoEstoqueNotifier", () => {
         clock: { now: () => new Date("2026-12-18T12:00:00Z") },
         cooldownDias: () => 7,
         dddPrioritario: async () => "79",
+        hasher: { configurado: () => false, calcularChave: () => null, chavesBusca: () => [] },
+        bloqueios: { bloqueadas: vi.fn() },
         whatsappHabilitado: () => true,
         demo: () => false,
       });

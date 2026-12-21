@@ -33,6 +33,7 @@ describe("captacaoConfig", () => {
     expect(captacaoSetting("confirmTtlMinutes", {})).toBe(30);
     expect(captacaoSetting("emailMaxPerIpHour", {})).toBe(20);
     expect(captacaoSetting("convocacaoMaxPerHour", {})).toBe(60);
+    expect(captacaoSetting("respostaMaxPerHour", {})).toBe(300);
     expect(captacaoSetting("convocacaoIntervaloMs", {})).toBe(2000);
     expect(captacaoSetting("convocacaoCooldownDias", {})).toBe(7);
     expect(captacaoSetting("hemovidaSyncIntervaloMin", {})).toBe(15);

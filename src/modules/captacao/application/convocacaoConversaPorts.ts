@@ -73,6 +73,15 @@ export interface BloqueioContatoRepository {
   cancelarPendentes(telefoneChave: string): Promise<void>;
 }
 
+/**
+ * Consulta (fora da transação do webhook) do bloqueio global de contato: usada pela seleção da convocação e pelo worker antes de cada
+ * envio. Tabela global (sem empresa).
+ */
+export interface ConsultaBloqueioContato {
+  /** Quais das chaves (HMAC do telefone, atuais e anteriores da rotação) estão bloqueadas. */
+  bloqueadas(chaves: readonly string[]): Promise<Set<string>>;
+}
+
 export type RepositoriosResposta = {
   conversas: ConversaRepository;
   inbox: InboundIdempotencia;

@@ -1,10 +1,16 @@
 import { describe, expect, it } from "vitest";
 import type { Classificacao } from "./respostaDoador.ts";
 import {
+  CONVERSA_SUBSTITUIDA,
   ESTADOS_CONVERSA,
+  FILAS_ENVIO,
+  PRAZO_RESPOSTA_HORAS,
   TIPOS_ENVIO,
   TIPOS_RESPOSTA,
+  abrirConversa,
   conversaAberta,
+  filaDoEnvio,
+  respeitaBloqueio,
   transicionar,
   type ConversaConvocacao,
   type Efeito,
@@ -154,5 +160,41 @@ describe("TIPOS_ENVIO", () => {
   it("CONVOCACAO + os 6 tipos de resposta (7 valores)", () => {
     expect(TIPOS_ENVIO).toEqual(["CONVOCACAO", ...TIPOS_RESPOSTA]);
     expect(TIPOS_ENVIO).toHaveLength(7);
+  });
+});
+
+describe("abertura/substituição da conversa no SENT da convocação", () => {
+  const AGORA = new Date("2026-12-21T10:00:00.000Z");
+
+  it("abrirConversa: AGUARDANDO_RESPOSTA, sem permanência nem reformulação, expira em 72h", () => {
+    expect(PRAZO_RESPOSTA_HORAS).toBe(72);
+    expect(abrirConversa(AGORA)).toEqual({
+      estado: "AGUARDANDO_RESPOSTA",
+      permanencia: null,
+      reformulacoes: 0,
+      expiraEm: new Date("2026-12-24T10:00:00.000Z"),
+    });
+    expect(conversaAberta(abrirConversa(AGORA))).toBe(true);
+  });
+
+  it("CONVERSA_SUBSTITUIDA encerra (não é aberta) e respeita a invariante da permanência", () => {
+    expect(CONVERSA_SUBSTITUIDA).toEqual({ estado: "SUBSTITUIDA", permanencia: null });
+    expect(ESTADOS_CONVERSA).toContain(CONVERSA_SUBSTITUIDA.estado);
+    expect(conversaAberta(CONVERSA_SUBSTITUIDA)).toBe(false);
+  });
+});
+
+describe("filas do outbox e bloqueio", () => {
+  it("ordem das filas = prioridade: respostas antes da convocação", () => {
+    expect(FILAS_ENVIO).toEqual(["RESPOSTA", "CONVOCACAO"]);
+  });
+
+  it("filaDoEnvio: CONVOCACAO na fila da convocação; todo tipo de resposta na fila de respostas", () => {
+    expect(filaDoEnvio("CONVOCACAO")).toBe("CONVOCACAO");
+    for (const t of TIPOS_RESPOSTA) expect(filaDoEnvio(t)).toBe("RESPOSTA");
+  });
+
+  it("respeitaBloqueio: todos menos CONFIRMA_BLOQUEIO", () => {
+    expect(TIPOS_ENVIO.filter((t) => !respeitaBloqueio(t))).toEqual(["CONFIRMA_BLOQUEIO"]);
   });
 });

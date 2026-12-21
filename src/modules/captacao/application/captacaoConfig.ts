@@ -36,6 +36,11 @@ export const CAPTACAO_ENV = {
   estoqueAlertaEmpresaId: { name: "ESTOQUE_ALERTA_EMPRESA_ID", fallback: 0, min: 0, max: 2_147_483_647 },
   /** Mensagens WhatsApp da convocação enviadas (+ em envio) por hora, por empresa: circuit breaker do worker (0 = sem teto). */
   convocacaoMaxPerHour: { name: "HEMOVIDA_CONVOCACAO_MAX_PER_HOUR", fallback: 60, min: 0, max: 100_000 },
+  /**
+   * Respostas automáticas (webhook) enviadas (+ em envio) por hora, por empresa: proteção anti-loop do worker, separada do teto da
+   * convocação (0 = sem teto). Estourado, só a fila de respostas pausa.
+   */
+  respostaMaxPerHour: { name: "HEMOVIDA_RESPOSTA_MAX_PER_HOUR", fallback: 300, min: 0, max: 100_000 },
   /** Pausa (ms) entre duas mensagens da convocação (evita rajada na instância Evolution). */
   convocacaoIntervaloMs: { name: "HEMOVIDA_CONVOCACAO_INTERVALO_MS", fallback: 2_000, min: 0, max: 60_000 },
   /** Dias sem nova convocação para o mesmo doador (cooldown). */

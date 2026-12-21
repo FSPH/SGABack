@@ -11,11 +11,13 @@ import { createListarDoadores, HEMOVIDA_TIMEZONE } from "../../application/hemov
 import { CaptacaoConvocacaoAutomaticaModel } from "../CaptacaoConvocacaoAutomatica.ts";
 import type { DoadoresSyncJobDeps } from "./doadoresSyncJob.ts";
 import { demoDoadoresFonte } from "./demoDoadoresFonte.ts";
+import { bloqueioContatoConsulta } from "./bloqueioContatoConsulta.ts";
 import { hemovidaAjustesReader } from "./hemovidaAjustes.ts";
 import { hemovidaConvocacaoRepository } from "./HemovidaConvocacaoRepository.ts";
 import { hemovidaDoadorEspelhoRepository } from "./HemovidaDoadorEspelhoRepository.ts";
 import { hemovidaDoadorSyncRepository } from "./HemovidaDoadorSyncRepository.ts";
 import { sqlServerDoadoresFonte } from "./hemovidaQuery.ts";
+import { telefoneChaveHmac } from "./telefoneChaveHmac.ts";
 
 const MIN = 60_000;
 /** Validade do lease: bem acima da rodada mais lenta (timeout da query do legado 120 s + escrita). */
@@ -72,13 +74,15 @@ export const frescorEspelho: FrescorEspelhoReader = { frescor: () => statusSync.
 /** DDD prioritário da empresa (tela); lido no contexto de tenant de quem convoca (requisição manual ou gatilho automático). */
 export const dddPrioritarioEmpresa = async (): Promise<string> => (await CaptacaoConvocacaoAutomaticaModel.get()).dddPrioritario;
 
-/** Prévia da convocação (contagem do diálogo) com os mesmos adapters do envio (inclusive a ordem por DDD prioritário, que decide quem cabe no teto). */
+/** Prévia da convocação (contagem do diálogo) com os mesmos adapters do envio (inclusive a ordem por DDD prioritário, que decide quem cabe no teto, e o bloqueio de contato). */
 export const previaConvocacao = createPreviaConvocacao({
   doadores: convocaveisReader,
   repo: hemovidaConvocacaoRepository,
   clock,
   cooldownDias: () => captacaoSetting("convocacaoCooldownDias"),
   dddPrioritario: dddPrioritarioEmpresa,
+  hasher: telefoneChaveHmac,
+  bloqueios: bloqueioContatoConsulta,
 });
 
 /** O sync só faz sentido com o legado configurado ou no modo demo. */

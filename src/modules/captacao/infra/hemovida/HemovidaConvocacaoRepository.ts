@@ -1,9 +1,14 @@
 /**
  * Persistência da convocação de doadores (Prisma + db() escopado pela empresa do contexto).
- * Ciclo do envio: PENDING -> SENDING (claim) -> SENT | PENDING (retry com backoff) | FAILED (esgotou).
- * telefone e texto são apagados ao chegar em SENT ou FAILED (LGPD); lastError guarda só um código.
+ * Ciclo do envio: PENDING -> SENDING (claim) -> SENT | PENDING (retry com backoff) | FAILED (esgotou) | CANCELED (contato bloqueado).
+ * telefone e texto são apagados ao chegar em SENT, FAILED ou CANCELED (LGPD); lastError guarda só um código.
+ * A mesma tabela guarda a convocação (tipo = CONVOCACAO) e as respostas automáticas (fatia do webhook): cooldown e teto por hora
+ * filtram pelo tipo (FilaEnvio). O SENT que abre a conversa (cruza empresas) fica em convocacaoEnvioConversaPrisma.ts.
  */
+import { Prisma } from "@prisma/client";
 import { db } from "../../../../platform/db/prisma.ts";
+import { currentEmpresaId } from "../../../../platform/tenant/tenantContext.ts";
+import type { FilaEnvio } from "../../domain/convocacaoConversa.ts";
 import { ENVIO_STATUSES, type EnvioStatus } from "../../domain/hemovidaConvocacao.ts";
 import type {
   ClaimOpts,
@@ -16,10 +21,16 @@ import type {
   NovoEnvio,
   Pagina,
 } from "../../application/hemovidaConvocacaoPorts.ts";
+import { CLEARED_CONTENT, marcarEnviadoAbrindoConversa } from "./convocacaoEnvioConversaPrisma.ts";
 
-const CLEARED_CONTENT = { telefone: null, texto: null } as const;
-/** Envios que contam para o cooldown (FAILED não chegou ao doador). */
+/** Envios que contam para o cooldown (FAILED/CANCELED não chegaram ao doador). */
 const CONTA_COOLDOWN: EnvioStatus[] = ["PENDING", "SENDING", "SENT"];
+
+/** Filtro Prisma do tipo de envio de cada fila. */
+const TIPO_DA_FILA: Record<FilaEnvio, Prisma.HemovidaConvocacaoEnvioWhereInput["tipo"]> = {
+  CONVOCACAO: "CONVOCACAO",
+  RESPOSTA: { not: "CONVOCACAO" },
+};
 
 const convocacaoSelect = {
   id: true,
@@ -63,6 +74,7 @@ export const hemovidaConvocacaoRepository: ConvocacaoRepository = {
           empresaOperadoraId: convocacao.empresaOperadoraId,
           registro: e.registro,
           telefone: e.telefone,
+          telefoneChave: e.telefoneChave,
           texto: e.texto,
         })),
       });
@@ -72,7 +84,7 @@ export const hemovidaConvocacaoRepository: ConvocacaoRepository = {
 
   async convocadosDesde(empresaId, desde) {
     const rows = await db().hemovidaConvocacaoEnvio.findMany({
-      where: { empresaOperadoraId: empresaId, createdAt: { gte: desde }, status: { in: CONTA_COOLDOWN } },
+      where: { empresaOperadoraId: empresaId, tipo: TIPO_DA_FILA.CONVOCACAO, createdAt: { gte: desde }, status: { in: CONTA_COOLDOWN } },
       select: { registro: true },
       distinct: ["registro"],
     });
@@ -121,27 +133,30 @@ export const hemovidaConvocacaoRepository: ConvocacaoRepository = {
 
   /**
    * Reivindica até `limit` envios de forma atômica (PENDING vencidos e SENDING presos com tentativas): `FOR UPDATE SKIP LOCKED` +
-   * troca para SENDING no mesmo comando => duas instâncias nunca enviam a mesma mensagem. Só a empresa informada (UPDATE e subconsulta).
+   * troca para SENDING no mesmo comando => duas instâncias nunca enviam a mesma mensagem. Só a empresa informada (UPDATE e subconsulta)
+   * e só a fila pedida (CONVOCACAO ou respostas automáticas).
    */
-  claim(empresaId, { now, staleBefore, limit, maxAttempts }: ClaimOpts) {
+  claim(empresaId, { now, staleBefore, limit, maxAttempts, fila }: ClaimOpts) {
+    const doTipo = fila === "CONVOCACAO" ? Prisma.sql`"tipo" = 'CONVOCACAO'` : Prisma.sql`"tipo" <> 'CONVOCACAO'`;
     return db().$queryRaw<EnvioReivindicado[]>`
       UPDATE "hemovida_convocacao_envio" AS e
       SET "status" = 'SENDING', "attempts" = e."attempts" + 1, "updated_at" = ${now}
       WHERE e."empresa_operadora_id" = ${empresaId} AND e."id" IN (
         SELECT "id" FROM "hemovida_convocacao_envio"
         WHERE "empresa_operadora_id" = ${empresaId}
+          AND ${doTipo}
           AND (("status" = 'PENDING' AND "next_attempt_at" <= ${now})
             OR ("status" = 'SENDING' AND "updated_at" < ${staleBefore} AND "attempts" < ${maxAttempts}))
         ORDER BY "created_at" ASC, "id" ASC
         LIMIT ${limit}
         FOR UPDATE SKIP LOCKED
       )
-      RETURNING e."id", e."registro", e."telefone", e."texto", e."attempts"`;
+      RETURNING e."id", e."registro", e."tipo", e."telefone", e."telefone_chave" AS "telefoneChave", e."texto", e."attempts"`;
   },
 
-  countSentOrSendingSince(empresaId, since) {
+  countSentOrSendingSince(empresaId, since, fila) {
     return db().hemovidaConvocacaoEnvio.count({
-      where: { empresaOperadoraId: empresaId, OR: [{ status: "SENT", sentAt: { gte: since } }, { status: "SENDING" }] },
+      where: { empresaOperadoraId: empresaId, tipo: TIPO_DA_FILA[fila], OR: [{ status: "SENT", sentAt: { gte: since } }, { status: "SENDING" }] },
     });
   },
 
@@ -153,12 +168,12 @@ export const hemovidaConvocacaoRepository: ConvocacaoRepository = {
     return count;
   },
 
-  /** Condicionais (status SENDING): só quem reivindicou finaliza. */
-  async marcarEnviado(id, now) {
-    await db().hemovidaConvocacaoEnvio.updateMany({
-      where: { id, status: "SENDING" },
-      data: { status: "SENT", sentAt: now, lastError: null, ...CLEARED_CONTENT, updatedAt: now },
-    });
+  /**
+   * Condicionais (status SENDING): só quem reivindicou finaliza. O SENT abre a conversa (substituindo a aberta do mesmo telefone em
+   * qualquer empresa) na mesma transação; a empresa é a do contexto do worker, explícita no filtro.
+   */
+  marcarEnviado(id, now) {
+    return marcarEnviadoAbrindoConversa(currentEmpresaId(), id, now);
   },
 
   async marcarRetry(id, nextAttemptAt, erro, now) {
@@ -172,6 +187,13 @@ export const hemovidaConvocacaoRepository: ConvocacaoRepository = {
     await db().hemovidaConvocacaoEnvio.updateMany({
       where: { id, status: "SENDING" },
       data: { status: "FAILED", lastError: erro, ...CLEARED_CONTENT, updatedAt: now },
+    });
+  },
+
+  async marcarCancelado(id, erro, now) {
+    await db().hemovidaConvocacaoEnvio.updateMany({
+      where: { id, status: "SENDING" },
+      data: { status: "CANCELED", lastError: erro, ...CLEARED_CONTENT, updatedAt: now },
     });
   },
 };

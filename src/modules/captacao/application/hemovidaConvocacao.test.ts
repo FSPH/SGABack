@@ -4,6 +4,7 @@ import { TEMPLATE_CONVOCACAO, type DoadorConvocavel } from "../domain/hemovidaCo
 import { CaptacaoError } from "./captacaoErrors.ts";
 import { createConvocar, createPreviaConvocacao, type ConvocarDeps } from "./hemovidaConvocacao.ts";
 import type { ConvocacaoRepository } from "./hemovidaConvocacaoPorts.ts";
+import { fakeHasher } from "../../../test/convocacaoRespostaFakes.ts";
 
 const NOW = new Date("2026-12-17T12:00:00.000Z");
 const DAY = 86_400_000;
@@ -41,11 +42,14 @@ let repo: ReturnType<typeof fakeRepo>;
 let deps: ConvocarDeps;
 let estoque: EstoqueSanguineoRow[];
 let doadores: DoadorConvocavel[];
+/** Chaves no bloqueio global (o fakeHasher gera `k:<digitos>` e, da rotação, `old:<digitos>`). */
+let bloqueadas: Set<string>;
 
 beforeEach(() => {
   repo = fakeRepo();
   estoque = [linha("A", "POS", "Crítico", 4), linha("O", "NEG", "Ideal", 40)];
   doadores = [doador("1"), doador("2", { tipoSanguineo: "O-", nome: "BRUNO LIMA" }), doador("3", { tipoSanguineo: "B+" })];
+  bloqueadas = new Set();
   deps = {
     estoque: { ler: vi.fn(async () => estoque) },
     doadores: { listar: vi.fn(async () => doadores) },
@@ -56,6 +60,8 @@ beforeEach(() => {
     espelho: { frescor: vi.fn(async () => ({ bloqueio: null })) },
     whatsappHabilitado: () => true,
     demo: () => false,
+    hasher: fakeHasher,
+    bloqueios: { bloqueadas: vi.fn(async (chaves: readonly string[]) => new Set(chaves.filter((c) => bloqueadas.has(c)))) },
   };
   vi.spyOn(console, "error").mockImplementation(() => {});
 });
@@ -332,12 +338,12 @@ describe("createPreviaConvocacao (contagem do diálogo = mesma seleção do envi
     expect(repo.convocadosDesde).toHaveBeenCalledWith(5, new Date(NOW.getTime() - 7 * DAY));
     expect(p.tiposCompativeis).toEqual(["A+", "A-", "O+", "O-"]);
     expect(p.porTipo).toEqual([
-      { tipoSanguineo: "A+", aptos: 2, semWhatsapp: 1, emCooldown: 0, elegiveis: 1 },
-      { tipoSanguineo: "A-", aptos: 0, semWhatsapp: 0, emCooldown: 0, elegiveis: 0 },
-      { tipoSanguineo: "O+", aptos: 0, semWhatsapp: 0, emCooldown: 0, elegiveis: 0 },
-      { tipoSanguineo: "O-", aptos: 2, semWhatsapp: 0, emCooldown: 1, elegiveis: 1 },
+      { tipoSanguineo: "A+", aptos: 2, semWhatsapp: 1, bloqueados: 0, emCooldown: 0, elegiveis: 1 },
+      { tipoSanguineo: "A-", aptos: 0, semWhatsapp: 0, bloqueados: 0, emCooldown: 0, elegiveis: 0 },
+      { tipoSanguineo: "O+", aptos: 0, semWhatsapp: 0, bloqueados: 0, emCooldown: 0, elegiveis: 0 },
+      { tipoSanguineo: "O-", aptos: 2, semWhatsapp: 0, bloqueados: 0, emCooldown: 1, elegiveis: 1 },
     ]);
-    expect(p.total).toEqual({ tipoSanguineo: "A+", aptos: 4, semWhatsapp: 1, emCooldown: 1, elegiveis: 2, limite: 0 });
+    expect(p.total).toEqual({ tipoSanguineo: "A+", aptos: 4, semWhatsapp: 1, bloqueados: 0, emCooldown: 1, elegiveis: 2, limite: 0 });
     expect(repo.criarLote).not.toHaveBeenCalled();
   });
 
@@ -390,5 +396,75 @@ describe("DDD prioritário (mesma seleção no envio real e na prévia)", () => 
     const comDdd = await createPreviaConvocacao(deps)({ empresaId: 5, tipoSanguineo: "A+" });
     expect([elegiveis(comDdd, "O+"), elegiveis(comDdd, "O-")]).toEqual([0, 1]);
     expect(comDdd.total).toMatchObject({ elegiveis: 500, limite: 1 });
+  });
+});
+
+describe("bloqueio de contato (chave HMAC do telefone) na seleção, no envio e na prévia", () => {
+  const TEL_1 = "5579999990001";
+  const TEL_2 = "5579999990002";
+
+  beforeEach(() => {
+    doadores = [doador("1", { whatsapp: TEL_1 }), doador("2", { whatsapp: TEL_2, tipoSanguineo: "O-" }), doador("3", { whatsapp: "" })];
+  });
+
+  it("convocar: cada envio grava a chave HMAC ATUAL do telefone (telefoneChave), calculada pelo mesmo hasher do webhook", async () => {
+    await createConvocar(deps)(input({ registros: ["1", "2"] }));
+    const envios = repo.criarLote.mock.calls[0][1];
+    expect(envios).toEqual([
+      expect.objectContaining({ registro: "1", telefone: TEL_1, telefoneChave: `k:${TEL_1}` }),
+      expect.objectContaining({ registro: "2", telefone: TEL_2, telefoneChave: `k:${TEL_2}` }),
+    ]);
+  });
+
+  it("convocar: candidato com telefone bloqueado sai como BLOQUEADO (uma consulta em lote com as chaves atual + anterior)", async () => {
+    bloqueadas = new Set([`old:${TEL_2}`]); // bloqueado antes da rotação da chave HMAC
+    const r = await createConvocar(deps)(input({ registros: ["1", "2"] }));
+    expect(r).toMatchObject({ totalDestinatarios: 1, ignoradosPorMotivo: { BLOQUEADO: 1 } });
+    expect(repo.criarLote.mock.calls[0][1].map((e: { registro: string }) => e.registro)).toEqual(["1"]);
+    expect(deps.bloqueios.bloqueadas).toHaveBeenCalledTimes(1);
+    expect([...vi.mocked(deps.bloqueios.bloqueadas).mock.calls[0][0]].sort()).toEqual([`k:${TEL_1}`, `k:${TEL_2}`, `old:${TEL_1}`, `old:${TEL_2}`]);
+  });
+
+  it("convocar: todos bloqueados => 422 SEM_DESTINATARIOS (BLOQUEADO), nada gravado", async () => {
+    bloqueadas = new Set([`k:${TEL_1}`, `k:${TEL_2}`]);
+    const e = await erro(createConvocar(deps)(input({ modo: "TODOS", registros: undefined })));
+    expect([e.status, e.code]).toEqual([422, "SEM_DESTINATARIOS"]);
+    expect(e.extra).toEqual({ ignorados: 3, ignoradosPorMotivo: { BLOQUEADO: 2, SEM_WHATSAPP: 1 } });
+    expect(repo.criarLote).not.toHaveBeenCalled();
+  });
+
+  it("dois doadores com o MESMO telefone: o bloqueio vale para os dois registros", async () => {
+    doadores = [doador("1", { whatsapp: TEL_1 }), doador("9", { whatsapp: TEL_1 })];
+    bloqueadas = new Set([`k:${TEL_1}`]);
+    const e = await erro(createConvocar(deps)(input({ registros: ["1", "9"] })));
+    expect(e.extra).toEqual({ ignorados: 2, ignoradosPorMotivo: { BLOQUEADO: 2 } });
+  });
+
+  it("sem a chave HMAC configurada: sem consulta de bloqueio e envio sem telefoneChave (não há bloqueio possível sem ela)", async () => {
+    deps.hasher = { ...fakeHasher, configurado: () => false, calcularChave: () => { throw new Error("não deveria calcular"); } };
+    await createConvocar(deps)(input({ registros: ["1", "2"] }));
+    expect(deps.bloqueios.bloqueadas).not.toHaveBeenCalled();
+    expect(repo.criarLote.mock.calls[0][1].map((e: { telefoneChave: string | null }) => e.telefoneChave)).toEqual([null, null]);
+  });
+
+  it("nenhum candidato com WhatsApp: não consulta o bloqueio", async () => {
+    doadores = [doador("3", { whatsapp: "" })];
+    await erro(createConvocar(deps)(input({ registros: ["3"] })));
+    expect(deps.bloqueios.bloqueadas).not.toHaveBeenCalled();
+  });
+
+  it("prévia: conta bloqueados por tipo e no total (depois de sem WhatsApp, antes do cooldown) e eles não são elegíveis", async () => {
+    doadores = [
+      doador("1", { whatsapp: TEL_1 }),
+      doador("2", { whatsapp: TEL_2, tipoSanguineo: "O-" }),
+      doador("3", { whatsapp: "" }),
+      doador("4", { whatsapp: "5579999990004" }),
+    ];
+    bloqueadas = new Set([`k:${TEL_1}`, `k:${TEL_2}`]);
+    repo.convocadosDesde.mockResolvedValue(new Set(["2"])); // bloqueado E em cooldown: conta só como bloqueado
+    const p = await createPreviaConvocacao(deps)({ empresaId: 5, tipoSanguineo: "A+" });
+    expect(p.porTipo.find((t) => t.tipoSanguineo === "A+")).toEqual({ tipoSanguineo: "A+", aptos: 3, semWhatsapp: 1, bloqueados: 1, emCooldown: 0, elegiveis: 1 });
+    expect(p.porTipo.find((t) => t.tipoSanguineo === "O-")).toEqual({ tipoSanguineo: "O-", aptos: 1, semWhatsapp: 0, bloqueados: 1, emCooldown: 0, elegiveis: 0 });
+    expect(p.total).toMatchObject({ aptos: 4, semWhatsapp: 1, bloqueados: 2, emCooldown: 0, elegiveis: 1 });
   });
 });

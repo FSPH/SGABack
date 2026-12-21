@@ -4,6 +4,9 @@
  * Nunca aceita telefone do cliente: o destinatário é resolvido pelo `registro` contra os doadores DA EMPRESA do token.
  * Os doadores vêm do ESPELHO (Postgres): sem sync com sucesso (ou com defasagem acima do teto) a convocação responde 503.
  * A prévia (contagem do diálogo) usa a MESMA seleção do envio real (`selecionarParaConvocacao`): a contagem e o envio não divergem.
+ * Bloqueio de contato: o telefone de cada doador vira a chave HMAC (TelefoneChaveHasher, atual + anterior da rotação) e quem está no
+ * bloqueio global sai como BLOQUEADO; cada envio grava a chave (telefoneChave) para o worker rechecar o bloqueio e abrir a conversa.
+ * Sem a chave HMAC configurada não há bloqueio possível (o webhook que bloqueia também exige a chave): a seleção segue sem ele.
  */
 import { safeErrorCode } from "../../../platform/http/logRedact.ts";
 import { agregarPorTipo, parseSituacao } from "../domain/estoque.ts";
@@ -20,6 +23,7 @@ import {
   type Selecao,
 } from "../domain/hemovidaConvocacao.ts";
 import { CaptacaoError } from "./captacaoErrors.ts";
+import type { ConsultaBloqueioContato, TelefoneChaveHasher } from "./convocacaoConversaPorts.ts";
 import type {
   Clock,
   ConvocacaoRepository,
@@ -40,6 +44,9 @@ export type SelecaoDeps = {
   cooldownDias: () => number;
   /** DDD que vai na frente da fila (vazio = sem prioridade). */
   dddPrioritario?: () => string | Promise<string>;
+  /** Chave HMAC do telefone (bloqueio/conversa). */
+  hasher: TelefoneChaveHasher;
+  bloqueios: ConsultaBloqueioContato;
 };
 
 export type ConvocarDeps = SelecaoDeps & {
@@ -81,11 +88,38 @@ async function exigirEspelhoFresco(espelho: FrescorEspelhoReader): Promise<void>
 
 type PedidoSelecao = { empresaId: number; tipoSanguineo: string; modo: ConvocacaoModo; registros?: readonly string[] };
 
-/** Fonte única da seleção: lê o recorte do espelho + cooldown e aplica a regra do domínio (envio real e prévia). */
+/** Registros cujo telefone (qualquer chave de busca: atual ou anterior da rotação) está no bloqueio global. Uma consulta em lote. */
+async function registrosBloqueados(deps: Pick<SelecaoDeps, "hasher" | "bloqueios">, doadores: readonly DoadorConvocavel[]): Promise<Set<string>> {
+  if (!deps.hasher.configurado()) return new Set();
+  const registrosPorChave = new Map<string, string[]>();
+  for (const d of doadores) {
+    if (!d.whatsapp) continue;
+    for (const chave of deps.hasher.chavesBusca(d.whatsapp)) {
+      const registros = registrosPorChave.get(chave);
+      if (registros) registros.push(d.registro);
+      else registrosPorChave.set(chave, [d.registro]);
+    }
+  }
+  if (registrosPorChave.size === 0) return new Set();
+  const bloqueadas = await deps.bloqueios.bloqueadas([...registrosPorChave.keys()]);
+  return new Set([...bloqueadas].flatMap((chave) => registrosPorChave.get(chave) ?? []));
+}
+
+/** Chave HMAC (atual) gravada no envio; null sem a chave HMAC configurada ou se o número não normaliza. */
+function chaveDoEnvio(hasher: TelefoneChaveHasher, telefone: string): string | null {
+  return hasher.configurado() ? (hasher.calcularChave(telefone)?.chave ?? null) : null;
+}
+
+/** Fonte única da seleção: lê o recorte do espelho + cooldown + bloqueio e aplica a regra do domínio (envio real e prévia). */
 export async function selecionarParaConvocacao(
   deps: SelecaoDeps,
   pedido: PedidoSelecao,
-): Promise<{ doadores: DoadorConvocavel[]; recentes: ReadonlySet<string>; selecao: Selecao<DoadorConvocavel> }> {
+): Promise<{
+  doadores: DoadorConvocavel[];
+  recentes: ReadonlySet<string>;
+  bloqueados: ReadonlySet<string>;
+  selecao: Selecao<DoadorConvocavel>;
+}> {
   const todos = pedido.modo === "TODOS";
   const agora = deps.clock.now();
   const [doadores, recentes, dddPrioritario] = await Promise.all([
@@ -96,14 +130,17 @@ export async function selecionarParaConvocacao(
     deps.repo.convocadosDesde(pedido.empresaId, new Date(agora.getTime() - deps.cooldownDias() * DAY_MS)),
     deps.dddPrioritario?.() ?? "",
   ]);
+  // O telefone já vem ajustado pela empresa (listarDoadores): a chave é a do número que receberia a mensagem.
+  const bloqueados = await registrosBloqueados(deps, doadores);
   const selecao = selecionarDestinatarios(doadores, {
     tipo: pedido.tipoSanguineo,
     todos,
     registros: pedido.registros,
     convocadosRecente: recentes,
+    bloqueados,
     dddPrioritario,
   });
-  return { doadores, recentes, selecao };
+  return { doadores, recentes, bloqueados, selecao };
 }
 
 export function createConvocar(deps: ConvocarDeps): (input: ConvocarInput) => Promise<ConvocarResult> {
@@ -153,6 +190,7 @@ export function createConvocar(deps: ConvocarDeps): (input: ConvocarInput) => Pr
         registro: d.registro,
         telefone: d.whatsapp,
         texto: montarMensagem(d.nome, input.tipoSanguineo, hemocentro),
+        telefoneChave: chaveDoEnvio(deps.hasher, d.whatsapp),
       })),
     );
     return {
@@ -164,7 +202,15 @@ export function createConvocar(deps: ConvocarDeps): (input: ConvocarInput) => Pr
   };
 }
 
-export type PreviaTipo = { tipoSanguineo: string; aptos: number; semWhatsapp: number; emCooldown: number; elegiveis: number };
+export type PreviaTipo = {
+  tipoSanguineo: string;
+  aptos: number;
+  semWhatsapp: number;
+  /** Contato no bloqueio global (pediu para parar); mesma precedência da seleção: depois de sem WhatsApp, antes do cooldown. */
+  bloqueados: number;
+  emCooldown: number;
+  elegiveis: number;
+};
 
 export type PreviaConvocacao = {
   tipoSanguineo: string;
@@ -177,20 +223,21 @@ export type PreviaConvocacao = {
 
 /**
  * Prévia da convocação no modo TODOS (contagem do diálogo numa chamada): aptos (intervalo cumprido) por tipo compatível, quantos
- * estão sem WhatsApp, em cooldown e quantos seriam chamados. Mesma seleção do envio real; não grava nada nem exige WhatsApp.
+ * estão sem WhatsApp, bloqueados, em cooldown e quantos seriam chamados. Mesma seleção do envio real; não grava nada nem exige WhatsApp.
  */
 export function createPreviaConvocacao(deps: SelecaoDeps): (input: { empresaId: number; tipoSanguineo: string }) => Promise<PreviaConvocacao> {
   return async function previa(input) {
     const tipos = tiposCompativeis(input.tipoSanguineo);
-    const { doadores, recentes, selecao } = await selecionarParaConvocacao(deps, { ...input, modo: "TODOS" });
+    const { doadores, recentes, bloqueados, selecao } = await selecionarParaConvocacao(deps, { ...input, modo: "TODOS" });
     const porTipo = new Map<string, PreviaTipo>(
-      tipos.map((t) => [t, { tipoSanguineo: t, aptos: 0, semWhatsapp: 0, emCooldown: 0, elegiveis: 0 }]),
+      tipos.map((t) => [t, { tipoSanguineo: t, aptos: 0, semWhatsapp: 0, bloqueados: 0, emCooldown: 0, elegiveis: 0 }]),
     );
     for (const d of doadores) {
       const item = porTipo.get(d.tipoSanguineo);
       if (!item || d.situacao !== SITUACAO_APTA) continue;
       item.aptos++;
       if (!d.whatsapp) item.semWhatsapp++;
+      else if (bloqueados.has(d.registro)) item.bloqueados++;
       else if (recentes.has(d.registro)) item.emCooldown++;
     }
     for (const d of selecao.destinatarios) {
@@ -198,7 +245,7 @@ export function createPreviaConvocacao(deps: SelecaoDeps): (input: { empresaId: 
       if (item) item.elegiveis++;
     }
     const itens = [...porTipo.values()];
-    const soma = (k: "aptos" | "semWhatsapp" | "emCooldown" | "elegiveis") => itens.reduce((acc, i) => acc + i[k], 0);
+    const soma = (k: "aptos" | "semWhatsapp" | "bloqueados" | "emCooldown" | "elegiveis") => itens.reduce((acc, i) => acc + i[k], 0);
     return {
       tipoSanguineo: input.tipoSanguineo,
       tiposCompativeis: tipos,
@@ -207,6 +254,7 @@ export function createPreviaConvocacao(deps: SelecaoDeps): (input: { empresaId: 
         tipoSanguineo: input.tipoSanguineo,
         aptos: soma("aptos"),
         semWhatsapp: soma("semWhatsapp"),
+        bloqueados: soma("bloqueados"),
         emCooldown: soma("emCooldown"),
         elegiveis: soma("elegiveis"),
         limite: selecao.ignorados.LIMITE ?? 0,

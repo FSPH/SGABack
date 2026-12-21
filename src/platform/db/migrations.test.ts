@@ -712,7 +712,8 @@ describe("20261221000001_hemovida_convocacao", () => {
     expect(list("hemovida_convocacao_tipo_sanguineo_check")).toEqual([...BLOOD_TYPES]);
     expect(list("hemovida_convocacao_situacao_estoque_check")).toEqual([...CONVOCACAO_SITUACOES]);
     expect(list("hemovida_convocacao_modo_check")).toEqual([...CONVOCACAO_MODOS]);
-    expect(list("hemovida_convocacao_envio_status_check")).toEqual([...ENVIO_STATUSES]);
+    // Migration original (antes do CANCELED, que veio com a conversa: 20261225000001).
+    expect(list("hemovida_convocacao_envio_status_check")).toEqual(ENVIO_STATUSES.filter((st) => st !== "CANCELED"));
   });
 
   it("FKs: envio em CASCADE com a convocação; usuário SET NULL; empresa RESTRICT", () => {
@@ -978,7 +979,7 @@ describe("20261225000001_hemovida_convocacao_conversa", () => {
     expect(list("hemovida_bloqueio_contato_motivo_check")).toEqual([...MOTIVOS_BLOQUEIO]);
     expect(list("hemovida_whatsapp_inbox_resultado_check")).toEqual([...RESULTADOS_INBOX]);
     expect(list("hemovida_convocacao_envio_tipo_check")).toEqual([...TIPOS_ENVIO]);
-    expect(list("hemovida_convocacao_envio_status_check")).toEqual([...ENVIO_STATUSES, "CANCELED"]);
+    expect(list("hemovida_convocacao_envio_status_check")).toEqual([...ENVIO_STATUSES]);
     // permanência só quando RECUSADA (com IS NOT NULL: NULL IN (...) passaria no CHECK)
     expect(code).toMatch(/"estado" = 'RECUSADA' AND "permanencia" IS NOT NULL AND "permanencia" IN/);
     expect(code).toMatch(/OR \("estado" <> 'RECUSADA' AND "permanencia" IS NULL\)/);

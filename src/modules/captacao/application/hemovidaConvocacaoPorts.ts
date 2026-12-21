@@ -2,6 +2,7 @@
  * Portas da convocação de doadores por WhatsApp (adapters em infra/hemovida, composição em index.ts / controller).
  * Estoque e relógio reusam as portas do alerta de estoque.
  */
+import type { FilaEnvio, TipoEnvio } from "../domain/convocacaoConversa.ts";
 import type { ConvocacaoModo, ConvocacaoSituacao, DoadorConvocavel, EnvioStatus } from "../domain/hemovidaConvocacao.ts";
 
 import type { EstoqueSanguineoRow } from "../domain/estoque.ts";
@@ -23,14 +24,19 @@ export type NovaConvocacao = {
   criadoPorUserId: number | null;
 };
 
-/** Um envio da fila: telefone e texto (com o primeiro nome) só vivem até SENT/FAILED. */
-export type NovoEnvio = { registro: string; telefone: string; texto: string };
+/**
+ * Um envio de CONVOCACAO da fila: telefone e texto (com o primeiro nome) só vivem até SENT/FAILED/CANCELED. `telefoneChave` (HMAC do
+ * telefone, ver TelefoneChaveHasher) fica depois do envio: liga o envio ao bloqueio e à conversa; null sem a chave HMAC configurada.
+ */
+export type NovoEnvio = { registro: string; telefone: string; texto: string; telefoneChave: string | null };
 
 /** Linha reivindicada pelo worker (status já SENDING, attempts já incrementado). */
 export type EnvioReivindicado = {
   id: number;
   registro: string;
+  tipo: TipoEnvio;
   telefone: string | null;
+  telefoneChave: string | null;
   texto: string | null;
   attempts: number;
 };
@@ -63,22 +69,30 @@ export type ConvocacaoDetalhe = ConvocacaoResumo & { template: string; envios: E
 
 export type Pagina<T> = { data: T[]; total: number; page: number; pageSize: number; totalPages: number };
 
-export type ClaimOpts = { now: Date; staleBefore: Date; limit: number; maxAttempts: number };
+/** `fila`: CONVOCACAO (tipo = CONVOCACAO) ou RESPOSTA (respostas automáticas, tipo <> CONVOCACAO). */
+export type ClaimOpts = { now: Date; staleBefore: Date; limit: number; maxAttempts: number; fila: FilaEnvio };
 
 export interface ConvocacaoRepository {
   /** Grava a convocação e os envios PENDING numa única transação. */
   criarLote(convocacao: NovaConvocacao, envios: readonly NovoEnvio[]): Promise<{ id: number }>;
-  /** Registros com envio não falho desde `desde` (cooldown). */
+  /** Registros com envio de CONVOCACAO não falho desde `desde` (cooldown; respostas automáticas não contam). */
   convocadosDesde(empresaId: number, desde: Date): Promise<Set<string>>;
   listar(empresaId: number, page: number, pageSize: number): Promise<Pagina<ConvocacaoResumo>>;
   detalhe(id: number, empresaId: number): Promise<ConvocacaoDetalhe | null>;
   // ── Worker ──
   claim(empresaId: number, opts: ClaimOpts): Promise<EnvioReivindicado[]>;
-  countSentOrSendingSince(empresaId: number, since: Date): Promise<number>;
+  /** Enviados desde `since` + em envio, só da fila informada (cada fila tem o seu teto por hora). */
+  countSentOrSendingSince(empresaId: number, since: Date, fila: FilaEnvio): Promise<number>;
   failExhaustedStale(empresaId: number, staleBefore: Date, maxAttempts: number, now: Date): Promise<number>;
+  /**
+   * SENT (apaga telefone/texto). Envio de CONVOCACAO com telefoneChave: na MESMA transação substitui (SUBSTITUIDA) a conversa aberta do
+   * mesmo telefone, de qualquer empresa, e abre a conversa nova (AGUARDANDO_RESPOSTA) ligada ao envio.
+   */
   marcarEnviado(id: number, now: Date): Promise<void>;
   marcarRetry(id: number, nextAttemptAt: Date, erro: string, now: Date): Promise<void>;
   marcarFalha(id: number, erro: string, now: Date): Promise<void>;
+  /** CANCELED sem envio (contato bloqueado entre o enfileiramento e o envio); apaga telefone/texto. */
+  marcarCancelado(id: number, erro: string, now: Date): Promise<void>;
 }
 
 /**

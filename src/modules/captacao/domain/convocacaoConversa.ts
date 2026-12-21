@@ -37,6 +37,46 @@ export type TipoResposta = (typeof TIPOS_RESPOSTA)[number];
 export const TIPOS_ENVIO = ["CONVOCACAO", ...TIPOS_RESPOSTA] as const;
 export type TipoEnvio = (typeof TIPOS_ENVIO)[number];
 
+/**
+ * Filas do worker do outbox, na ORDEM de prioridade de cada rodada: primeiro as respostas automáticas (o doador está esperando,
+ * teto anti-loop próprio) e depois a convocação (teto por hora da convocação). Cooldown e contato (hemovida_contato) só valem para
+ * a CONVOCACAO.
+ */
+export const FILAS_ENVIO = ["RESPOSTA", "CONVOCACAO"] as const;
+export type FilaEnvio = (typeof FILAS_ENVIO)[number];
+
+export function filaDoEnvio(tipo: TipoEnvio): FilaEnvio {
+  return tipo === "CONVOCACAO" ? "CONVOCACAO" : "RESPOSTA";
+}
+
+/**
+ * O envio respeita o bloqueio do contato? Todos, menos a confirmação do próprio bloqueio (CONFIRMA_BLOQUEIO é enfileirada DEPOIS
+ * de bloquear e cancelar os pendentes, e precisa chegar a quem pediu para parar).
+ */
+export function respeitaBloqueio(tipo: TipoEnvio): boolean {
+  return tipo !== "CONFIRMA_BLOQUEIO";
+}
+
+/** Prazo para o doador responder à convocação (expira_em da conversa aberta no SENT). */
+export const PRAZO_RESPOSTA_HORAS = 72;
+const HORA_MS = 60 * 60 * 1000;
+
+/** Conversa NOVA aberta quando a convocação chega ao doador (SENT): aguardando resposta por PRAZO_RESPOSTA_HORAS. */
+export function abrirConversa(agora: Date): ConversaConvocacao {
+  return {
+    estado: "AGUARDANDO_RESPOSTA",
+    permanencia: null,
+    reformulacoes: 0,
+    expiraEm: new Date(agora.getTime() + PRAZO_RESPOSTA_HORAS * HORA_MS),
+  };
+}
+
+/**
+ * Estado gravado numa conversa ABERTA do mesmo telefone quando uma convocação nova (de qualquer empresa) chega a ele: a resposta
+ * passa a valer só para a convocação mais recente (no máximo uma conversa aberta por telefone).
+ */
+export const CONVERSA_SUBSTITUIDA = { estado: "SUBSTITUIDA", permanencia: null } as const satisfies Pick<ConversaConvocacao, "estado" | "permanencia">;
+
 /** Motivos do bloqueio global de contato (hemovida_bloqueio_contato.motivo). MANUAL = feito pelo admin, fora da conversa. */
 export const MOTIVOS_BLOQUEIO = ["PARAR", "RECUSA", "MANUAL"] as const;
 export type MotivoBloqueio = (typeof MOTIVOS_BLOQUEIO)[number];
