@@ -66,6 +66,15 @@ describe.skipIf(!PG_URL)("espelho de doadores (Postgres real)", () => {
     expect(segundo).toEqual(reg("2"));
   });
 
+  it("listar: ordem estável por registro (independe da ordem de inserção/física das linhas)", async () => {
+    await repo.hemovidaDoadorEspelhoRepository.substituirTudo([reg("30"), reg("4"), reg("200"), reg("1")], T0);
+    // reescreve uma linha (vai para o fim da heap) e confere que a ordem não muda
+    await repo.hemovidaDoadorEspelhoRepository.substituirTudo([reg("30"), reg("4", { nome: "OUTRO" }), reg("200"), reg("1")], T0);
+    const ordem = (await repo.hemovidaDoadorEspelhoRepository.listar({})).map((r) => r.registro);
+    expect(ordem).toEqual(["1", "200", "30", "4"]);
+    expect((await repo.hemovidaDoadorEspelhoRepository.listar({ tipos: ["O+"] })).map((r) => r.registro)).toEqual(ordem);
+  });
+
   it("advisory lock ocupado por outra transação => EspelhoOcupadoError (sem gravar nada)", async () => {
     const { EspelhoOcupadoError } = await import("../../application/hemovidaDoadoresPorts.ts");
     let liberar!: () => void;

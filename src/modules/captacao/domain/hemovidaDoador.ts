@@ -146,10 +146,14 @@ export const QUEDA_MAXIMA = 0.5;
 
 export type MotivoAbortarSync = "ORIGEM_VAZIA" | "QUEDA_SUSPEITA";
 
-/** Guarda contra apagar o espelho por uma leitura vazia/parcial do legado (null = pode gravar). */
+/**
+ * Guarda contra apagar o espelho por uma leitura vazia/parcial do legado (null = pode gravar).
+ * Leitura vazia SEMPRE aborta, inclusive na 1ª carga: gravar SUCESSO com 0 registros preencheria `ultimoSucessoEm` e liberaria a
+ * convocação com o espelho vazio. Com o espelho vazio, qualquer carga não vazia é aceita (não há base para medir queda).
+ */
 export function avaliarNovaCarga(atual: number, novos: number, quedaMaxima = QUEDA_MAXIMA): MotivoAbortarSync | null {
-  if (atual === 0) return null;
   if (novos === 0) return "ORIGEM_VAZIA";
+  if (atual === 0) return null;
   if (novos < atual * (1 - quedaMaxima)) return "QUEDA_SUSPEITA";
   return null;
 }

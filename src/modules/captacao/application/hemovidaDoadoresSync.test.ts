@@ -107,6 +107,30 @@ describe("createSincronizarDoadores", () => {
     expect(s.deps.writer.substituirTudo).not.toHaveBeenCalled();
   });
 
+  it("1ª carga com origem vazia (espelho vazio): ABORTADO (ORIGEM_VAZIA), nunca SUCESSO com 0 (não libera a convocação)", async () => {
+    const s = setup({ linhas: [], atual: 0 });
+    expect(await s.sync.sincronizar({ origem: "AGENDADO" })).toMatchObject({ status: "ABORTADO", erroCodigo: "ORIGEM_VAZIA" });
+    expect(s.deps.writer.substituirTudo).not.toHaveBeenCalled();
+    expect(s.fins).toEqual([{ id: 7n, fim: expect.objectContaining({ status: "ABORTADO", erroCodigo: "ORIGEM_VAZIA", totalRegistros: undefined }) }]);
+  });
+
+  it("exceção na normalização: finaliza como FALHA com o código real (o lease não fica preso), sem gravar", async () => {
+    const s = setup();
+    s.deps.dddPadrao = () => {
+      throw Object.assign(new Error("ddd inválido para doador 123"), { code: "DDD_INVALIDO" });
+    };
+    const r = await createSincronizarDoadores(s.deps).sincronizar({ origem: "AGENDADO" });
+    expect(r).toMatchObject({ status: "FALHA", erroCodigo: "DDD_INVALIDO" });
+    expect(s.fins).toEqual([{ id: 7n, fim: expect.objectContaining({ status: "FALHA", erroCodigo: "DDD_INVALIDO" }) }]);
+    expect(s.deps.writer.substituirTudo).not.toHaveBeenCalled();
+    expect(vi.mocked(console.error).mock.calls.flat().join(" ")).not.toContain("doador 123");
+    // erro sem code => código genérico
+    s.deps.dddPadrao = () => {
+      throw new Error("x");
+    };
+    expect((await createSincronizarDoadores(s.deps).sincronizar({ origem: "AGENDADO" }))?.erroCodigo).toBe("NORMALIZACAO_FALHOU");
+  });
+
   it("queda suspeita (mais da metade sumiu): ABORTADO (QUEDA_SUSPEITA) sem gravar", async () => {
     const s = setup({ linhas: [origem("1"), origem("2")], atual: 10 });
     expect(await s.sync.sincronizar({ origem: "AGENDADO" })).toMatchObject({ status: "ABORTADO", erroCodigo: "QUEDA_SUSPEITA" });

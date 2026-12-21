@@ -4,6 +4,8 @@
  *    funciona com o pool do Prisma, ao contrário de lock de sessão), staging em tabela temporária (unnest em lotes), upsert por hash
  *    de conteúdo (linha igual não é reescrita) e remoção de quem não veio. Timeout explícito: o padrão do Prisma (5 s) não basta.
  *  - listar: pré-filtro em SQL (superconjunto; o filtro exato é da aplicação). Busca por ILIKE em `busca` (índice trigram se houver).
+ *    ORDER BY "registro" (PK, único): ordem determinística, então o corte pelo teto de destinatários no modo TODOS da convocação
+ *    não depende da ordem física das linhas (prévia e envio real cortam os mesmos doadores para o mesmo conteúdo).
  */
 import { createHash } from "node:crypto";
 import { Prisma } from "@prisma/client";
@@ -119,7 +121,8 @@ export const hemovidaDoadorEspelhoRepository: EspelhoWriter & EspelhoReader = {
              to_char("proxima_doacao", 'YYYY-MM-DD') AS "proximaDoacao", "telefone_original" AS "telefoneOriginal",
              "telefone_numero" AS "telefoneNumero", "telefone_formatado" AS "telefoneFormatado", "telefone_status" AS "telefoneStatus",
              "telefone_motivo" AS "telefoneMotivo", "whatsapp", "ddd", "busca"
-      FROM "hemovida_doador_espelho" ${where}`;
+      FROM "hemovida_doador_espelho" ${where}
+      ORDER BY "registro"`;
     return rows as RegistroEspelho[];
   },
 };

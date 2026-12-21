@@ -115,13 +115,17 @@ describe("derivações na leitura (hoje por parâmetro)", () => {
 });
 
 describe("avaliarNovaCarga (guarda contra origem vazia/queda suspeita)", () => {
-  it("espelho vazio aceita qualquer carga; origem vazia ou queda acima do limite aborta", () => {
-    expect(avaliarNovaCarga(0, 0)).toBeNull();
+  it("espelho vazio aceita qualquer carga não vazia; origem vazia ou queda acima do limite aborta", () => {
     expect(avaliarNovaCarga(0, 10)).toBeNull();
+    expect(avaliarNovaCarga(0, 1)).toBeNull();
     expect(avaliarNovaCarga(1000, 0)).toBe("ORIGEM_VAZIA");
     expect(avaliarNovaCarga(1000, 1000 * (1 - QUEDA_MAXIMA))).toBeNull();
     expect(avaliarNovaCarga(1000, 1000 * (1 - QUEDA_MAXIMA) - 1)).toBe("QUEDA_SUSPEITA");
     expect(avaliarNovaCarga(1000, 1500)).toBeNull();
+  });
+
+  it("1ª carga (espelho vazio) com origem vazia aborta como ORIGEM_VAZIA: não grava SUCESSO com 0 nem libera a convocação", () => {
+    expect(avaliarNovaCarga(0, 0)).toBe("ORIGEM_VAZIA");
   });
 });
 

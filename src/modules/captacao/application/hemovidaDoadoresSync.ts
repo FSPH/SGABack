@@ -73,8 +73,17 @@ export function createSincronizarDoadores(deps: SincronizarDeps) {
       return fim("FALHA", codigo);
     }
     contadores.lidosOrigem = origem.length;
-    const ddd = deps.dddPadrao();
-    const registros = deduplicarPorRegistro(origem).map((d) => paraRegistroEspelho(d, ddd));
+
+    let registros;
+    try {
+      const ddd = deps.dddPadrao();
+      registros = deduplicarPorRegistro(origem).map((d) => paraRegistroEspelho(d, ddd));
+    } catch (err) {
+      // Sem isto a rodada rejeitaria sem `finalizar`: o lease ficaria preso até vencer e o erro real viraria LEASE_EXPIRADO.
+      const codigo = safeErrorCode(err, "NORMALIZACAO_FALHOU");
+      console.error(`${LOG} falha ao normalizar a leitura do legado: ${codigo}`);
+      return fim("FALHA", codigo);
+    }
     contadores.unicos = registros.length;
 
     try {
