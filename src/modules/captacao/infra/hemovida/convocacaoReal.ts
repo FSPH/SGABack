@@ -6,19 +6,27 @@ import { isWhatsAppEnabled } from "../../../../platform/whatsapp/whatsapp.ts";
 import { captacaoSetting } from "../../application/captacaoConfig.ts";
 import { createConvocar } from "../../application/hemovidaConvocacao.ts";
 import { hemovidaConvocacaoRepository } from "./HemovidaConvocacaoRepository.ts";
+import { agendaConvocavel } from "./agendaConvocacaoPrisma.ts";
+import { bloqueioContatoConsulta } from "./bloqueioContatoConsulta.ts";
 import { hemocentroNomeReader } from "./hemocentroNome.ts";
 import { queryEstoque } from "./estoqueQuery.ts";
 import { convocaveisReader, dddPrioritarioEmpresa, frescorEspelho } from "./hemovidaDoadoresCompose.ts";
+import { convocacaoTemplateReader } from "./hemovidaMensagemTemplatePrisma.ts";
+import { telefoneChaveHmac } from "./telefoneChaveHmac.ts";
 
 export const convocarReal = createConvocar({
   estoque: { ler: (empresaId) => queryEstoque(empresaId, true) },
   doadores: convocaveisReader,
   espelho: frescorEspelho,
   hemocentro: hemocentroNomeReader,
+  templates: convocacaoTemplateReader,
+  agendas: agendaConvocavel,
   repo: hemovidaConvocacaoRepository,
   clock: { now: () => new Date() },
   cooldownDias: () => captacaoSetting("convocacaoCooldownDias"),
   dddPrioritario: dddPrioritarioEmpresa,
+  hasher: telefoneChaveHmac,
+  bloqueios: bloqueioContatoConsulta,
   whatsappHabilitado: isWhatsAppEnabled,
   demo: () => process.env.HEMOVIDA_DEMO === "1",
 });

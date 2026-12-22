@@ -112,6 +112,8 @@ import {
   type SlotBooking,
 } from "./captacaoSlots.ts";
 import { generateToken, hashToken, inviteTokenValid, isWellFormedToken, requireCaptacaoHasher, type CaptacaoHasher } from "../infra/captacaoToken.ts";
+import { marcarLinkConvocacaoUsado } from "../infra/hemovida/convocacaoLink.ts";
+import { currentEmpresaId } from "../../../platform/tenant/tenantContext.ts";
 import {
   buildManageUrl,
   renderCancellation,
@@ -992,6 +994,8 @@ function createAppointmentTx(agendaId: number, campanhaId: number | null, prepar
         ],
       },
     });
+    // Veio do link da convocação por WhatsApp: o link vira usado junto com o agendamento (rollback desfaz os dois). Opcional e silencioso.
+    if (prepared.input.convocacaoToken) await marcarLinkConvocacaoUsado(tx, currentEmpresaId(), prepared.input.convocacaoToken, now);
 
     if (pending) {
       const email = await enqueueCaptacaoEmail(

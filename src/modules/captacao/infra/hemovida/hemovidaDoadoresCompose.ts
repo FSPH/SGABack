@@ -7,15 +7,20 @@ import { createPreviaConvocacao } from "../../application/hemovidaConvocacao.ts"
 import type { DoadoresReader, FrescorEspelhoReader } from "../../application/hemovidaConvocacaoPorts.ts";
 import type { DoadoresFonte } from "../../application/hemovidaDoadoresPorts.ts";
 import { createSincronizarDoadores, createStatusSync } from "../../application/hemovidaDoadoresSync.ts";
-import { createListarDoadores, HEMOVIDA_TIMEZONE } from "../../application/hemovidaDonors.ts";
+import { createEnviarConvite, createLerDadosPrefill, createListarDoadores, HEMOVIDA_TIMEZONE } from "../../application/hemovidaDonors.ts";
 import { CaptacaoConvocacaoAutomaticaModel } from "../CaptacaoConvocacaoAutomatica.ts";
+import { getWhatsAppTransport } from "../../../../platform/whatsapp/whatsapp.ts";
 import type { DoadoresSyncJobDeps } from "./doadoresSyncJob.ts";
 import { demoDoadoresFonte } from "./demoDoadoresFonte.ts";
-import { hemovidaAjustesReader } from "./hemovidaAjustes.ts";
+import { bloqueioContatoConsulta } from "./bloqueioContatoConsulta.ts";
+import { hemovidaAjustesReader, upsertContato } from "./hemovidaAjustes.ts";
 import { hemovidaConvocacaoRepository } from "./HemovidaConvocacaoRepository.ts";
+import { hemocentroNomeReader } from "./hemocentroNome.ts";
+import { convocacaoTemplateReader } from "./hemovidaMensagemTemplatePrisma.ts";
 import { hemovidaDoadorEspelhoRepository } from "./HemovidaDoadorEspelhoRepository.ts";
 import { hemovidaDoadorSyncRepository } from "./HemovidaDoadorSyncRepository.ts";
 import { sqlServerDoadoresFonte } from "./hemovidaQuery.ts";
+import { telefoneChaveHmac } from "./telefoneChaveHmac.ts";
 
 const MIN = 60_000;
 /** Validade do lease: bem acima da rodada mais lenta (timeout da query do legado 120 s + escrita). */
@@ -39,6 +44,18 @@ export const listarDoadores = createListarDoadores({
   clock,
   timeZone: HEMOVIDA_TIMEZONE,
   dddPadrao,
+});
+
+/** Um doador para o prefill do link da convocação (mesmo espelho, ajustes e DDD padrão da lista). */
+export const lerDadosPrefill = createLerDadosPrefill({ espelho: hemovidaDoadorEspelhoRepository, ajustes: hemovidaAjustesReader, dddPadrao });
+
+/** Convite individual (painel de doadores) pela Evolution, no lugar do antigo link `wa.me` manual. */
+export const enviarConvite = createEnviarConvite({
+  prefill: lerDadosPrefill,
+  transport: getWhatsAppTransport,
+  hasher: telefoneChaveHmac,
+  bloqueios: bloqueioContatoConsulta,
+  marcarContatado: upsertContato,
 });
 
 export const sincronizarDoadores = createSincronizarDoadores({
@@ -72,13 +89,17 @@ export const frescorEspelho: FrescorEspelhoReader = { frescor: () => statusSync.
 /** DDD prioritário da empresa (tela); lido no contexto de tenant de quem convoca (requisição manual ou gatilho automático). */
 export const dddPrioritarioEmpresa = async (): Promise<string> => (await CaptacaoConvocacaoAutomaticaModel.get()).dddPrioritario;
 
-/** Prévia da convocação (contagem do diálogo) com os mesmos adapters do envio (inclusive a ordem por DDD prioritário, que decide quem cabe no teto). */
+/** Prévia da convocação (contagem do diálogo) com os mesmos adapters do envio (inclusive a ordem por DDD prioritário, que decide quem cabe no teto, e o bloqueio de contato). */
 export const previaConvocacao = createPreviaConvocacao({
   doadores: convocaveisReader,
   repo: hemovidaConvocacaoRepository,
   clock,
   cooldownDias: () => captacaoSetting("convocacaoCooldownDias"),
   dddPrioritario: dddPrioritarioEmpresa,
+  hasher: telefoneChaveHmac,
+  bloqueios: bloqueioContatoConsulta,
+  hemocentro: hemocentroNomeReader,
+  templates: convocacaoTemplateReader,
 });
 
 /** O sync só faz sentido com o legado configurado ou no modo demo. */

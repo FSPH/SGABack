@@ -6,8 +6,11 @@ import type { HemovidaDoadorDto } from "../domain/hemovida.ts";
 import { normalizarTelefone } from "../domain/telefone.ts";
 import { calcularIdade, diasParaRetorno, faixaDiasSituacao, situacaoRetorno, type RegistroEspelho } from "../domain/hemovidaDoador.ts";
 import { addDays, toLocal } from "./captacaoSlots.ts";
+import { CaptacaoError, notFound } from "./captacaoErrors.ts";
+import type { ConsultaBloqueioContato, TelefoneChaveHasher } from "./convocacaoConversaPorts.ts";
 import { filtrarDoadores, type FiltrosDoadores } from "./hemovidaDoadoresConsulta.ts";
 import type { AjustesReader, Clock, EspelhoReader, FiltroEspelho } from "./hemovidaDoadoresPorts.ts";
+import type { WhatsAppTransport } from "../../../platform/whatsapp/whatsapp.ts";
 
 /** Fuso do hemocentro (o "hoje" da situação de retorno; o SQL legado usava GETDATE() do servidor local). */
 export const HEMOVIDA_TIMEZONE = "America/Maceio";
@@ -41,6 +44,13 @@ function preFiltro(f: FiltrosDoadores, hojeKey: string, ajustados: Iterable<stri
   return out;
 }
 
+/** Telefone efetivo do doador NA EMPRESA: o ajuste manual dela (normalizado com o DDD padrão) ou o do espelho. */
+function telefoneEfetivo(r: RegistroEspelho, ajuste: string | undefined, dddPadrao: string) {
+  return ajuste
+    ? { ...normalizarTelefone(ajuste, dddPadrao), status: "manual" as const, motivo: "número corrigido manualmente" }
+    : { numero: r.telefoneNumero, formatado: r.telefoneFormatado, status: r.telefoneStatus, motivo: r.telefoneMotivo, whatsapp: r.whatsapp };
+}
+
 function montarDto(
   r: RegistroEspelho,
   ajuste: string | undefined,
@@ -48,9 +58,7 @@ function montarDto(
   hojeKey: string,
   dddPadrao: string,
 ): HemovidaDoadorDto {
-  const tel = ajuste
-    ? { ...normalizarTelefone(ajuste, dddPadrao), status: "manual" as const, motivo: "número corrigido manualmente" }
-    : { numero: r.telefoneNumero, formatado: r.telefoneFormatado, status: r.telefoneStatus, motivo: r.telefoneMotivo, whatsapp: r.whatsapp };
+  const tel = telefoneEfetivo(r, ajuste, dddPadrao);
   return {
     registro: r.registro,
     nome: r.nome,
@@ -88,3 +96,55 @@ export function createListarDoadores(deps: ListarDoadoresDeps) {
 }
 
 export type ListarDoadores = ReturnType<typeof createListarDoadores>;
+
+/** Dados do doador para pré-preencher o agendamento (link da convocação): só nome, telefone e nascimento (o espelho não tem CPF/e-mail). */
+export type DadosDoadorPrefill = { nome: string; telefone: string; dataNascimento: string | null };
+
+/**
+ * Leitura de UM doador do espelho para o prefill, com o telefone já ajustado pela empresa (a mesma regra do telefone de listarDoadores:
+ * `telefoneEfetivo`). null = o doador saiu do espelho.
+ */
+export function createLerDadosPrefill(deps: Pick<ListarDoadoresDeps, "espelho" | "ajustes" | "dddPadrao">) {
+  return async function lerDadosPrefill(empresaId: number, registro: string): Promise<DadosDoadorPrefill | null> {
+    const [[r], ajustes] = await Promise.all([deps.espelho.listar({ registros: [registro] }), deps.ajustes.ajustesTelefone(empresaId)]);
+    if (!r || r.registro !== registro) return null;
+    return { nome: r.nome, telefone: telefoneEfetivo(r, ajustes.get(registro), deps.dddPadrao()).numero, dataNascimento: r.dtNasc };
+  };
+}
+
+export type LerDadosPrefill = ReturnType<typeof createLerDadosPrefill>;
+
+export type EnviarConviteDeps = {
+  prefill: LerDadosPrefill;
+  /** `null` = envio desabilitado (sem EVOLUTION_API_URL configurada). */
+  transport: () => WhatsAppTransport | null;
+  hasher: TelefoneChaveHasher;
+  bloqueios: ConsultaBloqueioContato;
+  marcarContatado: (registro: string, empresaId: number) => Promise<void>;
+};
+
+/**
+ * Envia o convite de doação (texto já pronto, montado na tela a partir do template da empresa) pelo WhatsApp da Evolution, em vez do
+ * antigo link `wa.me` manual. Telefone sempre o do ESPELHO (nunca o que o cliente mandar); respeita o bloqueio global de contato
+ * (quem pediu para parar na convocação não recebe nenhum outro envio); marca "contatado" só depois do envio confirmado.
+ */
+export function createEnviarConvite(deps: EnviarConviteDeps) {
+  return async function enviarConvite(empresaId: number, registro: string, mensagem: string): Promise<void> {
+    const transport = deps.transport();
+    if (!transport) throw new CaptacaoError(503, "WHATSAPP_DISABLED", "Envio por WhatsApp não configurado");
+    const dados = await deps.prefill(empresaId, registro);
+    if (!dados) throw notFound("Doador não encontrado");
+    if (!dados.telefone) throw new CaptacaoError(422, "SEM_WHATSAPP", "Doador sem WhatsApp válido");
+    const chaves = deps.hasher.configurado() ? deps.hasher.chavesBusca(dados.telefone) : [];
+    if (chaves.length > 0) {
+      const bloqueadas = await deps.bloqueios.bloqueadas(chaves);
+      if (chaves.some((k) => bloqueadas.has(k))) {
+        throw new CaptacaoError(409, "CONTATO_BLOQUEADO", "O doador pediu para não ser mais contatado por WhatsApp");
+      }
+    }
+    await transport.send({ to: dados.telefone, text: mensagem });
+    await deps.marcarContatado(registro, empresaId);
+  };
+}
+
+export type EnviarConvite = ReturnType<typeof createEnviarConvite>;

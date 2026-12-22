@@ -524,6 +524,8 @@ const HAS_APPOINTMENTS = () =>
 /** Agenda legada sem agendamento mas com prova de consentimento (captacao_consent_versions, FK RESTRICT). */
 const HAS_CONSENT_PROOF = () =>
   new CaptacaoError(409, "HAS_CONSENT_PROOF", "A agenda tem prova de consentimento guardada; inative-a em vez de excluir");
+const AGENDA_EM_CONVOCACAO = () =>
+  new CaptacaoError(409, "AGENDA_EM_CONVOCACAO", "A agenda está ligada a convocações de doadores por WhatsApp; inative-a em vez de excluir");
 
 export async function deleteAgenda(id: number) {
   await requireAgenda(id);
@@ -531,9 +533,12 @@ export async function deleteAgenda(id: number) {
   try {
     await CaptacaoAgendaModel.delete(id);
   } catch (err) {
-    // sem agendamentos (checado acima): o que barra é a prova de consentimento legada (ou agendamento criado agora)
+    // sem agendamentos (checado acima): o que barra é a convocação por WhatsApp / configuração automática (FK RESTRICT), a prova de
+    // consentimento legada ou um agendamento criado agora. Qual FK foi violada é decidido pela contagem (o nome da constraint não é
+    // confiável entre driver/adapter).
     if (prismaCode(err) === "P2003") {
-      throw (await CaptacaoAgendaModel.countAppointments(id)) > 0 ? HAS_APPOINTMENTS() : HAS_CONSENT_PROOF();
+      if ((await CaptacaoAgendaModel.countAppointments(id)) > 0) throw HAS_APPOINTMENTS();
+      throw (await CaptacaoAgendaModel.countConvocacaoRefs(id)) > 0 ? AGENDA_EM_CONVOCACAO() : HAS_CONSENT_PROOF();
     }
     if (prismaCode(err) === "P2025") throw notFound(AGENDA_NOT_FOUND);
     throw err;

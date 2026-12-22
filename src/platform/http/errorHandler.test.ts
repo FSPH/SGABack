@@ -89,6 +89,28 @@ describe("errorHandler", () => {
     }
   });
 
+  it("webhooks (/api/webhooks/...): resposta genérica, log só com o nome e sem a querystring (segredo em ?token=)", async () => {
+    for (const path of ["/api/webhooks/evolution?token=segredo-xyz", "/api/webhooks/stripe?token=segredo-xyz"]) {
+      errorSpy.mockClear();
+      const res = await appThrowing(new Error("falhou para 557999998888")).request(path, { method: "POST" });
+      expect(res.status).toBe(500);
+      expect(await res.json()).toEqual({ success: false, error: "Erro interno do servidor", code: "INTERNAL_ERROR" });
+      const logged = errorSpy.mock.calls.flat().join(" ");
+      expect(logged).toContain("Error");
+      expect(logged).not.toMatch(/segredo-xyz|token=|557999998888/);
+    }
+    process.env.NODE_ENV = "development";
+    expect((await (await appThrowing(new Error("boom")).request("/api/webhooksX")).json()).error).toBe("boom");
+  });
+
+  it("ramo genérico também redige a URL (token de rota sensível que escape do SENSITIVE_PATH_RE)", async () => {
+    process.env.NODE_ENV = "development";
+    await appThrowing(new Error("boom")).request("/api/outra?busca=maria@example.com");
+    const logged = errorSpy.mock.calls.flat().join(" ");
+    expect(logged).toContain("busca=[redacted]");
+    expect(logged).not.toContain("maria@example.com");
+  });
+
   it("demais rotas mantêm o comportamento: mensagem fora de produção, genérica em produção", async () => {
     process.env.NODE_ENV = "development";
     const dev = await appThrowing(new Error("boom")).request("/api/tickets/1");

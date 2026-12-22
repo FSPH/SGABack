@@ -132,6 +132,9 @@ captacaoAdmin.get("/hemovida/estoque/criticos", readDonorsForConvocation, hemovi
  */
 captacaoAdmin.get("/hemovida/params", perm(P.AGENDAMENTOS_GERIR), hemovida.getParams);
 captacaoAdmin.patch("/hemovida/params/:id", perm(P.AGENDAMENTOS_GERIR), hemovida.patchParam);
+/** Textos de WhatsApp personalizados por empresa (hemovida_mensagem_template): leitura e UPDATE parcial. */
+captacaoAdmin.get("/hemovida/mensagens", perm(P.AGENDAMENTOS_GERIR), hemovida.getMensagemTemplate);
+captacaoAdmin.patch("/hemovida/mensagens", perm(P.AGENDAMENTOS_GERIR), hemovida.patchMensagemTemplate);
 captacaoAdmin.get("/hemovida/doadores/exportar.csv", perm(P.AGENDAMENTOS_GERIR), hemovida.exportCsv);
 /** Lista do espelho: a tela de doadores (gerir) e o passo 2 do diálogo de convocação (disparar). */
 captacaoAdmin.get("/hemovida/doadores", readDonorsForConvocation, hemovida.listDonors);
@@ -148,9 +151,12 @@ captacaoAdmin.put("/hemovida/doadores/:id/telefone", perm(P.AGENDAMENTOS_GERIR),
 captacaoAdmin.delete("/hemovida/doadores/:id/telefone", perm(P.AGENDAMENTOS_GERIR), hemovida.deletePhone);
 captacaoAdmin.post("/hemovida/doadores/:id/contato", perm(P.AGENDAMENTOS_GERIR), hemovida.markContacted);
 captacaoAdmin.delete("/hemovida/doadores/:id/contato", perm(P.AGENDAMENTOS_GERIR), hemovida.unmarkContacted);
+captacaoAdmin.post("/hemovida/doadores/:id/convite", perm(P.AGENDAMENTOS_GERIR), hemovida.enviarConvite);
 /** Convocação por WhatsApp (estoque crítico): o POST só enfileira (202), o envio é do convocacaoWorker. */
 captacaoAdmin.post("/hemovida/convocacoes", perm(P.CHAMADAS_DISPARAR), convocacoes.convocar);
 captacaoAdmin.get("/hemovida/convocacoes", perm(P.CHAMADAS_DISPARAR), convocacoes.listar);
+/** Agendas convocáveis (select do diálogo): gerir OU disparar, como as outras leituras do fluxo de convocação. ANTES de `/:id`. */
+captacaoAdmin.get("/hemovida/convocacoes/agendas", readDonorsForConvocation, convocacoes.agendas);
 captacaoAdmin.get("/hemovida/convocacoes/:id", perm(P.CHAMADAS_DISPARAR), requireNumericId, convocacoes.detalhe);
 
 export default captacaoAdmin;

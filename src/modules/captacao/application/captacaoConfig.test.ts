@@ -11,6 +11,8 @@ import {
   resetCaptacaoConfigWarnings,
   captchaProblem,
   warnCaptacaoBootConfig,
+  whatsappSecretsProblems,
+  MIN_WHATSAPP_SECRET_LENGTH,
 } from "./captacaoConfig.ts";
 
 beforeEach(() => {
@@ -31,6 +33,7 @@ describe("captacaoConfig", () => {
     expect(captacaoSetting("confirmTtlMinutes", {})).toBe(30);
     expect(captacaoSetting("emailMaxPerIpHour", {})).toBe(20);
     expect(captacaoSetting("convocacaoMaxPerHour", {})).toBe(60);
+    expect(captacaoSetting("respostaMaxPerHour", {})).toBe(300);
     expect(captacaoSetting("convocacaoIntervaloMs", {})).toBe(2000);
     expect(captacaoSetting("convocacaoCooldownDias", {})).toBe(7);
     expect(captacaoSetting("hemovidaSyncIntervaloMin", {})).toBe(15);
@@ -89,6 +92,30 @@ describe("links públicos dos e-mails (CAPTACAO_PUBLIC_BASE_URL / CONFIRM_URL)",
     const env = { NODE_ENV: "production", CAPTACAO_PUBLIC_BASE_URL: BASE, CAPTACAO_CAPTCHA_SECRET: "s", CAPTACAO_CAPTCHA_DISABLED: "true" };
     expect(warnCaptacaoBootConfig(env)).toEqual([CAPTCHA_DISABLED_IGNORED]);
     expect(console.error).toHaveBeenCalledWith(expect.stringContaining("ignorado"));
+  });
+
+  it("boot: segredos do webhook do WhatsApp definidos e curtos (< 32) avisam só pelo nome; ausentes não avisam", () => {
+    const err = vi.spyOn(console, "error").mockImplementation(() => {});
+    const ok = { NODE_ENV: "production", CAPTACAO_PUBLIC_BASE_URL: BASE, CAPTACAO_CAPTCHA_SECRET: "s" };
+    const forte = "x".repeat(MIN_WHATSAPP_SECRET_LENGTH);
+    expect(whatsappSecretsProblems({})).toEqual([]);
+    expect(whatsappSecretsProblems({ EVOLUTION_WEBHOOK_SECRET: forte, HEMOVIDA_CONTATO_HMAC_KEY: ` ${forte} `, EVOLUTION_WEBHOOK_SECRET_ANTERIOR: "  " })).toEqual([]);
+    const curtos = {
+      EVOLUTION_WEBHOOK_SECRET: "curto-secreto-1",
+      EVOLUTION_WEBHOOK_SECRET_ANTERIOR: "curto-secreto-2",
+      HEMOVIDA_CONTATO_HMAC_KEY: ` ${"y".repeat(MIN_WHATSAPP_SECRET_LENGTH - 1)} `,
+      HEMOVIDA_CONTATO_HMAC_KEY_ANTERIOR: "curto-secreto-4",
+    };
+    expect(warnCaptacaoBootConfig({ ...ok, ...curtos })).toEqual([
+      "EVOLUTION_WEBHOOK_SECRET curto (mínimo 32 caracteres)",
+      "EVOLUTION_WEBHOOK_SECRET_ANTERIOR curto (mínimo 32 caracteres)",
+      "HEMOVIDA_CONTATO_HMAC_KEY curto (mínimo 32 caracteres)",
+      "HEMOVIDA_CONTATO_HMAC_KEY_ANTERIOR curto (mínimo 32 caracteres)",
+    ]);
+    const logged = err.mock.calls.flat().join("\n");
+    expect(logged).toContain("EVOLUTION_WEBHOOK_SECRET curto");
+    for (const valor of ["curto-secreto-1", "curto-secreto-2", "yyyy", "curto-secreto-4"]) expect(logged).not.toContain(valor);
+    expect(warnCaptacaoBootConfig({ NODE_ENV: "development", ...curtos })).toEqual([]);
   });
 
   it("captchaBypassAllowed: só com opt-in true E NODE_ENV development/test", () => {

@@ -728,6 +728,9 @@ export type PublicAppointmentOptions = {
   donorEmailMode?: DonorEmailMode;
 };
 
+/** Teto do `convocacaoToken` no corpo (o token tem 43 caracteres; folga sem aceitar corpo arbitrário). */
+export const CONVOCACAO_TOKEN_MAX = 128;
+
 /**
  * POST /agendas/:slug/agendamentos. `contact_ref` (e o legado `website`) é o honeypot (humanos deixam vazio).
  * `guardianConsent` só é exigido (no service) quando o doador tem menos de 18 anos no dia do horário.
@@ -759,6 +762,11 @@ export function buildPublicAppointmentSchema(requiredFields: RequiredFields, opt
     website: z.string().max(200).optional(),
     /** Token do Cloudflare Turnstile; exigido (no service) só nos modos sem confirmação por e-mail. Nunca gravado. */
     captchaToken: z.string().max(CAPTCHA_TOKEN_MAX).optional(),
+    /**
+     * Token do link da convocação por WhatsApp (`cv`), só quando o agendamento vem desse link: marca o link como usado na mesma transação
+     * (o prefill deixa de responder). Opcional; inválido/vencido/já usado é ignorado (nunca barra o agendamento). Nunca gravado em claro.
+     */
+    convocacaoToken: z.string().max(CONVOCACAO_TOKEN_MAX).optional(),
   });
 }
 export type PublicAppointmentInput = z.infer<ReturnType<typeof buildPublicAppointmentSchema>>;

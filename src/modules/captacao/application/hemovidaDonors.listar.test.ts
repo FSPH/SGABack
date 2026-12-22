@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { paraRegistroEspelho, type RegistroEspelho } from "../domain/hemovidaDoador.ts";
 import type { FiltroEspelho } from "./hemovidaDoadoresPorts.ts";
-import { createListarDoadores, HEMOVIDA_TIMEZONE } from "./hemovidaDonors.ts";
+import { createLerDadosPrefill, createListarDoadores, HEMOVIDA_TIMEZONE } from "./hemovidaDonors.ts";
 
 // 21/12/2026 01:30 UTC = 20/12/2026 22:30 em Maceió (UTC-3): "hoje" é 2026-12-20 no fuso do hemocentro.
 const AGORA = new Date("2026-12-21T01:30:00Z");
@@ -72,5 +72,35 @@ describe("createListarDoadores (leitura do espelho)", () => {
       { proximaApos: "2026-12-27", semProxima: true },
       { registros: ["1", "2"] },
     ]);
+  });
+});
+
+describe("createLerDadosPrefill (link da convocação)", () => {
+  function setupPrefill(registros: RegistroEspelho[], ajustes = new Map<string, string>()) {
+    const filtros: Array<FiltroEspelho | undefined> = [];
+    const ajustesTelefone = vi.fn(async () => ajustes);
+    const ler = createLerDadosPrefill({
+      espelho: { contar: async () => registros.length, listar: vi.fn(async (f?: FiltroEspelho) => (filtros.push(f), registros)) },
+      ajustes: { ajustesTelefone, contatos: async () => new Map() },
+      dddPadrao: () => "79",
+    });
+    return { ler, filtros, ajustesTelefone };
+  }
+
+  it("lê só o registro pedido: nome, telefone do espelho e nascimento (sem documento/e-mail)", async () => {
+    const { ler, filtros, ajustesTelefone } = setupPrefill([reg("1")]);
+    expect(await ler(5, "1")).toEqual({ nome: "DOADOR 1", telefone: "79999887766", dataNascimento: "1990-12-21" });
+    expect(filtros).toEqual([{ registros: ["1"] }]);
+    expect(ajustesTelefone).toHaveBeenCalledWith(5);
+  });
+
+  it("telefone ajustado pela empresa vence o do legado (mesma regra da lista)", async () => {
+    const { ler } = setupPrefill([reg("2", { celular: "3214-5566" })], new Map([["2", "79 98888-7777"]]));
+    expect((await ler(5, "2"))?.telefone).toBe("79988887777");
+  });
+
+  it("doador fora do espelho => null", async () => {
+    expect(await setupPrefill([]).ler(5, "9")).toBeNull();
+    expect(await setupPrefill([reg("8")]).ler(5, "9")).toBeNull();
   });
 });

@@ -514,16 +514,19 @@ model CaptacaoAgenda {
   /// pela geração de agenda da campanha; FK RESTRICT (campanha com agenda não é excluída). Migration 20261109000001.
   campanhaId               Int?             @map("campanha_id")
 
-  campanha               CaptacaoCampanha?        @relation(fields: [campanhaId], references: [id], onDelete: Restrict)
+  campanha               CaptacaoCampanha?              @relation(fields: [campanhaId], references: [id], onDelete: Restrict)
   /// RESTRICT: unidade/serviço com agenda de captação não é excluído.
-  unit                   Unit                     @relation(fields: [unitId], references: [id], onDelete: Restrict)
-  service                Service                  @relation(fields: [serviceId], references: [id], onDelete: Restrict)
-  publishedQuestionnaire CaptacaoQuestionario?    @relation("CaptacaoAgendaPublishedQuestionnaire", fields: [publishedQuestionnaireId], references: [id], onDelete: SetNull)
-  questionarios          CaptacaoQuestionario[]   @relation("CaptacaoAgendaQuestionarios")
+  unit                   Unit                           @relation(fields: [unitId], references: [id], onDelete: Restrict)
+  service                Service                        @relation(fields: [serviceId], references: [id], onDelete: Restrict)
+  publishedQuestionnaire CaptacaoQuestionario?          @relation("CaptacaoAgendaPublishedQuestionnaire", fields: [publishedQuestionnaireId], references: [id], onDelete: SetNull)
+  questionarios          CaptacaoQuestionario[]         @relation("CaptacaoAgendaQuestionarios")
   regras                 CaptacaoAgendaRegra[]
   bloqueios              CaptacaoBloqueio[]
   agendamentos           CaptacaoAgendamento[]
   consentVersions        CaptacaoConsentVersion[]
+  /// Convocações de doadores por WhatsApp que levam o link desta agenda (RESTRICT: agenda com convocação não é excluída). Migrations 20261225000001 e 20261226000001.
+  hemovidaConvocacoes    HemovidaConvocacao[]
+  convocacaoAutoConfigs  CaptacaoConvocacaoAutoConfig[]
 
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
@@ -1355,10 +1358,15 @@ model CaptacaoConvocacaoAutoConfig {
   enabled            Boolean          @default(false)
   /// DDD (2 dígitos) que vai na frente da fila; "" = sem prioridade.
   dddPrioritario     String           @default("79") @map("ddd_prioritario")
+  /// Agenda cujo link vai na resposta SIM. Nullable no banco (linhas antigas); a configuração LIGADA exige (aplicação). RESTRICT: agenda
+  /// configurada não é excluída (409 AGENDA_EM_CONVOCACAO; migration 20261226000001).
+  agendaId           Int?             @map("agenda_id")
+  agenda             CaptacaoAgenda?  @relation(fields: [agendaId], references: [id], onDelete: Restrict, map: "captacao_conv_auto_config_agenda_id_fkey")
   updatedAt          DateTime         @default(now()) @map("updated_at") @db.Timestamptz(3)
   updatedBy          Int?             @map("updated_by")
 
   @@unique([empresaOperadoraId], map: "captacao_conv_auto_config_empresa_key")
+  @@index([agendaId], map: "captacao_conv_auto_config_agenda_id_idx")
   @@map("captacao_convocacao_auto_config")
 }
 
@@ -1419,49 +1427,51 @@ model EmpresaOperadora {
   createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt      DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  units                         Unit[]
-  totems                        Totem[]
-  services                      Service[]
-  rooms                         Room[]
-  workflows                     Workflow[]
-  tickets                       Ticket[]
-  ticketEvents                  TicketEvent[]
-  displaySettings               DisplaySettings[]
-  priorityTypes                 PriorityType[]
-  systemSettings                SystemSetting[]
-  operatorDirectory             OperatorDirectory[]
-  captacaoAgendas               CaptacaoAgenda[]
-  captacaoCampanhas             CaptacaoCampanha[]
-  captacaoTiposAcao             CaptacaoTipoAcao[]
-  captacaoParceiros             CaptacaoParceiro[]
-  captacaoAgendamentos          CaptacaoAgendamento[]
-  captacaoGlobalConsentVersions CaptacaoGlobalConsentVersion[]
-  captacaoGlobalConsentHeads    CaptacaoGlobalConsentHead[]
-  captacaoAuditLogs             CaptacaoAuditLog[]
-  captacaoEmailOutbox           CaptacaoEmailOutbox[]
-  captacaoEmailQuota            CaptacaoEmailQuota[]
-  captacaoDoadores              CaptacaoDoador[]
-  captacaoDoadorCodigos         CaptacaoDoadorCodigo[]
-  captacaoPaginasAgendamento    CaptacaoPaginaAgendamento[]
-  captacaoNotificacaoConfigs    CaptacaoNotificacaoConfig[]
-  captacaoNotificacaoDestinatarios CaptacaoNotificacaoDestinatario[]
-  captacaoNotificacaoOutbox     CaptacaoNotificacaoOutbox[]
+  units                                    Unit[]
+  totems                                   Totem[]
+  services                                 Service[]
+  rooms                                    Room[]
+  workflows                                Workflow[]
+  tickets                                  Ticket[]
+  ticketEvents                             TicketEvent[]
+  displaySettings                          DisplaySettings[]
+  priorityTypes                            PriorityType[]
+  systemSettings                           SystemSetting[]
+  operatorDirectory                        OperatorDirectory[]
+  captacaoAgendas                          CaptacaoAgenda[]
+  captacaoCampanhas                        CaptacaoCampanha[]
+  captacaoTiposAcao                        CaptacaoTipoAcao[]
+  captacaoParceiros                        CaptacaoParceiro[]
+  captacaoAgendamentos                     CaptacaoAgendamento[]
+  captacaoGlobalConsentVersions            CaptacaoGlobalConsentVersion[]
+  captacaoGlobalConsentHeads               CaptacaoGlobalConsentHead[]
+  captacaoAuditLogs                        CaptacaoAuditLog[]
+  captacaoEmailOutbox                      CaptacaoEmailOutbox[]
+  captacaoEmailQuota                       CaptacaoEmailQuota[]
+  captacaoDoadores                         CaptacaoDoador[]
+  captacaoDoadorCodigos                    CaptacaoDoadorCodigo[]
+  captacaoPaginasAgendamento               CaptacaoPaginaAgendamento[]
+  captacaoNotificacaoConfigs               CaptacaoNotificacaoConfig[]
+  captacaoNotificacaoDestinatarios         CaptacaoNotificacaoDestinatario[]
+  captacaoNotificacaoOutbox                CaptacaoNotificacaoOutbox[]
   captacaoNotificacaoWhatsappConfigs       CaptacaoNotificacaoWhatsappConfig[]
   captacaoNotificacaoWhatsappDestinatarios CaptacaoNotificacaoWhatsappDestinatario[]
   captacaoNotificacaoWhatsappOutbox        CaptacaoNotificacaoWhatsappOutbox[]
   captacaoConvocacaoAutoConfigs            CaptacaoConvocacaoAutoConfig[]
-  hemovidaAjustesTelefone       HemovidaAjusteTelefone[]
-  hemovidaContatos              HemovidaContato[]
-  hemovidaConvocacoes           HemovidaConvocacao[]
-  hemovidaConvocacaoEnvios      HemovidaConvocacaoEnvio[]
-  hemovidaEstoqueParams         HemovidaEstoqueParam[]
-  hemovidaDoadorSyncExecucoes   HemovidaDoadorSyncExecucao[]
-  users                         User[]
-  roles                         Role[]
-  authAuditLogs                 AuthAuditLog[]
-  billingConta                  BillingConta?
-  billingRegua                  BillingRegua?
-  billingAuditLogs              BillingAuditLog[]
+  hemovidaAjustesTelefone                  HemovidaAjusteTelefone[]
+  hemovidaContatos                         HemovidaContato[]
+  hemovidaConvocacoes                      HemovidaConvocacao[]
+  hemovidaConvocacaoEnvios                 HemovidaConvocacaoEnvio[]
+  hemovidaConvocacaoConversas              HemovidaConvocacaoConversa[]
+  hemovidaEstoqueParams                    HemovidaEstoqueParam[]
+  hemovidaMensagemTemplate                 HemovidaMensagemTemplate?
+  hemovidaDoadorSyncExecucoes              HemovidaDoadorSyncExecucao[]
+  users                                    User[]
+  roles                                    Role[]
+  authAuditLogs                            AuthAuditLog[]
+  billingConta                             BillingConta?
+  billingRegua                             BillingRegua?
+  billingAuditLogs                         BillingAuditLog[]
 
   @@map("empresas_operadoras")
 }
@@ -1489,11 +1499,11 @@ model User {
   createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt          DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  empresaOperadora    EmpresaOperadora?        @relation(fields: [empresaOperadoraId], references: [id], onDelete: Restrict)
-  roles               UserRole[]
-  overrides           UserPermissionOverride[]
-  refreshTokens       RefreshToken[]
-  hemovidaConvocacoes HemovidaConvocacao[]
+  empresaOperadora            EmpresaOperadora?            @relation(fields: [empresaOperadoraId], references: [id], onDelete: Restrict)
+  roles                       UserRole[]
+  overrides                   UserPermissionOverride[]
+  refreshTokens               RefreshToken[]
+  hemovidaConvocacoes         HemovidaConvocacao[]
   hemovidaDoadorSyncExecucoes HemovidaDoadorSyncExecucao[]
 
   /// Redundante com users_email_lower_key (índice funcional, só em SQL), mantido para não reescrever o histórico.
@@ -1898,17 +1908,24 @@ model HemovidaConvocacao {
   totalDestinatarios Int      @map("total_destinatarios")
   /// Só no login local (no barramento o id é externo, sem linha em users). SET NULL ao excluir o usuário.
   criadoPorUserId    Int?     @map("criado_por_user_id")
+  /// Agenda cujo link vai na resposta SIM. Nullable no banco (convocações antigas ficam NULL); o código novo exige. RESTRICT: agenda com
+  /// convocação não é excluída (409 AGENDA_EM_CONVOCACAO; migration 20261226000001).
+  agendaId           Int?     @map("agenda_id")
   createdAt          DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
 
-  empresaOperadora EmpresaOperadora          @relation(fields: [empresaOperadoraId], references: [id], onDelete: Restrict)
-  criadoPor        User?                     @relation(fields: [criadoPorUserId], references: [id], onDelete: SetNull)
+  empresaOperadora EmpresaOperadora             @relation(fields: [empresaOperadoraId], references: [id], onDelete: Restrict)
+  criadoPor        User?                        @relation(fields: [criadoPorUserId], references: [id], onDelete: SetNull)
+  agenda           CaptacaoAgenda?              @relation(fields: [agendaId], references: [id], onDelete: Restrict)
   envios           HemovidaConvocacaoEnvio[]
+  conversas        HemovidaConvocacaoConversa[]
 
   @@index([empresaOperadoraId, createdAt(sort: Desc)])
+  @@index([agendaId])
   @@map("hemovida_convocacao")
 }
 
-/// Outbox de WhatsApp da convocação (um por doador). status: PENDING | SENDING | SENT | FAILED.
+/// Outbox de WhatsApp da convocação. status: PENDING | SENDING | SENT | FAILED | CANCELED (pendente cancelado no bloqueio do contato).
+/// tipo: CONVOCACAO (um por doador: único parcial convocação + registro) ou uma resposta automática da conversa (TIPOS_ENVIO).
 /// telefone e texto (mensagem interpolada) só até SENT/FAILED (LGPD); lastError guarda só um código.
 model HemovidaConvocacaoEnvio {
   id                 Int       @id @default(autoincrement())
@@ -1917,6 +1934,13 @@ model HemovidaConvocacaoEnvio {
   registro           String
   telefone           String?
   texto              String?
+  tipo               String    @default("CONVOCACAO")
+  /// HMAC-SHA256 (HEMOVIDA_CONTATO_HMAC_KEY) da chaveCanonicaWhatsapp do telefone (fica depois do envio, ao contrário do telefone).
+  telefoneChave      String?   @map("telefone_chave")
+  /// Conversa a que a resposta automática pertence (SET NULL).
+  conversaId         Int?      @map("conversa_id")
+  /// Mensagem recebida que originou a resposta automática (SET NULL).
+  origemInboundId    BigInt?   @map("origem_inbound_id")
   status             String    @default("PENDING")
   attempts           Int       @default(0)
   nextAttemptAt      DateTime  @default(now()) @map("next_attempt_at") @db.Timestamptz(3)
@@ -1925,14 +1949,81 @@ model HemovidaConvocacaoEnvio {
   createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt          DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  convocacao       HemovidaConvocacao @relation(fields: [convocacaoId], references: [id], onDelete: Cascade)
-  empresaOperadora EmpresaOperadora   @relation(fields: [empresaOperadoraId], references: [id], onDelete: Restrict)
+  convocacao       HemovidaConvocacao          @relation(fields: [convocacaoId], references: [id], onDelete: Cascade)
+  empresaOperadora EmpresaOperadora            @relation(fields: [empresaOperadoraId], references: [id], onDelete: Restrict)
+  conversa         HemovidaConvocacaoConversa? @relation("HemovidaEnvioConversa", fields: [conversaId], references: [id], onDelete: SetNull, map: "hemovida_conv_envio_conversa_id_fkey")
+  origemInbound    HemovidaWhatsappInbox?      @relation(fields: [origemInboundId], references: [id], onDelete: SetNull, map: "hemovida_conv_envio_origem_inbound_id_fkey")
+  /// Conversa aberta por este envio (só tipo = CONVOCACAO).
+  conversaIniciada HemovidaConvocacaoConversa? @relation("HemovidaConversaEnvioOrigem")
 
-  @@unique([convocacaoId, registro])
+  @@unique([convocacaoId, registro], map: "hemovida_conv_envio_convocacao_registro_key", where: raw("tipo = 'CONVOCACAO'"))
   @@index([status, nextAttemptAt])
   @@index([empresaOperadoraId, registro, createdAt], map: "hemovida_conv_envio_empresa_registro_created_idx")
   @@index([convocacaoId])
+  @@index([conversaId], map: "hemovida_conv_envio_conversa_id_idx")
+  @@index([origemInboundId], map: "hemovida_conv_envio_origem_inbound_id_idx")
   @@map("hemovida_convocacao_envio")
+}
+
+/// Conversa da convocação por WhatsApp (máquina de estados em domain/convocacaoConversa.ts): uma por envio de CONVOCACAO.
+/// estado: AGUARDANDO_RESPOSTA | CONFIRMADA | RECUSADA | BLOQUEADA | EXPIRADA | SUBSTITUIDA. permanencia (PENDENTE | MANTIDO |
+/// EXPIRADO) só existe quando estado = RECUSADA (CHECK). No máximo UMA conversa aberta por telefoneChave (único parcial).
+/// linkTokenHash = só o hash do token do link de agendamento. Migration 20261225000001.
+model HemovidaConvocacaoConversa {
+  id                 Int       @id @default(autoincrement())
+  empresaOperadoraId Int       @map("empresa_operadora_id")
+  convocacaoId       Int       @map("convocacao_id")
+  envioId            Int       @unique(map: "hemovida_conv_conversa_envio_id_key") @map("envio_id")
+  registro           String
+  telefoneChave      String    @map("telefone_chave")
+  chaveVersao        Int       @map("chave_versao") @db.SmallInt
+  estado             String    @default("AGUARDANDO_RESPOSTA")
+  permanencia        String?
+  reformulacoes      Int       @default(0) @db.SmallInt
+  expiraEm           DateTime  @map("expira_em") @db.Timestamptz(3)
+  respondidaEm       DateTime? @map("respondida_em") @db.Timestamptz(3)
+  encerradaEm        DateTime? @map("encerrada_em") @db.Timestamptz(3)
+  linkTokenHash      String?   @unique(map: "hemovida_conv_conversa_link_token_hash_key") @map("link_token_hash")
+  linkExpiraEm       DateTime? @map("link_expira_em") @db.Timestamptz(3)
+  linkUsadoEm        DateTime? @map("link_usado_em") @db.Timestamptz(3)
+  createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt          DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  empresaOperadora EmpresaOperadora          @relation(fields: [empresaOperadoraId], references: [id], onDelete: Restrict, map: "hemovida_conv_conversa_empresa_operadora_id_fkey")
+  convocacao       HemovidaConvocacao        @relation(fields: [convocacaoId], references: [id], onDelete: Cascade, map: "hemovida_conv_conversa_convocacao_id_fkey")
+  envio            HemovidaConvocacaoEnvio   @relation("HemovidaConversaEnvioOrigem", fields: [envioId], references: [id], onDelete: Cascade, map: "hemovida_conv_conversa_envio_id_fkey")
+  /// Respostas automáticas enviadas nesta conversa.
+  respostas        HemovidaConvocacaoEnvio[] @relation("HemovidaEnvioConversa")
+
+  @@unique([telefoneChave], map: "hemovida_conv_conversa_aberta_telefone_key", where: raw("estado = 'AGUARDANDO_RESPOSTA' OR (estado = 'RECUSADA' AND permanencia = 'PENDENTE')"))
+  @@index([convocacaoId], map: "hemovida_conv_conversa_convocacao_id_idx")
+  @@index([empresaOperadoraId, createdAt(sort: Desc)], map: "hemovida_conv_conversa_empresa_created_idx")
+  @@map("hemovida_convocacao_conversa")
+}
+
+/// Bloqueio GLOBAL de contato por WhatsApp (sem empresa: quem pediu para parar não recebe de nenhuma empresa). telefoneChave = HMAC-SHA256 (HEMOVIDA_CONTATO_HMAC_KEY) da
+/// chaveCanonicaWhatsapp (55 + DDD + últimos 8 dígitos); chaveVersao = versão do algoritmo. motivo: PARAR | RECUSA | MANUAL (CHECK).
+/// Minimização (LGPD): só a chave, o motivo e a data.
+model HemovidaBloqueioContato {
+  telefoneChave String   @id @map("telefone_chave")
+  chaveVersao   Int      @map("chave_versao") @db.SmallInt
+  motivo        String
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@map("hemovida_bloqueio_contato")
+}
+
+/// Dedupe das mensagens recebidas pelo webhook da Evolution (mensagemHash único; sem texto nem telefone). resultado: PROCESSADO | IGNORADO.
+model HemovidaWhatsappInbox {
+  id           BigInt   @id @default(autoincrement())
+  mensagemHash String   @unique @map("mensagem_hash")
+  resultado    String
+  recebidaEm   DateTime @map("recebida_em") @db.Timestamptz(3)
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  respostas HemovidaConvocacaoEnvio[]
+
+  @@map("hemovida_whatsapp_inbox")
 }
 
 /// Faixas de estoque sanguíneo por empresa (substitui tb_interface_params do MySQL fsph_cms).
@@ -1955,6 +2046,22 @@ model HemovidaEstoqueParam {
 
   @@unique([empresaOperadoraId, grupoabo, fatorrh], map: "hemovida_estoque_param_empresa_tipo_key")
   @@map("hemovida_estoque_param")
+}
+
+/// Textos de WhatsApp personalizados por empresa (domain/hemovidaMensagemTemplate.ts). Uma linha por empresa, criada sob demanda ao
+/// salvar o primeiro texto; null = usa o padrão fixo do código. CHECKs de tamanho na migration 20261229000001.
+model HemovidaMensagemTemplate {
+  id                 Int      @id @default(autoincrement())
+  empresaOperadoraId Int      @unique @map("empresa_operadora_id")
+  /// Convocação por estoque crítico (variáveis: nome, tipo, hemocentro).
+  convocacaoTexto    String?  @map("convocacao_texto")
+  /// Resposta SIM com o link de agendamento (variável: link).
+  respostaSimTexto   String?  @map("resposta_sim_texto")
+  atualizadoEm       DateTime @default(now()) @updatedAt @map("atualizado_em") @db.Timestamptz(3)
+
+  empresaOperadora EmpresaOperadora @relation(fields: [empresaOperadoraId], references: [id], onDelete: Cascade)
+
+  @@map("hemovida_mensagem_template")
 }
 
 /// Espelho (Postgres) dos doadores ELEGÍVEIS do Hemovida (SQL Server legado), mantido pelo job de sync (full refresh periódico:

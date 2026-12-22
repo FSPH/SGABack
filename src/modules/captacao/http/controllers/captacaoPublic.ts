@@ -28,6 +28,7 @@ import { verificarAptidaoTempo } from "../../application/captacaoAptidaoTempo.ts
 import { DonorCodeRequestSchema, DonorCodeVerifySchema, type DonorCodeRequestInput, type DonorCodeVerifyInput } from "../../domain/captacao.ts";
 import { agendaDeliveryPolicy } from "../../domain/captacaoDelivery.ts";
 import { CaptacaoPepperError, captacaoHasherFromEnv, requireCaptacaoHasher } from "../../infra/captacaoToken.ts";
+import { prefillConvocacaoReal } from "../../infra/hemovida/convocacaoPrefillReal.ts";
 import { clientIp, createRateLimiter, tooManyRequests } from "../../../../platform/http/rateLimit.ts";
 import { currentEmpresaId } from "../../../../platform/tenant/tenantContext.ts";
 
@@ -197,4 +198,10 @@ export const CaptacaoPublicController = {
 
   /** Exclusão pelo titular (cancela se futuro + anonimiza; apaga também o cadastro de doador do par CPF + e-mail). */
   eraseAppointment: withCaptacaoErrors(async (c) => c.json(await eraseByToken(tokenParam(c), new Date()))),
+
+  /**
+   * Link da convocação por WhatsApp (`cv`): agenda + prefill (nome, telefone, nascimento) do doador, na empresa do caminho. Token
+   * inválido/expirado/de outra empresa => o mesmo 404 LINK_INVALIDO.
+   */
+  convocacaoPrefill: withCaptacaoErrors(async (c) => c.json(await prefillConvocacaoReal(currentEmpresaId(), tokenParam(c)))),
 };

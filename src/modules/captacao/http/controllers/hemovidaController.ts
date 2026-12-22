@@ -18,15 +18,16 @@ import {
 } from "../../infra/hemovida/hemovidaAjustes.ts";
 import { withCaptacaoErrors, readJson, parseOrThrow, notFound, CaptacaoError } from "../../application/captacaoErrors.ts";
 import { listEstoqueParams, updateEstoqueParam } from "../../application/estoqueParamsAdmin.ts";
+import { getMensagemTemplate, updateMensagemTemplate } from "../../application/hemovidaMensagemTemplate.ts";
 import { contarDoadores, filtrarDoadores, paginar, type FiltrosDoadores } from "../../application/hemovidaDoadoresConsulta.ts";
 import type { SincronizarDoadores, StatusSync } from "../../application/hemovidaDoadoresSync.ts";
-import type { ListarDoadores } from "../../application/hemovidaDonors.ts";
+import type { EnviarConvite, ListarDoadores } from "../../application/hemovidaDonors.ts";
 import type { PreviaConvocacao } from "../../application/hemovidaConvocacao.ts";
 import { queryEstoque } from "../../infra/hemovida/estoqueQuery.ts";
 import { agregarPorTipo, parseSituacao } from "../../domain/estoque.ts";
 import { parseId } from "../../../../platform/http/params.ts";
 import { getOperatorId } from "../../../../platform/auth/operatorId.ts";
-import { listarDoadores, previaConvocacao, sincronizarDoadores, statusSync } from "../../infra/hemovida/hemovidaDoadoresCompose.ts";
+import { enviarConvite, listarDoadores, previaConvocacao, sincronizarDoadores, statusSync } from "../../infra/hemovida/hemovidaDoadoresCompose.ts";
 
 function authOf(c: Context): AuthContext {
   const auth = c.get("auth") as AuthContext;
@@ -94,7 +95,12 @@ export type HemovidaControllerDeps = {
   previa: (input: { empresaId: number; tipoSanguineo: string }) => Promise<PreviaConvocacao>;
   /** Segundo freio do sync manual, por usuário e por réplica (o cooldown que vale entre réplicas é o do banco). */
   syncLimiter: RateLimiter;
+  enviarConvite: EnviarConvite;
+  /** Freio do convite individual, por usuário (evita clique repetido/automação acidental). */
+  conviteLimiter: RateLimiter;
 };
+
+const conviteBodySchema = z.object({ mensagem: z.string().trim().min(1).max(4096) }).strict();
 
 /** Handlers que dependem do espelho (lista, contagem, status/sync). */
 export function createHemovidaDoadoresController(deps: HemovidaControllerDeps) {
@@ -123,6 +129,17 @@ export function createHemovidaDoadoresController(deps: HemovidaControllerDeps) {
     }),
 
     syncStatus: withCaptacaoErrors(async (c) => c.json(await deps.status.status())),
+
+    /** Convite individual pela Evolution (telefone sempre do espelho; nunca o que vier do corpo). 429 no freio por usuário. */
+    enviarConvite: withCaptacaoErrors(async (c) => {
+      const auth = authOf(c);
+      const hit = deps.conviteLimiter.hit(`${auth.source}:${auth.userId}`);
+      if (hit.allowed === false) throw cooldown(c, hit.retryAfterSeconds);
+      const { mensagem } = parseOrThrow(conviteBodySchema, await readJson(c));
+      const registro = c.req.param("id");
+      await deps.enviarConvite(empresaId(c), registro, mensagem);
+      return c.json({ ok: true });
+    }),
 
     /** Força um sync: 202 em andamento; 409 se já há rodada; 429 (Retry-After) no cooldown manual (banco) ou no limiter por usuário. */
     syncForcar: withCaptacaoErrors(async (c) => {
@@ -196,6 +213,16 @@ const paramPatchSchema = z
   .strict()
   .refine((b) => Object.keys(b).length > 0, { message: "Informe ao menos um campo" });
 
+/**
+ * PATCH parcial dos textos de WhatsApp (domain/hemovidaMensagemTemplate.ts): string vazia/espaço => volta ao padrão do código
+ * (normalizado para null no use case), ao menos um campo.
+ */
+const mensagemTemplatePatchSchema = z
+  .object({ convocacaoTexto: z.string().max(1000).nullable(), respostaSimTexto: z.string().max(1000).nullable() })
+  .partial()
+  .strict()
+  .refine((b) => Object.keys(b).length > 0, { message: "Informe ao menos um campo" });
+
 /** Handlers sem dependência do espelho (ajustes/contatos e estoque). */
 const hemovidaBaseController = {
   updatePhone: withCaptacaoErrors(async (c) => {
@@ -261,10 +288,21 @@ const hemovidaBaseController = {
     const patch = parseOrThrow(paramPatchSchema, await readJson(c));
     return c.json(await updateEstoqueParam(empresaId(c), id, patch, { userId: getOperatorId(c), now: new Date() }));
   }),
+
+  getMensagemTemplate: withCaptacaoErrors(async (c) => {
+    return c.json(await getMensagemTemplate(empresaId(c)));
+  }),
+
+  patchMensagemTemplate: withCaptacaoErrors(async (c) => {
+    const patch = parseOrThrow(mensagemTemplatePatchSchema, await readJson(c));
+    return c.json(await updateMensagemTemplate(empresaId(c), patch, { userId: getOperatorId(c), now: new Date() }));
+  }),
 };
 
 /** Sync manual: até 3 pedidos por usuário a cada 5 min nesta réplica (o cooldown entre réplicas é o do banco). */
 const SYNC_LIMITER_JANELA_MS = 5 * 60_000;
+/** Convite individual: até 20 por usuário a cada 5 min nesta réplica (clique manual, não disparo em massa). */
+const CONVITE_LIMITER_JANELA_MS = 5 * 60_000;
 
 /** Composição com os adapters reais. */
 export const HemovidaController = {
@@ -275,5 +313,7 @@ export const HemovidaController = {
     sync: sincronizarDoadores,
     previa: previaConvocacao,
     syncLimiter: createRateLimiter({ windowMs: SYNC_LIMITER_JANELA_MS, max: 3 }),
+    enviarConvite,
+    conviteLimiter: createRateLimiter({ windowMs: CONVITE_LIMITER_JANELA_MS, max: 20 }),
   }),
 };

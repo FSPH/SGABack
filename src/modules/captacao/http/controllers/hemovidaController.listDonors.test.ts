@@ -113,12 +113,12 @@ describe("GET /doadores (lista do espelho)", () => {
 
 describe("GET /doadores/contagem (diálogo de convocação, uma chamada)", () => {
   const PREVIA: PreviaConvocacao = {
-    tipoSanguineo: "A-", tiposCompativeis: ["A-", "O-"],
+    tipoSanguineo: "A-", mensagemExemplo: "Olá, Maria! ...", tiposCompativeis: ["A-", "O-"],
     porTipo: [
-      { tipoSanguineo: "A-", aptos: 2, semWhatsapp: 1, emCooldown: 0, elegiveis: 1 },
-      { tipoSanguineo: "O-", aptos: 1, semWhatsapp: 0, emCooldown: 0, elegiveis: 1 },
+      { tipoSanguineo: "A-", aptos: 2, semWhatsapp: 1, bloqueados: 0, emCooldown: 0, elegiveis: 1 },
+      { tipoSanguineo: "O-", aptos: 1, semWhatsapp: 0, bloqueados: 0, emCooldown: 0, elegiveis: 1 },
     ],
-    total: { tipoSanguineo: "A-", aptos: 3, semWhatsapp: 1, emCooldown: 0, elegiveis: 2, limite: 0 },
+    total: { tipoSanguineo: "A-", aptos: 3, semWhatsapp: 1, bloqueados: 0, emCooldown: 0, elegiveis: 2, limite: 0 },
   };
 
   it("prévia da empresa do token + status do sync", async () => {

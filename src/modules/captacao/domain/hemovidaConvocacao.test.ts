@@ -55,12 +55,12 @@ describe("tiposCompativeis", () => {
 });
 
 describe("podeConvocar", () => {
-  it("só CRITICO e EMERGENCIA", () => {
+  it("qualquer situação de estoque permite convocar", () => {
     expect(podeConvocar("CRITICO")).toBe(true);
     expect(podeConvocar("EMERGENCIA")).toBe(true);
-    expect(podeConvocar("ALERTA")).toBe(false);
-    expect(podeConvocar("IDEAL")).toBe(false);
-    expect(podeConvocar("DESCONHECIDA")).toBe(false);
+    expect(podeConvocar("ALERTA")).toBe(true);
+    expect(podeConvocar("IDEAL")).toBe(true);
+    expect(podeConvocar("DESCONHECIDA")).toBe(true);
   });
 });
 
@@ -79,7 +79,7 @@ describe("selecionarDestinatarios: SELECIONADOS", () => {
       tipo: "A+",
       todos: false,
       registros: ["1", "2", "3", "4", "5", "6", "999", "1"],
-      convocadosRecente: new Set(["6"]),
+      convocadosRecente: new Set(["6"]), bloqueados: NENHUM,
     });
     expect(r.destinatarios.map((d) => d.registro)).toEqual(["1", "2"]);
     expect(r.ignorados).toEqual({ TIPO_INCOMPATIVEL: 1, NAO_APTO: 1, SEM_WHATSAPP: 1, COOLDOWN: 1, NAO_ENCONTRADO: 1, DUPLICADO: 1 });
@@ -87,13 +87,13 @@ describe("selecionarDestinatarios: SELECIONADOS", () => {
   });
 
   it("sem registros => vazio", () => {
-    const r = selecionarDestinatarios(base, { tipo: "A+", todos: false, convocadosRecente: NENHUM });
+    const r = selecionarDestinatarios(base, { tipo: "A+", todos: false, convocadosRecente: NENHUM, bloqueados: NENHUM });
     expect(r.destinatarios).toEqual([]);
     expect(r.totalIgnorados).toBe(0);
   });
 
   it("respeita o teto (excedentes contam como LIMITE)", () => {
-    const r = selecionarDestinatarios(base, { tipo: "A+", todos: false, registros: ["1", "2", "6"], convocadosRecente: NENHUM, max: 2 });
+    const r = selecionarDestinatarios(base, { tipo: "A+", todos: false, registros: ["1", "2", "6"], convocadosRecente: NENHUM, bloqueados: NENHUM, max: 2 });
     expect(r.destinatarios.map((d) => d.registro)).toEqual(["1", "2"]);
     expect(r.ignorados).toEqual({ LIMITE: 1 });
   });
@@ -109,26 +109,26 @@ describe("selecionarDestinatarios: TODOS", () => {
       doador("5", { tipoSanguineo: "A-", whatsapp: "" }),
       doador("6", { tipoSanguineo: "O-" }),
     ];
-    const r = selecionarDestinatarios(doadores, { tipo: "A-", todos: true, convocadosRecente: new Set(["6"]), registros: ["3"] });
+    const r = selecionarDestinatarios(doadores, { tipo: "A-", todos: true, convocadosRecente: new Set(["6"]), bloqueados: NENHUM, registros: ["3"] });
     expect(r.destinatarios.map((d) => d.registro)).toEqual(["2", "1"]);
     expect(r.ignorados).toEqual({ SEM_WHATSAPP: 1, COOLDOWN: 1 });
   });
 
   it("teto padrão = MAX_DESTINATARIOS", () => {
     const doadores = Array.from({ length: MAX_DESTINATARIOS + 3 }, (_, i) => doador(String(i + 1)));
-    const r = selecionarDestinatarios(doadores, { tipo: "A+", todos: true, convocadosRecente: NENHUM });
+    const r = selecionarDestinatarios(doadores, { tipo: "A+", todos: true, convocadosRecente: NENHUM, bloqueados: NENHUM });
     expect(r.destinatarios).toHaveLength(MAX_DESTINATARIOS);
     expect(r.ignorados).toEqual({ LIMITE: 3 });
   });
 
   it("tipo desconhecido => ninguém", () => {
-    expect(selecionarDestinatarios([doador("1")], { tipo: "Z", todos: true, convocadosRecente: NENHUM }).destinatarios).toEqual([]);
+    expect(selecionarDestinatarios([doador("1")], { tipo: "Z", todos: true, convocadosRecente: NENHUM, bloqueados: NENHUM }).destinatarios).toEqual([]);
   });
 
   // Um doador apto de cada tipo: o lote do modo TODOS é exatamente o mapa de compatibilidade.
   const umDeCada = BLOOD_TYPES.map((t, i) => doador(String(i + 1), { tipoSanguineo: t }));
   const tiposDoLote = (tipo: string) =>
-    selecionarDestinatarios(umDeCada, { tipo, todos: true, convocadosRecente: NENHUM }).destinatarios.map((d) => d.tipoSanguineo);
+    selecionarDestinatarios(umDeCada, { tipo, todos: true, convocadosRecente: NENHUM, bloqueados: NENHUM }).destinatarios.map((d) => d.tipoSanguineo);
 
   it("AB+ (receptor universal): convoca doadores de TODOS os tipos, o próprio AB+ primeiro", () => {
     const tipos = tiposDoLote("AB+");
@@ -148,19 +148,19 @@ describe("selecionarDestinatarios: TODOS", () => {
   });
 
   it("deduplicação: registro repetido na fonte entra uma única vez (DUPLICADO)", () => {
-    const r = selecionarDestinatarios([doador("1"), doador("1"), doador("2")], { tipo: "A+", todos: true, convocadosRecente: NENHUM });
+    const r = selecionarDestinatarios([doador("1"), doador("1"), doador("2")], { tipo: "A+", todos: true, convocadosRecente: NENHUM, bloqueados: NENHUM });
     expect(r.destinatarios.map((d) => d.registro)).toEqual(["1", "2"]);
     expect(r.ignorados).toEqual({ DUPLICADO: 1 });
   });
 
   it("deduplicação vale mesmo quando a 1ª ocorrência foi recusada (cooldown não vira 2 recusas de COOLDOWN)", () => {
-    const r = selecionarDestinatarios([doador("1"), doador("1")], { tipo: "A+", todos: true, convocadosRecente: new Set(["1"]) });
+    const r = selecionarDestinatarios([doador("1"), doador("1")], { tipo: "A+", todos: true, convocadosRecente: new Set(["1"]), bloqueados: NENHUM });
     expect(r.destinatarios).toEqual([]);
     expect(r.ignorados).toEqual({ COOLDOWN: 1, DUPLICADO: 1 });
   });
 
   it("lista vazia de doadores => nada, sem ignorados", () => {
-    expect(selecionarDestinatarios([], { tipo: "A+", todos: true, convocadosRecente: NENHUM })).toEqual({
+    expect(selecionarDestinatarios([], { tipo: "A+", todos: true, convocadosRecente: NENHUM, bloqueados: NENHUM })).toEqual({
       destinatarios: [],
       ignorados: {},
       totalIgnorados: 0,
@@ -168,10 +168,37 @@ describe("selecionarDestinatarios: TODOS", () => {
   });
 });
 
+describe("selecionarDestinatarios: BLOQUEADO (contato no bloqueio global)", () => {
+  it("candidato bloqueado é ignorado com motivo BLOQUEADO e nunca entra (SELECIONADOS e TODOS)", () => {
+    const docs = [doador("1"), doador("2"), doador("3")];
+    const sel = selecionarDestinatarios(docs, { tipo: "A+", todos: false, registros: ["1", "2", "3"], convocadosRecente: NENHUM, bloqueados: new Set(["2"]) });
+    expect(sel.destinatarios.map((d) => d.registro)).toEqual(["1", "3"]);
+    expect(sel.ignorados).toEqual({ BLOQUEADO: 1 });
+    expect(sel.totalIgnorados).toBe(1);
+
+    const todos = selecionarDestinatarios(docs, { tipo: "A+", todos: true, convocadosRecente: NENHUM, bloqueados: new Set(["1", "3"]) });
+    expect(todos.destinatarios.map((d) => d.registro)).toEqual(["2"]);
+    expect(todos.ignorados).toEqual({ BLOQUEADO: 2 });
+  });
+
+  it("precedência: SEM_WHATSAPP antes de BLOQUEADO, BLOQUEADO antes de COOLDOWN; bloqueado não consome vaga do teto", () => {
+    const docs = [doador("1", { whatsapp: "" }), doador("2"), doador("3"), doador("4")];
+    const r = selecionarDestinatarios(docs, {
+      tipo: "A+",
+      todos: true,
+      convocadosRecente: new Set(["2", "3"]),
+      bloqueados: new Set(["1", "2"]),
+      max: 1,
+    });
+    expect(r.destinatarios.map((d) => d.registro)).toEqual(["4"]);
+    expect(r.ignorados).toEqual({ SEM_WHATSAPP: 1, BLOQUEADO: 1, COOLDOWN: 1 });
+  });
+});
+
 describe("selecionarDestinatarios: SELECIONADOS (isolamento)", () => {
   it("registro que não está na lista da empresa (ex.: de outra empresa) => NAO_ENCONTRADO, nunca entra", () => {
     const daEmpresa = [doador("1")];
-    const r = selecionarDestinatarios(daEmpresa, { tipo: "A+", todos: false, registros: ["1", "OUTRA-7"], convocadosRecente: NENHUM });
+    const r = selecionarDestinatarios(daEmpresa, { tipo: "A+", todos: false, registros: ["1", "OUTRA-7"], convocadosRecente: NENHUM, bloqueados: NENHUM });
     expect(r.destinatarios.map((d) => d.registro)).toEqual(["1"]);
     expect(r.ignorados).toEqual({ NAO_ENCONTRADO: 1 });
   });
@@ -202,6 +229,13 @@ describe("montarMensagem", () => {
     for (const p of ["{nome}", "{tipo}", "{hemocentro}"]) expect(TEMPLATE_CONVOCACAO).toContain(p);
   });
 
+  it("template customizado substitui o padrão; vazio/ausente usa TEMPLATE_CONVOCACAO", () => {
+    const msg = montarMensagem("Maria", "O-", "Hemose", "Fala {nome}, falta {tipo} no {hemocentro}!");
+    expect(msg).toBe("Fala Maria, falta O- no Hemose!");
+    expect(montarMensagem("Maria", "O-", "Hemose", null)).toContain("já pode doar novamente");
+    expect(montarMensagem("Maria", "O-", "Hemose", undefined)).toContain("já pode doar novamente");
+  });
+
   it("primeiroNome capitaliza", () => {
     expect(primeiroNome("joÃO pedro")).toBe("João");
     expect(primeiroNome("")).toBe("doador(a)");
@@ -217,7 +251,7 @@ describe("dddDoWhatsapp", () => {
 
 describe("ordem da fila (TODOS): mesmo tipo > DDD prioritário > doações 12 meses > doações totais > registro", () => {
   const ordem = (docs: DoadorConvocavel[], ddd = "79") =>
-    selecionarDestinatarios(docs, { tipo: "A+", todos: true, convocadosRecente: NENHUM, dddPrioritario: ddd }).destinatarios.map((d) => d.registro);
+    selecionarDestinatarios(docs, { tipo: "A+", todos: true, convocadosRecente: NENHUM, bloqueados: NENHUM, dddPrioritario: ddd }).destinatarios.map((d) => d.registro);
 
   it("mesmo tipo primeiro, mesmo que o compatível seja do DDD prioritário e mais recorrente", () => {
     const docs = [

@@ -119,6 +119,30 @@ describe("rotas públicas da captação", () => {
   });
 });
 
+describe("webhook da Evolution (respostas do WhatsApp)", () => {
+  it("montado sem auth/CSRF: segredo errado => 401 mesmo com Origin estranha; a querystring (segredo) é redigida no log", async () => {
+    const saved = process.env.EVOLUTION_WEBHOOK_SECRET;
+    process.env.EVOLUTION_WEBHOOK_SECRET = "segredo-certo";
+    try {
+      const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+      const res = await req("/api/webhooks/evolution?token=palpite-secreto", {
+        method: "POST",
+        headers: { "content-type": "application/json", Origin: "https://evil.example" },
+        body: '{"event":"Message","data":{"Message":{"conversation":"sim 79999998888"}}}',
+      });
+      expect(res.status).toBe(401);
+      expect(await res.json()).toMatchObject({ code: "INVALID_SECRET" });
+      const logged = logSpy.mock.calls.flat().join("\n");
+      expect(logged).toContain("/api/webhooks/evolution?[redacted]");
+      expect(logged).not.toContain("palpite-secreto");
+      expect(logged).not.toContain("79999998888");
+    } finally {
+      if (saved === undefined) delete process.env.EVOLUTION_WEBHOOK_SECRET;
+      else process.env.EVOLUTION_WEBHOOK_SECRET = saved;
+    }
+  });
+});
+
 describe("CSRF por Origin nas mutações autenticadas por cookie", () => {
   const EVIL = "https://evil.example";
   const post = (path: string, origin?: string, method = "POST") =>

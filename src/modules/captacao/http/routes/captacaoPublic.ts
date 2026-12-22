@@ -27,6 +27,8 @@ export const donorLimiter = createRateLimiter({ windowMs: 10 * 60_000, max: 10 }
 /** Convite de campanha fechada: página (por token de 256 bits) e link curto (40 bits: limite menor, contra varredura de códigos). */
 export const inviteLimiter = createRateLimiter({ windowMs: 10 * 60_000, max: 60 });
 export const inviteShortLimiter = createRateLimiter({ windowMs: 10 * 60_000, max: 20 });
+/** Link da convocação por WhatsApp (token de 256 bits; o prefill traz dados do doador: limite próprio, como o token do agendamento). */
+export const convocacaoLinkLimiter = createRateLimiter({ windowMs: 10 * 60_000, max: 30 });
 
 /** Limpa todos os limitadores e o cache de disponibilidade (uso em testes). */
 export function resetPublicRateLimits() {
@@ -38,6 +40,7 @@ export function resetPublicRateLimits() {
   aptidaoLimiter.reset();
   inviteLimiter.reset();
   inviteShortLimiter.reset();
+  convocacaoLinkLimiter.reset();
   donorCodeKeyLimiter.reset();
   donorVerifyKeyLimiter.reset();
   personLimiter.reset();
@@ -73,6 +76,8 @@ empresaScoped.get("/pagina", rateLimitByIp(readLimiter, "read"), tenantFromEmpre
 empresaScoped.get("/filtros", rateLimitByIp(readLimiter, "read"), tenantFromEmpresaPath, ctl.filters);
 /** Convite da campanha fechada (sem auth; whitelist estrita; REPLACED idêntico para tudo que não for um convite vigente). */
 empresaScoped.get("/convite/:slug", rateLimitByIp(inviteLimiter, "invite"), tenantFromEmpresaPath, ctl.invite);
+/** Link da convocação por WhatsApp: agenda + prefill do doador (só nome/telefone/nascimento; sem CPF/e-mail). 404 único LINK_INVALIDO. */
+empresaScoped.get("/convocacao/:token", rateLimitByIp(convocacaoLinkLimiter, "convocacao-link"), tenantFromEmpresaPath, ctl.convocacaoPrefill);
 empresaScoped.get("/agendas/:slug", rateLimitByIp(readLimiter, "read"), tenantFromEmpresaPath, ctl.getAgenda);
 empresaScoped.get("/agendas/:slug/disponibilidade", rateLimitByIp(availabilityLimiter, "availability"), tenantFromEmpresaPath, ctl.availability);
 empresaScoped.post(

@@ -1,23 +1,27 @@
 /**
- * Convocação de doadores por WhatsApp quando o estoque de um tipo sanguíneo está crítico (regras puras, sem I/O).
- *  - Só CRITICO/EMERGENCIA permitem convocar (`podeConvocar`).
+ * Convocação de doadores por WhatsApp para repor o estoque de um tipo sanguíneo (regras puras, sem I/O).
+ *  - Qualquer situação de estoque permite convocar (`podeConvocar`): a decisão de quando convocar fica com quem opera.
  *  - Doador convocável: tipo COMPATÍVEL com o tipo em falta (pode doar para ele), situação INTERVALO CUMPRIDO (pode doar agora),
- *    WhatsApp válido e fora do cooldown (não recebeu convocação nos últimos N dias). Sem repetição.
+ *    WhatsApp válido, contato NÃO bloqueado (pediu para parar, em qualquer empresa) e fora do cooldown (não recebeu convocação nos
+ *    últimos N dias). Sem repetição.
  *  - Ordem de envio (quem tem mais chance de vir primeiro): mesmo tipo do estoque, DDD prioritário, mais doações nos últimos 12 meses,
  *    mais doações no total.
- *  - Mensagem com texto FIXO (P4): só o primeiro nome do doador, o tipo em falta e o nome do hemocentro.
+ *  - Mensagem com texto PADRÃO (personalizável por empresa, ver hemovidaMensagemTemplate.ts): só o primeiro nome do doador,
+ *    o tipo em falta e o nome do hemocentro.
  */
 import { BLOOD_TYPES, type BloodType } from "./captacaoCampanha.ts";
+import { fillTemplate } from "./captacaoEmailTemplate.ts";
 import type { HemovidaDoadorDto } from "./hemovida.ts";
 import type { SituacaoEstoque } from "./estoque.ts";
 
 export const CONVOCACAO_MODOS = ["SELECIONADOS", "TODOS"] as const;
 export type ConvocacaoModo = (typeof CONVOCACAO_MODOS)[number];
 
-export const CONVOCACAO_SITUACOES = ["CRITICO", "EMERGENCIA"] as const;
+export const CONVOCACAO_SITUACOES = ["EMERGENCIA", "CRITICO", "ALERTA", "IDEAL", "DESCONHECIDA"] as const;
 export type ConvocacaoSituacao = (typeof CONVOCACAO_SITUACOES)[number];
 
-export const ENVIO_STATUSES = ["PENDING", "SENDING", "SENT", "FAILED"] as const;
+/** CANCELED: envio não feito porque o contato foi bloqueado (pendente cancelado pelo webhook ou barrado pelo worker antes do envio). */
+export const ENVIO_STATUSES = ["PENDING", "SENDING", "SENT", "FAILED", "CANCELED"] as const;
 export type EnvioStatus = (typeof ENVIO_STATUSES)[number];
 
 /** Teto de destinatários de uma convocação (o worker ainda limita por hora). */
@@ -48,7 +52,7 @@ export function tiposCompativeis(tipoEstoque: string): string[] {
 }
 
 export function podeConvocar(situacao: SituacaoEstoque): situacao is ConvocacaoSituacao {
-  return situacao === "CRITICO" || situacao === "EMERGENCIA";
+  return (CONVOCACAO_SITUACOES as readonly string[]).includes(situacao);
 }
 
 export type MotivoIgnorado =
@@ -56,6 +60,7 @@ export type MotivoIgnorado =
   | "TIPO_INCOMPATIVEL"
   | "NAO_APTO"
   | "SEM_WHATSAPP"
+  | "BLOQUEADO"
   | "COOLDOWN"
   | "DUPLICADO"
   | "LIMITE";
@@ -91,6 +96,8 @@ export type SelecaoOpts = {
   todos: boolean;
   /** Registros que já receberam convocação dentro do cooldown. */
   convocadosRecente: ReadonlySet<string>;
+  /** Registros cujo telefone está no bloqueio global de contato (a aplicação resolve pela chave HMAC do telefone). */
+  bloqueados: ReadonlySet<string>;
   max?: number;
   /** DDD (2 dígitos) que vai na frente da fila; vazio/ausente = sem prioridade de DDD. */
   dddPrioritario?: string;
@@ -105,8 +112,10 @@ export type Selecao<D extends DoadorConvocavel> = {
 /**
  * Filtra os doadores convocáveis.
  *  - SELECIONADOS: cada registro pedido é avaliado e, se recusado, conta no motivo (registro fora da lista da empresa = NAO_ENCONTRADO).
- *  - TODOS: o universo é quem tem tipo compatível e está apto; dentro dele, sem WhatsApp/cooldown/limite contam como ignorados
+ *  - TODOS: o universo é quem tem tipo compatível e está apto; dentro dele, sem WhatsApp/bloqueado/cooldown/limite contam como ignorados
  *    (incompatíveis e inaptos não entram na conta: seriam milhares). A fila segue `compararPrioridade`.
+ *  Ordem dos motivos de cada candidato: DUPLICADO > SEM_WHATSAPP > BLOQUEADO > COOLDOWN > LIMITE (bloqueado vem antes do cooldown: o
+ *  motivo que não passa com o tempo prevalece).
  */
 export function selecionarDestinatarios<D extends DoadorConvocavel>(doadores: readonly D[], opts: SelecaoOpts): Selecao<D> {
   const compat = new Set(tiposCompativeis(opts.tipo));
@@ -136,6 +145,7 @@ export function selecionarDestinatarios<D extends DoadorConvocavel>(doadores: re
   for (const d of candidatos) {
     if (vistos.has(d.registro)) ignorar("DUPLICADO");
     else if (!d.whatsapp) ignorar("SEM_WHATSAPP");
+    else if (opts.bloqueados.has(d.registro)) ignorar("BLOQUEADO");
     else if (opts.convocadosRecente.has(d.registro)) ignorar("COOLDOWN");
     else if (destinatarios.length >= max) ignorar("LIMITE");
     else destinatarios.push(d);
@@ -157,12 +167,12 @@ export function primeiroNome(nome: string): string {
   return first.charAt(0).toLocaleUpperCase("pt-BR") + first.slice(1).toLocaleLowerCase("pt-BR");
 }
 
-export function montarMensagem(nomeDoador: string, tipoEstoque: string, hemocentro: string): string {
+/** `template`: texto customizado da empresa (null/ausente = TEMPLATE_CONVOCACAO). */
+export function montarMensagem(nomeDoador: string, tipoEstoque: string, hemocentro: string, template?: string | null): string {
   const valores: Record<string, string> = {
     nome: primeiroNome(nomeDoador),
     tipo: tipoEstoque,
     hemocentro: hemocentro.trim() || "hemocentro",
   };
-  // Função de substituição: o valor nunca é interpretado como padrão ($&, $1...).
-  return TEMPLATE_CONVOCACAO.replace(/\{(nome|tipo|hemocentro)\}/g, (_m, k: string) => valores[k] ?? "");
+  return fillTemplate(template ?? TEMPLATE_CONVOCACAO, valores);
 }

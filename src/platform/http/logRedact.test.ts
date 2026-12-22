@@ -12,6 +12,34 @@ describe("redactSensitive: ?busca=", () => {
   });
 });
 
+describe("redactSensitive: tokens no path das rotas públicas da Captação", () => {
+  const TOKEN = "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789_-abcde";
+
+  it("redige o token do link da convocação por WhatsApp (/e/<empresa>/convocacao/<token>), no log de acesso e no de erro", () => {
+    const acesso = redactSensitive(`<-- GET /api/public/captacao/e/hemose/convocacao/${TOKEN}`);
+    expect(acesso).toBe("<-- GET /api/public/captacao/e/hemose/convocacao/[redacted]");
+    expect(acesso).not.toContain(TOKEN);
+    const erro = redactSensitive(`https://api.example/api/public/captacao/e/hemose/convocacao/${TOKEN}?x=1`);
+    expect(erro).toBe("https://api.example/api/public/captacao/e/hemose/convocacao/[redacted]?x=1");
+  });
+
+  it("continua redigindo o token do agendamento e o código curto do convite (na raiz e sob /e/<empresa>/)", () => {
+    expect(redactSensitive(`GET /api/public/captacao/agendamentos/${TOKEN}/cancelar 200`)).toBe("GET /api/public/captacao/agendamentos/[redacted]/cancelar 200");
+    expect(redactSensitive(`GET /api/public/captacao/e/hemose/convite-curto/ABCD1234 200`)).toBe("GET /api/public/captacao/e/hemose/convite-curto/[redacted] 200");
+  });
+});
+
+describe("redactSensitive: webhook da Evolution", () => {
+  it("redige a querystring inteira (o segredo viaja em ?token=), em qualquer posição", () => {
+    expect(redactSensitive("--> POST /api/webhooks/evolution?token=s3gr3d0 200 3ms")).toBe("--> POST /api/webhooks/evolution?[redacted] 200 3ms");
+    expect(redactSensitive("<-- POST /api/webhooks/evolution/?x=1&token=abc")).toBe("<-- POST /api/webhooks/evolution/?[redacted]");
+  });
+
+  it("sem querystring nada muda", () => {
+    expect(redactSensitive("POST /api/webhooks/evolution 401")).toBe("POST /api/webhooks/evolution 401");
+  });
+});
+
 describe("redactSensitive: segredos do Stripe", () => {
   it("redige chaves (sk_/rk_/pk_), segredo de webhook e atribuições STRIPE_*", () => {
     expect(redactSensitive("erro com sk_test_51Habc123XYZ no cliente")).toBe("erro com [redacted] no cliente");

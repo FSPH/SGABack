@@ -464,6 +464,41 @@ describe("POST /agendas/:slug/agendamentos", () => {
     expect(fakeTransport.send).not.toHaveBeenCalled();
   });
 
+  it("convocacaoToken (link da convocação por WhatsApp): marca o link como usado na MESMA transação, pelo hash, na empresa do caminho e só se ativo", async () => {
+    const cv = generateToken();
+    const res = await book(appointmentBody({ convocacaoToken: cv }));
+    expect(res.status).toBe(201);
+    const marcar = prismaMock.hemovidaConvocacaoConversa.updateMany;
+    expect(marcar).toHaveBeenCalledTimes(1);
+    expect(marcar).toHaveBeenCalledWith({
+      where: { linkTokenHash: hashToken(cv), empresaOperadoraId: 1, linkExpiraEm: { gt: NOW }, linkUsadoEm: null },
+      data: { linkUsadoEm: NOW },
+    });
+    expect(JSON.stringify(marcar.mock.calls[0][0])).not.toContain(cv); // o token em claro nunca vai ao banco
+    // depois do agendamento gravado (falha antes => rollback, nada marcado)
+    expect(prismaMock.captacaoAgendamento.create.mock.invocationCallOrder[0]).toBeLessThan(marcar.mock.invocationCallOrder[0]);
+  });
+
+  it("convocacaoToken é opcional: ausente ou mal formado não consulta a conversa e o agendamento segue; não-string => 400", async () => {
+    expect((await book()).status).toBe(201);
+    expect((await book(appointmentBody({ convocacaoToken: "curto" }))).status).toBe(201);
+    expect(prismaMock.hemovidaConvocacaoConversa.updateMany).not.toHaveBeenCalled();
+    expect((await book(appointmentBody({ convocacaoToken: 123 }))).status).toBe(400);
+    expect((await book(appointmentBody({ convocacaoToken: "x".repeat(129) }))).status).toBe(400);
+  });
+
+  it("convocacaoToken vencido/já usado/de outra empresa (nenhuma linha marcada): agendamento segue normalmente", async () => {
+    prismaMock.hemovidaConvocacaoConversa.updateMany.mockResolvedValue({ count: 0 });
+    expect((await book(appointmentBody({ convocacaoToken: generateToken() }))).status).toBe(201);
+    expect(prismaMock.captacaoAgendamento.create).toHaveBeenCalledTimes(1);
+  });
+
+  it("falha ao gravar o agendamento: o link da convocação não é marcado", async () => {
+    prismaMock.captacaoAgendamento.create.mockRejectedValue(new Error("boom"));
+    expect((await book(appointmentBody({ convocacaoToken: generateToken() }))).status).toBe(500);
+    expect(prismaMock.hemovidaConvocacaoConversa.updateMany).not.toHaveBeenCalled();
+  });
+
   it("CAPTACAO_PUBLIC_CONFIRM_URL (opcional) é a base do link de confirmação", async () => {
     process.env.CAPTACAO_PUBLIC_CONFIRM_URL = "https://site.example/confirmar/{token}";
     try {

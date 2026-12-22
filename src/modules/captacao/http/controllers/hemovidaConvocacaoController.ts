@@ -7,14 +7,18 @@ import { z } from "zod";
 import type { AuthContext } from "../../../../platform/auth/authPort.ts";
 import { parseId } from "../../../../platform/http/params.ts";
 import { notFound, parseOrThrow, readJson, withCaptacaoErrors } from "../../application/captacaoErrors.ts";
+import type { AgendaConvocacao, AgendaConvocavel } from "../../application/convocacaoAgenda.ts";
 import type { ConvocarInput, ConvocarResult } from "../../application/hemovidaConvocacao.ts";
 import type { ConvocacaoRepository } from "../../application/hemovidaConvocacaoPorts.ts";
 import { BLOOD_TYPES } from "../../domain/captacaoCampanha.ts";
 import { CONVOCACAO_MODOS, MAX_DESTINATARIOS } from "../../domain/hemovidaConvocacao.ts";
 import { hemovidaConvocacaoRepository } from "../../infra/hemovida/HemovidaConvocacaoRepository.ts";
 import { convocarReal } from "../../infra/hemovida/convocacaoReal.ts";
+import { agendaConvocavel } from "../../infra/hemovida/agendaConvocacaoPrisma.ts";
 
 const PAGE_SIZE_MAX = 100;
+/** Teto do INTEGER do Postgres (id fora disso vira 400, não erro do banco). */
+const INT4_MAX = 2_147_483_647;
 
 export const convocarSchema = z
   .object({
@@ -25,6 +29,8 @@ export const convocarSchema = z
       .min(1)
       .max(MAX_DESTINATARIOS)
       .optional(),
+    /** Agenda do link da resposta SIM (obrigatória; o caso de uso confere se é convocável na empresa do token). */
+    agendaId: z.number().int().positive().max(INT4_MAX),
   })
   .strict()
   .superRefine((b, ctx) => {
@@ -43,6 +49,11 @@ const listQuerySchema = z
   })
   .strict();
 
+/** Item da lista de agendas do diálogo (whitelist). */
+function toAgendaItem(a: AgendaConvocacao) {
+  return { id: a.id, slug: a.slug, name: a.name, unidade: a.unidade, campanha: a.campanha ? { nome: a.campanha.nome } : null };
+}
+
 function authOf(c: Context): AuthContext {
   const auth = c.get("auth") as AuthContext;
   if (auth.empresaId == null) throw new Error("empresaId ausente no contexto de auth");
@@ -52,6 +63,7 @@ function authOf(c: Context): AuthContext {
 export function createHemovidaConvocacaoController(deps: {
   convocar: (input: ConvocarInput) => Promise<ConvocarResult>;
   repo: ConvocacaoRepository;
+  agendas: Pick<AgendaConvocavel, "listar">;
 }) {
   return {
     convocar: withCaptacaoErrors(async (c) => {
@@ -64,8 +76,15 @@ export function createHemovidaConvocacaoController(deps: {
         tipoSanguineo: body.tipoSanguineo,
         modo: body.modo,
         registros: body.registros,
+        agendaId: body.agendaId,
       });
       return c.json(result, 202);
+    }),
+
+    /** Agendas convocáveis agora (select do diálogo de convocação), da empresa do token. */
+    agendas: withCaptacaoErrors(async (c) => {
+      const agendas = await deps.agendas.listar(authOf(c).empresaId!);
+      return c.json({ data: agendas.map(toAgendaItem) });
     }),
 
     listar: withCaptacaoErrors(async (c) => {
@@ -87,4 +106,5 @@ export function createHemovidaConvocacaoController(deps: {
 export const HemovidaConvocacaoController = createHemovidaConvocacaoController({
   repo: hemovidaConvocacaoRepository,
   convocar: convocarReal,
+  agendas: agendaConvocavel,
 });
