@@ -73,7 +73,7 @@ export class ConvocacaoEstoqueNotifier implements EstoqueAlertaNotifier {
     for (const e of criticos) {
       try {
         const r = await this.deps.noTenant(this.deps.empresaId, () =>
-          this.deps.convocar({ empresaId: this.deps.empresaId, userId: null, tipoSanguineo: e.tipoSanguineo, modo: "TODOS", agendaId }),
+          this.deps.convocar({ empresaId: this.deps.empresaId, userId: null, tipoSanguineo: e.tipoSanguineo, modo: "TODOS", agendaId, somenteTipoExato: estado.tipoAlvo !== "COMPATIVEIS", maxDestinatarios: estado.maxDestinatarios }),
         );
         console.info(`[convocacaoAuto] tipo ${e.tipoSanguineo}: convocação ${r.id} com ${r.totalDestinatarios} doador(es) na fila`);
       } catch (err) {

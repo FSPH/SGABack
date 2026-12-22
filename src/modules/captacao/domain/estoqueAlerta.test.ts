@@ -22,7 +22,7 @@ describe("decidirNotificacao (tabela de transições)", () => {
     ["lembrete desligado (0) nunca repete", "CRITICO", estado("CRITICO", 1000 * H), 0, "CRITICO", "IGNORAR"],
     ["normalizou (ideal com estado)", "IDEAL", estado("CRITICO", H), 6 * H, "CRITICO", "RESOLVIDO"],
     ["caiu para alerta com estado", "ALERTA", estado("EMERGENCIA", H), 6 * H, "CRITICO", "RESOLVIDO"],
-    ["desconhecida com estado", "DESCONHECIDA", estado("CRITICO", H), 6 * H, "CRITICO", "RESOLVIDO"],
+    ["desconhecida com estado: não prova normalização, mantém", "DESCONHECIDA", estado("CRITICO", H), 6 * H, "CRITICO", "IGNORAR"],
     ["nível EMERGENCIA: crítico não dispara", "CRITICO", undefined, 6 * H, "EMERGENCIA", "IGNORAR"],
     ["nível EMERGENCIA: emergência dispara", "EMERGENCIA", undefined, 6 * H, "EMERGENCIA", "NOTIFICAR"],
     ["nível EMERGENCIA: emergência -> crítico resolve", "CRITICO", estado("EMERGENCIA", H), 6 * H, "EMERGENCIA", "RESOLVIDO"],

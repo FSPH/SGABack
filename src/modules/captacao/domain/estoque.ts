@@ -77,6 +77,8 @@ export function computeSituacao(qty: number, params: EstoqueParamDto): SituacaoE
 export function parseSituacao(raw: string | null): SituacaoEstoque {
   if (!raw) return "DESCONHECIDA";
   const v = semAcento(raw).toLowerCase();
+  // Negação ("não crítico", "sem emergência"): não é a situação nomeada; fica em ALERTA (fora do gatilho, mas sem afirmar que normalizou).
+  if (/\b(nao|sem)\s+(esta\s+|em\s+)?(critic|emerg)/.test(v)) return "ALERTA";
   for (const [trecho, situacao] of SITUACAO_TRECHOS) if (v.includes(trecho)) return situacao;
   return "DESCONHECIDA";
 }

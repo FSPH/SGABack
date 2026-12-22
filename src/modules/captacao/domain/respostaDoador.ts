@@ -13,8 +13,8 @@ export type Classificacao = (typeof CLASSIFICACOES)[number];
 
 const PALAVRAS_PARAR: ReadonlySet<string> = new Set(["parar", "pare", "sair", "cancelar", "stop"]);
 /** "agora não" e "não quero" caem no token "nao" (o "quero" perde para a prioridade NAO > SIM). */
-const PALAVRAS_NAO: ReadonlySet<string> = new Set(["nao", "n", "negativo"]);
-const PALAVRAS_SIM: ReadonlySet<string> = new Set(["sim", "s", "quero", "pode", "claro", "positivo"]);
+const PALAVRAS_NAO: ReadonlySet<string> = new Set(["nao", "n", "negativo", "nunca"]);
+const PALAVRAS_SIM: ReadonlySet<string> = new Set(["sim", "s", "quero", "pode", "claro", "positivo", "ok", "okay", "aceito", "bora", "vamos"]);
 
 /** Emojis comuns => palavra da intenção (antes de remover os símbolos). Modificadores de tom de pele/variação caem na limpeza. */
 const EMOJIS: ReadonlyArray<readonly [RegExp, string]> = [

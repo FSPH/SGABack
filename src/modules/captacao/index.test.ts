@@ -47,6 +47,7 @@ vi.mock("./infra/hemovida/hemovidaDoadoresCompose.ts", () => ({
   convocaveisReader: { listar: async () => [] },
   frescorEspelho: { frescor: async () => ({ bloqueio: null }) },
   dddPrioritarioEmpresa: async () => "",
+  parametrosFilaEmpresa: async () => ({ dddPrioritario: "", ordem: { frequencia: true, recencia: true }, cooldownDias: null }),
 }));
 vi.mock("../../platform/whatsapp/whatsapp.ts", () => ({ getWhatsAppTransport: () => fakeTransport, isWhatsAppEnabled: () => whatsapp.enabled }));
 vi.mock("./http/routes/captacaoAdmin.ts", () => ({ default: "admin-router" }));

@@ -19,6 +19,8 @@ import {
   podeConvocar,
   selecionarDestinatarios,
   tiposCompativeis,
+  isBloodType,
+  type OrdemFila,
   type ConvocacaoModo,
   type ConvocacaoSituacao,
   type DoadorConvocavel,
@@ -52,6 +54,11 @@ export type SelecaoDeps = {
   cooldownDias: () => number;
   /** DDD que vai na frente da fila (vazio = sem prioridade). */
   dddPrioritario?: () => string | Promise<string>;
+  /**
+   * Parâmetros da fila da empresa (tela): quando presente, vale no lugar de `dddPrioritario` e do cooldown do servidor.
+   * `cooldownDias` null = usa `cooldownDias()`.
+   */
+  parametrosFila?: () => Promise<ParametrosFila>;
   /** Chave HMAC do telefone (bloqueio/conversa). */
   hasher: TelefoneChaveHasher;
   bloqueios: ConsultaBloqueioContato;
@@ -72,12 +79,19 @@ export type ConvocarDeps = PreviaDeps & {
   demo: () => boolean;
 };
 
+/** Parâmetros da fila lidos da configuração da empresa. */
+export type ParametrosFila = { dddPrioritario: string; ordem: OrdemFila; cooldownDias: number | null };
+
 export type ConvocarInput = {
   empresaId: number;
   userId: number | null;
   tipoSanguineo: string;
   modo: ConvocacaoModo;
   registros?: readonly string[];
+  /** Só doadores do mesmo tipo do estoque em falta (convocação automática). Ausente = tipos compatíveis (disparo manual). */
+  somenteTipoExato?: boolean;
+  /** Teto de destinatários desta convocação (automática; 1..MAX_DESTINATARIOS). Ausente = MAX_DESTINATARIOS. */
+  maxDestinatarios?: number;
   /** Agenda cujo link vai na resposta SIM (obrigatória; validada contra a empresa). */
   agendaId: number;
   /**
@@ -105,7 +119,15 @@ async function exigirEspelhoFresco(espelho: FrescorEspelhoReader): Promise<void>
   }
 }
 
-type PedidoSelecao = { empresaId: number; tipoSanguineo: string; modo: ConvocacaoModo; registros?: readonly string[]; individual?: boolean };
+type PedidoSelecao = {
+  empresaId: number;
+  tipoSanguineo: string;
+  modo: ConvocacaoModo;
+  registros?: readonly string[];
+  somenteTipoExato?: boolean;
+  maxDestinatarios?: number;
+  individual?: boolean;
+};
 
 /** Registros cujo telefone (qualquer chave de busca: atual ou anterior da rotação) está no bloqueio global. Uma consulta em lote. */
 async function registrosBloqueados(deps: Pick<SelecaoDeps, "hasher" | "bloqueios">, doadores: readonly DoadorConvocavel[]): Promise<Set<string>> {
@@ -130,8 +152,8 @@ function chaveDoEnvio(hasher: TelefoneChaveHasher, telefone: string): string | n
 }
 
 /** Início da janela de cooldown por doador (agora - cooldownDias): mesma regra na seleção e na reconferência do criarLote. */
-function inicioCooldown(deps: Pick<SelecaoDeps, "clock" | "cooldownDias">): Date {
-  return new Date(deps.clock.now().getTime() - deps.cooldownDias() * DAY_MS);
+function inicioCooldown(agora: Date, cooldownDias: number): Date {
+  return new Date(agora.getTime() - cooldownDias * DAY_MS);
 }
 
 /** Fonte única da seleção: lê o recorte do espelho + cooldown + bloqueio e aplica a regra do domínio (envio real e prévia). */
@@ -143,28 +165,38 @@ export async function selecionarParaConvocacao(
   recentes: ReadonlySet<string>;
   bloqueados: ReadonlySet<string>;
   selecao: Selecao<DoadorConvocavel>;
+  /** Início da janela de cooldown efetivamente usada (considerando parametrosFila): reusado na reconferência do criarLote. */
+  cooldownDesde: Date;
 }> {
   const todos = pedido.modo === "TODOS";
-  const [doadores, recentes, dddPrioritario] = await Promise.all([
+  const agora = deps.clock.now();
+  const parametros = await deps.parametrosFila?.();
+  const cooldownDias = parametros?.cooldownDias ?? deps.cooldownDias();
+  const cooldownDesde = inicioCooldown(agora, cooldownDias);
+  const [doadores, recentes, dddConfigurado] = await Promise.all([
     deps.doadores.listar(
       pedido.empresaId,
-      todos ? { tipos: tiposCompativeis(pedido.tipoSanguineo), apenasAptos: true } : { registros: pedido.registros ?? [] },
+      todos ? { tipos: pedido.somenteTipoExato ? (isBloodType(pedido.tipoSanguineo) ? [pedido.tipoSanguineo] : []) : tiposCompativeis(pedido.tipoSanguineo), apenasAptos: true } : { registros: pedido.registros ?? [] },
     ),
-    deps.repo.convocadosDesde(pedido.empresaId, inicioCooldown(deps)),
-    deps.dddPrioritario?.() ?? "",
+    deps.repo.convocadosDesde(pedido.empresaId, cooldownDesde),
+    parametros ? parametros.dddPrioritario : (deps.dddPrioritario?.() ?? ""),
   ]);
+  const dddPrioritario = dddConfigurado;
   // O telefone já vem ajustado pela empresa (listarDoadores): a chave é a do número que receberia a mensagem.
   const bloqueados = await registrosBloqueados(deps, doadores);
   const selecao = selecionarDestinatarios(doadores, {
     tipo: pedido.tipoSanguineo,
     todos,
     registros: pedido.registros,
+    somenteTipoExato: pedido.somenteTipoExato,
+    max: pedido.maxDestinatarios,
+    ordem: parametros?.ordem,
     convocadosRecente: recentes,
     bloqueados,
     dddPrioritario,
     individual: pedido.individual,
   });
-  return { doadores, recentes, bloqueados, selecao };
+  return { doadores, recentes, bloqueados, selecao, cooldownDesde };
 }
 
 /** Convite individual só com SELECIONADOS + exatamente 1 registro (defesa além do schema HTTP). */
@@ -211,7 +243,7 @@ export function createConvocar(deps: ConvocarDeps): (input: ConvocarInput) => Pr
     const estoque = await snapshotEstoque(deps, input);
 
     // 2. Doadores da empresa + cooldown; 3. seleção (regras no domínio).
-    const [{ selecao }, hemocentro, template] = await Promise.all([
+    const [{ selecao, cooldownDesde }, hemocentro, template] = await Promise.all([
       selecionarParaConvocacao(deps, input),
       deps.hemocentro.nome(input.empresaId),
       deps.templates.convocacao(input.empresaId),
@@ -242,7 +274,7 @@ export function createConvocar(deps: ConvocarDeps): (input: ConvocarInput) => Pr
         texto: montarMensagem(d.nome, input.tipoSanguineo, hemocentro, template),
         telefoneChave: chaveDoEnvio(deps.hasher, d.whatsapp),
       })),
-      inicioCooldown(deps),
+      cooldownDesde,
     );
     const corridos = lote.emCooldown.length;
     const ignoradosPorMotivo = corridos > 0 ? { ...selecao.ignorados, COOLDOWN: (selecao.ignorados.COOLDOWN ?? 0) + corridos } : selecao.ignorados;

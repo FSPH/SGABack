@@ -101,6 +101,45 @@ describe("createVerificarEstoque", () => {
     expect(ruim.notificar).toHaveBeenCalledTimes(2);
   });
 
+  it("falha em um destino: quem já aceitou não recebe o mesmo evento de novo", async () => {
+    const ok: EstoqueAlertaNotifier = { notificar: vi.fn(async () => {}) };
+    let cai = true;
+    const instavel: EstoqueAlertaNotifier = { notificar: vi.fn(async () => { if (cai) throw new Error("x"); }) };
+    const t = setup({ notifiers: [ok, instavel] });
+    t.setRows([row("B", "P", "Crítico")]);
+    await t.verificar();
+    await t.verificar();
+    expect(ok.notificar).toHaveBeenCalledTimes(1);
+    cai = false;
+    expect(await t.verificar()).toEqual({ notificados: 1, resolvidos: 0, erros: 0 });
+    expect(ok.notificar).toHaveBeenCalledTimes(1);
+    expect(instavel.notificar).toHaveBeenCalledTimes(3);
+    expect(t.store.get("B+")).toBeDefined();
+  });
+
+  it("emergência -> crítico -> emergência: a segunda piora notifica de novo", async () => {
+    const t = setup();
+    t.setRows([row("B", "P", "Emergência")]);
+    await t.verificar();
+    t.avancar(H);
+    t.setRows([row("B", "P", "Crítico")]);
+    expect(await t.verificar()).toEqual({ notificados: 0, resolvidos: 0, erros: 0 });
+    expect(t.store.get("B+")?.situacao).toBe("CRITICO");
+    t.avancar(H);
+    t.setRows([row("B", "P", "Emergência")]);
+    expect(await t.verificar()).toEqual({ notificados: 1, resolvidos: 0, erros: 0 });
+  });
+
+  it("situação desconhecida não normaliza nem apaga o estado", async () => {
+    const t = setup();
+    t.setRows([row("B", "P", "Crítico")]);
+    await t.verificar();
+    t.avancar(H);
+    t.setRows([row("B", "P", null)]);
+    expect(await t.verificar()).toEqual({ notificados: 0, resolvidos: 0, erros: 0 });
+    expect(t.store.get("B+")).toBeDefined();
+  });
+
   it("nada crítico => não chama os destinos", async () => {
     const t = setup();
     t.setRows([row("A", "P", "Ideal"), row("B", "P", "Alerta")]);

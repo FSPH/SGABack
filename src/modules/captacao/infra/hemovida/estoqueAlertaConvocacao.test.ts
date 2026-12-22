@@ -31,6 +31,16 @@ beforeEach(() => {
 });
 afterEach(() => vi.restoreAllMocks());
 
+describe("ConvocacaoEstoqueNotifier: parâmetros da tela", () => {
+  it("tipoAlvo COMPATIVEIS libera os tipos compatíveis; EXATO (e ausente) restringe ao tipo em falta; repassa o teto", async () => {
+    for (const [tipoAlvo, exato] of [["COMPATIVEIS", false], ["EXATO", true], [undefined, true]] as const) {
+      const convocar = vi.fn(async (_: ConvocarInput) => ok());
+      await setup(convocar, { ...LIGADA, tipoAlvo, maxDestinatarios: 40 }).notifier.notificar([ev("O-")]);
+      expect(convocar.mock.calls[0][0]).toMatchObject({ somenteTipoExato: exato, maxDestinatarios: 40 });
+    }
+  });
+});
+
 describe("ConvocacaoEstoqueNotifier", () => {
   it("chave desligada na tela (config da empresa): não convoca nada", async () => {
     const convocar = vi.fn(async () => ok());
@@ -62,8 +72,8 @@ describe("ConvocacaoEstoqueNotifier", () => {
     const { notifier, noTenant } = setup(convocar);
     await notifier.notificar([ev("O-"), ev("A+", "estoque.normalizado"), ev("XX"), ev("B+", "estoque.emergencia")]);
     expect(convocar.mock.calls.map(([i]) => i)).toEqual([
-      { empresaId: 7, userId: null, tipoSanguineo: "O-", modo: "TODOS", agendaId: 31 },
-      { empresaId: 7, userId: null, tipoSanguineo: "B+", modo: "TODOS", agendaId: 31 },
+      { empresaId: 7, userId: null, tipoSanguineo: "O-", modo: "TODOS", agendaId: 31, somenteTipoExato: true },
+      { empresaId: 7, userId: null, tipoSanguineo: "B+", modo: "TODOS", agendaId: 31, somenteTipoExato: true },
     ]);
     expect(noTenant).toHaveBeenCalledTimes(3); // 1 leitura da config da empresa + 1 convocação por tipo, todas no tenant 7
     expect(noTenant.mock.calls.map((c) => c[0])).toEqual([7, 7, 7]);

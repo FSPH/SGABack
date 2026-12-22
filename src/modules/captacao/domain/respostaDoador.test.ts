@@ -27,6 +27,8 @@ describe("classificarResposta", () => {
     ["não, pode parar", "PARAR"], ["sim, mas quero sair da lista", "PARAR"],
     // ambíguo: negativa vence afirmativa (lado conservador, sem link para quem hesitou; ver o cabeçalho do módulo)
     ["sim, mas não hoje", "NAO"], ["👍 👎", "NAO"],
+    // afirmativas comuns e recusa "nunca"
+    ["ok", "SIM"], ["Ok!", "SIM"], ["okay", "SIM"], ["Aceito", "SIM"], ["bora", "SIM"], ["vamos", "SIM"], ["ok, mas não posso", "NAO"], ["nunca", "NAO"],
     // INDEFINIDO
     ["", "INDEFINIDO"], ["   ", "INDEFINIDO"], ["talvez", "INDEFINIDO"], ["qual o endereço?", "INDEFINIDO"],
     ["simone", "INDEFINIDO"], ["nada", "INDEFINIDO"], ["parado", "INDEFINIDO"], ["❤️", "INDEFINIDO"],
