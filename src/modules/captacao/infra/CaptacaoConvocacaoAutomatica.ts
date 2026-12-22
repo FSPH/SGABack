@@ -9,7 +9,17 @@ export class CaptacaoConvocacaoAutomaticaModel {
   static async get(): Promise<ConvocacaoAutoConfig> {
     const row = await db().captacaoConvocacaoAutoConfig.findUnique({ where: { empresaOperadoraId: currentEmpresaId() } });
     return row
-      ? { enabled: row.enabled, dddPrioritario: row.dddPrioritario, agendaId: row.agendaId ?? null, updatedAt: row.updatedAt.toISOString() }
+      ? {
+          enabled: row.enabled,
+          dddPrioritario: row.dddPrioritario,
+          agendaId: row.agendaId ?? null,
+          tipoAlvo: row.tipoAlvo === "COMPATIVEIS" ? "COMPATIVEIS" : "EXATO",
+          priorizarFrequencia: row.priorizarFrequencia,
+          priorizarRecencia: row.priorizarRecencia,
+          maxDestinatarios: row.maxDestinatarios,
+          cooldownDias: row.cooldownDias ?? null,
+          updatedAt: row.updatedAt.toISOString(),
+        }
       : { ...CONVOCACAO_AUTO_DEFAULTS, updatedAt: null };
   }
 

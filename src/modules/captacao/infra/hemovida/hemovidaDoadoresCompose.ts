@@ -3,7 +3,7 @@
  * rodadas entre réplicas é o lease no banco). Configuração lida do env a cada uso (CAPTACAO_ENV).
  */
 import { captacaoSetting } from "../../application/captacaoConfig.ts";
-import { createPreviaConvocacao } from "../../application/hemovidaConvocacao.ts";
+import { createPreviaConvocacao, type ParametrosFila } from "../../application/hemovidaConvocacao.ts";
 import type { DoadoresReader, FrescorEspelhoReader } from "../../application/hemovidaConvocacaoPorts.ts";
 import type { DoadoresFonte } from "../../application/hemovidaDoadoresPorts.ts";
 import { createSincronizarDoadores, createStatusSync } from "../../application/hemovidaDoadoresSync.ts";
@@ -89,6 +89,12 @@ export const frescorEspelho: FrescorEspelhoReader = { frescor: () => statusSync.
 /** DDD prioritário da empresa (tela); lido no contexto de tenant de quem convoca (requisição manual ou gatilho automático). */
 export const dddPrioritarioEmpresa = async (): Promise<string> => (await CaptacaoConvocacaoAutomaticaModel.get()).dddPrioritario;
 
+/** Parâmetros da fila da empresa (tela): DDD, critérios por frequência/recência e cooldown próprio (null = o do servidor). */
+export const parametrosFilaEmpresa = async (): Promise<ParametrosFila> => {
+  const c = await CaptacaoConvocacaoAutomaticaModel.get();
+  return { dddPrioritario: c.dddPrioritario, ordem: { frequencia: c.priorizarFrequencia, recencia: c.priorizarRecencia }, cooldownDias: c.cooldownDias };
+};
+
 /** Prévia da convocação (contagem do diálogo) com os mesmos adapters do envio (inclusive a ordem por DDD prioritário, que decide quem cabe no teto, e o bloqueio de contato). */
 export const previaConvocacao = createPreviaConvocacao({
   doadores: convocaveisReader,
@@ -96,6 +102,7 @@ export const previaConvocacao = createPreviaConvocacao({
   clock,
   cooldownDias: () => captacaoSetting("convocacaoCooldownDias"),
   dddPrioritario: dddPrioritarioEmpresa,
+  parametrosFila: parametrosFilaEmpresa,
   hasher: telefoneChaveHmac,
   bloqueios: bloqueioContatoConsulta,
   hemocentro: hemocentroNomeReader,

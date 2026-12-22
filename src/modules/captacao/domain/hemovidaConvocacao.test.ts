@@ -229,6 +229,11 @@ describe("montarMensagem", () => {
     for (const p of ["{nome}", "{tipo}", "{hemocentro}"]) expect(TEMPLATE_CONVOCACAO).toContain(p);
   });
 
+  it("o texto padrão diz como responder (SIM, NÃO e PARAR)", () => {
+    const msg = montarMensagem("Maria", "O-", "Hemose", null);
+    for (const palavra of ["SIM", "NÃO", "PARAR"]) expect(msg).toContain(palavra);
+  });
+
   it("template customizado substitui o padrão; vazio/ausente usa TEMPLATE_CONVOCACAO", () => {
     const msg = montarMensagem("Maria", "O-", "Hemose", "Fala {nome}, falta {tipo} no {hemocentro}!");
     expect(msg).toBe("Fala Maria, falta O- no Hemose!");
@@ -292,5 +297,53 @@ describe("ordem da fila (TODOS): mesmo tipo > DDD prioritário > doações 12 me
     const docs = [doador("2"), doador("1")];
     ordem(docs);
     expect(docs.map((d) => d.registro)).toEqual(["2", "1"]);
+  });
+});
+describe("convocação automática: tipo exato + fila (DDD > frequência 12m > doação mais recente)", () => {
+  const sel = (docs: DoadorConvocavel[], over = {}) =>
+    selecionarDestinatarios(docs, { tipo: "A+", todos: true, somenteTipoExato: true, convocadosRecente: NENHUM, bloqueados: NENHUM, dddPrioritario: "79", ...over }).destinatarios.map((d) => d.registro);
+
+  it("só o MESMO tipo do estoque em falta; compatíveis de outro tipo ficam de fora", () => {
+    const docs = [doador("1", { tipoSanguineo: "A+" }), doador("2", { tipoSanguineo: "O-" }), doador("3", { tipoSanguineo: "A-" }), doador("4", { tipoSanguineo: "O+" })];
+    expect(sel(docs)).toEqual(["1"]);
+    expect(sel(docs, { somenteTipoExato: false }).sort()).toEqual(["1", "2", "3", "4"]);
+  });
+
+  it("só aptos, mesmo no tipo exato", () => {
+    expect(sel([doador("1"), doador("2", { situacao: "INAPTO TEMPORARIO" as never })])).toEqual(["1"]);
+  });
+
+  it("tipo desconhecido não seleciona ninguém", () => {
+    expect(sel([doador("1")], { tipo: "X" })).toEqual([]);
+  });
+
+  it("critérios da fila configuráveis: sem frequência e/ou sem recência, cai para o total de doações e o registro", () => {
+    const docs = [
+      doador("1", { doacoes365: 9, ultimaDoacao: "2026-01-01", doacoes: 1 }),
+      doador("2", { doacoes365: 1, ultimaDoacao: "2026-11-01", doacoes: 2 }),
+      doador("3", { doacoes365: 1, ultimaDoacao: "2026-06-01", doacoes: 30 }),
+    ];
+    expect(sel(docs)).toEqual(["1", "2", "3"]);
+    expect(sel(docs, { ordem: { frequencia: false, recencia: true } })).toEqual(["2", "3", "1"]);
+    expect(sel(docs, { ordem: { frequencia: true, recencia: false } })).toEqual(["1", "3", "2"]);
+    expect(sel(docs, { ordem: { frequencia: false, recencia: false } })).toEqual(["3", "2", "1"]);
+  });
+
+  it("teto (max) corta a fila já ordenada e conta o excedente como LIMITE", () => {
+    const docs = [doador("1", { doacoes365: 1 }), doador("2", { doacoes365: 5 }), doador("3", { doacoes365: 3 })];
+    const r = selecionarDestinatarios(docs, { tipo: "A+", todos: true, somenteTipoExato: true, convocadosRecente: NENHUM, bloqueados: NENHUM, max: 2 });
+    expect(r.destinatarios.map((d) => d.registro)).toEqual(["2", "3"]);
+    expect(r.ignorados.LIMITE).toBe(1);
+  });
+
+  it("DDD 79 antes; depois mais doações em 12 meses; empate: doou há menos tempo; depois total", () => {
+    const docs = [
+      doador("1", { whatsapp: "5511991111111", doacoes365: 9 }),
+      doador("2", { doacoes365: 2, ultimaDoacao: "2026-01-10" }),
+      doador("3", { doacoes365: 2, ultimaDoacao: "2026-10-05" }),
+      doador("4", { doacoes365: 4, ultimaDoacao: "2025-12-30" }),
+      doador("5", { doacoes365: 2, ultimaDoacao: null }),
+    ];
+    expect(sel(docs)).toEqual(["4", "3", "2", "5", "1"]);
   });
 });

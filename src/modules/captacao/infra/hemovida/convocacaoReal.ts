@@ -10,7 +10,7 @@ import { agendaConvocavel } from "./agendaConvocacaoPrisma.ts";
 import { bloqueioContatoConsulta } from "./bloqueioContatoConsulta.ts";
 import { hemocentroNomeReader } from "./hemocentroNome.ts";
 import { queryEstoque } from "./estoqueQuery.ts";
-import { convocaveisReader, dddPrioritarioEmpresa, frescorEspelho } from "./hemovidaDoadoresCompose.ts";
+import { convocaveisReader, dddPrioritarioEmpresa, frescorEspelho, parametrosFilaEmpresa } from "./hemovidaDoadoresCompose.ts";
 import { convocacaoTemplateReader } from "./hemovidaMensagemTemplatePrisma.ts";
 import { telefoneChaveHmac } from "./telefoneChaveHmac.ts";
 
@@ -25,6 +25,7 @@ export const convocarReal = createConvocar({
   clock: { now: () => new Date() },
   cooldownDias: () => captacaoSetting("convocacaoCooldownDias"),
   dddPrioritario: dddPrioritarioEmpresa,
+  parametrosFila: parametrosFilaEmpresa,
   hasher: telefoneChaveHmac,
   bloqueios: bloqueioContatoConsulta,
   whatsappHabilitado: isWhatsAppEnabled,
