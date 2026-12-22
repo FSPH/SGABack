@@ -3,7 +3,7 @@
  * (platformOnly: só o super-admin possui). Montado em app.ts ANTES de /api/platform da identidade. Nada aqui bloqueia o acesso de ninguém.
  */
 import { Hono } from "hono";
-import { bodyLimit } from "../../../../platform/http/bodyLimit.ts";
+import { bodyLimit } from "hono/body-limit";
 import authMiddleware from "../../../../platform/auth/authMiddleware.ts";
 import { requirePermission } from "../../../../platform/auth/requirePermission.ts";
 import { requireNumericId } from "../../../../platform/http/params.ts";

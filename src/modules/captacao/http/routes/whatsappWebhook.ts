@@ -5,7 +5,7 @@
  * redige a querystring desta rota (platform/http/logRedact.ts): o segredo pode vir em `?token=`.
  */
 import { Hono } from "hono";
-import { bodyLimit } from "../../../../platform/http/bodyLimit.ts";
+import { bodyLimit } from "hono/body-limit";
 import { createRateLimiter, rateLimitByIp } from "../../../../platform/http/rateLimit.ts";
 import { evolutionGoInbound } from "../../../../platform/whatsapp/evolutionGoInbound.ts";
 import { processarRespostaDoadorReal } from "../../infra/hemovida/convocacaoRespostaReal.ts";

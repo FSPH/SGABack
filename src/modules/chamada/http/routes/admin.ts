@@ -16,7 +16,7 @@ import { SettingsController } from "../controllers/SettingsController.ts";
 import * as fs from "fs";
 import * as path from "path";
 import { SCHEDULED_PRIORITY_CODE } from "../../domain/types.ts";
-import { bodyLimit } from "../../../../platform/http/bodyLimit.ts";
+import { bodyLimit } from "hono/body-limit";
 import { prismaCode } from "../../../../platform/db/prismaErrors.ts";
 import { uniqueIds } from "../../domain/ids.ts";
 import { assertTenantRefs, requireInTenant } from "../../infra/tenantRefs.ts";
