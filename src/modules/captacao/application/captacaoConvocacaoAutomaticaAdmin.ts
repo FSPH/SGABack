@@ -1,5 +1,6 @@
 /**
- * Convocação automática de doadores (admin): liga/desliga, DDD prioritário e a agenda do link da resposta SIM. Só o administrador chega
+ * Convocação automática de doadores (admin): liga/desliga, DDD prioritário, a agenda do link da resposta SIM e os parâmetros da fila
+ * (tipo chamado, prioridade por frequência/recência, teto por convocação, cooldown). Só o administrador chega
  * aqui (guard `sistema.notificacoes.gerir`). Auditoria: só NOMES de campos. Ao LIGAR não se envia nada na hora: o próximo ciclo do job
  * de estoque (a cada ~5 min) já convoca os tipos que estiverem críticos.
  * Agenda: ligada exige agenda (400 sem ela); a agenda escolhida precisa ser CONVOCÁVEL na empresa (422 AGENDA_INDISPONIVEL, a mesma regra
@@ -14,6 +15,7 @@ import {
   changedConvocacaoAutoFields,
   configEfetiva,
   type ConvocacaoAutoConfig,
+  type TipoAlvo,
 } from "../domain/convocacaoAutomatica.ts";
 import { CaptacaoConvocacaoAutomaticaModel as Model } from "../infra/CaptacaoConvocacaoAutomatica.ts";
 import { agendaConvocavel } from "../infra/hemovida/agendaConvocacaoPrisma.ts";
@@ -34,7 +36,14 @@ export type ConvocacaoAutoDto = ConvocacaoAutoConfig & {
 };
 
 /** O que o job automático precisa saber (lido no tenant da empresa). */
-export type EstadoConvocacaoAuto = { enabled: boolean; agendaId: number | null; bloqueio: BloqueioConvocacaoAuto | null };
+export type EstadoConvocacaoAuto = {
+  enabled: boolean;
+  agendaId: number | null;
+  bloqueio: BloqueioConvocacaoAuto | null;
+  /** Quem chamar (ausente = EXATO) e o teto da convocação (ausente = teto do sistema). */
+  tipoAlvo?: TipoAlvo;
+  maxDestinatarios?: number;
+};
 
 async function agendaEBloqueio(agendaId: number | null): Promise<{ agenda: AgendaConvocacao | null; bloqueio: BloqueioConvocacaoAuto | null }> {
   if (agendaId == null) return { agenda: null, bloqueio: "AGENDA_AUSENTE" };
@@ -44,9 +53,9 @@ async function agendaEBloqueio(agendaId: number | null): Promise<{ agenda: Agend
 
 /** Estado para o job: ligada? com qual agenda? bloqueada por quê? */
 export async function estadoConvocacaoAuto(): Promise<EstadoConvocacaoAuto> {
-  const { enabled, agendaId } = await Model.get();
-  if (!enabled) return { enabled, agendaId, bloqueio: null };
-  return { enabled, agendaId, bloqueio: (await agendaEBloqueio(agendaId)).bloqueio };
+  const { enabled, agendaId, tipoAlvo, maxDestinatarios } = await Model.get();
+  if (!enabled) return { enabled, agendaId, bloqueio: null, tipoAlvo, maxDestinatarios };
+  return { enabled, agendaId, bloqueio: (await agendaEBloqueio(agendaId)).bloqueio, tipoAlvo, maxDestinatarios };
 }
 
 async function toDto(c: ConvocacaoAutoConfig): Promise<ConvocacaoAutoDto> {

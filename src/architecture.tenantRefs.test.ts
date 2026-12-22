@@ -53,6 +53,7 @@ const ZOD_REF_FIELDS: Record<string, ZodRef> = {
   "modules/captacao/domain/captacaoCampanha.ts:serviceId": { in: "modules/captacao/application/captacaoCampanhaAdmin.ts", marker: /assertServiceBelongsToUnit\(/ },
   "modules/captacao/domain/captacaoCampanha.ts:partnerId": { in: "modules/captacao/application/captacaoCampanhaAdmin.ts", marker: /CaptacaoParceiroModel\.findById\(partnerId/ },
   "modules/captacao/domain/captacaoCampanha.ts:responsibleUserId": { external: "id de usuário do authz externo; sem tabela local para checar o tenant (risco registrado)" },
+  "modules/captacao/domain/convocacaoAutomatica.ts:agendaId": { in: "modules/captacao/application/captacaoConvocacaoAutomaticaAdmin.ts", marker: /agendaConvocavel\.exigir\(currentEmpresaId\(\)/ },
   "modules/captacao/domain/captacaoPagina.ts:serviceIds": { in: "modules/captacao/application/captacaoPaginaAdmin.ts", marker: /assertServicesInTenant\(/ },
 };
 

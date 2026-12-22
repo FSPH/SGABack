@@ -3,7 +3,7 @@ import type { EstoqueSanguineoRow } from "../domain/estoque.ts";
 import { TEMPLATE_CONVOCACAO, montarMensagem, type DoadorConvocavel } from "../domain/hemovidaConvocacao.ts";
 import { CaptacaoError } from "./captacaoErrors.ts";
 import { agendaIndisponivel } from "./convocacaoAgenda.ts";
-import { NOME_EXEMPLO, createConvocar, createPreviaConvocacao, type ConvocarDeps } from "./hemovidaConvocacao.ts";
+import { NOME_EXEMPLO, createConvocar, createPreviaConvocacao, type ConvocarDeps, type ParametrosFila } from "./hemovidaConvocacao.ts";
 import type { ConvocacaoRepository } from "./hemovidaConvocacaoPorts.ts";
 import { fakeHasher } from "../../../test/convocacaoRespostaFakes.ts";
 
@@ -565,6 +565,49 @@ describe("DDD prioritário (mesma seleção no envio real e na prévia)", () => 
     const comDdd = await createPreviaConvocacao(deps)({ empresaId: 5, tipoSanguineo: "A+" });
     expect([elegiveis(comDdd, "O+"), elegiveis(comDdd, "O-")]).toEqual([0, 1]);
     expect(comDdd.total).toMatchObject({ elegiveis: 500, limite: 1 });
+  });
+});
+
+describe("parâmetros da fila da empresa (parametrosFila) e da convocação automática", () => {
+  const ordemDoLote = () => repo.criarLote.mock.calls[0][1].map((e: { registro: string }) => e.registro);
+  const params = (over: Partial<ParametrosFila> = {}): ParametrosFila => ({ dddPrioritario: "", ordem: { frequencia: true, recencia: true }, cooldownDias: null, ...over });
+
+  it("DDD e critérios da fila vêm da empresa (no lugar de dddPrioritario)", async () => {
+    doadores = [
+      doador("1", { doacoes365: 1, ultimaDoacao: "2026-11-01" }),
+      doador("2", { doacoes365: 6, ultimaDoacao: "2026-02-01" }),
+      doador("3", { doacoes365: 1, ultimaDoacao: "2026-02-01", whatsapp: "5511999990003" }),
+    ];
+    deps.dddPrioritario = () => "11"; // ignorado: parametrosFila manda
+    deps.parametrosFila = vi.fn(async () => params({ dddPrioritario: "79" }));
+    await createConvocar(deps)(input({ modo: "TODOS", registros: undefined }));
+    expect(ordemDoLote()).toEqual(["2", "1", "3"]);
+
+    repo.criarLote.mockClear();
+    deps.parametrosFila = async () => params({ dddPrioritario: "79", ordem: { frequencia: false, recencia: true } });
+    await createConvocar(deps)(input({ modo: "TODOS", registros: undefined }));
+    expect(ordemDoLote()).toEqual(["1", "2", "3"]);
+  });
+
+  it("cooldown da empresa vale no lugar do do servidor; null usa o do servidor", async () => {
+    doadores = [doador("1")];
+    deps.parametrosFila = async () => params({ cooldownDias: 30 });
+    await createConvocar(deps)(input({ modo: "TODOS", registros: undefined }));
+    expect(repo.convocadosDesde).toHaveBeenLastCalledWith(5, new Date(NOW.getTime() - 30 * DAY));
+    deps.parametrosFila = async () => params({ cooldownDias: 0 });
+    await createConvocar(deps)(input({ modo: "TODOS", registros: undefined }));
+    expect(repo.convocadosDesde).toHaveBeenLastCalledWith(5, new Date(NOW.getTime()));
+    deps.parametrosFila = async () => params();
+    await createConvocar(deps)(input({ modo: "TODOS", registros: undefined }));
+    expect(repo.convocadosDesde).toHaveBeenLastCalledWith(5, new Date(NOW.getTime() - 7 * DAY));
+  });
+
+  it("somenteTipoExato: o leitor recebe só o tipo em falta; maxDestinatarios corta a fila", async () => {
+    doadores = [doador("1", { doacoes: 5 }), doador("2", { doacoes: 3 }), doador("3", { doacoes: 1 }), doador("4", { tipoSanguineo: "O-", doacoes: 99 })];
+    const listar = deps.doadores.listar as ReturnType<typeof vi.fn>;
+    await createConvocar(deps)(input({ modo: "TODOS", registros: undefined, somenteTipoExato: true, maxDestinatarios: 2 }));
+    expect(listar).toHaveBeenLastCalledWith(5, { tipos: ["A+"], apenasAptos: true });
+    expect(ordemDoLote()).toEqual(["1", "2"]);
   });
 });
 

@@ -20,6 +20,7 @@ describe("parseSituacao", () => {
     ["Crítico", "CRITICO"], ["CRITICO", "CRITICO"], ["estoque critica", "CRITICO"],
     ["Alerta", "ALERTA"], ["alert", "ALERTA"], ["Baixo", "ALERTA"],
     ["Ideal", "IDEAL"], ["Adequado", "IDEAL"], ["OK", "IDEAL"], ["Normal", "IDEAL"],
+    ["Não crítico", "ALERTA"], ["Nao critico", "ALERTA"], ["sem emergência", "ALERTA"],
     ["???", "DESCONHECIDA"], ["", "DESCONHECIDA"], [null, "DESCONHECIDA"],
   ] as const)("%j => %s", (raw, esperado) => expect(parseSituacao(raw)).toBe(esperado));
 });

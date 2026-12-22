@@ -19,6 +19,8 @@ import {
   podeConvocar,
   selecionarDestinatarios,
   tiposCompativeis,
+  isBloodType,
+  type OrdemFila,
   type ConvocacaoModo,
   type ConvocacaoSituacao,
   type DoadorConvocavel,
@@ -52,6 +54,11 @@ export type SelecaoDeps = {
   cooldownDias: () => number;
   /** DDD que vai na frente da fila (vazio = sem prioridade). */
   dddPrioritario?: () => string | Promise<string>;
+  /**
+   * Parâmetros da fila da empresa (tela): quando presente, vale no lugar de `dddPrioritario` e do cooldown do servidor.
+   * `cooldownDias` null = usa `cooldownDias()`.
+   */
+  parametrosFila?: () => Promise<ParametrosFila>;
   /** Chave HMAC do telefone (bloqueio/conversa). */
   hasher: TelefoneChaveHasher;
   bloqueios: ConsultaBloqueioContato;
@@ -72,12 +79,19 @@ export type ConvocarDeps = PreviaDeps & {
   demo: () => boolean;
 };
 
+/** Parâmetros da fila lidos da configuração da empresa. */
+export type ParametrosFila = { dddPrioritario: string; ordem: OrdemFila; cooldownDias: number | null };
+
 export type ConvocarInput = {
   empresaId: number;
   userId: number | null;
   tipoSanguineo: string;
   modo: ConvocacaoModo;
   registros?: readonly string[];
+  /** Só doadores do mesmo tipo do estoque em falta (convocação automática). Ausente = tipos compatíveis (disparo manual). */
+  somenteTipoExato?: boolean;
+  /** Teto de destinatários desta convocação (automática; 1..MAX_DESTINATARIOS). Ausente = MAX_DESTINATARIOS. */
+  maxDestinatarios?: number;
   /** Agenda cujo link vai na resposta SIM (obrigatória; validada contra a empresa). */
   agendaId: number;
   /**
@@ -148,17 +162,21 @@ export async function selecionarParaConvocacao(
   const [doadores, recentes, dddPrioritario] = await Promise.all([
     deps.doadores.listar(
       pedido.empresaId,
-      todos ? { tipos: tiposCompativeis(pedido.tipoSanguineo), apenasAptos: true } : { registros: pedido.registros ?? [] },
+      todos ? { tipos: pedido.somenteTipoExato ? (isBloodType(pedido.tipoSanguineo) ? [pedido.tipoSanguineo] : []) : tiposCompativeis(pedido.tipoSanguineo), apenasAptos: true } : { registros: pedido.registros ?? [] },
     ),
     deps.repo.convocadosDesde(pedido.empresaId, inicioCooldown(deps)),
     deps.dddPrioritario?.() ?? "",
   ]);
+  const dddPrioritario = dddConfigurado;
   // O telefone já vem ajustado pela empresa (listarDoadores): a chave é a do número que receberia a mensagem.
   const bloqueados = await registrosBloqueados(deps, doadores);
   const selecao = selecionarDestinatarios(doadores, {
     tipo: pedido.tipoSanguineo,
     todos,
     registros: pedido.registros,
+    somenteTipoExato: pedido.somenteTipoExato,
+    max: pedido.maxDestinatarios,
+    ordem: parametros?.ordem,
     convocadosRecente: recentes,
     bloqueados,
     dddPrioritario,
