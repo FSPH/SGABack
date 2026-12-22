@@ -31,9 +31,7 @@ beforeEach(() => {
 });
 
 describe("HemovidaConvocacaoRepository", () => {
-  it("criarLote: convocação + envios na mesma transação; total = nº de envios", async () => {
-    prismaMock.hemovidaConvocacao.create.mockResolvedValue({ id: 11 });
-    prismaMock.hemovidaConvocacaoEnvio.createMany.mockResolvedValue({ count: 2 });
+  describe("criarLote", () => {
     const conv = {
       empresaOperadoraId: EMPRESA,
       tipoSanguineo: "A+",
@@ -44,18 +42,138 @@ describe("HemovidaConvocacaoRepository", () => {
       criadoPorUserId: null,
       agendaId: 31,
     };
-    const r = await repo.criarLote(conv, [
-      { registro: "1", telefone: "551", texto: "a", telefoneChave: "k:551" },
-      { registro: "2", telefone: "552", texto: "b", telefoneChave: null },
-    ]);
-    expect(r).toEqual({ id: 11 });
-    expect(prismaMock.$transaction).toHaveBeenCalledTimes(1);
-    expect(prismaMock.hemovidaConvocacao.create).toHaveBeenCalledWith({ data: { ...conv, totalDestinatarios: 2 }, select: { id: true } });
-    expect(prismaMock.hemovidaConvocacaoEnvio.createMany).toHaveBeenCalledWith({
-      data: [
-        { convocacaoId: 11, empresaOperadoraId: EMPRESA, registro: "1", telefone: "551", telefoneChave: "k:551", texto: "a" },
-        { convocacaoId: 11, empresaOperadoraId: EMPRESA, registro: "2", telefone: "552", telefoneChave: null, texto: "b" },
-      ],
+    const DESDE = new Date(NOW.getTime() - 7 * 86_400_000);
+    const envio = (registro: string) => ({ registro, telefone: `55${registro}`, texto: "a", telefoneChave: `k:55${registro}` });
+
+    it("convocação + envios na mesma transação; total = nº de envios", async () => {
+      prismaMock.hemovidaConvocacao.create.mockResolvedValue({ id: 11 });
+      prismaMock.hemovidaConvocacaoEnvio.createMany.mockResolvedValue({ count: 2 });
+      const r = await repo.criarLote(
+        conv,
+        [
+          { registro: "1", telefone: "551", texto: "a", telefoneChave: "k:551" },
+          { registro: "2", telefone: "552", texto: "b", telefoneChave: null },
+        ],
+        DESDE,
+      );
+      expect(r).toEqual({ id: 11, emCooldown: [] });
+      expect(prismaMock.$transaction).toHaveBeenCalledTimes(1);
+      expect(prismaMock.hemovidaConvocacao.create).toHaveBeenCalledWith({ data: { ...conv, totalDestinatarios: 2 }, select: { id: true } });
+      expect(prismaMock.hemovidaConvocacaoEnvio.createMany).toHaveBeenCalledWith({
+        data: [
+          { convocacaoId: 11, empresaOperadoraId: EMPRESA, registro: "1", telefone: "551", telefoneChave: "k:551", texto: "a" },
+          { convocacaoId: 11, empresaOperadoraId: EMPRESA, registro: "2", telefone: "552", telefoneChave: null, texto: "b" },
+        ],
+      });
+    });
+
+    it("advisory lock por doador (empresa + registros distintos) ANTES de reconferir o cooldown e gravar", async () => {
+      const ordem: string[] = [];
+      prismaMock.$executeRaw.mockImplementation(async () => ordem.push("lock"));
+      prismaMock.hemovidaConvocacaoEnvio.findMany.mockImplementation(async () => (ordem.push("cooldown"), []));
+      prismaMock.hemovidaConvocacao.create.mockImplementation(async () => (ordem.push("create"), { id: 11 }));
+      await repo.criarLote(conv, [envio("2"), envio("1"), envio("2")], DESDE);
+      expect(ordem).toEqual(["lock", "cooldown", "create"]);
+      const [strings, ...values] = prismaMock.$executeRaw.mock.calls[0];
+      const sql = Prisma.sql(strings, ...values);
+      expect(sql.sql).toContain("tenant-ok:");
+      expect(sql.sql).toContain("pg_advisory_xact_lock");
+      expect(sql.sql).toMatch(/DISTINCT hashtext\(.*\) AS k .*ORDER BY k/);
+      expect(sql.values).toEqual([7303, EMPRESA, ["2", "1"]]);
+      expect(prismaMock.hemovidaConvocacaoEnvio.findMany).toHaveBeenCalledWith({
+        where: {
+          empresaOperadoraId: EMPRESA,
+          tipo: "CONVOCACAO",
+          registro: { in: ["2", "1"] },
+          createdAt: { gte: DESDE },
+          status: { in: ["PENDING", "SENDING", "SENT"] },
+        },
+        select: { registro: true },
+        distinct: ["registro"],
+      });
+    });
+
+    it("registro que entrou no cooldown depois da seleção sai do lote (emCooldown) e não ganha envio", async () => {
+      prismaMock.hemovidaConvocacaoEnvio.findMany.mockResolvedValue([{ registro: "1" }]);
+      prismaMock.hemovidaConvocacao.create.mockResolvedValue({ id: 12 });
+      const r = await repo.criarLote(conv, [envio("1"), envio("2")], DESDE);
+      expect(r).toEqual({ id: 12, emCooldown: ["1"] });
+      expect(prismaMock.hemovidaConvocacao.create).toHaveBeenCalledWith({ data: { ...conv, totalDestinatarios: 1 }, select: { id: true } });
+      expect(prismaMock.hemovidaConvocacaoEnvio.createMany.mock.calls[0][0].data.map((e: { registro: string }) => e.registro)).toEqual(["2"]);
+    });
+
+    it("todos já em cooldown => nada gravado e id null", async () => {
+      prismaMock.hemovidaConvocacaoEnvio.findMany.mockResolvedValue([{ registro: "1" }]);
+      expect(await repo.criarLote(conv, [envio("1")], DESDE)).toEqual({ id: null, emCooldown: ["1"] });
+      expect(prismaMock.hemovidaConvocacao.create).not.toHaveBeenCalled();
+      expect(prismaMock.hemovidaConvocacaoEnvio.createMany).not.toHaveBeenCalled();
+    });
+
+    /**
+     * Simula o Postgres para duas requisições concorrentes: advisory lock por chave (fila de espera até o fim da transação) e
+     * READ COMMITTED (o que uma transação grava só fica visível para a outra depois do commit). Cada etapa cede o event loop.
+     */
+    function bancoConcorrente() {
+      const commitados: Array<{ empresaOperadoraId: number; registro: string; convocacaoId: number }> = [];
+      const locks = new Map<string, Promise<void>>();
+      let seq = 100;
+      const ceder = () => new Promise<void>((r) => setTimeout(r, 0));
+      prismaMock.$transaction = vi.fn(async (cb: (tx: unknown) => Promise<unknown>) => {
+        const liberar: Array<() => void> = [];
+        const pendentes: typeof commitados = [];
+        const tx = {
+          $executeRaw: async (_s: unknown, _ns: number, empresa: number, registros: string[]) => {
+            for (const chave of registros.map((r) => `${empresa}:${r}`).sort()) {
+              while (locks.has(chave)) await locks.get(chave);
+              let solta!: () => void;
+              locks.set(chave, new Promise<void>((r) => (solta = r)));
+              liberar.push(() => (locks.delete(chave), solta()));
+            }
+          },
+          hemovidaConvocacaoEnvio: {
+            findMany: async ({ where }: any) => {
+              await ceder();
+              return commitados.filter((e) => e.empresaOperadoraId === where.empresaOperadoraId && where.registro.in.includes(e.registro));
+            },
+            createMany: async ({ data }: any) => {
+              await ceder();
+              pendentes.push(...data);
+            },
+          },
+          hemovidaConvocacao: { create: async () => (await ceder(), { id: ++seq }) },
+        };
+        try {
+          const r = await cb(tx);
+          commitados.push(...pendentes);
+          return r;
+        } finally {
+          liberar.forEach((f) => f());
+        }
+      });
+      return commitados;
+    }
+
+    it("corrida: dois convites simultâneos para o MESMO doador geram um único envio (o segundo vê o cooldown dentro do lock)", async () => {
+      const commitados = bancoConcorrente();
+      const [a, b] = await Promise.all([repo.criarLote(conv, [envio("1")], DESDE), repo.criarLote(conv, [envio("1")], DESDE)]);
+      expect(commitados.filter((e) => e.registro === "1")).toHaveLength(1);
+      expect([a, b]).toEqual(expect.arrayContaining([{ id: 101, emCooldown: [] }, { id: null, emCooldown: ["1"] }]));
+    });
+
+    it("corrida com lotes sobrepostos: o doador comum recebe um só envio e os demais seguem", async () => {
+      const commitados = bancoConcorrente();
+      const [a, b] = await Promise.all([
+        repo.criarLote(conv, [envio("1"), envio("2")], DESDE),
+        repo.criarLote(conv, [envio("3"), envio("2")], DESDE),
+      ]);
+      expect(commitados.map((e) => e.registro).sort()).toEqual(["1", "2", "3"]);
+      expect([a.emCooldown, b.emCooldown]).toEqual(expect.arrayContaining([[], ["2"]]));
+    });
+
+    it("corrida entre empresas diferentes para o mesmo registro: chaves distintas, ambas gravam", async () => {
+      const commitados = bancoConcorrente();
+      await Promise.all([repo.criarLote(conv, [envio("1")], DESDE), repo.criarLote({ ...conv, empresaOperadoraId: 9 }, [envio("1")], DESDE)]);
+      expect(commitados.map((e) => e.empresaOperadoraId).sort()).toEqual([4, 9]);
     });
   });
 

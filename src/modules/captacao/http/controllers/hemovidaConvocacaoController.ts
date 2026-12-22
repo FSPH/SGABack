@@ -1,16 +1,21 @@
 /**
  * HTTP da convocação de doadores por WhatsApp (estoque crítico). Fino: valida (zod `.strict()`), chama o caso de uso / repositório
  * e responde. O POST só enfileira (202); o envio é do convocacaoWorker. O corpo NUNCA traz telefone: só `registro`.
+ * Privilégio mínimo do POST: a rota aceita disparar OU gerir agendamentos; aqui, só `captacao.chamadas.disparar` convoca em massa.
+ * Quem só gere agendamentos (tela de doadores) alcança apenas o convite individual (`individual: true`, 1 registro).
  */
 import type { Context } from "hono";
 import { z } from "zod";
 import type { AuthContext } from "../../../../platform/auth/authPort.ts";
+import { hasPermission } from "../../../../platform/auth/requirePermission.ts";
 import { parseId } from "../../../../platform/http/params.ts";
-import { notFound, parseOrThrow, readJson, withCaptacaoErrors } from "../../application/captacaoErrors.ts";
+import { createRateLimiter, tooManyRequests, type RateLimiter } from "../../../../platform/http/rateLimit.ts";
+import { CaptacaoError, notFound, parseOrThrow, readJson, withCaptacaoErrors } from "../../application/captacaoErrors.ts";
 import type { AgendaConvocacao, AgendaConvocavel } from "../../application/convocacaoAgenda.ts";
 import type { ConvocarInput, ConvocarResult } from "../../application/hemovidaConvocacao.ts";
 import type { ConvocacaoRepository } from "../../application/hemovidaConvocacaoPorts.ts";
 import { BLOOD_TYPES } from "../../domain/captacaoCampanha.ts";
+import { CAPTACAO_PERMISSION as P } from "../../domain/permissions.ts";
 import { CONVOCACAO_MODOS, MAX_DESTINATARIOS } from "../../domain/hemovidaConvocacao.ts";
 import { hemovidaConvocacaoRepository } from "../../infra/hemovida/HemovidaConvocacaoRepository.ts";
 import { convocarReal } from "../../infra/hemovida/convocacaoReal.ts";
@@ -19,6 +24,9 @@ import { agendaConvocavel } from "../../infra/hemovida/agendaConvocacaoPrisma.ts
 const PAGE_SIZE_MAX = 100;
 /** Teto do INTEGER do Postgres (id fora disso vira 400, não erro do banco). */
 const INT4_MAX = 2_147_483_647;
+/** Convite individual: no máximo 20 por usuário a cada 5 minutos (mesmo freio do antigo POST de convite). */
+export const CONVITE_LIMITER_JANELA_MS = 5 * 60_000;
+export const CONVITE_LIMITER_MAX = 20;
 
 export const convocarSchema = z
   .object({
@@ -31,6 +39,8 @@ export const convocarSchema = z
       .optional(),
     /** Agenda do link da resposta SIM (obrigatória; o caso de uso confere se é convocável na empresa do token). */
     agendaId: z.number().int().positive().max(INT4_MAX),
+    /** Convite individual (tela de doadores): só SELECIONADOS com exatamente 1 registro. */
+    individual: z.literal(true).optional(),
   })
   .strict()
   .superRefine((b, ctx) => {
@@ -39,6 +49,9 @@ export const convocarSchema = z
     }
     if (b.modo === "TODOS" && b.registros) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["registros"], message: "Não informe registros no modo TODOS" });
+    }
+    if (b.individual && !(b.modo === "SELECIONADOS" && b.registros?.length === 1)) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["individual"], message: "O convite individual exige exatamente um doador selecionado" });
     }
   });
 
@@ -64,11 +77,24 @@ export function createHemovidaConvocacaoController(deps: {
   convocar: (input: ConvocarInput) => Promise<ConvocarResult>;
   repo: ConvocacaoRepository;
   agendas: Pick<AgendaConvocavel, "listar">;
+  /**
+   * Freio do convite individual por usuário (por réplica): o cooldown por doador e o teto por hora do worker não limitam quantos
+   * doadores DIFERENTES um operador convida em pouco tempo. A convocação em massa não passa por aqui (tem as próprias travas).
+   */
+  conviteLimiter: RateLimiter;
 }) {
   return {
     convocar: withCaptacaoErrors(async (c) => {
       const auth = authOf(c);
       const body = parseOrThrow(convocarSchema, await readJson(c));
+      const individual = body.individual === true;
+      if (!individual && !(await hasPermission(c, P.CHAMADAS_DISPARAR))) {
+        throw new CaptacaoError(403, "FORBIDDEN", "Sem permissão para convocar doadores em massa");
+      }
+      if (individual) {
+        const hit = deps.conviteLimiter.hit(`${auth.source}:${auth.userId}`);
+        if (hit.allowed === false) return tooManyRequests(c, hit.retryAfterSeconds);
+      }
       const result = await deps.convocar({
         empresaId: auth.empresaId!,
         // No barramento o id é externo (sem linha em users): não vai para a FK.
@@ -77,6 +103,7 @@ export function createHemovidaConvocacaoController(deps: {
         modo: body.modo,
         registros: body.registros,
         agendaId: body.agendaId,
+        individual,
       });
       return c.json(result, 202);
     }),
@@ -107,4 +134,5 @@ export const HemovidaConvocacaoController = createHemovidaConvocacaoController({
   repo: hemovidaConvocacaoRepository,
   convocar: convocarReal,
   agendas: agendaConvocavel,
+  conviteLimiter: createRateLimiter({ windowMs: CONVITE_LIMITER_JANELA_MS, max: CONVITE_LIMITER_MAX }),
 });

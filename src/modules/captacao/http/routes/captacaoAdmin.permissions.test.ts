@@ -74,7 +74,6 @@ const EXPECTED: Record<string, string[]> = {
   "DELETE /hemovida/doadores/:id/telefone": bookingsManage,
   "POST /hemovida/doadores/:id/contato": bookingsManage,
   "DELETE /hemovida/doadores/:id/contato": bookingsManage,
-  "POST /hemovida/doadores/:id/convite": bookingsManage,
   // Estoque sanguíneo (MySQL / Hemovida fsph_cms): a página carrega antes do diálogo de convocação => gerir OU disparar.
   "GET /hemovida/estoque": only(P.AGENDAMENTOS_GERIR, P.CHAMADAS_DISPARAR),
   "GET /hemovida/estoque/criticos": only(P.AGENDAMENTOS_GERIR, P.CHAMADAS_DISPARAR),
@@ -85,7 +84,8 @@ const EXPECTED: Record<string, string[]> = {
   "GET /hemovida/mensagens": bookingsManage,
   "PATCH /hemovida/mensagens": bookingsManage,
   // Convocação de doadores por WhatsApp (estoque crítico)
-  "POST /hemovida/convocacoes": only(P.CHAMADAS_DISPARAR),
+  // POST: a rota aceita disparar OU gerir (gerir só alcança o convite individual; a guarda fina da convocação em massa é do controller).
+  "POST /hemovida/convocacoes": only(P.CHAMADAS_DISPARAR, P.AGENDAMENTOS_GERIR),
   "GET /hemovida/convocacoes": only(P.CHAMADAS_DISPARAR),
   // Agendas convocáveis do diálogo: leitura do fluxo de convocação => gerir OU disparar.
   "GET /hemovida/convocacoes/agendas": only(P.AGENDAMENTOS_GERIR, P.CHAMADAS_DISPARAR),

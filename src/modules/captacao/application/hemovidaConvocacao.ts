@@ -20,6 +20,7 @@ import {
   selecionarDestinatarios,
   tiposCompativeis,
   type ConvocacaoModo,
+  type ConvocacaoSituacao,
   type DoadorConvocavel,
   type MotivoIgnorado,
   type Selecao,
@@ -79,6 +80,11 @@ export type ConvocarInput = {
   registros?: readonly string[];
   /** Agenda cujo link vai na resposta SIM (obrigatória; validada contra a empresa). */
   agendaId: number;
+  /**
+   * Convite individual (tela de doadores): exige SELECIONADOS com exatamente 1 registro, aceita doador ainda no intervalo
+   * (convite antecipado) e não depende do estoque (snapshot DESCONHECIDA/0). Cooldown, bloqueio e WhatsApp valem igual.
+   */
+  individual?: boolean;
 };
 
 export type ConvocarResult = {
@@ -99,7 +105,7 @@ async function exigirEspelhoFresco(espelho: FrescorEspelhoReader): Promise<void>
   }
 }
 
-type PedidoSelecao = { empresaId: number; tipoSanguineo: string; modo: ConvocacaoModo; registros?: readonly string[] };
+type PedidoSelecao = { empresaId: number; tipoSanguineo: string; modo: ConvocacaoModo; registros?: readonly string[]; individual?: boolean };
 
 /** Registros cujo telefone (qualquer chave de busca: atual ou anterior da rotação) está no bloqueio global. Uma consulta em lote. */
 async function registrosBloqueados(deps: Pick<SelecaoDeps, "hasher" | "bloqueios">, doadores: readonly DoadorConvocavel[]): Promise<Set<string>> {
@@ -123,6 +129,11 @@ function chaveDoEnvio(hasher: TelefoneChaveHasher, telefone: string): string | n
   return hasher.configurado() ? (hasher.calcularChave(telefone)?.chave ?? null) : null;
 }
 
+/** Início da janela de cooldown por doador (agora - cooldownDias): mesma regra na seleção e na reconferência do criarLote. */
+function inicioCooldown(deps: Pick<SelecaoDeps, "clock" | "cooldownDias">): Date {
+  return new Date(deps.clock.now().getTime() - deps.cooldownDias() * DAY_MS);
+}
+
 /** Fonte única da seleção: lê o recorte do espelho + cooldown + bloqueio e aplica a regra do domínio (envio real e prévia). */
 export async function selecionarParaConvocacao(
   deps: SelecaoDeps,
@@ -134,13 +145,12 @@ export async function selecionarParaConvocacao(
   selecao: Selecao<DoadorConvocavel>;
 }> {
   const todos = pedido.modo === "TODOS";
-  const agora = deps.clock.now();
   const [doadores, recentes, dddPrioritario] = await Promise.all([
     deps.doadores.listar(
       pedido.empresaId,
       todos ? { tipos: tiposCompativeis(pedido.tipoSanguineo), apenasAptos: true } : { registros: pedido.registros ?? [] },
     ),
-    deps.repo.convocadosDesde(pedido.empresaId, new Date(agora.getTime() - deps.cooldownDias() * DAY_MS)),
+    deps.repo.convocadosDesde(pedido.empresaId, inicioCooldown(deps)),
     deps.dddPrioritario?.() ?? "",
   ]);
   // O telefone já vem ajustado pela empresa (listarDoadores): a chave é a do número que receberia a mensagem.
@@ -152,31 +162,53 @@ export async function selecionarParaConvocacao(
     convocadosRecente: recentes,
     bloqueados,
     dddPrioritario,
+    individual: pedido.individual,
   });
   return { doadores, recentes, bloqueados, selecao };
+}
+
+/** Convite individual só com SELECIONADOS + exatamente 1 registro (defesa além do schema HTTP). */
+function exigirConviteIndividualValido(input: ConvocarInput): void {
+  if (input.individual === true && !(input.modo === "SELECIONADOS" && input.registros?.length === 1)) {
+    throw new CaptacaoError(422, "CONVITE_INDIVIDUAL_INVALIDO", "O convite individual exige exatamente um doador selecionado");
+  }
+}
+
+/**
+ * Snapshot do estoque gravado na convocação. Convite individual não depende do estoque (nem consulta o legado): DESCONHECIDA/0.
+ * Convocação normal: lê o estoque da empresa (503 se falhar; 409 ESTOQUE_NAO_CRITICO se o tipo não tiver linha).
+ */
+async function snapshotEstoque(
+  deps: Pick<ConvocarDeps, "estoque">,
+  input: Pick<ConvocarInput, "empresaId" | "tipoSanguineo" | "individual">,
+): Promise<{ situacao: ConvocacaoSituacao; quantidade: number }> {
+  if (input.individual === true) return { situacao: "DESCONHECIDA", quantidade: 0 };
+  let rows;
+  try {
+    rows = await deps.estoque.ler(input.empresaId);
+  } catch (err) {
+    console.error(`[convocacao] falha ao ler o estoque: ${safeErrorCode(err)}`);
+    throw new CaptacaoError(503, "ESTOQUE_INDISPONIVEL", "Não foi possível consultar o estoque agora");
+  }
+  const item = agregarPorTipo(rows).find((i) => i.tipoSanguineo === input.tipoSanguineo);
+  const situacao = parseSituacao(item?.situacao ?? null);
+  if (!item || !podeConvocar(situacao)) {
+    throw new CaptacaoError(409, "ESTOQUE_NAO_CRITICO", "O estoque deste tipo sanguíneo não está crítico", undefined, { situacao });
+  }
+  return { situacao, quantidade: Math.trunc(item.quantidade) };
 }
 
 export function createConvocar(deps: ConvocarDeps): (input: ConvocarInput) => Promise<ConvocarResult> {
   return async function convocar(input) {
     if (deps.demo()) throw new CaptacaoError(409, "DEMO_MODE", "Modo demonstração: a convocação por WhatsApp está desativada");
     if (!deps.whatsappHabilitado()) throw new CaptacaoError(503, "WHATSAPP_DISABLED", "Envio por WhatsApp não configurado");
+    exigirConviteIndividualValido(input);
     await exigirEspelhoFresco(deps.espelho);
     // 0. Agenda do link: existe NA EMPRESA, ativa e (se de campanha) aberta ao público e com inscrições abertas.
     await deps.agendas.exigir(input.empresaId, input.agendaId);
 
-    // 1. O tipo precisa estar CRITICO/EMERGENCIA agora (snapshot gravado na convocação).
-    let rows;
-    try {
-      rows = await deps.estoque.ler(input.empresaId);
-    } catch (err) {
-      console.error(`[convocacao] falha ao ler o estoque: ${safeErrorCode(err)}`);
-      throw new CaptacaoError(503, "ESTOQUE_INDISPONIVEL", "Não foi possível consultar o estoque agora");
-    }
-    const item = agregarPorTipo(rows).find((i) => i.tipoSanguineo === input.tipoSanguineo);
-    const situacao = parseSituacao(item?.situacao ?? null);
-    if (!item || !podeConvocar(situacao)) {
-      throw new CaptacaoError(409, "ESTOQUE_NAO_CRITICO", "O estoque deste tipo sanguíneo não está crítico", undefined, { situacao });
-    }
+    // 1. Snapshot do estoque do tipo (gravado na convocação; o convite individual não depende dele).
+    const estoque = await snapshotEstoque(deps, input);
 
     // 2. Doadores da empresa + cooldown; 3. seleção (regras no domínio).
     const [{ selecao }, hemocentro, template] = await Promise.all([
@@ -191,13 +223,14 @@ export function createConvocar(deps: ConvocarDeps): (input: ConvocarInput) => Pr
       });
     }
 
-    // 4. Grava em transação (o envio é do worker).
-    const { id } = await deps.repo.criarLote(
+    // 4. Grava em transação (o envio é do worker). O repositório serializa por doador e reconfere o cooldown: quem outra requisição
+    // concorrente acabou de convocar sai como COOLDOWN (sem envio duplicado).
+    const lote = await deps.repo.criarLote(
       {
         empresaOperadoraId: input.empresaId,
         tipoSanguineo: input.tipoSanguineo,
-        situacaoEstoque: situacao,
-        quantidadeEstoque: Math.trunc(item.quantidade),
+        situacaoEstoque: estoque.situacao,
+        quantidadeEstoque: estoque.quantidade,
         modo: input.modo,
         template: template ?? TEMPLATE_CONVOCACAO,
         criadoPorUserId: input.userId,
@@ -209,12 +242,19 @@ export function createConvocar(deps: ConvocarDeps): (input: ConvocarInput) => Pr
         texto: montarMensagem(d.nome, input.tipoSanguineo, hemocentro, template),
         telefoneChave: chaveDoEnvio(deps.hasher, d.whatsapp),
       })),
+      inicioCooldown(deps),
     );
+    const corridos = lote.emCooldown.length;
+    const ignoradosPorMotivo = corridos > 0 ? { ...selecao.ignorados, COOLDOWN: (selecao.ignorados.COOLDOWN ?? 0) + corridos } : selecao.ignorados;
+    const ignorados = selecao.totalIgnorados + corridos;
+    if (lote.id === null) {
+      throw new CaptacaoError(422, "SEM_DESTINATARIOS", "Nenhum doador elegível para esta convocação", undefined, { ignorados, ignoradosPorMotivo });
+    }
     return {
-      id,
-      totalDestinatarios: selecao.destinatarios.length,
-      ignorados: selecao.totalIgnorados,
-      ignoradosPorMotivo: selecao.ignorados,
+      id: lote.id,
+      totalDestinatarios: selecao.destinatarios.length - corridos,
+      ignorados,
+      ignoradosPorMotivo,
     };
   };
 }

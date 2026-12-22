@@ -9,7 +9,10 @@ vi.mock("../../infra/hemovida/hemovidaQuery.ts", () => ({ sqlServerDoadoresFonte
 let prismaMock: any = createPrismaMock();
 vi.mock("../../../../platform/db/prisma.ts", () => ({ db: () => prismaMock }));
 
-const { createHemovidaConvocacaoController, HemovidaConvocacaoController } = await import("./hemovidaConvocacaoController.ts");
+const { createHemovidaConvocacaoController, HemovidaConvocacaoController, CONVITE_LIMITER_JANELA_MS, CONVITE_LIMITER_MAX } = await import(
+  "./hemovidaConvocacaoController.ts"
+);
+const { createRateLimiter } = await import("../../../../platform/http/rateLimit.ts");
 const { queryEstoque } = await import("../../infra/hemovida/estoqueQuery.ts");
 const { setWhatsAppTransport } = await import("../../../../platform/whatsapp/whatsapp.ts");
 const { CaptacaoError } = await import("../../application/captacaoErrors.ts");
@@ -31,11 +34,18 @@ const repo = {
 const agendas = { listar: vi.fn() };
 
 let source: "local" | "barramento" = "local";
+/** Permissões do chamador (o POST confere `captacao.chamadas.disparar` para convocar em massa). */
+let permissions: Set<string> = new Set();
+const DISPARAR = "captacao.chamadas.disparar";
+const GERIR = "captacao.agendamentos.gerir";
 
-function app(ctl = createHemovidaConvocacaoController({ convocar, repo, agendas })) {
+const novoController = (conviteLimiter = createRateLimiter({ windowMs: 60_000, max: 1000 })) =>
+  createHemovidaConvocacaoController({ convocar, repo, agendas, conviteLimiter });
+
+function app(ctl = novoController()) {
   const a = new Hono();
   a.use("*", async (c, next) => {
-    c.set("auth" as never, { userId: 42, empresaId: 8, source } as unknown as AuthContext as never);
+    c.set("auth" as never, { userId: 42, empresaId: 8, source, permissions } as unknown as AuthContext as never);
     await next();
   });
   a.post("/convocacoes", ctl.convocar);
@@ -65,6 +75,7 @@ beforeEach(() => {
   prismaMock.captacaoAgenda.findFirst.mockResolvedValue(agendaRow());
   vi.mocked(queryEstoque).mockReset().mockResolvedValue([]);
   source = "local";
+  permissions = new Set([DISPARAR]);
   convocar.mockReset().mockResolvedValue({ id: 3, totalDestinatarios: 2, ignorados: 1, ignoradosPorMotivo: { COOLDOWN: 1 } });
   repo.listar.mockReset().mockResolvedValue({ data: [], total: 0, page: 0, pageSize: 20, totalPages: 1 });
   repo.detalhe.mockReset().mockResolvedValue({ id: 3, envios: [], contadores: {} });
@@ -76,7 +87,7 @@ describe("POST /convocacoes", () => {
     const res = await post({ agendaId: 31, tipoSanguineo: "A+", modo: "SELECIONADOS", registros: ["1", "2"] });
     expect(res.status).toBe(202);
     expect(await res.json()).toEqual({ id: 3, totalDestinatarios: 2, ignorados: 1, ignoradosPorMotivo: { COOLDOWN: 1 } });
-    expect(convocar).toHaveBeenCalledWith({ empresaId: 8, userId: 42, tipoSanguineo: "A+", modo: "SELECIONADOS", registros: ["1", "2"], agendaId: 31 });
+    expect(convocar).toHaveBeenCalledWith({ empresaId: 8, userId: 42, tipoSanguineo: "A+", modo: "SELECIONADOS", registros: ["1", "2"], agendaId: 31, individual: false });
   });
 
   it("barramento: o id do usuário é externo e não vai para a FK", async () => {
@@ -105,6 +116,10 @@ describe("POST /convocacoes", () => {
     ["agendaId zero", { tipoSanguineo: "A+", modo: "TODOS", agendaId: 0 }],
     ["agendaId fracionário", { tipoSanguineo: "A+", modo: "TODOS", agendaId: 1.5 }],
     ["agendaId acima do INTEGER", { tipoSanguineo: "A+", modo: "TODOS", agendaId: 2 ** 31 }],
+    ["individual com modo TODOS", { agendaId: 31, tipoSanguineo: "A+", modo: "TODOS", individual: true }],
+    ["individual com mais de 1 registro", { agendaId: 31, tipoSanguineo: "A+", modo: "SELECIONADOS", registros: ["1", "2"], individual: true }],
+    ["individual sem registros", { agendaId: 31, tipoSanguineo: "A+", modo: "SELECIONADOS", individual: true }],
+    ["individual false (só aceita true)", { agendaId: 31, tipoSanguineo: "A+", modo: "SELECIONADOS", registros: ["1"], individual: false }],
     ["registros acima do teto", { agendaId: 31, tipoSanguineo: "A+", modo: "SELECIONADOS", registros: Array.from({ length: MAX_DESTINATARIOS + 1 }, (_, i) => String(i)) }],
   ])("400 VALIDATION_ERROR: %s", async (_l, body) => {
     const res = await post(body);
@@ -142,6 +157,109 @@ describe("POST /convocacoes", () => {
     const res = await post({ agendaId: 31, tipoSanguineo: "A+", modo: "TODOS" });
     expect(res.status).toBe(status);
     expect(await res.json()).toEqual({ error: "msg", code, ...(extra ?? {}) });
+  });
+
+  describe("privilégio mínimo: só quem dispara convoca em massa", () => {
+    it("só AGENDAMENTOS_GERIR e sem individual => 403, caso de uso não chamado", async () => {
+      permissions = new Set([GERIR]);
+      const res = await post({ agendaId: 31, tipoSanguineo: "A+", modo: "SELECIONADOS", registros: ["1"] });
+      expect(res.status).toBe(403);
+      expect((await res.json()).code).toBe("FORBIDDEN");
+      expect(convocar).not.toHaveBeenCalled();
+    });
+
+    it("só AGENDAMENTOS_GERIR no modo TODOS => 403", async () => {
+      permissions = new Set([GERIR]);
+      expect((await post({ agendaId: 31, tipoSanguineo: "A+", modo: "TODOS" })).status).toBe(403);
+      expect(convocar).not.toHaveBeenCalled();
+    });
+
+    it("só AGENDAMENTOS_GERIR com individual=true (1 registro) => 202", async () => {
+      permissions = new Set([GERIR]);
+      const res = await post({ agendaId: 31, tipoSanguineo: "A+", modo: "SELECIONADOS", registros: ["7"], individual: true });
+      expect(res.status).toBe(202);
+      expect(convocar).toHaveBeenCalledWith({ empresaId: 8, userId: 42, tipoSanguineo: "A+", modo: "SELECIONADOS", registros: ["7"], agendaId: 31, individual: true });
+    });
+
+    it("quem dispara também pode mandar o convite individual", async () => {
+      const res = await post({ agendaId: 31, tipoSanguineo: "A+", modo: "SELECIONADOS", registros: ["7"], individual: true });
+      expect(res.status).toBe(202);
+    });
+
+    it("sem nenhuma das duas permissões (rota já barra; defesa do controller): convocação em massa => 403", async () => {
+      permissions = new Set();
+      expect((await post({ agendaId: 31, tipoSanguineo: "A+", modo: "SELECIONADOS", registros: ["1", "2"] })).status).toBe(403);
+      expect(convocar).not.toHaveBeenCalled();
+    });
+
+    it("fonte de permissões falhando: fail-closed (403) na convocação em massa, nunca concede por erro", async () => {
+      permissions = { has: () => { throw new Error("fonte fora"); } } as unknown as Set<string>;
+      const res = await post({ agendaId: 31, tipoSanguineo: "A+", modo: "TODOS" });
+      expect(res.status).toBe(403);
+      expect(convocar).not.toHaveBeenCalled();
+    });
+
+    it("individual como string \"true\" não conta como convite individual => 400 (literal true)", async () => {
+      permissions = new Set([GERIR]);
+      const res = await post({ agendaId: 31, tipoSanguineo: "A+", modo: "SELECIONADOS", registros: ["7"], individual: "true" });
+      expect(res.status).toBe(400);
+      expect(convocar).not.toHaveBeenCalled();
+    });
+
+    it("validação vem antes da permissão: individual inválido => 400 mesmo sem disparar", async () => {
+      permissions = new Set([GERIR]);
+      const res = await post({ agendaId: 31, tipoSanguineo: "A+", modo: "TODOS", individual: true });
+      expect(res.status).toBe(400);
+    });
+  });
+
+  describe("rate limit por usuário do convite individual (20 a cada 5 min)", () => {
+    const individual = (registro: string) => ({ agendaId: 31, tipoSanguineo: "A+", modo: "SELECIONADOS", registros: [registro], individual: true });
+    const limiterReal = () => createRateLimiter({ windowMs: CONVITE_LIMITER_JANELA_MS, max: CONVITE_LIMITER_MAX });
+
+    it("parâmetros do freio: 20 por janela de 5 minutos", () => {
+      expect({ CONVITE_LIMITER_JANELA_MS, CONVITE_LIMITER_MAX }).toEqual({ CONVITE_LIMITER_JANELA_MS: 300_000, CONVITE_LIMITER_MAX: 20 });
+    });
+
+    it("21º convite individual do mesmo usuário na janela => 429 RATE_LIMITED com Retry-After, caso de uso não chamado", async () => {
+      const a = app(novoController(limiterReal()));
+      for (let i = 0; i < CONVITE_LIMITER_MAX; i++) expect((await post(individual(String(i)), a)).status).toBe(202);
+      const res = await post(individual("999"), a);
+      expect(res.status).toBe(429);
+      expect((await res.json()).code).toBe("RATE_LIMITED");
+      expect(Number(res.headers.get("Retry-After"))).toBeGreaterThanOrEqual(1);
+      expect(convocar).toHaveBeenCalledTimes(CONVITE_LIMITER_MAX);
+    });
+
+    it("a chave é por usuário: outro usuário (mesmo id, outra origem) não herda o limite", async () => {
+      const a = app(novoController(limiterReal()));
+      for (let i = 0; i < CONVITE_LIMITER_MAX; i++) await post(individual(String(i)), a);
+      expect((await post(individual("x"), a)).status).toBe(429);
+      source = "barramento";
+      expect((await post(individual("x"), a)).status).toBe(202);
+    });
+
+    it("convocação em massa (sem individual) não passa pelo limiter", async () => {
+      const limiter = createRateLimiter({ windowMs: CONVITE_LIMITER_JANELA_MS, max: 1 });
+      const hit = vi.spyOn(limiter, "hit");
+      const a = app(novoController(limiter));
+      expect((await post(individual("1"), a)).status).toBe(202);
+      expect((await post(individual("2"), a)).status).toBe(429);
+      for (let i = 0; i < 3; i++) {
+        expect((await post({ agendaId: 31, tipoSanguineo: "A+", modo: "TODOS" }, a)).status).toBe(202);
+        expect((await post({ agendaId: 31, tipoSanguineo: "A+", modo: "SELECIONADOS", registros: ["1", "2"] }, a)).status).toBe(202);
+      }
+      expect(hit).toHaveBeenCalledTimes(2);
+    });
+
+    it("corpo inválido (400) não consome o limite", async () => {
+      const limiter = createRateLimiter({ windowMs: CONVITE_LIMITER_JANELA_MS, max: 1 });
+      const hit = vi.spyOn(limiter, "hit");
+      const a = app(novoController(limiter));
+      expect((await post({ agendaId: 31, tipoSanguineo: "A+", modo: "TODOS", individual: true }, a)).status).toBe(400);
+      expect(hit).not.toHaveBeenCalled();
+      expect((await post(individual("1"), a)).status).toBe(202);
+    });
   });
 
   it("registros são aparados (trim) antes de ir ao caso de uso", async () => {

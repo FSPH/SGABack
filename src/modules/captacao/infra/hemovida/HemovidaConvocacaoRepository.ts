@@ -18,6 +18,7 @@ import type {
   ConvocacaoRepository,
   ConvocacaoResumo,
   EnvioReivindicado,
+  LoteCriado,
   NovaConvocacao,
   NovoEnvio,
   Pagina,
@@ -26,6 +27,9 @@ import { CLEARED_CONTENT, marcarEnviadoAbrindoConversa } from "./convocacaoEnvio
 
 /** Envios que contam para o cooldown (FAILED/CANCELED não chegaram ao doador). */
 const CONTA_COOLDOWN: EnvioStatus[] = ["PENDING", "SENDING", "SENT"];
+
+/** Namespace do advisory lock (pg_advisory_xact_lock(int, int)) do criarLote por doador; o da conversa por telefone é 7302. */
+const LOCK_CONVOCACAO_DOADOR = 7303;
 
 /** Filtro Prisma do tipo de envio de cada fila. */
 const TIPO_DA_FILA: Record<FilaEnvio, Prisma.HemovidaConvocacaoEnvioWhereInput["tipo"]> = {
@@ -85,14 +89,37 @@ async function respostasPorConvocacao(ids: number[]): Promise<Map<number, Contad
 }
 
 export const hemovidaConvocacaoRepository: ConvocacaoRepository = {
-  async criarLote(convocacao: NovaConvocacao, envios: readonly NovoEnvio[]) {
+  /**
+   * Advisory lock por doador (empresa + registro) ANTES de reconferir o cooldown e gravar: duas requisições concorrentes para o mesmo
+   * doador se serializam e a segunda, já com o lock, enxerga o envio commitado pela primeira (READ COMMITTED) e o descarta.
+   * As chaves são adquiridas num único statement, distintas e em ordem crescente (lotes sobrepostos não fazem deadlock).
+   */
+  async criarLote(convocacao: NovaConvocacao, envios: readonly NovoEnvio[], cooldownDesde: Date): Promise<LoteCriado> {
+    const empresaId = convocacao.empresaOperadoraId;
+    const registros = [...new Set(envios.map((e) => e.registro))];
     return db().$transaction(async (tx) => {
+      await tx.$executeRaw`/* tenant-ok: advisory lock por doador (empresa + registro), sem tabela */ SELECT pg_advisory_xact_lock(${LOCK_CONVOCACAO_DOADOR}::int, s.k) FROM (SELECT DISTINCT hashtext(${empresaId}::text || ':' || r) AS k FROM unnest(${registros}::text[]) AS r ORDER BY k) AS s`;
+      const recentes = await tx.hemovidaConvocacaoEnvio.findMany({
+        where: {
+          empresaOperadoraId: empresaId,
+          tipo: TIPO_DA_FILA.CONVOCACAO,
+          registro: { in: registros },
+          createdAt: { gte: cooldownDesde },
+          status: { in: CONTA_COOLDOWN },
+        },
+        select: { registro: true },
+        distinct: ["registro"],
+      });
+      const emCooldown = recentes.map((r) => r.registro);
+      const bloqueados = new Set(emCooldown);
+      const livres = envios.filter((e) => !bloqueados.has(e.registro));
+      if (livres.length === 0) return { id: null, emCooldown };
       const created = await tx.hemovidaConvocacao.create({
-        data: { ...convocacao, totalDestinatarios: envios.length },
+        data: { ...convocacao, totalDestinatarios: livres.length },
         select: { id: true },
       });
       await tx.hemovidaConvocacaoEnvio.createMany({
-        data: envios.map((e) => ({
+        data: livres.map((e) => ({
           convocacaoId: created.id,
           empresaOperadoraId: convocacao.empresaOperadoraId,
           registro: e.registro,
@@ -101,7 +128,7 @@ export const hemovidaConvocacaoRepository: ConvocacaoRepository = {
           texto: e.texto,
         })),
       });
-      return created;
+      return { id: created.id, emCooldown };
     });
   },
 

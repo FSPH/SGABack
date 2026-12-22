@@ -195,6 +195,46 @@ describe("selecionarDestinatarios: BLOQUEADO (contato no bloqueio global)", () =
   });
 });
 
+describe("selecionarDestinatarios: convite individual", () => {
+  const base = [
+    doador("1", { situacao: "PROXIMO DO RETORNO" }),
+    doador("2", { situacao: "AGUARDANDO INTERVALO" }),
+    doador("3"),
+  ];
+  const opts = (registros: string[], over: Record<string, unknown> = {}) => ({
+    tipo: "A+", todos: false, registros, convocadosRecente: NENHUM, bloqueados: NENHUM, individual: true, ...over,
+  });
+
+  it.each(["1", "2"])("aceita doador fora do intervalo (registro %s) quando é exatamente 1 registro", (registro) => {
+    const r = selecionarDestinatarios(base, opts([registro]));
+    expect(r.destinatarios.map((d) => d.registro)).toEqual([registro]);
+    expect(r.ignorados).toEqual({});
+  });
+
+  it("sem a flag, o mesmo registro fora do intervalo continua NAO_APTO", () => {
+    const r = selecionarDestinatarios(base, opts(["1"], { individual: undefined }));
+    expect(r.destinatarios).toEqual([]);
+    expect(r.ignorados).toEqual({ NAO_APTO: 1 });
+  });
+
+  it("com 2 registros a flag não vale: inaptos continuam NAO_APTO", () => {
+    const r = selecionarDestinatarios(base, opts(["1", "3"]));
+    expect(r.destinatarios.map((d) => d.registro)).toEqual(["3"]);
+    expect(r.ignorados).toEqual({ NAO_APTO: 1 });
+  });
+
+  it("modo TODOS ignora a flag: só aptos entram", () => {
+    const r = selecionarDestinatarios(base, opts(["1"], { todos: true }));
+    expect(r.destinatarios.map((d) => d.registro)).toEqual(["3"]);
+  });
+
+  it("tipo incompatível, bloqueio e cooldown continuam valendo no convite individual", () => {
+    expect(selecionarDestinatarios(base, opts(["1"], { tipo: "B+" })).ignorados).toEqual({ TIPO_INCOMPATIVEL: 1 });
+    expect(selecionarDestinatarios(base, opts(["1"], { bloqueados: new Set(["1"]) })).ignorados).toEqual({ BLOQUEADO: 1 });
+    expect(selecionarDestinatarios(base, opts(["1"], { convocadosRecente: new Set(["1"]) })).ignorados).toEqual({ COOLDOWN: 1 });
+  });
+});
+
 describe("selecionarDestinatarios: SELECIONADOS (isolamento)", () => {
   it("registro que não está na lista da empresa (ex.: de outra empresa) => NAO_ENCONTRADO, nunca entra", () => {
     const daEmpresa = [doador("1")];
@@ -232,8 +272,13 @@ describe("montarMensagem", () => {
   it("template customizado substitui o padrão; vazio/ausente usa TEMPLATE_CONVOCACAO", () => {
     const msg = montarMensagem("Maria", "O-", "Hemose", "Fala {nome}, falta {tipo} no {hemocentro}!");
     expect(msg).toBe("Fala Maria, falta O- no Hemose!");
-    expect(montarMensagem("Maria", "O-", "Hemose", null)).toContain("já pode doar novamente");
-    expect(montarMensagem("Maria", "O-", "Hemose", undefined)).toContain("já pode doar novamente");
+    const padrao = "Olá, Maria! A equipe do Hemose convida você para doar sangue O-. Sua doação pode salvar vidas. Contamos com você!";
+    expect(montarMensagem("Maria", "O-", "Hemose", null)).toBe(padrao);
+    expect(montarMensagem("Maria", "O-", "Hemose", undefined)).toBe(padrao);
+  });
+
+  it("o texto padrão é neutro: não afirma estoque crítico nem que o doador já pode doar (vale para o convite antecipado)", () => {
+    expect(TEMPLATE_CONVOCACAO).not.toMatch(/cr[ií]tico|urg|j[aá] pode doar/i);
   });
 
   it("primeiroNome capitaliza", () => {
