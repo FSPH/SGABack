@@ -1,6 +1,6 @@
 /**
- * Convocação de doadores por WhatsApp quando o estoque de um tipo sanguíneo está crítico (regras puras, sem I/O).
- *  - Só CRITICO/EMERGENCIA permitem convocar (`podeConvocar`).
+ * Convocação de doadores por WhatsApp para repor o estoque de um tipo sanguíneo (regras puras, sem I/O).
+ *  - Qualquer situação de estoque permite convocar (`podeConvocar`): a decisão de quando convocar fica com quem opera.
  *  - Doador convocável: tipo COMPATÍVEL com o tipo em falta (pode doar para ele), situação INTERVALO CUMPRIDO (pode doar agora),
  *    WhatsApp válido, contato NÃO bloqueado (pediu para parar, em qualquer empresa) e fora do cooldown (não recebeu convocação nos
  *    últimos N dias). Sem repetição.
@@ -15,7 +15,7 @@ import type { SituacaoEstoque } from "./estoque.ts";
 export const CONVOCACAO_MODOS = ["SELECIONADOS", "TODOS"] as const;
 export type ConvocacaoModo = (typeof CONVOCACAO_MODOS)[number];
 
-export const CONVOCACAO_SITUACOES = ["CRITICO", "EMERGENCIA"] as const;
+export const CONVOCACAO_SITUACOES = ["EMERGENCIA", "CRITICO", "ALERTA", "IDEAL", "DESCONHECIDA"] as const;
 export type ConvocacaoSituacao = (typeof CONVOCACAO_SITUACOES)[number];
 
 /** CANCELED: envio não feito porque o contato foi bloqueado (pendente cancelado pelo webhook ou barrado pelo worker antes do envio). */
@@ -50,7 +50,7 @@ export function tiposCompativeis(tipoEstoque: string): string[] {
 }
 
 export function podeConvocar(situacao: SituacaoEstoque): situacao is ConvocacaoSituacao {
-  return situacao === "CRITICO" || situacao === "EMERGENCIA";
+  return (CONVOCACAO_SITUACOES as readonly string[]).includes(situacao);
 }
 
 export type MotivoIgnorado =

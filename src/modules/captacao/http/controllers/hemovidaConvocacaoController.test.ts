@@ -283,14 +283,12 @@ describe("composição real", () => {
       });
     });
 
-    it.each(["Alerta", "Ideal"])("estoque %s no momento do POST => 409 ESTOQUE_NAO_CRITICO, nada gravado", async (sit) => {
+    it.each(["Alerta", "Ideal"])("estoque %s no momento do POST não bloqueia mais (segue para a seleção de destinatários)", async (sit) => {
       await comTransporte(async () => {
         vi.mocked(queryEstoque).mockResolvedValue(estoqueA(sit));
         const res = await post({ agendaId: 31, tipoSanguineo: "A+", modo: "TODOS" }, app(HemovidaConvocacaoController));
-        expect(res.status).toBe(409);
-        expect(await res.json()).toMatchObject({ code: "ESTOQUE_NAO_CRITICO", situacao: sit.toUpperCase() });
+        expect(res.status).not.toBe(409);
         expect(queryEstoque).toHaveBeenCalledWith(8, true); // faixas da empresa do token, leitura fresca (sem cache)
-        nadaGravado();
       });
     });
 

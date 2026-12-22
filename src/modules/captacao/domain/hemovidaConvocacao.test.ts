@@ -55,12 +55,12 @@ describe("tiposCompativeis", () => {
 });
 
 describe("podeConvocar", () => {
-  it("só CRITICO e EMERGENCIA", () => {
+  it("qualquer situação de estoque permite convocar", () => {
     expect(podeConvocar("CRITICO")).toBe(true);
     expect(podeConvocar("EMERGENCIA")).toBe(true);
-    expect(podeConvocar("ALERTA")).toBe(false);
-    expect(podeConvocar("IDEAL")).toBe(false);
-    expect(podeConvocar("DESCONHECIDA")).toBe(false);
+    expect(podeConvocar("ALERTA")).toBe(true);
+    expect(podeConvocar("IDEAL")).toBe(true);
+    expect(podeConvocar("DESCONHECIDA")).toBe(true);
   });
 });
 

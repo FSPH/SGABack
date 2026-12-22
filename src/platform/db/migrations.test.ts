@@ -710,7 +710,8 @@ describe("20261221000001_hemovida_convocacao", () => {
     const list = (constraint: string) =>
       [...new RegExp(`"${constraint}"\\s+CHECK \\("\\w+" IN \\(([^)]*)\\)\\)`).exec(code)![1].matchAll(/'([^']+)'/g)].map((m) => m[1]);
     expect(list("hemovida_convocacao_tipo_sanguineo_check")).toEqual([...BLOOD_TYPES]);
-    expect(list("hemovida_convocacao_situacao_estoque_check")).toEqual([...CONVOCACAO_SITUACOES]);
+    // Migration original (antes da ampliação a qualquer situação de estoque: 20261227000001).
+    expect(list("hemovida_convocacao_situacao_estoque_check")).toEqual(["CRITICO", "EMERGENCIA"]);
     expect(list("hemovida_convocacao_modo_check")).toEqual([...CONVOCACAO_MODOS]);
     // Migration original (antes do CANCELED, que veio com a conversa: 20261225000001).
     expect(list("hemovida_convocacao_envio_status_check")).toEqual(ENVIO_STATUSES.filter((st) => st !== "CANCELED"));
@@ -980,6 +981,29 @@ describe("20261226000001_hemovida_convocacao_agenda_restrict", () => {
     expect(code).not.toMatch(/SET NULL/);
     expect(schema).toMatch(/agenda\s+CaptacaoAgenda\?\s+@relation\(fields: \[agendaId\], references: \[id\], onDelete: Restrict\)/);
     expect(schema).toMatch(/onDelete: Restrict, map: "captacao_conv_auto_config_agenda_id_fkey"/);
+  });
+});
+
+describe("20261227000001_hemovida_convocacao_situacao_ampliada", () => {
+  const M = "20261227000001_hemovida_convocacao_situacao_ampliada";
+  const sql = read(M).replace(/\r\n/g, "\n");
+  const code = sql.replace(/--.*$/gm, "");
+
+  it("migration NOVA depois da última, transacional, com lock_timeout, idempotente, sem tocar dados, com rollback comentado", () => {
+    const names = readdirSync(DIR, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name).sort();
+    expect(names.indexOf(M)).toBeGreaterThan(names.indexOf("20261226000001_hemovida_convocacao_agenda_restrict"));
+    expect(names.filter((n) => n.startsWith("20261227000001_"))).toEqual([M]);
+    expect(sql).toMatch(/^BEGIN;\nSET LOCAL lock_timeout = '15s';/m);
+    expect(sql.trimEnd()).toMatch(/COMMIT;$/);
+    expect(sql).toMatch(/^-- Rollback/m);
+    expect(code).not.toMatch(/TRUNCATE|DELETE FROM|DROP TABLE|DROP COLUMN|^\s*UPDATE /im);
+    for (const m of code.matchAll(/ADD CONSTRAINT "([^"]+)"/g)) expect(code).toContain(`DROP CONSTRAINT IF EXISTS "${m[1]}";`);
+  });
+
+  it("CHECK == CONVOCACAO_SITUACOES (todas as situações de estoque passam a ser convocáveis)", () => {
+    const list = (constraint: string) =>
+      [...new RegExp(`"${constraint}"\\s+CHECK \\("\\w+" IN \\(([^)]*)\\)\\)`).exec(code)![1].matchAll(/'([^']+)'/g)].map((m) => m[1]);
+    expect(list("hemovida_convocacao_situacao_estoque_check")).toEqual([...CONVOCACAO_SITUACOES]);
   });
 });
 

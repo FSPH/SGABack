@@ -156,11 +156,17 @@ describe("createConvocar", () => {
   });
 
   it.each([
-    ["ALERTA", [linha("A", "POS", "Alerta")]],
-    ["IDEAL", [linha("A", "POS", "Ideal")]],
-    ["tipo ausente", [linha("B", "POS", "Crítico")]],
-  ])("estoque não crítico (%s) => 409 ESTOQUE_NAO_CRITICO", async (_l, rows) => {
-    estoque = rows;
+    ["ALERTA", "Alerta"],
+    ["IDEAL", "Ideal"],
+  ])("estoque não crítico (%s) não bloqueia mais a convocação", async (_l, situacao) => {
+    estoque = [linha("A", "POS", situacao)];
+    const r = await createConvocar(deps)(input());
+    expect(r.id).toBe(77);
+    expect(repo.criarLote).toHaveBeenCalled();
+  });
+
+  it("tipo sem nenhuma linha de estoque => 409 ESTOQUE_NAO_CRITICO", async () => {
+    estoque = [linha("B", "POS", "Crítico")];
     const e = await erro(createConvocar(deps)(input()));
     expect([e.status, e.code]).toEqual([409, "ESTOQUE_NAO_CRITICO"]);
     expect(repo.criarLote).not.toHaveBeenCalled();
@@ -195,10 +201,9 @@ describe("createConvocar", () => {
     expect(repo.criarLote.mock.calls[0][1].map((e: { registro: string }) => e.registro)).toEqual(["1", "2"]);
   });
 
-  it("o tipo crítico de OUTRO tipo não libera a convocação (A+ crítico, pedido O- ideal => 409)", async () => {
-    const e = await erro(createConvocar(deps)(input({ tipoSanguineo: "O-", modo: "TODOS", registros: undefined })));
-    expect([e.status, e.code]).toEqual([409, "ESTOQUE_NAO_CRITICO"]);
-    expect(e.extra).toEqual({ situacao: "IDEAL" });
+  it("o tipo crítico de OUTRO tipo não impede convocar o tipo ideal (A+ crítico, pedido O- ideal => segue)", async () => {
+    const r = await createConvocar(deps)(input({ tipoSanguineo: "O-", modo: "TODOS", registros: undefined }));
+    expect(r.id).toBe(77);
   });
 });
 
@@ -220,10 +225,10 @@ describe("createConvocar: ordem das guardas (nada é lido/gravado antes delas)",
     expect(deps.doadores.listar).not.toHaveBeenCalled();
   });
 
-  it("estoque não crítico: devolve a situação atual e não lê doadores (sem PII à toa)", async () => {
-    estoque = [linha("A", "POS", "Alerta")];
+  it("tipo sem estoque: devolve a situação atual e não lê doadores (sem PII à toa)", async () => {
+    estoque = [linha("B", "POS", "Crítico")];
     const e = await erro(createConvocar(deps)(input()));
-    expect(e.extra).toEqual({ situacao: "ALERTA" });
+    expect(e.extra).toEqual({ situacao: "DESCONHECIDA" });
     expect(deps.doadores.listar).not.toHaveBeenCalled();
     expect(repo.convocadosDesde).not.toHaveBeenCalled();
   });
