@@ -148,6 +148,7 @@ captacaoAdmin.put("/hemovida/doadores/:id/telefone", perm(P.AGENDAMENTOS_GERIR),
 captacaoAdmin.delete("/hemovida/doadores/:id/telefone", perm(P.AGENDAMENTOS_GERIR), hemovida.deletePhone);
 captacaoAdmin.post("/hemovida/doadores/:id/contato", perm(P.AGENDAMENTOS_GERIR), hemovida.markContacted);
 captacaoAdmin.delete("/hemovida/doadores/:id/contato", perm(P.AGENDAMENTOS_GERIR), hemovida.unmarkContacted);
+captacaoAdmin.post("/hemovida/doadores/:id/convite", perm(P.AGENDAMENTOS_GERIR), hemovida.enviarConvite);
 /** Convocação por WhatsApp (estoque crítico): o POST só enfileira (202), o envio é do convocacaoWorker. */
 captacaoAdmin.post("/hemovida/convocacoes", perm(P.CHAMADAS_DISPARAR), convocacoes.convocar);
 captacaoAdmin.get("/hemovida/convocacoes", perm(P.CHAMADAS_DISPARAR), convocacoes.listar);

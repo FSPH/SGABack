@@ -6,8 +6,11 @@ import type { HemovidaDoadorDto } from "../domain/hemovida.ts";
 import { normalizarTelefone } from "../domain/telefone.ts";
 import { calcularIdade, diasParaRetorno, faixaDiasSituacao, situacaoRetorno, type RegistroEspelho } from "../domain/hemovidaDoador.ts";
 import { addDays, toLocal } from "./captacaoSlots.ts";
+import { CaptacaoError, notFound } from "./captacaoErrors.ts";
+import type { ConsultaBloqueioContato, TelefoneChaveHasher } from "./convocacaoConversaPorts.ts";
 import { filtrarDoadores, type FiltrosDoadores } from "./hemovidaDoadoresConsulta.ts";
 import type { AjustesReader, Clock, EspelhoReader, FiltroEspelho } from "./hemovidaDoadoresPorts.ts";
+import type { WhatsAppTransport } from "../../../platform/whatsapp/whatsapp.ts";
 
 /** Fuso do hemocentro (o "hoje" da situação de retorno; o SQL legado usava GETDATE() do servidor local). */
 export const HEMOVIDA_TIMEZONE = "America/Maceio";
@@ -110,3 +113,38 @@ export function createLerDadosPrefill(deps: Pick<ListarDoadoresDeps, "espelho" |
 }
 
 export type LerDadosPrefill = ReturnType<typeof createLerDadosPrefill>;
+
+export type EnviarConviteDeps = {
+  prefill: LerDadosPrefill;
+  /** `null` = envio desabilitado (sem EVOLUTION_API_URL configurada). */
+  transport: () => WhatsAppTransport | null;
+  hasher: TelefoneChaveHasher;
+  bloqueios: ConsultaBloqueioContato;
+  marcarContatado: (registro: string, empresaId: number) => Promise<void>;
+};
+
+/**
+ * Envia o convite de doação (texto já pronto, montado na tela a partir do template da empresa) pelo WhatsApp da Evolution, em vez do
+ * antigo link `wa.me` manual. Telefone sempre o do ESPELHO (nunca o que o cliente mandar); respeita o bloqueio global de contato
+ * (quem pediu para parar na convocação não recebe nenhum outro envio); marca "contatado" só depois do envio confirmado.
+ */
+export function createEnviarConvite(deps: EnviarConviteDeps) {
+  return async function enviarConvite(empresaId: number, registro: string, mensagem: string): Promise<void> {
+    const transport = deps.transport();
+    if (!transport) throw new CaptacaoError(503, "WHATSAPP_DISABLED", "Envio por WhatsApp não configurado");
+    const dados = await deps.prefill(empresaId, registro);
+    if (!dados) throw notFound("Doador não encontrado");
+    if (!dados.telefone) throw new CaptacaoError(422, "SEM_WHATSAPP", "Doador sem WhatsApp válido");
+    const chaves = deps.hasher.configurado() ? deps.hasher.chavesBusca(dados.telefone) : [];
+    if (chaves.length > 0) {
+      const bloqueadas = await deps.bloqueios.bloqueadas(chaves);
+      if (chaves.some((k) => bloqueadas.has(k))) {
+        throw new CaptacaoError(409, "CONTATO_BLOQUEADO", "O doador pediu para não ser mais contatado por WhatsApp");
+      }
+    }
+    await transport.send({ to: dados.telefone, text: mensagem });
+    await deps.marcarContatado(registro, empresaId);
+  };
+}
+
+export type EnviarConvite = ReturnType<typeof createEnviarConvite>;

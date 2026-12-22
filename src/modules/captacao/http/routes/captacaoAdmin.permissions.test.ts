@@ -74,6 +74,7 @@ const EXPECTED: Record<string, string[]> = {
   "DELETE /hemovida/doadores/:id/telefone": bookingsManage,
   "POST /hemovida/doadores/:id/contato": bookingsManage,
   "DELETE /hemovida/doadores/:id/contato": bookingsManage,
+  "POST /hemovida/doadores/:id/convite": bookingsManage,
   // Estoque sanguíneo (MySQL / Hemovida fsph_cms): a página carrega antes do diálogo de convocação => gerir OU disparar.
   "GET /hemovida/estoque": only(P.AGENDAMENTOS_GERIR, P.CHAMADAS_DISPARAR),
   "GET /hemovida/estoque/criticos": only(P.AGENDAMENTOS_GERIR, P.CHAMADAS_DISPARAR),

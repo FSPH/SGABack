@@ -7,7 +7,10 @@ vi.mock("./HemovidaDoadorSyncRepository.ts", () => ({ hemovidaDoadorSyncReposito
 const espelhoListar = vi.fn(async () => []);
 vi.mock("./HemovidaDoadorEspelhoRepository.ts", () => ({ hemovidaDoadorEspelhoRepository: { listar: espelhoListar, contar: vi.fn() } }));
 vi.mock("./hemovidaQuery.ts", () => ({ sqlServerDoadoresFonte: { buscar: vi.fn() } }));
-vi.mock("./hemovidaAjustes.ts", () => ({ hemovidaAjustesReader: { ajustesTelefone: async () => new Map(), contatos: async () => new Map() } }));
+vi.mock("./hemovidaAjustes.ts", () => ({
+  hemovidaAjustesReader: { ajustesTelefone: async () => new Map(), contatos: async () => new Map() },
+  upsertContato: vi.fn(async () => undefined),
+}));
 vi.mock("./HemovidaConvocacaoRepository.ts", () => ({ hemovidaConvocacaoRepository: {} }));
 
 const compose = await import("./hemovidaDoadoresCompose.ts");
