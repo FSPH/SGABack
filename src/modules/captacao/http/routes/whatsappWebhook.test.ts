@@ -69,7 +69,7 @@ afterEach(() => vi.restoreAllMocks());
 function corpo(id = "MSG-1", texto = TEXTO) {
   return JSON.stringify({
     event: "Message",
-    instanceId: "inst-1",
+    instanceName: "inst-1",
     data: {
       Info: { ID: id, Chat: `${TEL_DOADOR}@s.whatsapp.net`, Sender: `${TEL_DOADOR}:7@s.whatsapp.net`, IsFromMe: false, IsGroup: false, Timestamp: "2026-12-21T11:59:30Z" },
       Message: { conversation: texto },

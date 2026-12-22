@@ -1,7 +1,4 @@
-/**
- * Fixtures SIMULADAS do webhook da Evolution GO (formato ainda não confirmado com uma entrega real: ver o topo de evolutionGoInbound.ts).
- * Ao configurar o webhook de verdade, troque `mensagem()` por um payload real capturado (anonimizado).
- */
+/** Fixtures do webhook da Evolution GO: formato confirmado com entrega real (ver o topo de evolutionGoInbound.ts). */
 import { describe, expect, it } from "vitest";
 import { createEvolutionGoInbound, MAX_IDADE_MENSAGEM_MS, telefoneDoJid } from "./evolutionGoInbound.ts";
 import { MOTIVOS_IGNORADO, SegredoInvalidoError, WebhookNaoConfiguradoError, hashMensagem, type MotivoIgnorado } from "./inbound.ts";
@@ -15,7 +12,7 @@ type Over = { info?: Record<string, unknown>; message?: Record<string, unknown> 
 function mensagem({ info = {}, message, data = {}, top = {} }: Over = {}) {
   return {
     event: "Message",
-    instanceId: "inst-1",
+    instanceName: "inst-1",
     campoNovoDoProvedor: { qualquer: true },
     data: {
       Info: {
@@ -74,7 +71,7 @@ describe("evolutionGoInbound.parse", () => {
 
   const casos: Array<[MotivoIgnorado, unknown]> = [
     ["EVENTO_NAO_MENSAGEM", mensagem({ top: { event: "Receipt" } })],
-    ["INSTANCIA_DIFERENTE", mensagem({ top: { instanceId: "outra" } })],
+    ["INSTANCIA_DIFERENTE", mensagem({ top: { instanceName: "outra" } })],
     ["FROM_ME", mensagem({ info: { IsFromMe: true } })],
     ["GRUPO", mensagem({ info: { Chat: "120363000000@g.us", IsGroup: true } })],
     ["BROADCAST_STATUS", mensagem({ info: { Chat: "status@broadcast" } })],
@@ -86,7 +83,7 @@ describe("evolutionGoInbound.parse", () => {
     ["TEXTO_VAZIO", mensagem({ message: { conversation: "   " } })],
     ["SEM_ID", mensagem({ info: { ID: "" } })],
     ["ANTIGA", mensagem({ info: { Timestamp: new Date(AGORA.getTime() - MAX_IDADE_MENSAGEM_MS - 1000).toISOString() } })],
-    ["PAYLOAD_INVALIDO", { event: "Message", instanceId: "inst-1", data: { Message: { conversation: "sim" } } }],
+    ["PAYLOAD_INVALIDO", { event: "Message", instanceName: "inst-1", data: { Message: { conversation: "sim" } } }],
   ];
 
   it("cobre todos os motivos de descarte", () => {
@@ -106,7 +103,7 @@ describe("evolutionGoInbound.parse", () => {
     expect(motivo(mensagem({ message: null }))).toBe("NAO_TEXTO");
     expect(motivo(null)).toBe("PAYLOAD_INVALIDO");
     expect(motivo("texto")).toBe("PAYLOAD_INVALIDO");
-    expect(motivo({ event: "Message", instanceId: "inst-1", data: { Info: { ID: 123 } } })).toBe("PAYLOAD_INVALIDO");
+    expect(motivo({ event: "Message", instanceName: "inst-1", data: { Info: { ID: 123 } } })).toBe("PAYLOAD_INVALIDO");
   });
 
   it("SEM_TELEFONE para número fora do Brasil ou sem o DDI 55 (não colide com a canonização brasileira)", () => {

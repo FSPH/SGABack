@@ -1,13 +1,13 @@
 /**
  * Adapter do webhook da Evolution GO (whatsmeow) para o contrato neutro `InboundParser` (inbound.ts).
  *
- * ATENÇÃO: o formato do payload abaixo foi montado a partir da documentação/estrutura do whatsmeow (evento "Message" com `data.Info`
- * e `data.Message`) e AINDA NÃO FOI CONFIRMADO com uma entrega real. Quando o webhook for configurado de verdade, faça um teste de
- * integração manual (capturar um payload real, sem dados pessoais, e transformá-lo em fixture do teste) antes de confiar nos motivos
- * de descarte. Por isso tudo é `.passthrough()` e opcional: campo desconhecido nunca derruba a entrega.
+ * Formato confirmado com entrega real em 2026-12-22 (evento "Message" com `data.Info` e `data.Message`, aninhados como assumido).
+ * Tudo continua `.passthrough()` e opcional: campo desconhecido nunca derruba a entrega.
  *
  * Mapeamento:
- *  - idMensagem <- data.Info.ID; instancia <- instanceId (top-level; comparado com EVOLUTION_INSTANCE_ID);
+ *  - idMensagem <- data.Info.ID; instancia <- instanceName (top-level; comparado com EVOLUTION_INSTANCE_ID — a Evolution identifica a
+ *    instância por um instanceId em UUID interno E por instanceName, o nome legível configurado na UI; EVOLUTION_INSTANCE_ID guarda o
+ *    nome, não o UUID);
  *  - telefone   <- primeiro JID "@s.whatsapp.net" entre data.Info.Chat / Sender / SenderAlt (sem o sufixo de device ":NN"/agente ".N");
  *                  precisa ser brasileiro com DDI explícito (^55\d{10,11}$), senão SEM_TELEFONE;
  *  - texto      <- data.Message.conversation ou data.Message.extendedTextMessage.text;
@@ -69,7 +69,9 @@ const DataSchema = z
   })
   .passthrough();
 
-const EnvelopeSchema = z.object({ event: z.string().optional(), instanceId: z.string().optional(), data: z.unknown() }).passthrough();
+const EnvelopeSchema = z
+  .object({ event: z.string().optional(), instanceName: z.string().optional(), data: z.unknown() })
+  .passthrough();
 
 type Info = z.infer<typeof InfoSchema>;
 type Data = z.infer<typeof DataSchema>;
@@ -151,7 +153,7 @@ export function createEvolutionGoInbound({ env = process.env, now = () => new Da
       const data = parsed.data;
       const info = data.Info;
 
-      const instancia = (envelope.data.instanceId ?? "").trim();
+      const instancia = (envelope.data.instanceName ?? "").trim();
       if (!instancia || instancia !== (env.EVOLUTION_INSTANCE_ID ?? "").trim()) return ignorar("INSTANCIA_DIFERENTE");
       if (info.IsFromMe === true) return ignorar("FROM_ME");
       if (info.IsGroup === true || chat(info).endsWith("@g.us")) return ignorar("GRUPO");

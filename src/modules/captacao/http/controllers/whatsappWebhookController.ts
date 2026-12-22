@@ -34,6 +34,22 @@ function lerJson(corpoBruto: string): unknown {
   }
 }
 
+/**
+ * Só o FORMATO do payload (nomes de campo e tipo), nunca um valor: ajuda a confirmar o contrato real do provedor sem logar
+ * telefone/texto. Recursivo, até 4 níveis (além disso vira "...", nunca percorre tudo). DEBUG, nunca em produção
+ * (EVOLUTION_WEBHOOK_DEBUG=1 só em desenvolvimento, temporário — remover depois de confirmar o payload real).
+ */
+function formatoDoCorpo(v: unknown, profundidade = 0): unknown {
+  if (profundidade >= 4) return "...";
+  if (Array.isArray(v)) return v.length ? [formatoDoCorpo(v[0], profundidade + 1)] : [];
+  if (v !== null && typeof v === "object") {
+    const out: Record<string, unknown> = {};
+    for (const [k, val] of Object.entries(v as Record<string, unknown>)) out[k] = formatoDoCorpo(val, profundidade + 1);
+    return out;
+  }
+  return typeof v;
+}
+
 export function createWhatsappWebhookController({ parser, processar, contatoHmacConfigurado }: WhatsappWebhookDeps) {
   return async function receber(c: Context) {
     // Autentica ANTES de ler o corpo: sem o segredo a requisição não consome leitura/parse.
@@ -58,8 +74,14 @@ export function createWhatsappWebhookController({ parser, processar, contatoHmac
       return c.json({ error: "Corpo inválido", code: "INVALID_BODY" }, 400);
     }
 
-    const parsed = parser.parse(lerJson(corpoBruto));
-    if (!parsed.ok) return c.json({ received: true, result: "IGNORADO" });
+    const corpoJson = lerJson(corpoBruto);
+    const parsed: ReturnType<typeof parser.parse> = parser.parse(corpoJson);
+    if (parsed.ok === false) {
+      if (process.env.EVOLUTION_WEBHOOK_DEBUG === "1") {
+        console.warn(`[whatsappWebhook] IGNORADO (${parsed.motivo}); formato do corpo: ${JSON.stringify(formatoDoCorpo(corpoJson))}`);
+      }
+      return c.json({ received: true, result: "IGNORADO" });
+    }
 
     try {
       return c.json({ received: true, result: await processar(parsed.mensagem) });
