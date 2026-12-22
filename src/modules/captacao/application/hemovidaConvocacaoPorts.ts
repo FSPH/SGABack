@@ -32,6 +32,9 @@ export type NovaConvocacao = {
  */
 export type NovoEnvio = { registro: string; telefone: string; texto: string; telefoneChave: string | null };
 
+/** Resultado do criarLote: `id` null = nada gravado (todos os registros já convocados na janela por outra requisição). */
+export type LoteCriado = { id: number | null; emCooldown: readonly string[] };
+
 /** Linha reivindicada pelo worker (status já SENDING, attempts já incrementado). */
 export type EnvioReivindicado = {
   id: number;
@@ -87,8 +90,12 @@ export type Pagina<T> = { data: T[]; total: number; page: number; pageSize: numb
 export type ClaimOpts = { now: Date; staleBefore: Date; limit: number; maxAttempts: number; fila: FilaEnvio };
 
 export interface ConvocacaoRepository {
-  /** Grava a convocação e os envios PENDING numa única transação. */
-  criarLote(convocacao: NovaConvocacao, envios: readonly NovoEnvio[]): Promise<{ id: number }>;
+  /**
+   * Grava a convocação e os envios PENDING numa única transação. Serializa por doador (empresa + registro) e RECONFERE o cooldown
+   * desde `cooldownDesde` dentro do lock: registro convocado por outra requisição concorrente sai em `emCooldown` (sem envio
+   * duplicado). Se todos caírem no cooldown, nada é gravado e `id` vem null.
+   */
+  criarLote(convocacao: NovaConvocacao, envios: readonly NovoEnvio[], cooldownDesde: Date): Promise<LoteCriado>;
   /** Registros com envio de CONVOCACAO não falho desde `desde` (cooldown; respostas automáticas não contam). */
   convocadosDesde(empresaId: number, desde: Date): Promise<Set<string>>;
   listar(empresaId: number, page: number, pageSize: number): Promise<Pagina<ConvocacaoResumo>>;

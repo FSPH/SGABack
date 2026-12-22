@@ -151,9 +151,11 @@ captacaoAdmin.put("/hemovida/doadores/:id/telefone", perm(P.AGENDAMENTOS_GERIR),
 captacaoAdmin.delete("/hemovida/doadores/:id/telefone", perm(P.AGENDAMENTOS_GERIR), hemovida.deletePhone);
 captacaoAdmin.post("/hemovida/doadores/:id/contato", perm(P.AGENDAMENTOS_GERIR), hemovida.markContacted);
 captacaoAdmin.delete("/hemovida/doadores/:id/contato", perm(P.AGENDAMENTOS_GERIR), hemovida.unmarkContacted);
-captacaoAdmin.post("/hemovida/doadores/:id/convite", perm(P.AGENDAMENTOS_GERIR), hemovida.enviarConvite);
-/** Convocação por WhatsApp (estoque crítico): o POST só enfileira (202), o envio é do convocacaoWorker. */
-captacaoAdmin.post("/hemovida/convocacoes", perm(P.CHAMADAS_DISPARAR), convocacoes.convocar);
+/**
+ * Convocação por WhatsApp: o POST só enfileira (202), o envio é do convocacaoWorker. A rota aceita disparar OU gerir: o convite
+ * individual da tela de doadores (gerir) usa o mesmo endpoint; a convocação em massa exige disparar (conferido no controller).
+ */
+captacaoAdmin.post("/hemovida/convocacoes", anyOf(P.CHAMADAS_DISPARAR, P.AGENDAMENTOS_GERIR), convocacoes.convocar);
 captacaoAdmin.get("/hemovida/convocacoes", perm(P.CHAMADAS_DISPARAR), convocacoes.listar);
 /** Agendas convocáveis (select do diálogo): gerir OU disparar, como as outras leituras do fluxo de convocação. ANTES de `/:id`. */
 captacaoAdmin.get("/hemovida/convocacoes/agendas", readDonorsForConvocation, convocacoes.agendas);

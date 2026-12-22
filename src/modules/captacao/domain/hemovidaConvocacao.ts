@@ -119,6 +119,11 @@ export type SelecaoOpts = {
   dddPrioritario?: string;
   /** Critérios da fila por frequência/recência (ausente = ambos ligados). */
   ordem?: OrdemFila;
+  /**
+   * Convite individual: aceita doador fora do intervalo (PROXIMO_DO_RETORNO/AGUARDANDO_INTERVALO), o convite antecipado.
+   * Só vale no modo SELECIONADOS com exatamente 1 registro; no modo TODOS (ou com mais registros) é ignorado.
+   */
+  individual?: boolean;
 };
 
 export type Selecao<D extends DoadorConvocavel> = {
@@ -130,6 +135,7 @@ export type Selecao<D extends DoadorConvocavel> = {
 /**
  * Filtra os doadores convocáveis.
  *  - SELECIONADOS: cada registro pedido é avaliado e, se recusado, conta no motivo (registro fora da lista da empresa = NAO_ENCONTRADO).
+ *    Convite individual (`individual` com 1 registro): o doador ainda no intervalo também entra (convite antecipado).
  *  - TODOS: o universo é quem tem tipo compatível e está apto; dentro dele, sem WhatsApp/bloqueado/cooldown/limite contam como ignorados
  *    (incompatíveis e inaptos não entram na conta: seriam milhares). A fila segue `compararPrioridade`.
  *  Ordem dos motivos de cada candidato: DUPLICADO > SEM_WHATSAPP > BLOQUEADO > COOLDOWN > LIMITE (bloqueado vem antes do cooldown: o
@@ -142,6 +148,8 @@ export function selecionarDestinatarios<D extends DoadorConvocavel>(doadores: re
   const ignorar = (m: MotivoIgnorado) => (ignorados[m] = (ignorados[m] ?? 0) + 1);
   const porRegistro = new Map(doadores.map((d) => [d.registro, d]));
 
+  const aceitaNaoApto = opts.individual === true && !opts.todos && (opts.registros?.length ?? 0) === 1;
+
   let candidatos: D[];
   if (opts.todos) {
     candidatos = doadores
@@ -153,7 +161,7 @@ export function selecionarDestinatarios<D extends DoadorConvocavel>(doadores: re
       const d = porRegistro.get(registro);
       if (!d) ignorar("NAO_ENCONTRADO");
       else if (!compat.has(d.tipoSanguineo)) ignorar("TIPO_INCOMPATIVEL");
-      else if (d.situacao !== SITUACAO_APTA) ignorar("NAO_APTO");
+      else if (d.situacao !== SITUACAO_APTA && !aceitaNaoApto) ignorar("NAO_APTO");
       else candidatos.push(d);
     }
   }
@@ -173,10 +181,14 @@ export function selecionarDestinatarios<D extends DoadorConvocavel>(doadores: re
   return { destinatarios, ignorados, totalIgnorados };
 }
 
-/** Texto fixo (P4). Placeholders: {nome} (primeiro nome), {tipo} (em falta) e {hemocentro}. */
+/**
+ * Texto padrão (P4). Placeholders: {nome} (primeiro nome), {tipo} (tipo convocado) e {hemocentro}.
+ * NEUTRO de propósito: vale para a convocação em massa e para o convite individual/antecipado, então não afirma urgência do
+ * estoque nem que o doador já pode doar.
+ */
 export const TEMPLATE_CONVOCACAO =
-  "Olá, {nome}! O estoque de sangue {tipo} do {hemocentro} está em nível crítico e você já pode doar novamente. " +
-  "Seu tipo sanguíneo é compatível e sua doação pode salvar vidas. Contamos com você!\n" +
+  "Olá, {nome}! A equipe do {hemocentro} convida você para doar sangue {tipo}. " +
+  "Sua doação pode salvar vidas. Contamos com você!\n" +
   "Responda SIM para agendar, NÃO se não puder agora ou PARAR para não receber mais mensagens.";
 
 /** Só o primeiro nome, capitalizado (minimização: nada de nome completo na mensagem). */

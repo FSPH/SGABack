@@ -26,7 +26,7 @@ const doador = (registro: string, over: Partial<DoadorConvocavel> = {}): DoadorC
 
 function fakeRepo(): ConvocacaoRepository & { criarLote: ReturnType<typeof vi.fn>; convocadosDesde: ReturnType<typeof vi.fn> } {
   return {
-    criarLote: vi.fn(async () => ({ id: 77 })),
+    criarLote: vi.fn(async () => ({ id: 77 as number | null, emCooldown: [] as string[] })),
     convocadosDesde: vi.fn(async () => new Set<string>()),
     listar: vi.fn(),
     detalhe: vi.fn(),
@@ -127,6 +127,28 @@ describe("createConvocar", () => {
     expect(r.ignoradosPorMotivo).toEqual({ TIPO_INCOMPATIVEL: 1, COOLDOWN: 1 });
   });
 
+  describe("reconferência do cooldown dentro do lock do criarLote (corrida entre requisições)", () => {
+    it("passa ao repositório o início da janela de cooldown (mesma da seleção)", async () => {
+      await createConvocar(deps)(input());
+      expect(repo.criarLote.mock.calls[0][2]).toEqual(new Date(NOW.getTime() - 7 * DAY));
+    });
+
+    it("doador convocado por outra requisição no meio do caminho sai como COOLDOWN no resumo", async () => {
+      repo.criarLote.mockResolvedValue({ id: 77, emCooldown: ["1"] });
+      const r = await createConvocar(deps)(input());
+      expect(r).toEqual({ id: 77, totalDestinatarios: 1, ignorados: 2, ignoradosPorMotivo: { TIPO_INCOMPATIVEL: 1, COOLDOWN: 1 } });
+    });
+
+    it("todos já convocados pela outra requisição (nada gravado) => 422 SEM_DESTINATARIOS com o COOLDOWN", async () => {
+      repo.convocadosDesde.mockResolvedValue(new Set(["2"]));
+      repo.criarLote.mockResolvedValue({ id: null, emCooldown: ["1"] });
+      const e = await erro(createConvocar(deps)(input()));
+      expect(e.status).toBe(422);
+      expect(e.code).toBe("SEM_DESTINATARIOS");
+      expect(e.extra).toEqual({ ignorados: 3, ignoradosPorMotivo: { TIPO_INCOMPATIVEL: 1, COOLDOWN: 2 } });
+    });
+  });
+
   it("EMERGENCIA também pode convocar", async () => {
     estoque = [linha("A", "POS", "Emergência", 1)];
     await createConvocar(deps)(input());
@@ -205,6 +227,114 @@ describe("createConvocar", () => {
   it("o tipo crítico de OUTRO tipo não impede convocar o tipo ideal (A+ crítico, pedido O- ideal => segue)", async () => {
     const r = await createConvocar(deps)(input({ tipoSanguineo: "O-", modo: "TODOS", registros: undefined }));
     expect(r.id).toBe(77);
+  });
+});
+
+describe("createConvocar: convite individual", () => {
+  const individual = (over: Record<string, unknown> = {}) => input({ registros: ["1"], individual: true, ...over });
+
+  it("não consulta o estoque e grava o snapshot DESCONHECIDA/0", async () => {
+    const r = await createConvocar(deps)(individual());
+    expect(r).toEqual({ id: 77, totalDestinatarios: 1, ignorados: 0, ignoradosPorMotivo: {} });
+    expect(deps.estoque.ler).not.toHaveBeenCalled();
+    expect(repo.criarLote.mock.calls[0][0]).toMatchObject({ situacaoEstoque: "DESCONHECIDA", quantidadeEstoque: 0, modo: "SELECIONADOS" });
+  });
+
+  it("estoque fora do ar não afeta o convite individual", async () => {
+    deps.estoque.ler = vi.fn(async () => {
+      throw new Error("ECONNREFUSED");
+    });
+    await createConvocar(deps)(individual());
+    expect(repo.criarLote).toHaveBeenCalled();
+  });
+
+  it("aceita doador ainda no intervalo (convite antecipado)", async () => {
+    doadores = [doador("1", { situacao: "PROXIMO DO RETORNO" })];
+    const r = await createConvocar(deps)(individual());
+    expect(r.totalDestinatarios).toBe(1);
+  });
+
+  it("sem a flag, o mesmo doador fora do intervalo => 422 SEM_DESTINATARIOS (NAO_APTO)", async () => {
+    doadores = [doador("1", { situacao: "PROXIMO DO RETORNO" })];
+    const e = await erro(createConvocar(deps)(input({ registros: ["1"] })));
+    expect([e.status, e.code]).toEqual([422, "SEM_DESTINATARIOS"]);
+    expect(e.extra).toEqual({ ignorados: 1, ignoradosPorMotivo: { NAO_APTO: 1 } });
+  });
+
+  it("cooldown continua bloqueando o convite individual", async () => {
+    repo.convocadosDesde.mockResolvedValue(new Set(["1"]));
+    const e = await erro(createConvocar(deps)(individual()));
+    expect([e.status, e.code]).toEqual([422, "SEM_DESTINATARIOS"]);
+    expect(e.extra).toEqual({ ignorados: 1, ignoradosPorMotivo: { COOLDOWN: 1 } });
+    expect(repo.criarLote).not.toHaveBeenCalled();
+  });
+
+  it("doador no bloqueio global (pediu PARAR) continua barrado no convite individual: 422 BLOQUEADO, nada gravado", async () => {
+    doadores = [doador("1", { situacao: "AGUARDANDO INTERVALO" })];
+    bloqueadas = new Set(["k:5579999990000"]);
+    const e = await erro(createConvocar(deps)(individual()));
+    expect([e.status, e.code]).toEqual([422, "SEM_DESTINATARIOS"]);
+    expect(e.extra).toEqual({ ignorados: 1, ignoradosPorMotivo: { BLOQUEADO: 1 } });
+    expect(repo.criarLote).not.toHaveBeenCalled();
+  });
+
+  it("doador sem WhatsApp no espelho: 422 SEM_WHATSAPP (o bypass é só do intervalo)", async () => {
+    doadores = [doador("1", { situacao: "PROXIMO DO RETORNO", whatsapp: "" })];
+    const e = await erro(createConvocar(deps)(individual()));
+    expect(e.extra).toEqual({ ignorados: 1, ignoradosPorMotivo: { SEM_WHATSAPP: 1 } });
+    expect(repo.criarLote).not.toHaveBeenCalled();
+  });
+
+  it("registro fora da empresa do token: 422 NAO_ENCONTRADO (o espelho é lido só na empresa do pedido)", async () => {
+    doadores = [];
+    const e = await erro(createConvocar(deps)(individual({ registros: ["999"] })));
+    expect(e.extra).toEqual({ ignorados: 1, ignoradosPorMotivo: { NAO_ENCONTRADO: 1 } });
+    expect(deps.doadores.listar).toHaveBeenCalledWith(5, { registros: ["999"] });
+    expect(repo.criarLote).not.toHaveBeenCalled();
+  });
+
+  it("agenda indisponível também barra o convite individual (antes de ler doadores), nada gravado", async () => {
+    deps.agendas.exigir = vi.fn(async () => {
+      throw agendaIndisponivel("INATIVA");
+    });
+    const e = await erro(createConvocar(deps)(individual()));
+    expect([e.status, e.code]).toEqual([422, "AGENDA_INDISPONIVEL"]);
+    expect(deps.doadores.listar).not.toHaveBeenCalled();
+    expect(repo.criarLote).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["espelho nunca sincronizado", () => (deps.espelho.frescor = vi.fn(async () => ({ bloqueio: "NUNCA" as const }))), 503, "HEMOVIDA_SYNC_PENDENTE"],
+    ["WhatsApp desligado", () => (deps.whatsappHabilitado = () => false), 503, "WHATSAPP_DISABLED"],
+    ["modo demo", () => (deps.demo = () => true), 409, "DEMO_MODE"],
+  ])("guardas de ambiente valem no convite individual: %s", async (_l, arrange, status, code) => {
+    arrange();
+    const e = await erro(createConvocar(deps)(individual()));
+    expect([e.status, e.code]).toEqual([status, code]);
+    expect(repo.criarLote).not.toHaveBeenCalled();
+  });
+
+  it("envio gravado com o texto padrão neutro e a chave HMAC do telefone (worker rechecará bloqueio e abrirá a conversa)", async () => {
+    doadores = [doador("1", { situacao: "PROXIMO DO RETORNO" })];
+    await createConvocar(deps)(individual());
+    const [conv, envios] = repo.criarLote.mock.calls[0];
+    expect(conv).toMatchObject({ template: TEMPLATE_CONVOCACAO, agendaId: 31, criadoPorUserId: 9, empresaOperadoraId: 5 });
+    expect(envios).toEqual([
+      expect.objectContaining({ registro: "1", telefone: "5579999990000", telefoneChave: expect.any(String), texto: montarMensagem("ANA SOUZA", "A+", "Hemose", null) }),
+    ]);
+    expect(envios[0].texto).not.toMatch(/cr[ií]tico|j[aá] pode doar/i);
+  });
+
+  it.each([
+    ["modo TODOS", { modo: "TODOS", registros: undefined }],
+    ["mais de 1 registro", { registros: ["1", "2"] }],
+    ["sem registros", { registros: undefined }],
+  ])("%s => 422 CONVITE_INDIVIDUAL_INVALIDO, nada lido nem gravado", async (_l, over) => {
+    const e = await erro(createConvocar(deps)(individual(over)));
+    expect([e.status, e.code]).toEqual([422, "CONVITE_INDIVIDUAL_INVALIDO"]);
+    expect(deps.estoque.ler).not.toHaveBeenCalled();
+    expect(deps.doadores.listar).not.toHaveBeenCalled();
+    expect(repo.criarLote).not.toHaveBeenCalled();
   });
 });
 

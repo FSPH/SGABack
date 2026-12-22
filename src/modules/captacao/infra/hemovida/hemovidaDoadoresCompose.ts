@@ -7,13 +7,12 @@ import { createPreviaConvocacao, type ParametrosFila } from "../../application/h
 import type { DoadoresReader, FrescorEspelhoReader } from "../../application/hemovidaConvocacaoPorts.ts";
 import type { DoadoresFonte } from "../../application/hemovidaDoadoresPorts.ts";
 import { createSincronizarDoadores, createStatusSync } from "../../application/hemovidaDoadoresSync.ts";
-import { createEnviarConvite, createLerDadosPrefill, createListarDoadores, HEMOVIDA_TIMEZONE } from "../../application/hemovidaDonors.ts";
+import { createLerDadosPrefill, createListarDoadores, HEMOVIDA_TIMEZONE } from "../../application/hemovidaDonors.ts";
 import { CaptacaoConvocacaoAutomaticaModel } from "../CaptacaoConvocacaoAutomatica.ts";
-import { getWhatsAppTransport } from "../../../../platform/whatsapp/whatsapp.ts";
 import type { DoadoresSyncJobDeps } from "./doadoresSyncJob.ts";
 import { demoDoadoresFonte } from "./demoDoadoresFonte.ts";
 import { bloqueioContatoConsulta } from "./bloqueioContatoConsulta.ts";
-import { hemovidaAjustesReader, upsertContato } from "./hemovidaAjustes.ts";
+import { hemovidaAjustesReader } from "./hemovidaAjustes.ts";
 import { hemovidaConvocacaoRepository } from "./HemovidaConvocacaoRepository.ts";
 import { hemocentroNomeReader } from "./hemocentroNome.ts";
 import { convocacaoTemplateReader } from "./hemovidaMensagemTemplatePrisma.ts";
@@ -48,15 +47,6 @@ export const listarDoadores = createListarDoadores({
 
 /** Um doador para o prefill do link da convocação (mesmo espelho, ajustes e DDD padrão da lista). */
 export const lerDadosPrefill = createLerDadosPrefill({ espelho: hemovidaDoadorEspelhoRepository, ajustes: hemovidaAjustesReader, dddPadrao });
-
-/** Convite individual (painel de doadores) pela Evolution, no lugar do antigo link `wa.me` manual. */
-export const enviarConvite = createEnviarConvite({
-  prefill: lerDadosPrefill,
-  transport: getWhatsAppTransport,
-  hasher: telefoneChaveHmac,
-  bloqueios: bloqueioContatoConsulta,
-  marcarContatado: upsertContato,
-});
 
 export const sincronizarDoadores = createSincronizarDoadores({
   fonte,
