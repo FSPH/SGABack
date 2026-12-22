@@ -4,7 +4,7 @@
  * exatos. Assinatura inválida => 400 sem nenhuma escrita. Falha ao processar => 500 genérico, sem detalhes (o Stripe reentrega). Corpo > 256 KB => 413.
  */
 import { Hono } from "hono";
-import { bodyLimit } from "hono/body-limit";
+import { bodyLimit } from "../../../../platform/http/bodyLimit.ts";
 import { createRateLimiter, rateLimitByIp } from "../../../../platform/http/rateLimit.ts";
 import type { WebhookService } from "../../application/WebhookService.ts";
 import { CobrancaError, WebhookAssinaturaInvalidaError } from "../../domain/errors.ts";

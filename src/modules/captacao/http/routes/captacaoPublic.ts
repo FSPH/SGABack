@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { bodyLimit } from "hono/body-limit";
+import { bodyLimit } from "../../../../platform/http/bodyLimit.ts";
 import { CaptacaoPublicController as ctl, donorCodeKeyLimiter, donorVerifyKeyLimiter, personLimiter } from "../controllers/captacaoPublic.ts";
 import { invalidateAvailability } from "../../application/captacaoAvailabilityCache.ts";
 import { publicPostGuard } from "../../../../platform/http/publicRequestGuard.ts";

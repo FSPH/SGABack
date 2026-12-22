@@ -4,7 +4,7 @@
  * plataforma.empresas.gerir (que só o super-admin possui). O empresaId vem do path, validado.
  */
 import { Hono } from "hono";
-import { bodyLimit } from "hono/body-limit";
+import { bodyLimit } from "../../../../platform/http/bodyLimit.ts";
 import authMiddleware from "../../../../platform/auth/authMiddleware.ts";
 import { requirePermission } from "../../../../platform/auth/requirePermission.ts";
 import { requireNumericParam } from "../../../../platform/http/params.ts";

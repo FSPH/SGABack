@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { bodyLimit } from "hono/body-limit";
+import { bodyLimit } from "../../../../platform/http/bodyLimit.ts";
 import { CaptacaoAdminController as ctl } from "../controllers/captacaoAdmin.ts";
 import { HemovidaController as hemovida } from "../controllers/hemovidaController.ts";
 import { HemovidaConvocacaoController as convocacoes } from "../controllers/hemovidaConvocacaoController.ts";
