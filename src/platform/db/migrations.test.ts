@@ -959,7 +959,7 @@ describe("20261226000001_hemovida_convocacao_agenda_restrict", () => {
 
   it("migration NOVA depois da conversa, transacional, com lock_timeout, idempotente, sem tocar dados, com rollback comentado", () => {
     const names = readdirSync(DIR, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name).sort();
-    expect(names.indexOf(M)).toBeGreaterThan(names.indexOf("20261225000001_hemovida_convocacao_conversa"));
+    expect(names.indexOf(M)).toBeGreaterThan(names.indexOf("20261225000002_hemovida_convocacao_conversa"));
     expect(names.filter((n) => n.startsWith("20261226000001_"))).toEqual([M]);
     expect(sql).toMatch(/^BEGIN;\nSET LOCAL lock_timeout = '15s';/m);
     expect(sql.trimEnd()).toMatch(/COMMIT;$/);
@@ -1007,8 +1007,8 @@ describe("20261227000001_hemovida_convocacao_situacao_ampliada", () => {
   });
 });
 
-describe("20261225000001_hemovida_convocacao_conversa", () => {
-  const M = "20261225000001_hemovida_convocacao_conversa";
+describe("20261225000002_hemovida_convocacao_conversa", () => {
+  const M = "20261225000002_hemovida_convocacao_conversa";
   const sql = read(M).replace(/\r\n/g, "\n");
   const code = sql.replace(/--.*$/gm, "");
   const schema = readFileSync(join(process.cwd(), "prisma", "schema.prisma"), "utf8");
@@ -1018,7 +1018,7 @@ describe("20261225000001_hemovida_convocacao_conversa", () => {
   it("migration NOVA depois da última, transacional, com lock_timeout, idempotente, com rollback comentado", () => {
     const names = readdirSync(DIR, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name).sort();
     expect(names.indexOf(M)).toBeGreaterThan(names.indexOf("20261224000002_hemovida_doador_espelho"));
-    expect(names.filter((n) => n.startsWith("20261225000001_"))).toEqual([M]);
+    expect(names.filter((n) => n.startsWith("20261225000002_"))).toEqual([M]);
     expect(sql).toMatch(/^BEGIN;\nSET LOCAL lock_timeout = '15s';/m);
     expect(sql.trimEnd()).toMatch(/COMMIT;$/);
     expect(sql).toMatch(/^-- Rollback/m);

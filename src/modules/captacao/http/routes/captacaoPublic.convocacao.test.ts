@@ -12,6 +12,7 @@ vi.mock("../../../../platform/db/prisma.ts", async () => ({
 const espelho = vi.hoisted(() => ({ listar: vi.fn() }));
 vi.mock("../../infra/hemovida/HemovidaDoadorEspelhoRepository.ts", () => ({
   hemovidaDoadorEspelhoRepository: { listar: espelho.listar, contar: vi.fn(), substituirTudo: vi.fn() },
+  buscarCandidatosPorNascimento: vi.fn(async () => []),
 }));
 
 const captacaoPublic = (await import("./captacaoPublic.ts")).default;
