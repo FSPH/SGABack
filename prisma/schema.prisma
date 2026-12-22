@@ -1362,6 +1362,16 @@ model CaptacaoConvocacaoAutoConfig {
   /// configurada não é excluída (409 AGENDA_EM_CONVOCACAO; migration 20261226000001).
   agendaId           Int?             @map("agenda_id")
   agenda             CaptacaoAgenda?  @relation(fields: [agendaId], references: [id], onDelete: Restrict, map: "captacao_conv_auto_config_agenda_id_fkey")
+  /// Quem a automática chama: EXATO (só o tipo em falta) ou COMPATIVEIS (tipos que podem doar para ele; o mesmo tipo vai na frente).
+  tipoAlvo            String           @default("EXATO") @map("tipo_alvo")
+  /// Fila: mais doações nos últimos 12 meses primeiro.
+  priorizarFrequencia Boolean          @default(true) @map("priorizar_frequencia")
+  /// Fila: desempate por quem doou há menos tempo.
+  priorizarRecencia   Boolean          @default(true) @map("priorizar_recencia")
+  /// Teto de destinatários de UMA convocação automática (1..500).
+  maxDestinatarios    Int              @default(500) @map("max_destinatarios")
+  /// Cooldown por doador (dias) desta empresa; null = o do servidor (HEMOVIDA_CONVOCACAO_COOLDOWN_DIAS).
+  cooldownDias        Int?             @map("cooldown_dias")
   updatedAt          DateTime         @default(now()) @map("updated_at") @db.Timestamptz(3)
   updatedBy          Int?             @map("updated_by")
 

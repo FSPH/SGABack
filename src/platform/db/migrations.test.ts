@@ -876,6 +876,40 @@ describe("20261224000001_captacao_convocacao_automatica", () => {
   });
 });
 
+describe("20261230000001_captacao_convocacao_auto_parametros", () => {
+  const M = "20261230000001_captacao_convocacao_auto_parametros";
+  const sql = read(M).replace(/\r\n/g, "\n");
+  const code = sql.replace(/--.*$/gm, "");
+  const schema = readFileSync(join(process.cwd(), "prisma", "schema.prisma"), "utf8");
+
+  it("migration NOVA depois da última, transacional, aditiva e idempotente, com rollback comentado", () => {
+    const names = readdirSync(DIR, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name).sort();
+    expect(names.indexOf(M)).toBeGreaterThan(names.indexOf("20261229000001_hemovida_mensagem_template"));
+    expect(sql).toMatch(/^BEGIN;\nSET LOCAL lock_timeout = '15s';/m);
+    expect(sql.trimEnd()).toMatch(/COMMIT;$/);
+    expect(sql).toMatch(/^-- Rollback/m);
+    expect(code).not.toMatch(/TRUNCATE|DELETE FROM|DROP TABLE|DROP COLUMN|^\s*UPDATE /im);
+    for (const col of ["tipo_alvo", "priorizar_frequencia", "priorizar_recencia", "max_destinatarios", "cooldown_dias"]) {
+      expect(code).toContain(`ADD COLUMN IF NOT EXISTS "${col}"`);
+    }
+  });
+
+  it("padrões das colunas == CONVOCACAO_AUTO_DEFAULTS e == schema.prisma; CHECKs com nome <= 63 caracteres", () => {
+    const d = CONVOCACAO_AUTO_DEFAULTS;
+    expect(code).toContain(`"tipo_alvo" TEXT NOT NULL DEFAULT '${d.tipoAlvo}'`);
+    expect(code).toContain(`"priorizar_frequencia" BOOLEAN NOT NULL DEFAULT ${d.priorizarFrequencia}`);
+    expect(code).toContain(`"priorizar_recencia" BOOLEAN NOT NULL DEFAULT ${d.priorizarRecencia}`);
+    expect(code).toContain(`"max_destinatarios" INTEGER NOT NULL DEFAULT ${d.maxDestinatarios}`);
+    expect(code).toMatch(/"cooldown_dias" INTEGER;/);
+    expect(schema).toMatch(/tipoAlvo\s+String\s+@default\("EXATO"\)/);
+    expect(schema).toMatch(/maxDestinatarios\s+Int\s+@default\(500\)/);
+    expect(code).toContain(`CHECK ("tipo_alvo" IN ('EXATO', 'COMPATIVEIS'))`);
+    expect(code).toContain('CHECK ("max_destinatarios" BETWEEN 1 AND 500)');
+    expect(code).toContain('CHECK ("cooldown_dias" IS NULL OR "cooldown_dias" BETWEEN 0 AND 365)');
+    for (const n of [...code.matchAll(/CONSTRAINT "([^"]+)"/g)].map((x) => x[1])) expect(n.length, n).toBeLessThanOrEqual(63);
+  });
+});
+
 describe("20261224000002_hemovida_doador_espelho", () => {
   const M = "20261224000002_hemovida_doador_espelho";
   const sql = read(M).replace(/\r\n/g, "\n");

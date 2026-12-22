@@ -31,6 +31,7 @@ export function detectarCriticos(itens: EstoqueSanguineoDto[], nivelMinimo: Situ
 
 /**
  * Tabela de transições por tipo sanguíneo:
+ * - situação DESCONHECIDA => IGNORAR (nunca resolve nem notifica);
  * - não crítico e sem estado => IGNORAR; não crítico com estado => RESOLVIDO (normalizou);
  * - crítico sem estado => NOTIFICAR; piorou (ex.: CRITICO -> EMERGENCIA) => NOTIFICAR;
  * - continua crítico: NOTIFICAR de novo só após `repetirMs` (<= 0 desliga o lembrete); senão IGNORAR.
@@ -42,6 +43,8 @@ export function decidirNotificacao(
   repetirMs: number,
   nivelMinimo: SituacaoEstoque,
 ): DecisaoNotificacao {
+  // Leitura sem classificação (view sem situação/texto desconhecido) não prova que o estoque normalizou: mantém o estado como está.
+  if (situacaoAtual === "DESCONHECIDA") return "IGNORAR";
   if (!atinge(situacaoAtual, nivelMinimo)) return estadoAnterior ? "RESOLVIDO" : "IGNORAR";
   if (!estadoAnterior) return "NOTIFICAR";
   if (severidade(situacaoAtual) < severidade(parseSituacao(estadoAnterior.situacao))) return "NOTIFICAR";

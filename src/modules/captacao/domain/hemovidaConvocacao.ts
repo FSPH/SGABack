@@ -65,19 +65,33 @@ export type MotivoIgnorado =
   | "DUPLICADO"
   | "LIMITE";
 
-export type DoadorConvocavel = Pick<HemovidaDoadorDto, "registro" | "nome" | "tipoSanguineo" | "situacao" | "whatsapp" | "doacoes" | "doacoes365">;
+export type DoadorConvocavel = Pick<HemovidaDoadorDto, "registro" | "nome" | "tipoSanguineo" | "situacao" | "whatsapp" | "doacoes" | "doacoes365"> & {
+  /** Data (YYYY-MM-DD) da última doação; desempata a fila (quem doou há menos tempo vem antes). */
+  ultimaDoacao?: string | null;
+};
 
 /** DDD do WhatsApp normalizado ("55" + DDD + número, 12 ou 13 dígitos); "" se o formato não bate. */
 export function dddDoWhatsapp(whatsapp: string): string {
   return /^55\d{10,11}$/.test(whatsapp) ? whatsapp.slice(2, 4) : "";
 }
 
-/** Comparador de prioridade (mesmo tipo > DDD prioritário > doações em 12 meses > doações totais > registro). Determinístico. */
-export function compararPrioridade(tipo: string, dddPrioritario: string) {
+/** Dia da última doação como número (YYYYMMDD) para comparar; sem data ou formato inválido = 0 (vai para o fim). */
+function diaUltimaDoacao(d: DoadorConvocavel): number {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(d.ultimaDoacao ?? "");
+  return m ? Number(m[1] + m[2] + m[3]) : 0;
+}
+
+/** Critérios opcionais da fila (padrão: os dois ligados). Desligado = o critério não entra na ordenação. */
+export type OrdemFila = { frequencia: boolean; recencia: boolean };
+export const ORDEM_FILA_PADRAO: OrdemFila = { frequencia: true, recencia: true };
+
+/** Comparador de prioridade (mesmo tipo > DDD prioritário > [doações em 12 meses] > [doação mais recente] > doações totais > registro). Determinístico. */
+export function compararPrioridade(tipo: string, dddPrioritario: string, ordem: OrdemFila = ORDEM_FILA_PADRAO) {
   const pontos = (d: DoadorConvocavel) => [
     Number(d.tipoSanguineo === tipo),
     Number(dddPrioritario !== "" && dddDoWhatsapp(d.whatsapp) === dddPrioritario),
-    d.doacoes365 ?? 0,
+    ordem.frequencia ? (d.doacoes365 ?? 0) : 0,
+    ordem.recencia ? diaUltimaDoacao(d) : 0,
     d.doacoes ?? 0,
   ];
   return (a: DoadorConvocavel, b: DoadorConvocavel): number => {
@@ -99,8 +113,12 @@ export type SelecaoOpts = {
   /** Registros cujo telefone está no bloqueio global de contato (a aplicação resolve pela chave HMAC do telefone). */
   bloqueados: ReadonlySet<string>;
   max?: number;
+  /** true => só doadores do MESMO tipo do estoque em falta (convocação automática); false/ausente => tipos compatíveis. */
+  somenteTipoExato?: boolean;
   /** DDD (2 dígitos) que vai na frente da fila; vazio/ausente = sem prioridade de DDD. */
   dddPrioritario?: string;
+  /** Critérios da fila por frequência/recência (ausente = ambos ligados). */
+  ordem?: OrdemFila;
 };
 
 export type Selecao<D extends DoadorConvocavel> = {
@@ -118,7 +136,7 @@ export type Selecao<D extends DoadorConvocavel> = {
  *  motivo que não passa com o tempo prevalece).
  */
 export function selecionarDestinatarios<D extends DoadorConvocavel>(doadores: readonly D[], opts: SelecaoOpts): Selecao<D> {
-  const compat = new Set(tiposCompativeis(opts.tipo));
+  const compat = new Set(opts.somenteTipoExato ? (isBloodType(opts.tipo) ? [opts.tipo] : []) : tiposCompativeis(opts.tipo));
   const max = opts.max ?? MAX_DESTINATARIOS;
   const ignorados: Partial<Record<MotivoIgnorado, number>> = {};
   const ignorar = (m: MotivoIgnorado) => (ignorados[m] = (ignorados[m] ?? 0) + 1);
@@ -128,7 +146,7 @@ export function selecionarDestinatarios<D extends DoadorConvocavel>(doadores: re
   if (opts.todos) {
     candidatos = doadores
       .filter((d) => compat.has(d.tipoSanguineo) && d.situacao === SITUACAO_APTA)
-      .sort(compararPrioridade(opts.tipo, opts.dddPrioritario ?? ""));
+      .sort(compararPrioridade(opts.tipo, opts.dddPrioritario ?? "", opts.ordem));
   } else {
     candidatos = [];
     for (const registro of opts.registros ?? []) {
@@ -158,7 +176,8 @@ export function selecionarDestinatarios<D extends DoadorConvocavel>(doadores: re
 /** Texto fixo (P4). Placeholders: {nome} (primeiro nome), {tipo} (em falta) e {hemocentro}. */
 export const TEMPLATE_CONVOCACAO =
   "Olá, {nome}! O estoque de sangue {tipo} do {hemocentro} está em nível crítico e você já pode doar novamente. " +
-  "Seu tipo sanguíneo é compatível e sua doação pode salvar vidas. Contamos com você!";
+  "Seu tipo sanguíneo é compatível e sua doação pode salvar vidas. Contamos com você!\n" +
+  "Responda SIM para agendar, NÃO se não puder agora ou PARAR para não receber mais mensagens.";
 
 /** Só o primeiro nome, capitalizado (minimização: nada de nome completo na mensagem). */
 export function primeiroNome(nome: string): string {

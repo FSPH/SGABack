@@ -19,6 +19,8 @@ import {
   podeConvocar,
   selecionarDestinatarios,
   tiposCompativeis,
+  isBloodType,
+  type OrdemFila,
   type ConvocacaoModo,
   type DoadorConvocavel,
   type MotivoIgnorado,
@@ -51,6 +53,11 @@ export type SelecaoDeps = {
   cooldownDias: () => number;
   /** DDD que vai na frente da fila (vazio = sem prioridade). */
   dddPrioritario?: () => string | Promise<string>;
+  /**
+   * Parâmetros da fila da empresa (tela): quando presente, vale no lugar de `dddPrioritario` e do cooldown do servidor.
+   * `cooldownDias` null = usa `cooldownDias()`.
+   */
+  parametrosFila?: () => Promise<ParametrosFila>;
   /** Chave HMAC do telefone (bloqueio/conversa). */
   hasher: TelefoneChaveHasher;
   bloqueios: ConsultaBloqueioContato;
@@ -71,12 +78,19 @@ export type ConvocarDeps = PreviaDeps & {
   demo: () => boolean;
 };
 
+/** Parâmetros da fila lidos da configuração da empresa. */
+export type ParametrosFila = { dddPrioritario: string; ordem: OrdemFila; cooldownDias: number | null };
+
 export type ConvocarInput = {
   empresaId: number;
   userId: number | null;
   tipoSanguineo: string;
   modo: ConvocacaoModo;
   registros?: readonly string[];
+  /** Só doadores do mesmo tipo do estoque em falta (convocação automática). Ausente = tipos compatíveis (disparo manual). */
+  somenteTipoExato?: boolean;
+  /** Teto de destinatários desta convocação (automática; 1..MAX_DESTINATARIOS). Ausente = MAX_DESTINATARIOS. */
+  maxDestinatarios?: number;
   /** Agenda cujo link vai na resposta SIM (obrigatória; validada contra a empresa). */
   agendaId: number;
 };
@@ -99,7 +113,7 @@ async function exigirEspelhoFresco(espelho: FrescorEspelhoReader): Promise<void>
   }
 }
 
-type PedidoSelecao = { empresaId: number; tipoSanguineo: string; modo: ConvocacaoModo; registros?: readonly string[] };
+type PedidoSelecao = { empresaId: number; tipoSanguineo: string; modo: ConvocacaoModo; registros?: readonly string[]; somenteTipoExato?: boolean; maxDestinatarios?: number };
 
 /** Registros cujo telefone (qualquer chave de busca: atual ou anterior da rotação) está no bloqueio global. Uma consulta em lote. */
 async function registrosBloqueados(deps: Pick<SelecaoDeps, "hasher" | "bloqueios">, doadores: readonly DoadorConvocavel[]): Promise<Set<string>> {
@@ -135,20 +149,26 @@ export async function selecionarParaConvocacao(
 }> {
   const todos = pedido.modo === "TODOS";
   const agora = deps.clock.now();
-  const [doadores, recentes, dddPrioritario] = await Promise.all([
+  const parametros = await deps.parametrosFila?.();
+  const cooldownDias = parametros?.cooldownDias ?? deps.cooldownDias();
+  const [doadores, recentes, dddConfigurado] = await Promise.all([
     deps.doadores.listar(
       pedido.empresaId,
-      todos ? { tipos: tiposCompativeis(pedido.tipoSanguineo), apenasAptos: true } : { registros: pedido.registros ?? [] },
+      todos ? { tipos: pedido.somenteTipoExato ? (isBloodType(pedido.tipoSanguineo) ? [pedido.tipoSanguineo] : []) : tiposCompativeis(pedido.tipoSanguineo), apenasAptos: true } : { registros: pedido.registros ?? [] },
     ),
-    deps.repo.convocadosDesde(pedido.empresaId, new Date(agora.getTime() - deps.cooldownDias() * DAY_MS)),
-    deps.dddPrioritario?.() ?? "",
+    deps.repo.convocadosDesde(pedido.empresaId, new Date(agora.getTime() - cooldownDias * DAY_MS)),
+    parametros ? parametros.dddPrioritario : (deps.dddPrioritario?.() ?? ""),
   ]);
+  const dddPrioritario = dddConfigurado;
   // O telefone já vem ajustado pela empresa (listarDoadores): a chave é a do número que receberia a mensagem.
   const bloqueados = await registrosBloqueados(deps, doadores);
   const selecao = selecionarDestinatarios(doadores, {
     tipo: pedido.tipoSanguineo,
     todos,
     registros: pedido.registros,
+    somenteTipoExato: pedido.somenteTipoExato,
+    max: pedido.maxDestinatarios,
+    ordem: parametros?.ordem,
     convocadosRecente: recentes,
     bloqueados,
     dddPrioritario,
