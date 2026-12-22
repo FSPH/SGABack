@@ -11,6 +11,7 @@ import { bloqueioContatoConsulta } from "./bloqueioContatoConsulta.ts";
 import { hemocentroNomeReader } from "./hemocentroNome.ts";
 import { queryEstoque } from "./estoqueQuery.ts";
 import { convocaveisReader, dddPrioritarioEmpresa, frescorEspelho } from "./hemovidaDoadoresCompose.ts";
+import { convocacaoTemplateReader } from "./hemovidaMensagemTemplatePrisma.ts";
 import { telefoneChaveHmac } from "./telefoneChaveHmac.ts";
 
 export const convocarReal = createConvocar({
@@ -18,6 +19,7 @@ export const convocarReal = createConvocar({
   doadores: convocaveisReader,
   espelho: frescorEspelho,
   hemocentro: hemocentroNomeReader,
+  templates: convocacaoTemplateReader,
   agendas: agendaConvocavel,
   repo: hemovidaConvocacaoRepository,
   clock: { now: () => new Date() },

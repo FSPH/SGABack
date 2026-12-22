@@ -29,6 +29,7 @@ import type {
   LinkAgendamento,
   LinkEmitido,
   RepositoriosResposta,
+  RespostaTemplateReader,
   TelefoneChaveHasher,
   UnidadeDeTrabalho,
 } from "./convocacaoConversaPorts.ts";
@@ -45,6 +46,7 @@ export type ProcessarRespostaDeps = {
   hasher: TelefoneChaveHasher;
   link: LinkAgendamento;
   clock: Clock;
+  templates: RespostaTemplateReader;
 };
 
 export type ProcessarRespostaDoador = (mensagem: MensagemRecebida) => Promise<ResultadoResposta>;
@@ -89,6 +91,7 @@ export function createProcessarRespostaDoador(deps: ProcessarRespostaDeps): Proc
           if (efeito.resposta === "CONFIRMA_BLOQUEIO" && !bloqueioNovo) break;
           const tipo: TipoResposta = efeito.resposta === "RESPOSTA_SIM" && !link ? "RESPOSTA_SIM_SEM_AGENDA" : efeito.resposta;
           const url = tipo === "RESPOSTA_SIM" ? link!.url : tipo === "RESPOSTA_SIM_SEM_AGENDA" ? await deps.link.vitrine(alvo.empresaOperadoraId) : null;
+          const template = tipo === "RESPOSTA_SIM" ? await deps.templates.respostaSimComLink(alvo.empresaOperadoraId) : null;
           await ctx.repos.envios.enfileirar({
             empresaOperadoraId: alvo.empresaOperadoraId,
             convocacaoId: alvo.convocacaoId,
@@ -98,7 +101,7 @@ export function createProcessarRespostaDoador(deps: ProcessarRespostaDeps): Proc
             telefoneChave: ctx.chave.chave,
             conversaId: alvo.id,
             origemInboundId: inboxId,
-            texto: textoResposta(tipo, url),
+            texto: textoResposta(tipo, url, template),
           });
           break;
         }

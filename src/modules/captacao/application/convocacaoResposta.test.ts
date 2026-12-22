@@ -43,6 +43,7 @@ beforeEach(() => {
     uow: cen.uow,
     hasher,
     clock: { now: () => AGORA },
+    templates: { respostaSimComLink: async () => null },
     link: {
       disponibilidade: async (c) => (cen.s.disponibilidade.push(c.agendaId), cen.s.agendaDisponivel),
       emitir: async (c) => (cen.s.links.push(c.id), cen.s.linkEmitido),
@@ -218,6 +219,7 @@ describe("processarRespostaDoador", () => {
       uow: cen.uow,
       hasher: { configurado: () => false, calcularChave: () => { throw new ContatoHmacNaoConfiguradoError(); }, chavesBusca: () => [] },
       clock: { now: () => AGORA },
+      templates: { respostaSimComLink: async () => null },
       link: { disponibilidade: async () => false, emitir: async () => null, vitrine: async () => null },
     });
     await expect(p(msg("sim"))).rejects.toBeInstanceOf(ContatoHmacNaoConfiguradoError);
@@ -233,6 +235,7 @@ describe("processarRespostaDoador", () => {
       },
       hasher,
       clock: { now: () => AGORA },
+      templates: { respostaSimComLink: async () => null },
       link: { disponibilidade: async () => true, emitir: async () => null, vitrine: async () => null },
     });
     await expect(p(msg("não"))).rejects.toThrow("db fora");

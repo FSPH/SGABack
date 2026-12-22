@@ -146,3 +146,8 @@ export interface LinkAgendamento {
 export interface ConversaPorLinkReader {
   buscar(empresaId: number, tokenHash: string, agora: Date): Promise<{ registro: string; agendaSlug: string | null } | null>;
 }
+
+/** Texto customizado da resposta SIM com link, por empresa (domain/hemovidaMensagemTemplate.ts); null = usa o padrão do código. */
+export interface RespostaTemplateReader {
+  respostaSimComLink(empresaId: number): Promise<string | null>;
+}

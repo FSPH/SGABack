@@ -81,6 +81,9 @@ const EXPECTED: Record<string, string[]> = {
   // Parâmetros das faixas: só gestão.
   "GET /hemovida/params": bookingsManage,
   "PATCH /hemovida/params/:id": bookingsManage,
+  // Textos de WhatsApp personalizados: só gestão.
+  "GET /hemovida/mensagens": bookingsManage,
+  "PATCH /hemovida/mensagens": bookingsManage,
   // Convocação de doadores por WhatsApp (estoque crítico)
   "POST /hemovida/convocacoes": only(P.CHAMADAS_DISPARAR),
   "GET /hemovida/convocacoes": only(P.CHAMADAS_DISPARAR),

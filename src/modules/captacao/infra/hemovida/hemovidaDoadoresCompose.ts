@@ -16,6 +16,7 @@ import { bloqueioContatoConsulta } from "./bloqueioContatoConsulta.ts";
 import { hemovidaAjustesReader, upsertContato } from "./hemovidaAjustes.ts";
 import { hemovidaConvocacaoRepository } from "./HemovidaConvocacaoRepository.ts";
 import { hemocentroNomeReader } from "./hemocentroNome.ts";
+import { convocacaoTemplateReader } from "./hemovidaMensagemTemplatePrisma.ts";
 import { hemovidaDoadorEspelhoRepository } from "./HemovidaDoadorEspelhoRepository.ts";
 import { hemovidaDoadorSyncRepository } from "./HemovidaDoadorSyncRepository.ts";
 import { sqlServerDoadoresFonte } from "./hemovidaQuery.ts";
@@ -98,6 +99,7 @@ export const previaConvocacao = createPreviaConvocacao({
   hasher: telefoneChaveHmac,
   bloqueios: bloqueioContatoConsulta,
   hemocentro: hemocentroNomeReader,
+  templates: convocacaoTemplateReader,
 });
 
 /** O sync só faz sentido com o legado configurado ou no modo demo. */

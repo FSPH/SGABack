@@ -129,3 +129,8 @@ export interface FrescorEspelhoReader {
 export interface HemocentroNomeReader {
   nome(empresaId: number): Promise<string>;
 }
+
+/** Texto customizado da convocação por empresa (domain/hemovidaMensagemTemplate.ts); null = usa o padrão do código. */
+export interface ConvocacaoTemplateReader {
+  convocacao(empresaId: number): Promise<string | null>;
+}

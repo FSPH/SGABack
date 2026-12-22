@@ -18,6 +18,7 @@ import {
 } from "../../infra/hemovida/hemovidaAjustes.ts";
 import { withCaptacaoErrors, readJson, parseOrThrow, notFound, CaptacaoError } from "../../application/captacaoErrors.ts";
 import { listEstoqueParams, updateEstoqueParam } from "../../application/estoqueParamsAdmin.ts";
+import { getMensagemTemplate, updateMensagemTemplate } from "../../application/hemovidaMensagemTemplate.ts";
 import { contarDoadores, filtrarDoadores, paginar, type FiltrosDoadores } from "../../application/hemovidaDoadoresConsulta.ts";
 import type { SincronizarDoadores, StatusSync } from "../../application/hemovidaDoadoresSync.ts";
 import type { EnviarConvite, ListarDoadores } from "../../application/hemovidaDonors.ts";
@@ -212,6 +213,16 @@ const paramPatchSchema = z
   .strict()
   .refine((b) => Object.keys(b).length > 0, { message: "Informe ao menos um campo" });
 
+/**
+ * PATCH parcial dos textos de WhatsApp (domain/hemovidaMensagemTemplate.ts): string vazia/espaço => volta ao padrão do código
+ * (normalizado para null no use case), ao menos um campo.
+ */
+const mensagemTemplatePatchSchema = z
+  .object({ convocacaoTexto: z.string().max(1000).nullable(), respostaSimTexto: z.string().max(1000).nullable() })
+  .partial()
+  .strict()
+  .refine((b) => Object.keys(b).length > 0, { message: "Informe ao menos um campo" });
+
 /** Handlers sem dependência do espelho (ajustes/contatos e estoque). */
 const hemovidaBaseController = {
   updatePhone: withCaptacaoErrors(async (c) => {
@@ -276,6 +287,15 @@ const hemovidaBaseController = {
     if (id === null) throw notFound("Parâmetro não encontrado");
     const patch = parseOrThrow(paramPatchSchema, await readJson(c));
     return c.json(await updateEstoqueParam(empresaId(c), id, patch, { userId: getOperatorId(c), now: new Date() }));
+  }),
+
+  getMensagemTemplate: withCaptacaoErrors(async (c) => {
+    return c.json(await getMensagemTemplate(empresaId(c)));
+  }),
+
+  patchMensagemTemplate: withCaptacaoErrors(async (c) => {
+    const patch = parseOrThrow(mensagemTemplatePatchSchema, await readJson(c));
+    return c.json(await updateMensagemTemplate(empresaId(c), patch, { userId: getOperatorId(c), now: new Date() }));
   }),
 };
 

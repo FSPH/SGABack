@@ -6,9 +6,11 @@
  *    últimos N dias). Sem repetição.
  *  - Ordem de envio (quem tem mais chance de vir primeiro): mesmo tipo do estoque, DDD prioritário, mais doações nos últimos 12 meses,
  *    mais doações no total.
- *  - Mensagem com texto FIXO (P4): só o primeiro nome do doador, o tipo em falta e o nome do hemocentro.
+ *  - Mensagem com texto PADRÃO (personalizável por empresa, ver hemovidaMensagemTemplate.ts): só o primeiro nome do doador,
+ *    o tipo em falta e o nome do hemocentro.
  */
 import { BLOOD_TYPES, type BloodType } from "./captacaoCampanha.ts";
+import { fillTemplate } from "./captacaoEmailTemplate.ts";
 import type { HemovidaDoadorDto } from "./hemovida.ts";
 import type { SituacaoEstoque } from "./estoque.ts";
 
@@ -165,12 +167,12 @@ export function primeiroNome(nome: string): string {
   return first.charAt(0).toLocaleUpperCase("pt-BR") + first.slice(1).toLocaleLowerCase("pt-BR");
 }
 
-export function montarMensagem(nomeDoador: string, tipoEstoque: string, hemocentro: string): string {
+/** `template`: texto customizado da empresa (null/ausente = TEMPLATE_CONVOCACAO). */
+export function montarMensagem(nomeDoador: string, tipoEstoque: string, hemocentro: string, template?: string | null): string {
   const valores: Record<string, string> = {
     nome: primeiroNome(nomeDoador),
     tipo: tipoEstoque,
     hemocentro: hemocentro.trim() || "hemocentro",
   };
-  // Função de substituição: o valor nunca é interpretado como padrão ($&, $1...).
-  return TEMPLATE_CONVOCACAO.replace(/\{(nome|tipo|hemocentro)\}/g, (_m, k: string) => valores[k] ?? "");
+  return fillTemplate(template ?? TEMPLATE_CONVOCACAO, valores);
 }

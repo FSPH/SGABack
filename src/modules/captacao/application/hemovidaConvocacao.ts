@@ -30,6 +30,7 @@ import type { ConsultaBloqueioContato, TelefoneChaveHasher } from "./convocacaoC
 import type {
   Clock,
   ConvocacaoRepository,
+  ConvocacaoTemplateReader,
   DoadoresReader,
   EstoqueEmpresaReader,
   FrescorEspelhoReader,
@@ -55,8 +56,8 @@ export type SelecaoDeps = {
   bloqueios: ConsultaBloqueioContato;
 };
 
-/** Prévia: a seleção + o nome do hemocentro (mensagem de exemplo). */
-export type PreviaDeps = SelecaoDeps & { hemocentro: HemocentroNomeReader };
+/** Prévia: a seleção + o nome do hemocentro (mensagem de exemplo) + o template customizado da empresa (null = padrão). */
+export type PreviaDeps = SelecaoDeps & { hemocentro: HemocentroNomeReader; templates: ConvocacaoTemplateReader };
 
 export type ConvocarDeps = PreviaDeps & {
   estoque: EstoqueEmpresaReader;
@@ -178,9 +179,10 @@ export function createConvocar(deps: ConvocarDeps): (input: ConvocarInput) => Pr
     }
 
     // 2. Doadores da empresa + cooldown; 3. seleção (regras no domínio).
-    const [{ selecao }, hemocentro] = await Promise.all([
+    const [{ selecao }, hemocentro, template] = await Promise.all([
       selecionarParaConvocacao(deps, input),
       deps.hemocentro.nome(input.empresaId),
+      deps.templates.convocacao(input.empresaId),
     ]);
     if (selecao.destinatarios.length === 0) {
       throw new CaptacaoError(422, "SEM_DESTINATARIOS", "Nenhum doador elegível para esta convocação", undefined, {
@@ -197,14 +199,14 @@ export function createConvocar(deps: ConvocarDeps): (input: ConvocarInput) => Pr
         situacaoEstoque: situacao,
         quantidadeEstoque: Math.trunc(item.quantidade),
         modo: input.modo,
-        template: TEMPLATE_CONVOCACAO,
+        template: template ?? TEMPLATE_CONVOCACAO,
         criadoPorUserId: input.userId,
         agendaId: input.agendaId,
       },
       selecao.destinatarios.map((d) => ({
         registro: d.registro,
         telefone: d.whatsapp,
-        texto: montarMensagem(d.nome, input.tipoSanguineo, hemocentro),
+        texto: montarMensagem(d.nome, input.tipoSanguineo, hemocentro, template),
         telefoneChave: chaveDoEnvio(deps.hasher, d.whatsapp),
       })),
     );
@@ -246,9 +248,10 @@ export type PreviaConvocacao = {
 export function createPreviaConvocacao(deps: PreviaDeps): (input: { empresaId: number; tipoSanguineo: string }) => Promise<PreviaConvocacao> {
   return async function previa(input) {
     const tipos = tiposCompativeis(input.tipoSanguineo);
-    const [{ doadores, recentes, bloqueados, selecao }, hemocentro] = await Promise.all([
+    const [{ doadores, recentes, bloqueados, selecao }, hemocentro, template] = await Promise.all([
       selecionarParaConvocacao(deps, { ...input, modo: "TODOS" }),
       deps.hemocentro.nome(input.empresaId),
+      deps.templates.convocacao(input.empresaId),
     ]);
     const porTipo = new Map<string, PreviaTipo>(
       tipos.map((t) => [t, { tipoSanguineo: t, aptos: 0, semWhatsapp: 0, bloqueados: 0, emCooldown: 0, elegiveis: 0 }]),
@@ -269,7 +272,7 @@ export function createPreviaConvocacao(deps: PreviaDeps): (input: { empresaId: n
     const soma = (k: "aptos" | "semWhatsapp" | "bloqueados" | "emCooldown" | "elegiveis") => itens.reduce((acc, i) => acc + i[k], 0);
     return {
       tipoSanguineo: input.tipoSanguineo,
-      mensagemExemplo: montarMensagem(NOME_EXEMPLO, input.tipoSanguineo, hemocentro),
+      mensagemExemplo: montarMensagem(NOME_EXEMPLO, input.tipoSanguineo, hemocentro, template),
       tiposCompativeis: tipos,
       porTipo: itens,
       total: {

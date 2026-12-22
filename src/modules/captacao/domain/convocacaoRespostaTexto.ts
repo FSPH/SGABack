@@ -3,7 +3,9 @@
  * até o envio e o apaga no SENT/FAILED).
  * `link`: na RESPOSTA_SIM é o link de agendamento (com o token da convocação: só existe neste texto, nunca em claro no banco); na
  * RESPOSTA_SIM_SEM_AGENDA é a vitrine geral de agendas da empresa. Sem link (links públicos não configurados) => texto sem URL.
+ * RESPOSTA_SIM com link é personalizável por empresa (hemovidaMensagemTemplate.ts, variável {link}); o resto do texto é fixo.
  */
+import { fillTemplate } from "./captacaoEmailTemplate.ts";
 import { LINK_VALIDADE_DIAS } from "./convocacaoAgenda.ts";
 import type { TipoResposta } from "./convocacaoConversa.ts";
 
@@ -17,15 +19,20 @@ const TEXTOS: Readonly<Record<TipoResposta, string>> = {
   CONFIRMA_BLOQUEIO: "Pronto, você não receberá mais mensagens de convocação. Obrigado!",
 };
 
+/** Padrão de RESPOSTA_SIM com link (`template` do caller = null/ausente). */
+export const TEMPLATE_RESPOSTA_SIM_COM_LINK =
+  `Obrigado por aceitar doar! Escolha o melhor dia e horário para a sua doação neste link (válido por ${LINK_VALIDADE_DIAS} dias): {link}\n` +
+  "Este link é pessoal, não compartilhe.";
+
 /** Textos com o link (só os tipos que levam URL). */
-const COM_LINK: Readonly<Partial<Record<TipoResposta, (link: string) => string>>> = {
-  RESPOSTA_SIM: (link) =>
-    `Obrigado por aceitar doar! Escolha o melhor dia e horário para a sua doação neste link (válido por ${LINK_VALIDADE_DIAS} dias): ${link}\nEste link é pessoal, não compartilhe.`,
+const COM_LINK: Readonly<Partial<Record<TipoResposta, (link: string, template?: string | null) => string>>> = {
+  RESPOSTA_SIM: (link, template) => fillTemplate(template ?? TEMPLATE_RESPOSTA_SIM_COM_LINK, { link }),
   RESPOSTA_SIM_SEM_AGENDA: (link) =>
     `Obrigado por aceitar doar! A agenda desta convocação não está mais disponível, mas você pode escolher outra agenda aqui: ${link}`,
 };
 
-export function textoResposta(tipo: TipoResposta, link?: string | null): string {
+/** `templateRespostaSim`: texto customizado da empresa para RESPOSTA_SIM com link (null/ausente = TEMPLATE_RESPOSTA_SIM_COM_LINK). */
+export function textoResposta(tipo: TipoResposta, link?: string | null, templateRespostaSim?: string | null): string {
   const comLink = link ? COM_LINK[tipo] : undefined;
-  return comLink ? comLink(link!) : TEXTOS[tipo];
+  return comLink ? comLink(link!, templateRespostaSim) : TEXTOS[tipo];
 }

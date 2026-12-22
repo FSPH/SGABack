@@ -57,6 +57,7 @@ beforeEach(() => {
   prismaMock.hemovidaAjusteTelefone = { findMany: vi.fn(async () => []) };
   prismaMock.hemovidaContato = { findMany: vi.fn(async () => []) };
   prismaMock.empresaOperadora = { findUnique: vi.fn(async () => ({ nome: "Hemose" })) };
+  prismaMock.hemovidaMensagemTemplate = { findUnique: vi.fn(async () => null) };
   // Espelho de doadores sincronizado agora há pouco (frescor ok) e vazio.
   prismaMock.hemovidaDoadorSyncEstado = { findUnique: vi.fn(async () => ({ ultimoSucessoEm: new Date(Date.now() - 60_000), totalRegistros: 0, falhasConsecutivas: 0 })) };
   prismaMock.$queryRaw.mockResolvedValue([]);

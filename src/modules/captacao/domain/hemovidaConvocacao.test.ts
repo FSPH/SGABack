@@ -229,6 +229,13 @@ describe("montarMensagem", () => {
     for (const p of ["{nome}", "{tipo}", "{hemocentro}"]) expect(TEMPLATE_CONVOCACAO).toContain(p);
   });
 
+  it("template customizado substitui o padrão; vazio/ausente usa TEMPLATE_CONVOCACAO", () => {
+    const msg = montarMensagem("Maria", "O-", "Hemose", "Fala {nome}, falta {tipo} no {hemocentro}!");
+    expect(msg).toBe("Fala Maria, falta O- no Hemose!");
+    expect(montarMensagem("Maria", "O-", "Hemose", null)).toContain("já pode doar novamente");
+    expect(montarMensagem("Maria", "O-", "Hemose", undefined)).toContain("já pode doar novamente");
+  });
+
   it("primeiroNome capitaliza", () => {
     expect(primeiroNome("joÃO pedro")).toBe("João");
     expect(primeiroNome("")).toBe("doador(a)");

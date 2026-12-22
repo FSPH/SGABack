@@ -9,7 +9,7 @@ import {
 } from "./expectedDbObjects.ts";
 import { WHATSAPP_CONFIG_DEFAULTS, WHATSAPP_LIMITS, WHATSAPP_SOURCES } from "../../modules/captacao/domain/notificacaoWhatsapp.ts";
 import { CONVOCACAO_AUTO_DEFAULTS } from "../../modules/captacao/domain/convocacaoAutomatica.ts";
-import { ACTION_TYPE_AUDIT_ACTIONS, AUDIT_ACTIONS as ALL_AUDIT_ACTIONS, CUSTOM_GOALS_AUDIT_ACTIONS, CAMPAIGN_INVITE_AUDIT_ACTIONS, CAMPAIGN_INVITE_CREATE_AUDIT_ACTIONS, BOOKING_PAGE_AUDIT_ACTIONS, NOTIFICACAO_AUDIT_ACTIONS, WHATSAPP_NOTIFICACAO_AUDIT_ACTIONS, STOCK_PARAMS_AUDIT_ACTIONS, CONVOCACAO_AUTO_AUDIT_ACTIONS } from "../../modules/captacao/application/captacaoAudit.ts";
+import { ACTION_TYPE_AUDIT_ACTIONS, AUDIT_ACTIONS as ALL_AUDIT_ACTIONS, CUSTOM_GOALS_AUDIT_ACTIONS, CAMPAIGN_INVITE_AUDIT_ACTIONS, CAMPAIGN_INVITE_CREATE_AUDIT_ACTIONS, BOOKING_PAGE_AUDIT_ACTIONS, NOTIFICACAO_AUDIT_ACTIONS, WHATSAPP_NOTIFICACAO_AUDIT_ACTIONS, STOCK_PARAMS_AUDIT_ACTIONS, CONVOCACAO_AUTO_AUDIT_ACTIONS, MENSAGEM_TEMPLATE_AUDIT_ACTIONS } from "../../modules/captacao/application/captacaoAudit.ts";
 import { ESTOQUE_PARAM_DEFAULTS, FATORES_RH, GRUPOS_ABO } from "../../modules/captacao/domain/estoqueParams.ts";
 import { SHORT_CODE_ALPHABET, SHORT_CODE_LENGTH } from "../../modules/captacao/infra/captacaoToken.ts";
 import { normalizeNameKey } from "../../modules/captacao/domain/captacao.ts";
@@ -26,7 +26,7 @@ import { ESTADOS_CONVERSA, MOTIVOS_BLOQUEIO, PERMANENCIAS, RESULTADOS_INBOX, TIP
 const DIR = join(process.cwd(), "prisma", "migrations");
 const read = (name: string) => readFileSync(join(DIR, name, "migration.sql"), "utf8");
 /** Ações presentes até a migration 20261205 (as de tipo de ação entram em 20261206000001, as de metas em 20261207000001 e as do convite em 20261208000001, testadas abaixo). */
-const AUDIT_ACTIONS = ALL_AUDIT_ACTIONS.filter((a) => !([...ACTION_TYPE_AUDIT_ACTIONS, ...CUSTOM_GOALS_AUDIT_ACTIONS, ...CAMPAIGN_INVITE_AUDIT_ACTIONS, ...CAMPAIGN_INVITE_CREATE_AUDIT_ACTIONS, ...BOOKING_PAGE_AUDIT_ACTIONS, ...NOTIFICACAO_AUDIT_ACTIONS, ...WHATSAPP_NOTIFICACAO_AUDIT_ACTIONS, ...STOCK_PARAMS_AUDIT_ACTIONS, ...CONVOCACAO_AUTO_AUDIT_ACTIONS] as readonly string[]).includes(a));
+const AUDIT_ACTIONS = ALL_AUDIT_ACTIONS.filter((a) => !([...ACTION_TYPE_AUDIT_ACTIONS, ...CUSTOM_GOALS_AUDIT_ACTIONS, ...CAMPAIGN_INVITE_AUDIT_ACTIONS, ...CAMPAIGN_INVITE_CREATE_AUDIT_ACTIONS, ...BOOKING_PAGE_AUDIT_ACTIONS, ...NOTIFICACAO_AUDIT_ACTIONS, ...WHATSAPP_NOTIFICACAO_AUDIT_ACTIONS, ...STOCK_PARAMS_AUDIT_ACTIONS, ...CONVOCACAO_AUTO_AUDIT_ACTIONS, ...MENSAGEM_TEMPLATE_AUDIT_ACTIONS] as readonly string[]).includes(a));
 /** Código legado -> nome do tipo semeado (o backfill da migration 20261206000001). */
 const LEGACY_TO_NAME: Record<string, string> = {
   COLETA_EXTERNA_MOVEL: "Ação externa / móvel",
@@ -1004,6 +1004,24 @@ describe("20261227000001_hemovida_convocacao_situacao_ampliada", () => {
     const list = (constraint: string) =>
       [...new RegExp(`"${constraint}"\\s+CHECK \\("\\w+" IN \\(([^)]*)\\)\\)`).exec(code)![1].matchAll(/'([^']+)'/g)].map((m) => m[1]);
     expect(list("hemovida_convocacao_situacao_estoque_check")).toEqual([...CONVOCACAO_SITUACOES]);
+  });
+});
+
+describe("20261229000001_hemovida_mensagem_template", () => {
+  const M = "20261229000001_hemovida_mensagem_template";
+  const sql = read(M).replace(/\r\n/g, "\n");
+  const code = sql.replace(/--.*$/gm, "");
+
+  it("migration NOVA depois da última, transacional, com lock_timeout, idempotente, sem tocar dados, com rollback comentado", () => {
+    const names = readdirSync(DIR, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name).sort();
+    expect(names.indexOf(M)).toBeGreaterThan(names.indexOf("20261227000001_hemovida_convocacao_situacao_ampliada"));
+    expect(names.filter((n) => n.startsWith("20261229000001_"))).toEqual([M]);
+    expect(sql).toMatch(/^BEGIN;\nSET LOCAL lock_timeout = '15s';/m);
+    expect(sql.trimEnd()).toMatch(/COMMIT;$/);
+    expect(sql).toMatch(/^-- Rollback/m);
+    expect(code).not.toMatch(/TRUNCATE|DELETE FROM|DROP TABLE|DROP COLUMN|^\s*UPDATE /im);
+    expect(code).toMatch(/CREATE TABLE IF NOT EXISTS "hemovida_mensagem_template"/);
+    expect(code).toMatch(/UNIQUE INDEX IF NOT EXISTS "hemovida_mensagem_template_empresa_operadora_id_key"/);
   });
 });
 

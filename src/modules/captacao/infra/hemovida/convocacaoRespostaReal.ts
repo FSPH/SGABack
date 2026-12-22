@@ -5,6 +5,7 @@
 import { createProcessarRespostaDoador } from "../../application/convocacaoResposta.ts";
 import { unidadeDeTrabalhoResposta } from "./convocacaoRespostaPrisma.ts";
 import { linkAgendamentoReal } from "./linkAgendamentoReal.ts";
+import { respostaTemplateReader } from "./hemovidaMensagemTemplatePrisma.ts";
 import { telefoneChaveHmac } from "./telefoneChaveHmac.ts";
 
 export const processarRespostaDoadorReal = createProcessarRespostaDoador({
@@ -12,4 +13,5 @@ export const processarRespostaDoadorReal = createProcessarRespostaDoador({
   hasher: telefoneChaveHmac,
   link: linkAgendamentoReal,
   clock: { now: () => new Date() },
+  templates: respostaTemplateReader,
 });

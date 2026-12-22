@@ -28,4 +28,13 @@ describe("textoResposta", () => {
     expect(textoResposta("RESPOSTA_SIM_SEM_AGENDA", "")).toBe(textoResposta("RESPOSTA_SIM_SEM_AGENDA"));
     expect(textoResposta("RESPOSTA_NAO", "https://x")).toBe(textoResposta("RESPOSTA_NAO"));
   });
+
+  it("template customizado da RESPOSTA_SIM com link; nulo/ausente usa o padrão; outros tipos ignoram o template", () => {
+    const custom = textoResposta("RESPOSTA_SIM", "https://x/link", "Oba, agende aqui: {link}");
+    expect(custom).toBe("Oba, agende aqui: https://x/link");
+    expect(textoResposta("RESPOSTA_SIM", "https://x/link", null)).toBe(textoResposta("RESPOSTA_SIM", "https://x/link"));
+    expect(textoResposta("RESPOSTA_SIM_SEM_AGENDA", "https://x/link", "Oba, agende aqui: {link}")).toBe(
+      textoResposta("RESPOSTA_SIM_SEM_AGENDA", "https://x/link"),
+    );
+  });
 });

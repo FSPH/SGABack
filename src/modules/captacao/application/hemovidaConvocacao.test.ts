@@ -55,6 +55,7 @@ beforeEach(() => {
     estoque: { ler: vi.fn(async () => estoque) },
     doadores: { listar: vi.fn(async () => doadores) },
     hemocentro: { nome: vi.fn(async () => "Hemose") },
+    templates: { convocacao: vi.fn(async () => null) },
     agendas: { exigir: vi.fn(async () => ({}) as never) },
     repo,
     clock: { now: () => NOW },

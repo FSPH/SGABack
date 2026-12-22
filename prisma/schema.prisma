@@ -514,12 +514,12 @@ model CaptacaoAgenda {
   /// pela geração de agenda da campanha; FK RESTRICT (campanha com agenda não é excluída). Migration 20261109000001.
   campanhaId               Int?             @map("campanha_id")
 
-  campanha               CaptacaoCampanha?        @relation(fields: [campanhaId], references: [id], onDelete: Restrict)
+  campanha               CaptacaoCampanha?              @relation(fields: [campanhaId], references: [id], onDelete: Restrict)
   /// RESTRICT: unidade/serviço com agenda de captação não é excluído.
-  unit                   Unit                     @relation(fields: [unitId], references: [id], onDelete: Restrict)
-  service                Service                  @relation(fields: [serviceId], references: [id], onDelete: Restrict)
-  publishedQuestionnaire CaptacaoQuestionario?    @relation("CaptacaoAgendaPublishedQuestionnaire", fields: [publishedQuestionnaireId], references: [id], onDelete: SetNull)
-  questionarios          CaptacaoQuestionario[]   @relation("CaptacaoAgendaQuestionarios")
+  unit                   Unit                           @relation(fields: [unitId], references: [id], onDelete: Restrict)
+  service                Service                        @relation(fields: [serviceId], references: [id], onDelete: Restrict)
+  publishedQuestionnaire CaptacaoQuestionario?          @relation("CaptacaoAgendaPublishedQuestionnaire", fields: [publishedQuestionnaireId], references: [id], onDelete: SetNull)
+  questionarios          CaptacaoQuestionario[]         @relation("CaptacaoAgendaQuestionarios")
   regras                 CaptacaoAgendaRegra[]
   bloqueios              CaptacaoBloqueio[]
   agendamentos           CaptacaoAgendamento[]
@@ -1427,50 +1427,51 @@ model EmpresaOperadora {
   createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt      DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  units                         Unit[]
-  totems                        Totem[]
-  services                      Service[]
-  rooms                         Room[]
-  workflows                     Workflow[]
-  tickets                       Ticket[]
-  ticketEvents                  TicketEvent[]
-  displaySettings               DisplaySettings[]
-  priorityTypes                 PriorityType[]
-  systemSettings                SystemSetting[]
-  operatorDirectory             OperatorDirectory[]
-  captacaoAgendas               CaptacaoAgenda[]
-  captacaoCampanhas             CaptacaoCampanha[]
-  captacaoTiposAcao             CaptacaoTipoAcao[]
-  captacaoParceiros             CaptacaoParceiro[]
-  captacaoAgendamentos          CaptacaoAgendamento[]
-  captacaoGlobalConsentVersions CaptacaoGlobalConsentVersion[]
-  captacaoGlobalConsentHeads    CaptacaoGlobalConsentHead[]
-  captacaoAuditLogs             CaptacaoAuditLog[]
-  captacaoEmailOutbox           CaptacaoEmailOutbox[]
-  captacaoEmailQuota            CaptacaoEmailQuota[]
-  captacaoDoadores              CaptacaoDoador[]
-  captacaoDoadorCodigos         CaptacaoDoadorCodigo[]
-  captacaoPaginasAgendamento    CaptacaoPaginaAgendamento[]
-  captacaoNotificacaoConfigs    CaptacaoNotificacaoConfig[]
-  captacaoNotificacaoDestinatarios CaptacaoNotificacaoDestinatario[]
-  captacaoNotificacaoOutbox     CaptacaoNotificacaoOutbox[]
+  units                                    Unit[]
+  totems                                   Totem[]
+  services                                 Service[]
+  rooms                                    Room[]
+  workflows                                Workflow[]
+  tickets                                  Ticket[]
+  ticketEvents                             TicketEvent[]
+  displaySettings                          DisplaySettings[]
+  priorityTypes                            PriorityType[]
+  systemSettings                           SystemSetting[]
+  operatorDirectory                        OperatorDirectory[]
+  captacaoAgendas                          CaptacaoAgenda[]
+  captacaoCampanhas                        CaptacaoCampanha[]
+  captacaoTiposAcao                        CaptacaoTipoAcao[]
+  captacaoParceiros                        CaptacaoParceiro[]
+  captacaoAgendamentos                     CaptacaoAgendamento[]
+  captacaoGlobalConsentVersions            CaptacaoGlobalConsentVersion[]
+  captacaoGlobalConsentHeads               CaptacaoGlobalConsentHead[]
+  captacaoAuditLogs                        CaptacaoAuditLog[]
+  captacaoEmailOutbox                      CaptacaoEmailOutbox[]
+  captacaoEmailQuota                       CaptacaoEmailQuota[]
+  captacaoDoadores                         CaptacaoDoador[]
+  captacaoDoadorCodigos                    CaptacaoDoadorCodigo[]
+  captacaoPaginasAgendamento               CaptacaoPaginaAgendamento[]
+  captacaoNotificacaoConfigs               CaptacaoNotificacaoConfig[]
+  captacaoNotificacaoDestinatarios         CaptacaoNotificacaoDestinatario[]
+  captacaoNotificacaoOutbox                CaptacaoNotificacaoOutbox[]
   captacaoNotificacaoWhatsappConfigs       CaptacaoNotificacaoWhatsappConfig[]
   captacaoNotificacaoWhatsappDestinatarios CaptacaoNotificacaoWhatsappDestinatario[]
   captacaoNotificacaoWhatsappOutbox        CaptacaoNotificacaoWhatsappOutbox[]
   captacaoConvocacaoAutoConfigs            CaptacaoConvocacaoAutoConfig[]
-  hemovidaAjustesTelefone       HemovidaAjusteTelefone[]
-  hemovidaContatos              HemovidaContato[]
-  hemovidaConvocacoes           HemovidaConvocacao[]
-  hemovidaConvocacaoEnvios      HemovidaConvocacaoEnvio[]
-  hemovidaConvocacaoConversas   HemovidaConvocacaoConversa[]
-  hemovidaEstoqueParams         HemovidaEstoqueParam[]
-  hemovidaDoadorSyncExecucoes   HemovidaDoadorSyncExecucao[]
-  users                         User[]
-  roles                         Role[]
-  authAuditLogs                 AuthAuditLog[]
-  billingConta                  BillingConta?
-  billingRegua                  BillingRegua?
-  billingAuditLogs              BillingAuditLog[]
+  hemovidaAjustesTelefone                  HemovidaAjusteTelefone[]
+  hemovidaContatos                         HemovidaContato[]
+  hemovidaConvocacoes                      HemovidaConvocacao[]
+  hemovidaConvocacaoEnvios                 HemovidaConvocacaoEnvio[]
+  hemovidaConvocacaoConversas              HemovidaConvocacaoConversa[]
+  hemovidaEstoqueParams                    HemovidaEstoqueParam[]
+  hemovidaMensagemTemplate                 HemovidaMensagemTemplate?
+  hemovidaDoadorSyncExecucoes              HemovidaDoadorSyncExecucao[]
+  users                                    User[]
+  roles                                    Role[]
+  authAuditLogs                            AuthAuditLog[]
+  billingConta                             BillingConta?
+  billingRegua                             BillingRegua?
+  billingAuditLogs                         BillingAuditLog[]
 
   @@map("empresas_operadoras")
 }
@@ -1498,11 +1499,11 @@ model User {
   createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt          DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  empresaOperadora    EmpresaOperadora?        @relation(fields: [empresaOperadoraId], references: [id], onDelete: Restrict)
-  roles               UserRole[]
-  overrides           UserPermissionOverride[]
-  refreshTokens       RefreshToken[]
-  hemovidaConvocacoes HemovidaConvocacao[]
+  empresaOperadora            EmpresaOperadora?            @relation(fields: [empresaOperadoraId], references: [id], onDelete: Restrict)
+  roles                       UserRole[]
+  overrides                   UserPermissionOverride[]
+  refreshTokens               RefreshToken[]
+  hemovidaConvocacoes         HemovidaConvocacao[]
   hemovidaDoadorSyncExecucoes HemovidaDoadorSyncExecucao[]
 
   /// Redundante com users_email_lower_key (índice funcional, só em SQL), mantido para não reescrever o histórico.
@@ -2045,6 +2046,22 @@ model HemovidaEstoqueParam {
 
   @@unique([empresaOperadoraId, grupoabo, fatorrh], map: "hemovida_estoque_param_empresa_tipo_key")
   @@map("hemovida_estoque_param")
+}
+
+/// Textos de WhatsApp personalizados por empresa (domain/hemovidaMensagemTemplate.ts). Uma linha por empresa, criada sob demanda ao
+/// salvar o primeiro texto; null = usa o padrão fixo do código. CHECKs de tamanho na migration 20261229000001.
+model HemovidaMensagemTemplate {
+  id                 Int      @id @default(autoincrement())
+  empresaOperadoraId Int      @unique @map("empresa_operadora_id")
+  /// Convocação por estoque crítico (variáveis: nome, tipo, hemocentro).
+  convocacaoTexto    String?  @map("convocacao_texto")
+  /// Resposta SIM com o link de agendamento (variável: link).
+  respostaSimTexto   String?  @map("resposta_sim_texto")
+  atualizadoEm       DateTime @default(now()) @updatedAt @map("atualizado_em") @db.Timestamptz(3)
+
+  empresaOperadora EmpresaOperadora @relation(fields: [empresaOperadoraId], references: [id], onDelete: Cascade)
+
+  @@map("hemovida_mensagem_template")
 }
 
 /// Espelho (Postgres) dos doadores ELEGÍVEIS do Hemovida (SQL Server legado), mantido pelo job de sync (full refresh periódico:

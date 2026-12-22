@@ -140,6 +140,7 @@ describe("ConvocacaoEstoqueNotifier", () => {
         doadores: { listar },
         espelho: { frescor: async () => ({ bloqueio }) },
         hemocentro: { nome: async () => "Hemose" },
+        templates: { convocacao: async () => null },
         agendas: { exigir: vi.fn() },
         repo: { criarLote, convocadosDesde: vi.fn() } as never,
         clock: { now: () => new Date("2026-12-18T12:00:00Z") },
