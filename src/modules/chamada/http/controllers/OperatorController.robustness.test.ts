@@ -742,6 +742,15 @@ describe("Segurança e validação de entrada", () => {
     expect(ticketModelMock.updateStatusIf.mock.calls[0][3].notes).not.toContain("y".repeat(2001));
   });
 
+  it("cancel: observação do operador vai separada do motivo e ambos ficam nas notas (QA F26)", async () => {
+    ticketModelMock.findById.mockResolvedValue(mkTicket({ status: "in_service" }));
+    expect((await post("/tickets/10/cancel", { notes: "Desistiu", observation: "Paciente com pressa" })).status).toBe(200);
+    const saved = ticketModelMock.updateStatusIf.mock.calls[0][3].notes as string;
+    expect(saved).toContain("Paciente com pressa");
+    expect(saved).toContain("[CANCELADO]: Desistiu");
+    expect(saved.indexOf("Paciente com pressa")).toBeLessThan(saved.indexOf("[CANCELADO]"));
+  });
+
   it("cancel_reason_id: NaN/<=0 -> 400; busca restrita à sala do ticket e ativo; inválido -> 400 sem escrita", async () => {
     ticketModelMock.findById.mockResolvedValue(mkTicket({ status: "in_service" }));
     expect((await post("/tickets/10/cancel", { cancel_reason_id: "abc" })).status).toBe(400);
