@@ -36,13 +36,9 @@ beforeEach(() => {
   vi.spyOn(console, "error").mockImplementation(() => {});
   vi.spyOn(console, "warn").mockImplementation(() => {});
   models.vitrine.mockResolvedValue("https://sga.example/#/agendar?empresa=padrao");
-  vi.stubEnv("CAPTACAO_PUBLIC_BASE_URL", "https://sga.example/#/agendar/consulta/{token}");
   models.outbox.enqueueMany.mockImplementation(async (items: unknown[]) => ({ count: items.length }));
 });
-afterEach(() => {
-  vi.restoreAllMocks();
-  vi.unstubAllEnvs();
-});
+afterEach(() => vi.restoreAllMocks());
 
 describe("EmailEstoqueNotifier", () => {
   it("vários tipos no lote: UM e-mail por destinatário com todos os tipos (destinatário mascarado)", async () => {
@@ -59,7 +55,6 @@ describe("EmailEstoqueNotifier", () => {
       expect(i.text).toContain("B+: Adequado");
       expect(i.text).toContain("Atualizado em 17/12/2026".toLowerCase());
       expect(i.html).toContain('href="https://sga.example/#/agendar?empresa=padrao"');
-      expect(i.html).toContain('src="https://sga.example/assets/email-hemose/astec.png"');
     }
     expect(items[0].subject).toBe(items[1].subject);
     expect(models.vitrine).toHaveBeenCalledWith(1);
@@ -69,15 +64,12 @@ describe("EmailEstoqueNotifier", () => {
     expect(items[1].html).not.toContain("Ana");
   });
 
-  it("sem origem pública configurada: o e-mail sai sem o botão e sem as imagens, e o log avisa", async () => {
-    vi.stubEnv("CAPTACAO_PUBLIC_BASE_URL", "");
+  it("sem origem pública configurada: o e-mail sai sem o botão e o log avisa", async () => {
     models.vitrine.mockResolvedValue(null);
     models.config.find.mockResolvedValue(cfg());
     models.dest.activeRecipients.mockResolvedValue([{ email: "ana@fundacao.org", nome: "Ana" }]);
     await new EmailEstoqueNotifier(empresas([1]), () => true).notificar([evento()], painel);
-    const { html } = models.outbox.enqueueMany.mock.calls[0][0][0];
-    expect(html).not.toContain("Quero doar sangue");
-    expect(html).not.toContain("<img");
+    expect(models.outbox.enqueueMany.mock.calls[0][0][0].html).not.toContain("Quero doar sangue");
     expect(console.warn).toHaveBeenCalledWith(expect.stringContaining("CAPTACAO_PUBLIC_BASE_URL"));
   });
 

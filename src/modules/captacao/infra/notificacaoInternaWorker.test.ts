@@ -59,6 +59,13 @@ describe("processNotificacaoOutbox", () => {
     expect(outbox.markSent).toHaveBeenCalledTimes(3);
   });
 
+  it("anexa as imagens que o HTML referencia por cid; aviso antigo (sem cid) segue sem anexo", async () => {
+    queue([row(1, { htmlBody: '<img src="cid:astec@hemose">' }), row(2)]);
+    const { t, sent } = fakeTransport();
+    await processNotificacaoOutbox({ transport: t, config: cfg(), clock, sleep: async () => {} });
+    expect(sent.map((m) => m.attachments?.map((a) => a.filename))).toEqual([["astec.png"], []]);
+  });
+
   it("respeita o lote e o teto por hora", async () => {
     queue([row(1), row(2), row(3), row(4)]);
     const a = await processNotificacaoOutbox({ transport: fakeTransport().t, config: cfg({ batchSize: 2 }), clock, sleep: async () => {} });

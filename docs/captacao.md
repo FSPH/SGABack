@@ -745,9 +745,7 @@ de estoque (crítico/emergência; `estoque.normalizado` não gera e-mail). O Wha
 - **Corpo fixo, layout do HEMOSE** (`estoqueEmailTemplate.ts`): só variam o nome (dois primeiros; sem cadastro, "colega"), o painel dos 8 tipos, a data e o link. O painel (`domain/estoquePainel.ts`) sai da
   **mesma leitura** que gerou o alerta e tem os níveis Emergência, Crítico, Alerta e Adequado; tipo sem leitura ou sem faixa cadastrada aparece "Sem dados". "Atualizado em" é o momento da leitura
   (o `updated` da view é a validade das bolsas). O botão usa `<origem de CAPTACAO_PUBLIC_BASE_URL>/#/agendar?empresa=<slug>`; sem a variável o e-mail sai sem botão, com aviso no log.
-  As imagens ficam no **SGAFront** (`public/assets/email-hemose`) e o HTML aponta para `<origem de CAPTACAO_PUBLIC_BASE_URL>/assets/email-hemose/<arquivo>`; a origem precisa ser acessível pela internet
-  (o Gmail baixa as imagens pelos servidores dele) e, sem a variável, o e-mail sai sem imagens. Não usamos `cid:`: na homologação as imagens embutidas chegaram como anexos soltos. Arte nova => nome de arquivo novo
-  (os clientes guardam cópia por URL).
+  As imagens ficam em `assets/email-hemose` (copiadas pelo Dockerfile) e vão embutidas por `cid:`, anexadas pelo worker na hora do envio.
 - **Destinatários** (`captacao_notificacao_destinatarios`, e-mail em minúsculas, único por empresa): usuários ativos da empresa (opcional só admins), digitados e CSV
   (`,` `;` ou tab, BOM, cabeçalho opcional, máx. 2000 linhas/200 KB; prévia sem gravar ou confirmar; duplicados case-insensitive e inválidos reportados com o número da linha).
   `optOut` = descadastrado: não recebe.
