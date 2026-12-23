@@ -17,6 +17,7 @@ const { createWhatsappWebhookRouter, WHATSAPP_WEBHOOK_MAX_BYTES } = await import
 const { createEvolutionGoInbound } = await import("../../../../platform/whatsapp/evolutionGoInbound.ts");
 const { createProcessarRespostaDoador } = await import("../../application/convocacaoResposta.ts");
 const { ContatoHmacNaoConfiguradoError } = await import("../../application/convocacaoConversaPorts.ts");
+const { SUFIXO_RESPOSTA_NAO_FIXO } = await import("../../domain/convocacaoRespostaTexto.ts");
 const { redactedPrint } = await import("../../../../platform/http/logRedact.ts");
 const { errorHandler } = await import("../../../../platform/http/errorHandler.ts");
 const { conversaFake, criarCenarioResposta, fakeHasher, TEL_DOADOR } = await import("../../../../test/convocacaoRespostaFakes.ts");
@@ -31,6 +32,8 @@ let hmacConfigurado: boolean;
 let falhar: Error | null;
 let app: Hono;
 let logs: ReturnType<typeof vi.spyOn>[];
+/** Texto personalizado da resposta ao NÃO por empresa (porta RespostaTemplateReader). */
+let respostasNao: Map<number, string>;
 
 function montar(parser: InboundParser = createEvolutionGoInbound({ env, now: () => AGORA }), antes?: MiddlewareHandler) {
   const processarReal = createProcessarRespostaDoador({
@@ -38,7 +41,7 @@ function montar(parser: InboundParser = createEvolutionGoInbound({ env, now: () 
     hasher: fakeHasher,
     link: { disponibilidade: async () => false, emitir: async () => null, vitrine: async () => null },
     clock: { now: () => AGORA },
-    templates: { respostaSimComLink: async () => null },
+    templates: { respostaSimComLink: async () => null, respostaNao: async (id) => respostasNao.get(id) ?? null },
   });
   const router = createWhatsappWebhookRouter({
     parser,
@@ -61,6 +64,7 @@ beforeEach(() => {
   cen = criarCenarioResposta();
   hmacConfigurado = true;
   falhar = null;
+  respostasNao = new Map();
   logs = (["log", "error", "warn", "info", "debug"] as const).map((m) => vi.spyOn(console, m).mockImplementation(() => {}));
   app = montar();
 });
@@ -120,6 +124,16 @@ describe("POST /api/webhooks/evolution", () => {
     expect(r.status).toBe(200);
     expect(await json(r)).toEqual({ received: true, result: "PROCESSADO" });
     expect(cen.s.envios.map((e) => e.tipo)).toEqual(["RESPOSTA_SIM_SEM_AGENDA"]);
+  });
+
+  it("200 PROCESSADO: NÃO usa o preâmbulo personalizado da empresa da conversa + a pergunta fixa", async () => {
+    const personalizada = "Tudo certo, obrigado por avisar!";
+    respostasNao.set(2, personalizada);
+    respostasNao.set(99, "Texto de outra empresa");
+    cen.s.conversas.push(conversaFake());
+    const r = await post(corpo("MSG-NAO", "Não posso agora"));
+    expect(await json(r)).toEqual({ received: true, result: "PROCESSADO" });
+    expect(cen.s.envios.map((e) => [e.tipo, e.texto])).toEqual([["RESPOSTA_NAO", `${personalizada}\n${SUFIXO_RESPOSTA_NAO_FIXO}`]]);
   });
 
   it("200 DUPLICADO: a mesma mensagem reentregue não processa de novo", async () => {

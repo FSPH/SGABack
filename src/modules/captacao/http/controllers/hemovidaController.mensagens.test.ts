@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { MENSAGEM_TEMPLATE_MAX } from "../../domain/hemovidaMensagemTemplate.ts";
 import { Hono } from "hono";
 import type { AuthContext } from "../../../../platform/auth/authPort.ts";
 
@@ -35,24 +36,24 @@ const patch = (body: unknown, empresaId = EMPRESA_ID) =>
   });
 
 beforeEach(() => {
-  getMensagemTemplate.mockReset().mockResolvedValue({ convocacaoTexto: null, respostaSimTexto: null });
+  getMensagemTemplate.mockReset().mockResolvedValue({ convocacaoTexto: null, respostaSimTexto: null, respostaNaoTexto: null });
   updateMensagemTemplate.mockReset();
 });
 
 describe("HemovidaController mensagens", () => {
   it("GET devolve os textos DA EMPRESA do token", async () => {
-    getMensagemTemplate.mockResolvedValue({ convocacaoTexto: "Oi {nome}", respostaSimTexto: null });
+    getMensagemTemplate.mockResolvedValue({ convocacaoTexto: "Oi {nome}", respostaSimTexto: null, respostaNaoTexto: "Tudo bem!" });
     const res = await makeApp().request("/mensagens");
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ convocacaoTexto: "Oi {nome}", respostaSimTexto: null });
+    expect(await res.json()).toEqual({ convocacaoTexto: "Oi {nome}", respostaSimTexto: null, respostaNaoTexto: "Tudo bem!" });
     expect(getMensagemTemplate).toHaveBeenCalledWith(EMPRESA_ID);
   });
 
   it("PATCH chama o caso de uso com empresa, patch e actor (userId/now)", async () => {
-    updateMensagemTemplate.mockResolvedValue({ convocacaoTexto: "novo", respostaSimTexto: null });
+    updateMensagemTemplate.mockResolvedValue({ convocacaoTexto: "novo", respostaSimTexto: null, respostaNaoTexto: null });
     const res = await patch({ convocacaoTexto: "novo" });
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ convocacaoTexto: "novo", respostaSimTexto: null });
+    expect(await res.json()).toEqual({ convocacaoTexto: "novo", respostaSimTexto: null, respostaNaoTexto: null });
     expect(updateMensagemTemplate).toHaveBeenCalledWith(EMPRESA_ID, { convocacaoTexto: "novo" }, { userId: USER_ID, now: expect.any(Date) });
   });
 
@@ -76,9 +77,33 @@ describe("HemovidaController mensagens", () => {
   });
 
   it("PATCH aceita null (volta ao padrão)", async () => {
-    updateMensagemTemplate.mockResolvedValue({ convocacaoTexto: null, respostaSimTexto: null });
+    updateMensagemTemplate.mockResolvedValue({ convocacaoTexto: null, respostaSimTexto: null, respostaNaoTexto: null });
     const res = await patch({ convocacaoTexto: null });
     expect(res.status).toBe(200);
     expect(updateMensagemTemplate).toHaveBeenCalledWith(EMPRESA_ID, { convocacaoTexto: null }, expect.anything());
+  });
+
+  it("PATCH aceita respostaNaoTexto e repassa ao caso de uso", async () => {
+    const texto = "Obrigado por nos avisar.";
+    updateMensagemTemplate.mockResolvedValue({ convocacaoTexto: null, respostaSimTexto: null, respostaNaoTexto: texto });
+    const res = await patch({ respostaNaoTexto: texto });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ convocacaoTexto: null, respostaSimTexto: null, respostaNaoTexto: texto });
+    expect(updateMensagemTemplate).toHaveBeenCalledWith(EMPRESA_ID, { respostaNaoTexto: texto }, expect.anything());
+  });
+
+  it("PATCH com respostaNaoTexto acima do limite ou de tipo errado => 400 (zod), sem chamar o caso de uso", async () => {
+    expect((await patch({ respostaNaoTexto: "a".repeat(MENSAGEM_TEMPLATE_MAX + 1) })).status).toBe(400);
+    expect((await patch({ respostaNaoTexto: 123 })).status).toBe(400);
+    expect(updateMensagemTemplate).not.toHaveBeenCalled();
+  });
+
+  it("PATCH com respostaNaoTexto rejeitado pelo domínio => 422 com o campo", async () => {
+    const { CaptacaoError } = await import("../../application/captacaoErrors.ts");
+    const msg = "Não use endereços (http://, www., mailto:, tel:) neste texto";
+    updateMensagemTemplate.mockRejectedValue(new CaptacaoError(422, "TEMPLATE_INVALIDO", msg, { respostaNaoTexto: msg }));
+    const res = await patch({ respostaNaoTexto: "Tudo bem! https://x.org" });
+    expect(res.status).toBe(422);
+    expect(await res.json()).toMatchObject({ code: "TEMPLATE_INVALIDO" });
   });
 });

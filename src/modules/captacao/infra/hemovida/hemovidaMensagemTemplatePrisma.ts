@@ -1,6 +1,6 @@
 /** O webhook não tem empresa no contexto: a leitura do template da resposta roda em runWithTenant(empresa da conversa), igual linkAgendamentoReal.ts. */
 import { runWithTenant } from "../../../../platform/tenant/tenantContext.ts";
-import { getMensagemTemplate } from "../../application/hemovidaMensagemTemplate.ts";
+import { getMensagemTemplate, type MensagemTemplateDto } from "../../application/hemovidaMensagemTemplate.ts";
 import type { ConvocacaoTemplateReader } from "../../application/hemovidaConvocacaoPorts.ts";
 import type { RespostaTemplateReader } from "../../application/convocacaoConversaPorts.ts";
 
@@ -11,8 +11,10 @@ export const convocacaoTemplateReader: ConvocacaoTemplateReader = {
   },
 };
 
+const lerResposta = (id: number, campo: keyof MensagemTemplateDto) =>
+  runWithTenant(id, async () => (await getMensagemTemplate(id))[campo]);
+
 export const respostaTemplateReader: RespostaTemplateReader = {
-  async respostaSimComLink(empresaId) {
-    return runWithTenant(empresaId, async () => (await getMensagemTemplate(empresaId)).respostaSimTexto);
-  },
+  respostaSimComLink: (empresaId) => lerResposta(empresaId, "respostaSimTexto"),
+  respostaNao: (empresaId) => lerResposta(empresaId, "respostaNaoTexto"),
 };

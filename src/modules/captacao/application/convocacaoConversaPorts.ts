@@ -147,7 +147,10 @@ export interface ConversaPorLinkReader {
   buscar(empresaId: number, tokenHash: string, agora: Date): Promise<{ registro: string; agendaSlug: string | null } | null>;
 }
 
-/** Texto customizado da resposta SIM com link, por empresa (domain/hemovidaMensagemTemplate.ts); null = usa o padrão do código. */
+/** Textos customizados das respostas, por empresa (domain/hemovidaMensagemTemplate.ts); null = usa o padrão do código. */
 export interface RespostaTemplateReader {
+  /** Resposta SIM com o link de agendamento (variável {link}). */
   respostaSimComLink(empresaId: number): Promise<string | null>;
+  /** Preâmbulo da resposta ao NÃO (sem variáveis); a pergunta de permanência é fixa e acrescentada pelo domínio. */
+  respostaNao(empresaId: number): Promise<string | null>;
 }
