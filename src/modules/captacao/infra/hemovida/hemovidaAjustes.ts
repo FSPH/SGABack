@@ -1,21 +1,30 @@
 import { db } from "../../../../platform/db/prisma.ts";
 import type { AjustesReader } from "../../application/hemovidaDoadoresPorts.ts";
+import type { Client } from "../CaptacaoAgenda.ts";
 
 export async function getAjustesTelefone(empresaOperadoraId: number): Promise<Map<string, string>> {
   const rows = await db().hemovidaAjusteTelefone.findMany({ where: { empresaOperadoraId } });
   return new Map(rows.map((r) => [r.registro, r.numero]));
 }
 
-export async function upsertAjusteTelefone(registro: string, empresaOperadoraId: number, numero: string): Promise<void> {
-  await db().hemovidaAjusteTelefone.upsert({
+/** `client`: transação do caso de uso (gravação + auditoria juntas); padrão db(). */
+export async function upsertAjusteTelefone(
+  registro: string,
+  empresaOperadoraId: number,
+  numero: string,
+  client: Client = db(),
+): Promise<void> {
+  await client.hemovidaAjusteTelefone.upsert({
     where: { registro_empresaOperadoraId: { registro, empresaOperadoraId } },
     create: { registro, empresaOperadoraId, numero },
     update: { numero },
   });
 }
 
-export async function deleteAjusteTelefone(registro: string, empresaOperadoraId: number): Promise<void> {
-  await db().hemovidaAjusteTelefone.deleteMany({ where: { registro, empresaOperadoraId } });
+/** Quantos ajustes foram removidos (0 = o doador não tinha telefone corrigido). */
+export async function deleteAjusteTelefone(registro: string, empresaOperadoraId: number, client: Client = db()): Promise<number> {
+  const { count } = await client.hemovidaAjusteTelefone.deleteMany({ where: { registro, empresaOperadoraId } });
+  return count;
 }
 
 export async function getContatos(empresaOperadoraId: number): Promise<Map<string, { contatadoEm: Date; vezes: number }>> {

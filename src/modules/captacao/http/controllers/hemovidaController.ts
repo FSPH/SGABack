@@ -10,12 +10,9 @@ import { createRateLimiter, type RateLimiter } from "../../../../platform/http/r
 import { safeErrorCode } from "../../../../platform/http/logRedact.ts";
 import type { HemovidaSituacao, TelefoneStatus } from "../../domain/hemovida.ts";
 import { BLOOD_TYPES } from "../../domain/captacaoCampanha.ts";
-import {
-  upsertAjusteTelefone,
-  deleteAjusteTelefone,
-  upsertContato,
-  deleteContato,
-} from "../../infra/hemovida/hemovidaAjustes.ts";
+import { upsertContato, deleteContato } from "../../infra/hemovida/hemovidaAjustes.ts";
+import { atualizarTelefoneDoador, removerTelefoneDoador } from "../../application/hemovidaTelefoneAjuste.ts";
+import { DonorPhoneSchema, LIMITS } from "../../domain/captacao.ts";
 import { withCaptacaoErrors, readJson, parseOrThrow, notFound, CaptacaoError } from "../../application/captacaoErrors.ts";
 import { listEstoqueParams, updateEstoqueParam } from "../../application/estoqueParamsAdmin.ts";
 import { getMensagemTemplate, updateMensagemTemplate } from "../../application/hemovidaMensagemTemplate.ts";
@@ -207,20 +204,24 @@ const mensagemTemplatePatchSchema = z
   .strict()
   .refine((b) => Object.keys(b).length > 0, { message: "Informe ao menos um campo" });
 
+/** PUT do telefone corrigido: texto curto (máscara aceita) que precisa virar 10 a 13 dígitos (mesma regra do telefone do doador). */
+const telefonePutSchema = z
+  .object({ numero: z.string().max(LIMITS.partner.phone).pipe(DonorPhoneSchema) })
+  .strict();
+
 /** Handlers sem dependência do espelho (ajustes/contatos e estoque). */
 const hemovidaBaseController = {
+  /** Grava só os dígitos do número (DonorPhoneSchema) e audita UPDATE_DONOR_PHONE (sem o número). */
   updatePhone: withCaptacaoErrors(async (c) => {
     const registro = c.req.param("id");
-    const body = await readJson(c) as { numero?: unknown };
-    const numero = String(body.numero ?? '').trim();
-    if (!numero) return c.json({ error: "numero obrigatório" }, 400);
-    await upsertAjusteTelefone(registro, empresaId(c), numero);
+    const { numero } = parseOrThrow(telefonePutSchema, await readJson(c));
+    await atualizarTelefoneDoador(empresaId(c), registro, numero, { userId: getOperatorId(c), now: new Date() });
     return c.json({ ok: true });
   }),
 
   deletePhone: withCaptacaoErrors(async (c) => {
     const registro = c.req.param("id");
-    await deleteAjusteTelefone(registro, empresaId(c));
+    await removerTelefoneDoador(empresaId(c), registro, { userId: getOperatorId(c), now: new Date() });
     return c.json({ ok: true });
   }),
 

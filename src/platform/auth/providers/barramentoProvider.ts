@@ -148,7 +148,8 @@ function isBodyRedacted(url: string): boolean {
 /** Corpo máximo (bytes) aceito para leitura/auditoria; acima disso responde 413. */
 const MAX_BODY_BYTES = 1024 * 1024;
 
-const AUDITED_METHODS = ["POST", "PATCH", "DELETE"];
+/** Métodos que alteram estado (PUT incluso: ex. telefone do doador do Hemovida); GET/HEAD/OPTIONS não geram auditoria. */
+const AUDITED_METHODS = ["POST", "PUT", "PATCH", "DELETE"];
 const NO_PERMISSIONS: ReadonlySet<string> = new Set();
 
 function buildContext(token: string, user: BarramentoUser | undefined, userAgent: string | undefined, empresaId: number): AuthContext {

@@ -198,7 +198,7 @@ describe("barramentoProvider.authenticate", () => {
     expect(await barramentoProvider.authenticate(req({ headers: { authorization: `Bearer ${TOKEN}` } }))).toMatchObject({ status: 403, message: "Token inválido" });
   });
 
-  it("auditoria só em POST/PATCH/DELETE 2xx, fora da exclusão (heartbeat) e com corpo redigido na Captação", async () => {
+  it("auditoria só em POST/PUT/PATCH/DELETE 2xx, fora da exclusão (heartbeat) e com corpo redigido na Captação", async () => {
     const fetchMock = vi.fn(async (..._a: any[]) => json({ user: { id: 1, user: "ana" } }));
     vi.stubGlobal("fetch", fetchMock);
     const auth = { authorization: `Bearer ${TOKEN}` };
@@ -220,6 +220,15 @@ describe("barramentoProvider.authenticate", () => {
     await run("DELETE", "http://x/api/admin/captacao/doadores/1", 204);
     const audit = JSON.parse(fetchMock.mock.calls[1][1].body);
     expect(audit).toMatchObject({ method: "DELETE", finalStatus: 204, username: "ana", originalBody: REDACTED_BODY });
+
+    // PUT também é auditado; o telefone do doador (Hemovida) nunca sai no corpo (nem na validação nem na auditoria).
+    expect(await run("PUT", "http://x/api/admin/captacao/hemovida/doadores/123/telefone", 200)).toBe(1);
+    const sentBody = Buffer.from(fetchMock.mock.calls[0][1].headers["x-original-body"], "base64").toString();
+    expect(sentBody).toBe(REDACTED_BODY);
+    const putAudit = JSON.parse(fetchMock.mock.calls[1][1].body);
+    expect(putAudit).toMatchObject({ method: "PUT", finalStatus: 200, originalBody: REDACTED_BODY });
+    expect(JSON.stringify(fetchMock.mock.calls)).not.toContain("segredo");
+    expect(await run("PUT", "http://x/api/admin/captacao/hemovida/doadores/123/telefone", 400)).toBe(0);
   });
 
   it("falha ao enviar auditoria é só logada", async () => {
