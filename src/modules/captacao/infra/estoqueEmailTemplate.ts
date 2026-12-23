@@ -2,11 +2,11 @@
  * E-mail institucional "Nossa missão também é salvar vidas" (aviso interno de estoque crítico). Funções puras.
  * O layout e os textos são FIXOS (arte aprovada pelo HEMOSE); só variam o nome do destinatário, o estoque dos 8 tipos, a data da
  * leitura e o link de agendamento. Tudo o que varia passa por `escapeHtml`.
- * Tabelas e estilos inline por causa dos clientes de e-mail; as imagens vão por `cid:` (estoqueEmailImagens.ts).
+ * Tabelas e estilos inline por causa dos clientes de e-mail; as imagens vêm do site, por URL (estoqueEmailImagens.ts).
  */
 import type { NivelPainel, PainelEstoque } from "../domain/estoquePainel.ts";
 import { escapeHtml, type EmailContent } from "./emailTemplates.ts";
-import { cid, type ImagemCid } from "./estoqueEmailImagens.ts";
+import { imagensDe, type ImagemEmail, type RenderImagem } from "./estoqueEmailImagens.ts";
 import { doisPrimeirosNomes } from "./notificacaoInternaTemplate.ts";
 
 export type EstoqueEmailData = {
@@ -17,17 +17,19 @@ export type EstoqueEmailData = {
   timeZone: string;
   /** Página pública de agendamento da empresa; null (sem origem pública configurada) => sem botão. */
   linkAgendamento: string | null;
+  /** Origem pública do site (esquema + host), de onde vêm as imagens; null => sem imagens. */
+  origemPublica: string | null;
 };
 
 /** Saudação de quem não tem nome cadastrado. */
 const SEM_NOME = "colega";
 
-const NIVEL: Record<NivelPainel, { ponto: ImagemCid; label: string }> = {
-  EMERGENCIA: { ponto: "ponto-emergencia@hemose", label: "Emergência" },
-  CRITICO: { ponto: "ponto-critico@hemose", label: "Crítico" },
-  ALERTA: { ponto: "ponto-alerta@hemose", label: "Alerta" },
-  ADEQUADO: { ponto: "ponto-adequado@hemose", label: "Adequado" },
-  SEM_DADOS: { ponto: "ponto-sem-dados@hemose", label: "Sem dados" },
+const NIVEL: Record<NivelPainel, { ponto: ImagemEmail; label: string }> = {
+  EMERGENCIA: { ponto: "ponto-emergencia.png", label: "Emergência" },
+  CRITICO: { ponto: "ponto-critico.png", label: "Crítico" },
+  ALERTA: { ponto: "ponto-alerta.png", label: "Alerta" },
+  ADEQUADO: { ponto: "ponto-adequado.png", label: "Adequado" },
+  SEM_DADOS: { ponto: "ponto-sem-dados.png", label: "Sem dados" },
 };
 
 const FUNDO = "#f7cfd3";
@@ -51,26 +53,22 @@ const dataDe = (d: Date, timeZone: string): string =>
 const TABELA = 'role="presentation" cellpadding="0" cellspacing="0" border="0"';
 const secao = (estilo: string, conteudo: string, cor = "#ffffff", classe = "pad"): string =>
   `<tr><td class="${classe}" bgcolor="${cor}" style="background:${cor};${estilo}">${conteudo}</td></tr>`;
-const imagem = (id: ImagemCid, alt: string, largura: number, altura: number, extra = ""): string =>
-  `<img src="${cid(id)}" alt="${escapeHtml(alt)}" width="${largura}" height="${altura}" style="display:block;border:0;${extra}">`;
-/** Ícone decorativo na linha do texto (o rótulo ao lado já diz a situação). */
-const icone = (id: ImagemCid, largura: number, altura: number, extra: string): string =>
-  `<img src="${cid(id)}" alt="" width="${largura}" height="${altura}" style="border:0;${extra}">`;
 
-function celulaTipo({ tipo, nivel }: PainelEstoque["itens"][number]): string {
+function celulaTipo({ tipo, nivel }: PainelEstoque["itens"][number], imagem: RenderImagem): string {
   const { ponto, label } = NIVEL[nivel];
   return [
     '<td width="25%" align="center" valign="top" style="padding:0 0 15px">',
     `<table ${TABELA} align="center"><tr><td width="52" height="52" align="center" valign="middle" bgcolor="${VERMELHO}" style="width:52px;height:52px;background:${VERMELHO};border-radius:8px 26px 26px 26px;font-family:${FONTE};font-size:18px;font-weight:700;color:#ffffff;white-space:nowrap">${escapeHtml(rotuloTipo(tipo))}</td></tr></table>`,
-    `<div class="nivel" style="padding-top:5px;font-family:${FONTE};font-size:15px;line-height:22px;font-weight:600;color:${TEXTO};white-space:nowrap">${icone(ponto, 15, 15, "margin-right:7px;vertical-align:-2px")}${label}</div>`,
+    `<div class="nivel" style="padding-top:5px;font-family:${FONTE};font-size:15px;line-height:22px;font-weight:600;color:${TEXTO};white-space:nowrap">${imagem(ponto, "", { largura: 15, altura: 15, estilo: "margin-right:7px;vertical-align:-2px" })}${label}</div>`,
     "</td>",
   ].join("");
 }
 
 function htmlDe(data: EstoqueEmailData, saudacao: string, atualizado: string): string {
-  const linha = (inicio: number) => `<tr>${data.painel.itens.slice(inicio, inicio + 4).map(celulaTipo).join("")}</tr>`;
+  const imagem = imagensDe(data.origemPublica);
+  const linha = (inicio: number) => `<tr>${data.painel.itens.slice(inicio, inicio + 4).map((item) => celulaTipo(item, imagem)).join("")}</tr>`;
   const botao = data.linkAgendamento
-    ? `<table ${TABELA} align="center"><tr><td align="center" bgcolor="${VERMELHO}" style="background:${VERMELHO};border-radius:31px"><a href="${escapeHtml(data.linkAgendamento)}" style="display:inline-block;padding:15px 41px 17px;font-family:${FONTE};font-size:19px;line-height:30px;font-weight:700;color:#ffffff;text-decoration:none;border-radius:31px">${icone("coracao@hemose", 21, 19, "margin-right:13px;vertical-align:-3px")}Quero doar sangue</a></td></tr></table>`
+    ? `<table ${TABELA} align="center"><tr><td align="center" bgcolor="${VERMELHO}" style="background:${VERMELHO};border-radius:31px"><a href="${escapeHtml(data.linkAgendamento)}" style="display:inline-block;padding:15px 41px 17px;font-family:${FONTE};font-size:19px;line-height:30px;font-weight:700;color:#ffffff;text-decoration:none;border-radius:31px">${imagem("coracao.png", "", { largura: 21, altura: 19, estilo: "margin-right:13px;vertical-align:-3px" })}Quero doar sangue</a></td></tr></table>`
     : "";
   return [
     '<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light">',
@@ -79,7 +77,7 @@ function htmlDe(data: EstoqueEmailData, saudacao: string, atualizado: string): s
     `</head><body style="margin:0;padding:0;background:${FUNDO}">`,
     `<table ${TABELA} width="100%" bgcolor="${FUNDO}" style="background:${FUNDO}"><tr><td class="fora" align="center" style="padding:28px 0 72px">`,
     `<table ${TABELA} width="640" style="width:100%;max-width:640px">`,
-    `<tr><td bgcolor="${VERMELHO}" style="background:${VERMELHO};font-size:0;line-height:0">${imagem("arte-topo@hemose", "", 640, 140, "width:100%;height:auto")}</td></tr>`,
+    `<tr><td bgcolor="${VERMELHO}" style="background:${VERMELHO};font-size:0;line-height:0">${imagem("arte-topo.jpg", "", { largura: 640, altura: 140, estilo: "display:block;width:100%;height:auto" })}</td></tr>`,
     secao(
       "padding:14px 44px 35px",
       `<h1 class="titulo" style="margin:0;font-family:${FONTE_BLACK};font-size:34px;line-height:40px;font-weight:900;color:#ffffff">Nossa missão também<br>é salvar vidas.</h1><p style="margin:7px 0 0;font-family:${FONTE};font-size:17px;line-height:24px;font-style:italic;color:#ffffff">${CHAMADA}</p>`,
@@ -100,9 +98,9 @@ function htmlDe(data: EstoqueEmailData, saudacao: string, atualizado: string): s
     ),
     secao(
       "padding:22px 40px",
-      `<table ${TABELA} width="100%"><tr><td class="logo" width="128" valign="middle">${imagem("astec@hemose", "ASTEC – Assessoria de Tecnologia", 100, 115)}</td><td valign="middle" style="font-family:${FONTE};font-size:13px;line-height:19px;color:#454b59"><strong style="color:#13418e">COMUNICAÇÃO INSTITUCIONAL</strong><p style="margin:7px 0">${COMUNICACAO}</p><strong>ASTEC | Assessoria de Tecnologia</strong><br>Tecnologia a serviço da saúde, da gestão e das pessoas.</td></tr></table>`,
+      `<table ${TABELA} width="100%"><tr><td class="logo" width="128" valign="middle">${imagem("astec.png", "ASTEC – Assessoria de Tecnologia", { largura: 100, altura: 115, estilo: "display:block" })}</td><td valign="middle" style="font-family:${FONTE};font-size:13px;line-height:19px;color:#454b59"><strong style="color:#13418e">COMUNICAÇÃO INSTITUCIONAL</strong><p style="margin:7px 0">${COMUNICACAO}</p><strong>ASTEC | Assessoria de Tecnologia</strong><br>Tecnologia a serviço da saúde, da gestão e das pessoas.</td></tr></table>`,
     ),
-    `<tr><td bgcolor="#13418e" style="background:#13418e;font-size:0;line-height:0">${imagem("governo@hemose", "FSPH HEMOSE | Secretaria de Estado da Saúde | Governo do Estado de Sergipe", 640, 132, "width:100%;height:auto")}</td></tr>`,
+    `<tr><td bgcolor="#13418e" style="background:#13418e;font-size:0;line-height:0">${imagem("governo.jpg", "FSPH HEMOSE | Secretaria de Estado da Saúde | Governo do Estado de Sergipe", { largura: 640, altura: 132, estilo: "display:block;width:100%;height:auto" })}</td></tr>`,
     "</table></td></tr></table></body></html>",
   ].join("");
 }

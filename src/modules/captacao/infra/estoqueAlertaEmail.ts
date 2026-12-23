@@ -5,6 +5,7 @@
  * habilitaram o aviso e têm destinatários. Enfileirar com sucesso conta como "aceito"; desabilitado ou sem destinatários não falha.
  * Se enfileirar falhar em alguma empresa, lança (o job não muda o estado e tenta de novo na próxima rodada).
  */
+import { publicOrigin } from "../application/captacaoConfig.ts";
 import type { EstoqueAlertaNotifier } from "../application/estoqueAlertaPorts.ts";
 import type { EstoqueCriticoEvent } from "../domain/estoqueAlerta.ts";
 import type { PainelEstoque } from "../domain/estoquePainel.ts";
@@ -45,11 +46,13 @@ export async function enfileirarParaEmpresa(eventos: EstoqueCriticoEvent[], pain
   const recipients = await CaptacaoNotificacaoDestinatarioModel.activeRecipients();
   if (recipients.length === 0) return 0;
   const linkAgendamento = await linkAgendamentoReal.vitrine(currentEmpresaId());
-  if (!linkAgendamento) console.warn("[estoqueAlertaEmail] sem link de agendamento (CAPTACAO_PUBLIC_BASE_URL): e-mail segue sem o botão");
+  const origemPublica = publicOrigin();
+  if (!origemPublica) console.warn("[estoqueAlertaEmail] sem origem pública (CAPTACAO_PUBLIC_BASE_URL): e-mail segue sem as imagens e sem o botão");
+  else if (!linkAgendamento) console.warn("[estoqueAlertaEmail] empresa sem página pública de agendamento: e-mail segue sem o botão");
   // O conteúdo é montado por pessoa só por causa do nome.
   const items: NewNotificacao[] = recipients.map(({ email, nome }) => {
     const subject = renderAssunto(config.subject, eventos, config.timezone, nome);
-    const content = renderEstoqueEmail({ subject, nome, painel, timeZone: config.timezone, linkAgendamento });
+    const content = renderEstoqueEmail({ subject, nome, painel, timeZone: config.timezone, linkAgendamento, origemPublica });
     return { kind: "ESTOQUE_CRITICO", toEmail: email, toMasked: maskEmail(email), subject: content.subject, text: content.text, html: content.html };
   });
   return (await CaptacaoNotificacaoOutboxModel.enqueueMany(items)).count;

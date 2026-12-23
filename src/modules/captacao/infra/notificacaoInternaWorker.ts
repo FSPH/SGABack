@@ -12,7 +12,6 @@ import { getTransport, type MailTransport } from "../../../platform/mail/mailer.
 import { forEachEmpresa } from "../../../platform/tenant/tenantContext.ts";
 import { isWithinWindow, randomDelayMs, sendBudget, type NotificacaoConfig } from "../domain/notificacaoInterna.ts";
 import { CaptacaoNotificacaoConfigModel, CaptacaoNotificacaoOutboxModel, type ClaimedNotificacao } from "./CaptacaoNotificacaoInterna.ts";
-import { anexosDoHtml } from "./estoqueEmailImagens.ts";
 import { MAX_ATTEMPTS, POLL_INTERVAL_MS, STALE_SENDING_MS, nextAttemptAfter } from "./emailWorker.ts";
 
 const HOUR_MS = 60 * 60_000;
@@ -49,7 +48,7 @@ async function deliver(row: ClaimedNotificacao, transport: MailTransport, clock:
     return "failed";
   }
   try {
-    await transport.send({ to: row.toEmail, subject: row.subject, text: row.textBody, html: row.htmlBody, attachments: anexosDoHtml(row.htmlBody) });
+    await transport.send({ to: row.toEmail, subject: row.subject, text: row.textBody, html: row.htmlBody });
   } catch (err) {
     const code = safeErrorCode(err, "SEND_ERROR");
     const now = clock();

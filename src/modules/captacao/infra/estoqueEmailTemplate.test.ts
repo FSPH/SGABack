@@ -1,7 +1,5 @@
-import { existsSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { TIPOS_PAINEL, type NivelPainel, type PainelEstoque } from "../domain/estoquePainel.ts";
-import { anexosDoHtml } from "./estoqueEmailImagens.ts";
 import { renderEstoqueEmail, type EstoqueEmailData } from "./estoqueEmailTemplate.ts";
 
 const painel = (niveis: Partial<Record<string, NivelPainel>> = {}): PainelEstoque => ({
@@ -10,7 +8,7 @@ const painel = (niveis: Partial<Record<string, NivelPainel>> = {}): PainelEstoqu
 });
 const LINK = "https://sga.example/#/agendar?empresa=padrao";
 const render = (over: Partial<EstoqueEmailData> = {}) =>
-  renderEstoqueEmail({ subject: "s", nome: "Pedro Elias Chagas", painel: painel(), timeZone: "America/Maceio", linkAgendamento: LINK, ...over });
+  renderEstoqueEmail({ subject: "s", nome: "Pedro Elias Chagas", painel: painel(), timeZone: "America/Maceio", linkAgendamento: LINK, origemPublica: "https://sga.example", ...over });
 
 describe("renderEstoqueEmail", () => {
   it("saúda com os dois primeiros nomes; sem nome cadastrado usa 'colega'", () => {
@@ -44,16 +42,20 @@ describe("renderEstoqueEmail", () => {
   });
 });
 
-describe("anexosDoHtml", () => {
-  it("anexa cada imagem usada uma vez, e o arquivo existe", () => {
-    const { html } = render({ painel: painel({ "O-": "CRITICO", "A+": "ALERTA", "AB-": "SEM_DADOS", "O+": "EMERGENCIA" }) });
-    const anexos = anexosDoHtml(html);
-    const usados = new Set([...html.matchAll(/src="cid:([^"]+)"/g)].map((m) => m[1]));
-    expect(new Set(anexos.map((a) => a.cid))).toEqual(usados);
-    for (const a of anexos) expect(existsSync(a.path), a.path).toBe(true);
+describe("imagens do e-mail", () => {
+  const TODOS = painel({ "O-": "CRITICO", "A+": "ALERTA", "AB-": "SEM_DADOS", "O+": "EMERGENCIA" });
+  const srcs = (html: string) => [...html.matchAll(/<img src="([^"]+)"/g)].map((m) => m[1]);
+
+  it("vêm do site por URL absoluta (nada embutido por cid)", () => {
+    const { html } = render({ painel: TODOS });
+    const arquivos = ["arte-topo.jpg", "astec.png", "coracao.png", "governo.jpg", "ponto-emergencia.png", "ponto-critico.png", "ponto-alerta.png", "ponto-adequado.png", "ponto-sem-dados.png"];
+    expect(new Set(srcs(html))).toEqual(new Set(arquivos.map((a) => `https://sga.example/assets/email-hemose/${a}`)));
+    expect(html).not.toContain("cid:");
   });
-  it("não anexa ícone de situação que não aparece, nem nada em HTML sem cid (avisos antigos da fila)", () => {
-    expect(anexosDoHtml(render().html).map((a) => a.filename)).not.toContain("ponto-critico.png");
-    expect(anexosDoHtml("<p>antigo</p>")).toEqual([]);
+
+  it("sem origem pública: nenhuma imagem quebrada, e as situações continuam escritas", () => {
+    const { html } = render({ painel: TODOS, origemPublica: null });
+    expect(srcs(html)).toEqual([]);
+    for (const nivel of ["Emergência", "Crítico", "Alerta", "Adequado", "Sem dados"]) expect(html).toContain(nivel);
   });
 });

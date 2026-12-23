@@ -10,9 +10,7 @@
 import nodemailer from "nodemailer";
 import { z } from "zod";
 
-/** Imagem embutida no HTML: `<img src="cid:...">` aponta para `cid` (o nodemailer a envia como inline). */
-export type MailAttachment = { filename: string; path: string; cid: string };
-export type MailMessage = { to: string; subject: string; text: string; html: string; attachments?: MailAttachment[] };
+export type MailMessage = { to: string; subject: string; text: string; html: string };
 
 export interface MailTransport {
   send(message: MailMessage): Promise<void>;
@@ -85,7 +83,7 @@ export function loadSmtpConfig(env: NodeJS.ProcessEnv = process.env): SmtpConfig
 // eslint-disable-next-line no-control-regex -- remover controles é justamente o objetivo
 const headerSafe = (v: string) => v.replace(/[\u0000-\u001f\u007f]+/g, " ").trim();
 
-type SendMail = (options: { from: string } & MailMessage) => Promise<unknown>;
+type SendMail = (options: { from: string; to: string; subject: string; text: string; html: string }) => Promise<unknown>;
 type TransportFactory = (options: Record<string, unknown>) => { sendMail: SendMail };
 
 /**
@@ -116,7 +114,6 @@ export function createSmtpTransport(
         subject: headerSafe(message.subject),
         text: message.text,
         html: message.html,
-        ...(message.attachments?.length ? { attachments: message.attachments } : {}),
       });
     },
   };
