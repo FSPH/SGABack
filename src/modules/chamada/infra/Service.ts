@@ -3,6 +3,8 @@ import { db } from "../../../platform/db/prisma.ts";
 import { uniqueIds } from "../domain/ids.ts";
 import { NotFoundError } from "../../../platform/http/clientError.ts";
 import { assertTenantRefs } from "./tenantRefs.ts";
+import { WorkflowModel } from "./Workflow.ts";
+import { isServiceIssuable } from "../application/TicketStepMove.ts";
 
 export class ServiceModel {
   static async findAll() {
@@ -60,5 +62,27 @@ export class ServiceModel {
         data: uniqueIds(roomIds).map((roomId) => ({ serviceId, roomId })),
       })
     ]);
+  }
+
+  /**
+   * Serviços em que o totem consegue emitir senha (regra em `isServiceIssuable`): sem fluxo ativo, precisa de sala
+   * ATIVA vinculada; com fluxo ativo, a 1ª etapa precisa ter sala ativa que atenda o serviço. Lote fixo de 3 queries.
+   */
+  static async issuableIds(serviceIds: number[]): Promise<Set<number>> {
+    const ids = uniqueIds(serviceIds);
+    if (ids.length === 0) return new Set();
+    const [workflows, directRooms] = await Promise.all([
+      // Mesmo critério da emissão (1º fluxo ativo do serviço).
+      db().workflow.findMany({ where: { serviceId: { in: ids }, isActive: true }, select: { id: true, serviceId: true }, orderBy: { id: "asc" } }),
+      db().serviceRoom.findMany({ where: { serviceId: { in: ids }, room: { isActive: true } }, select: { serviceId: true } }),
+    ]);
+    const workflowOf = new Map<number, number>();
+    for (const w of workflows) if (!workflowOf.has(w.serviceId)) workflowOf.set(w.serviceId, w.id);
+    const withActiveRoom = new Set(directRooms.map((r) => r.serviceId));
+    const steps = await WorkflowModel.stepInfos([...new Set(workflowOf.values())]);
+    return new Set(ids.filter((id) => {
+      const workflowId = workflowOf.get(id);
+      return isServiceIssuable(id, withActiveRoom.has(id), workflowId === undefined ? null : steps.get(workflowId) ?? []);
+    }));
   }
 }

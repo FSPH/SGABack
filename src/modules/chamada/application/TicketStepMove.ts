@@ -79,3 +79,14 @@ export function stepNameOf(steps: WorkflowStepInfo[], step: number): string {
 export function isStepReachable(steps: WorkflowStepInfo[], step: number, serviceId: number): boolean {
   return steps.some((s) => s.stepOrder === step && s.rooms.some((r) => r.isActive && r.serviceIds.includes(serviceId)));
 }
+
+/**
+ * O totem pode emitir senha do serviço: sem fluxo, basta uma sala ATIVA vinculada direto ao serviço; com fluxo ativo,
+ * a 1ª etapa precisa ser alcançável (mesma regra de `isStepReachable`). `workflowSteps` null = serviço sem fluxo ativo.
+ */
+export function isServiceIssuable(
+  serviceId: number, hasActiveDirectRoom: boolean, workflowSteps: WorkflowStepInfo[] | null,
+): boolean {
+  return workflowSteps === null ? hasActiveDirectRoom : isStepReachable(workflowSteps, 1, serviceId);
+}
+

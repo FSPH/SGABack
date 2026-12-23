@@ -271,3 +271,29 @@ describe("GET /api/admin/tickets/:id/timeline", () => {
     expect(body.events[0].room_name).toBeNull();
   });
 });
+
+describe("GET /api/admin/tickets - período", () => {
+  beforeEach(() => {
+    prismaMock.ticket.count.mockResolvedValue(0);
+    prismaMock.ticket.findMany.mockResolvedValue([]);
+    prismaMock.ticketEvent.findMany.mockResolvedValue([]);
+    prismaMock.operatorDirectory.findMany.mockResolvedValue([]);
+  });
+
+  it("from > to => 400 com mensagem clara, sem consultar as senhas", async () => {
+    const res = await get("/tickets?from=2026-10-20T00:00:00Z&to=2026-10-19T00:00:00Z");
+    expect(res.status).toBe(400);
+    expect((await res.json()).error).toMatch(/from.*posterior.*to/i);
+    expect(prismaMock.ticket.findMany).not.toHaveBeenCalled();
+  });
+
+  it("from == to e from < to continuam aceitos", async () => {
+    expect((await get("/tickets?from=2026-10-19T00:00:00Z&to=2026-10-19T00:00:00Z")).status).toBe(200);
+    const res = await get("/tickets?from=2026-10-19T00:00:00Z&to=2026-10-20T00:00:00Z");
+    expect(res.status).toBe(200);
+    expect(prismaMock.ticket.findMany.mock.calls.at(-1)![0].where.createdAt).toEqual({
+      gte: new Date("2026-10-19T00:00:00Z"), lte: new Date("2026-10-20T00:00:00Z"),
+    });
+  });
+});
+

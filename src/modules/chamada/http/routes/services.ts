@@ -2,7 +2,7 @@ import { Hono, type Context, type Next } from "hono";
 import { ServiceController } from "../controllers/ServiceController.ts";
 import authMiddleware from "../../../../platform/auth/authMiddleware.ts";
 import { PERM as P, requireReferenceRead } from "../middleware/guards.ts";
-import { identifyServicesQuery, tenantFromResources } from "../middleware/publicTenant.ts";
+import { identifyServicesQuery, isTotemServicesQuery, tenantFromResources } from "../middleware/publicTenant.ts";
 
 const services = new Hono();
 
@@ -14,7 +14,7 @@ const readServices = requireReferenceRead(P.CADASTROS_SERVICOS_LER);
  * empresa vem do usuário (telas de operação/fluxos).
  */
 services.get("/", async (c: Context, next: Next) => {
-  if (c.req.query("totem_id") !== undefined || c.req.query("unit_id") !== undefined) return byResource(c, next);
+  if (isTotemServicesQuery(c)) return byResource(c, next);
   // authMiddleware ignora o retorno do next(): uma negação do guard precisa ser gravada em c.res.
   return authMiddleware(c, async () => {
     const denied = await readServices(c, next);

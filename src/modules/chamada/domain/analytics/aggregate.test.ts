@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { computeKpis, computeTimeseries, countByCategory, withComparison } from "./aggregate.ts";
 import {
-  categorize, CLOSED_CATEGORIES, evaluateSla, makeResolver, resolveTarget, slaByService, slaDistribution, slaEvolution,
+  categorize, CLOSED_CATEGORIES, evaluateSla, makeResolver, resolveTarget, slaByService, slaByUnit, slaDistribution, slaEvolution,
   slaWorstItems, slaWorstItemsForScreen, type CohortRow, type TargetConfig,
 } from "./sla.ts";
 
@@ -227,6 +227,29 @@ describe("metas de SLA", () => {
     const evo = slaEvolution(ev.items, "day", "2026-10-18", "2026-10-20", "America/Sao_Paulo");
     expect(evo.map((e) => e.evaluated)).toEqual([0, 3, 0]);
     expect(evo[0].withinPct).toBeNull();
+  });
+});
+
+describe("agrupamentos de SLA em percentual 0..100 e nome da unidade", () => {
+  // 1000 avaliadas na unidade 1 / serviço 1: 426 dentro (espera 5) e 574 fora (espera 30), meta 15.
+  const rows = () => Array.from({ length: 1000 }, (_, i) =>
+    row({ firstCalledAt: at(i < 426 ? 5 : 30), unitName: "Unidade Centro" }));
+
+  it("byService/byUnit/evolução: 426/1000 -> 42,6 (não a fração 0,426)", () => {
+    const ev = evaluateSla(rows(), makeResolver(cfg()), NOW);
+    expect(slaByService(ev.items)[0]).toMatchObject({ evaluated: 1000, within: 426, breached: 574, withinPct: 42.6 });
+    expect(slaByUnit(ev.items)[0]).toMatchObject({ evaluated: 1000, within: 426, withinPct: 42.6 });
+    const evo = slaEvolution(ev.items, "day", "2026-10-19", "2026-10-19", "America/Sao_Paulo");
+    expect(evo).toEqual([{ bucket: "2026-10-19", evaluated: 1000, withinPct: 42.6 }]);
+  });
+
+  it("byUnit usa o nome real da unidade quando presente; fallback 'Unidade #id' quando ausente", () => {
+    const ev = evaluateSla([
+      row({ firstCalledAt: at(5), unitId: 1, unitName: "Unidade Centro" }),
+      row({ firstCalledAt: at(5), unitId: 7, unitName: null }),
+      row({ firstCalledAt: at(5), unitId: 8 }),
+    ], makeResolver(cfg()), NOW);
+    expect(slaByUnit(ev.items).map((g) => [g.id, g.name])).toEqual([[7, "Unidade #7"], [8, "Unidade #8"], [1, "Unidade Centro"]]);
   });
 });
 

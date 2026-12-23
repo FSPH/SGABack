@@ -204,6 +204,10 @@ describe("/api/analytics endpoints", () => {
     expect(res.headers.get("cache-control")).toBe("no-store"); // resposta carrega customerName (PII)
     const body = await res.json();
     expect(body.summary).toMatchObject({ evaluated: 3, within: 1, breached: 2, withinPct: 33.3 });
+    // Agrupamentos e evolução na mesma escala 0..100 do summary (sem dupla conversão).
+    expect(body.byService[0]).toMatchObject({ name: "Consulta", withinPct: 33.3 });
+    expect(body.byUnit[0]).toMatchObject({ id: 1, withinPct: 33.3 });
+    expect(body.evolution.find((e: any) => e.evaluated > 0).withinPct).toBe(33.3);
     expect(body.worst.total).toBe(2);
     expect(body.worst.items).toHaveLength(1);
     expect(body.worst.items[0]).toMatchObject({ ticketId: 3, excessMinutes: 30 });
@@ -255,8 +259,34 @@ describe("/api/analytics endpoints", () => {
     expect(s.notCalled).toBe(1);
     expect(text).toContain("# bloco: por servico");
     const g = sla.byService[0];
-    expect(text).toContain(`Consulta;${g.evaluated};${g.within};${g.breached};`);
+    expect(text).toContain(`Consulta;${g.evaluated};${g.within};${g.breached};${String(g.withinPct).replace(".", ",")}`);
+    expect(g.withinPct).toBe(33.3);
     expect(text).not.toMatch(/Maria Secreta|customerName|operatorId|notes/i);
+  });
+
+  it("/sla e /export sla com 0 avaliadas: withinPct null (sem NaN/Infinity/0 enganoso) em summary, grupos e evolução", async () => {
+    // Só tickets não chamados: nenhum entra no denominador do SLA.
+    prismaMock.$queryRaw.mockResolvedValue([
+      rawRow({ id: 1, status: "waiting", eventCalledAt: null, calledAt: null, startedAt: null, finishedAt: null }),
+      rawRow({ id: 2, status: "cancelled", eventCalledAt: null, calledAt: null, startedAt: null, finishedAt: null }),
+    ]);
+    const q = "from=2026-10-19&to=2026-10-20";
+    const res = await call("GET", `/sla?${q}`);
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.summary).toMatchObject({ evaluated: 0, within: 0, breached: 0, notCalled: 2, withinPct: null });
+    expect(body.byService).toEqual([]);
+    expect(body.byUnit).toEqual([]);
+    expect(body.evolution).toEqual([
+      { bucket: "2026-10-19", evaluated: 0, withinPct: null },
+      { bucket: "2026-10-20", evaluated: 0, withinPct: null },
+    ]);
+    expect(body.worst.total).toBe(0);
+
+    const text = await (await call("GET", `/export?report=sla&${q}`)).text();
+    expect(text).not.toMatch(/NaN|Infinity/);
+    // dentro_pct vazio (null) na linha do resumo, não "0".
+    expect(text).toContain("avaliadas;dentro;fora;sem_meta;nao_chamadas;dentro_pct\r\n0;0;0;0;2;\r\n");
   });
 
   it("/sla: ticket com called_at e sem evento 'called' entra no SLA (source mixed)", async () => {

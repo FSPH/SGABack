@@ -392,7 +392,7 @@ describe("GET /agendas e /agendas/:slug", () => {
 
 describe("GET /agendas/:slug/disponibilidade", () => {
   it("devolve blocos com vagas restantes (com a capacidade do bloco, sem contagem de ocupação)", async () => {
-    prismaMock.captacaoAgendamento.findMany.mockResolvedValue([{ slotStart: new Date(SLOT), personKey: "x" }]);
+    prismaMock.captacaoAgendamento.findMany.mockResolvedValue([{ slotStart: new Date(SLOT), status: "AGENDADO", personKey: "x" }]);
     const res = await get("/agendas/doacao-sangue/disponibilidade?from=2026-11-03&to=2026-11-03");
     expect(res.status).toBe(200);
     const body = await res.json();
@@ -400,6 +400,18 @@ describe("GET /agendas/:slug/disponibilidade", () => {
     expect(body.days[0].slots[0]).toEqual({ start: "2026-11-03T11:00:00.000Z", end: "2026-11-03T11:30:00.000Z", time: "08:00", remaining: 2, capacity: 2 });
     expect(body.days[0].slots.find((s: any) => s.start === SLOT)).toEqual({ start: SLOT, end: "2026-11-03T12:30:00.000Z", time: "09:00", remaining: 1, capacity: 2 });
     expect(JSON.stringify(body)).not.toMatch(/booked|personKey/);
+  });
+
+  it("check-in antecipado (COMPARECEU) segue ocupando: o horário some da disponibilidade; a consulta inclui COMPARECEU", async () => {
+    prismaMock.captacaoAgendamento.findMany.mockResolvedValue([
+      { slotStart: new Date(SLOT), status: "AGENDADO", personKey: "a" },
+      { slotStart: new Date(SLOT), status: "COMPARECEU", personKey: "b" },
+    ]);
+    const body = await (await get("/agendas/doacao-sangue/disponibilidade?from=2026-11-03&to=2026-11-03")).json();
+    // Bloco de 2: 1 AGENDADO + 1 COMPARECEU => lotado (remaining 0), não volta a ser oferecido.
+    expect(body.days[0].slots.find((s: any) => s.start === SLOT)).toMatchObject({ remaining: 0, capacity: 2 });
+    const where = prismaMock.captacaoAgendamento.findMany.mock.calls.at(-1)[0].where;
+    expect(where.OR).toContainEqual({ status: { in: ["COMPARECEU"] } });
   });
 
   it("400 com fields para intervalo > 31 dias (público) ou datas inválidas", async () => {
@@ -519,7 +531,7 @@ describe("POST /agendas/:slug/agendamentos", () => {
   });
 
   it("falha na transação (ex.: lotou) não dispara envio", async () => {
-    prismaMock.captacaoAgendamento.findMany.mockResolvedValue([{ slotStart: new Date(SLOT), personKey: "a" }, { slotStart: new Date(SLOT), personKey: "b" }]);
+    prismaMock.captacaoAgendamento.findMany.mockResolvedValue([{ slotStart: new Date(SLOT), status: "AGENDADO", personKey: "a" }, { slotStart: new Date(SLOT), status: "AGENDADO", personKey: "b" }]);
     expect((await book()).status).toBe(409);
     expect(notifyEmailQueued).not.toHaveBeenCalled();
   });
@@ -587,8 +599,8 @@ describe("POST /agendas/:slug/agendamentos", () => {
 
   it("409 SLOT_FULL quando o bloco lotou", async () => {
     prismaMock.captacaoAgendamento.findMany.mockResolvedValue([
-      { slotStart: new Date(SLOT), personKey: "a" },
-      { slotStart: new Date(SLOT), personKey: "b" },
+      { slotStart: new Date(SLOT), status: "AGENDADO", personKey: "a" },
+      { slotStart: new Date(SLOT), status: "AGENDADO", personKey: "b" },
     ]);
     const res = await book();
     expect(res.status).toBe(409);
@@ -604,7 +616,7 @@ describe("POST /agendas/:slug/agendamentos", () => {
     const personKey = prismaMock.captacaoAgendamento.create.mock.calls[0][0].data.personKey;
     prismaMock.captacaoAgendamento.create.mockClear();
 
-    prismaMock.captacaoAgendamento.findMany.mockResolvedValue([{ slotStart: new Date(SLOT), personKey }]);
+    prismaMock.captacaoAgendamento.findMany.mockResolvedValue([{ slotStart: new Date(SLOT), status: "AGENDADO", personKey }]);
     prismaMock.captacaoAgendamento.findFirst.mockResolvedValue({
       id: 9,
       status: "AGENDADO",

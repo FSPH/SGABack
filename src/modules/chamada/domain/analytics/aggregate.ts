@@ -1,6 +1,6 @@
 import { KPI_BY_KEY, KPI_DEFINITIONS, type KpiPolarity, type KpiUnit } from "./kpiDefinitions.ts";
 import { bucketKey, bucketsBetween, localParts, type Granularity } from "./filters.ts";
-import { max, mean, median, p90, p95, rate, round, sanitizeDurations, MIN_PERCENTILE_SAMPLE } from "./stats.ts";
+import { max, mean, median, p90, p95, ratePct, round, sanitizeDurations, MIN_PERCENTILE_SAMPLE } from "./stats.ts";
 import {
   CLOSED_CATEGORIES, categorize, evaluateSla, isMultiStepExcluded, waitMinutes,
   type CohortRow, type StatusCategory, type TargetResolver,
@@ -52,8 +52,6 @@ function build(key: string, value: number | null, extra: { reason?: string; samp
     ...(extra.sampleSize !== undefined ? { sampleSize: extra.sampleSize } : {}),
   };
 }
-
-const pct = (v: number | null) => (v === null ? null : round(v * 100, 1));
 
 /** Calcula todos os KPIs do /kpis para um conjunto de linhas da coorte. */
 export function computeKpis(rows: CohortRow[], resolve: TargetResolver, now: Date): KpiComputation {
@@ -109,7 +107,7 @@ export function computeKpis(rows: CohortRow[], resolve: TargetResolver, now: Dat
   add("service_p90", p90(sv), { reason: shortSample(sv.length) ?? "Nenhum atendimento concluído com início registrado", sampleSize: sv.length });
 
   const addRate = (key: string, n: number, d: number, reason: string) => {
-    kpis.push(build(key, pct(rate(n, d)), { reason, sampleSize: d }));
+    kpis.push(build(key, ratePct(n, d), { reason, sampleSize: d }));
   };
   addRate("finish_rate_closed", counts.concluida, closed, noClosed);
   addRate("finish_rate_issued", counts.concluida, issued, "Nenhuma senha emitida no período");
@@ -117,7 +115,7 @@ export function computeKpis(rows: CohortRow[], resolve: TargetResolver, now: Dat
   addRate("absent_rate_closed", counts.nao_comparecimento, closed, noClosed);
   addRate("lost_rate_closed", counts.perdida, closed, noClosed);
 
-  kpis.push(build("sla_within_pct", pct(rate(within, sla.items.length)), {
+  kpis.push(build("sla_within_pct", ratePct(within, sla.items.length), {
     reason: "Nenhuma senha chamada com meta definida", sampleSize: sla.items.length,
   }));
   addCount("sla_within_count", within);
@@ -210,7 +208,7 @@ export function computeTimeseries(
       waitMedian: round(median(waits), 1),
       waitP90: round(p90(waits), 1),
       serviceAvg: round(mean(svc), 1),
-      slaWithinPct: pct(rate(sla.filter((i) => i.within).length, sla.length)),
+      slaWithinPct: ratePct(sla.filter((i) => i.within).length, sla.length),
     };
   });
 }

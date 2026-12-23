@@ -39,13 +39,16 @@ type Row = {
 
 const HOLDING = ["AGENDADO", "PENDENTE_CONFIRMACAO"];
 
-/** Avalia o `holdingWhere(now)` do model: AGENDADO ou pendente com prazo > now. */
+/**
+ * Avalia o OR de status do model (`activeWhere`/`occupyingWhere`): status exato ou lista (`in`), com o prazo do
+ * pendente (`confirmExpiresAt.gt`) quando presente.
+ */
 function matchesHolding(r: Row, where: any): boolean {
-  const pending = where.OR.find((o: any) => o.status === "PENDENTE_CONFIRMACAO");
-  return (
-    r.status === "AGENDADO" ||
-    (r.status === "PENDENTE_CONFIRMACAO" && r.confirmExpiresAt!.getTime() > pending.confirmExpiresAt.gt.getTime())
-  );
+  return where.OR.some((o: any) => {
+    const statusOk = typeof o.status === "string" ? r.status === o.status : (o.status?.in ?? []).includes(r.status);
+    const deadlineOk = !o.confirmExpiresAt || (r.confirmExpiresAt !== null && r.confirmExpiresAt.getTime() > o.confirmExpiresAt.gt.getTime());
+    return statusOk && deadlineOk;
+  });
 }
 
 function createFakeDb(agenda: ReturnType<typeof agendaRow>, seed: Partial<Row>[] = []) {
@@ -151,7 +154,7 @@ function createFakeDb(agenda: ReturnType<typeof agendaRow>, seed: Partial<Row>[]
           return rows
             .filter((r) => r.agendaId === where.agendaId && matchesHolding(r, where))
             .filter((r) => r.slotDate.getTime() >= where.slotDate.gte.getTime() && r.slotDate.getTime() <= where.slotDate.lte.getTime())
-            .map((r) => ({ slotStart: r.slotStart, personKey: r.personKey, ipHash: r.ipHash }));
+            .map((r) => ({ slotStart: r.slotStart, personKey: r.personKey, ipHash: r.ipHash, status: r.status }));
         },
         // Agendamento ativo da pessoa no dia (aviso de tentativa duplicada).
         findFirst: async ({ where }: any) => {
@@ -382,6 +385,55 @@ describe("double opt-in — pendente no prazo segura a vaga, expirado não", () 
     } finally {
       delete process.env.CAPTACAO_MAX_PER_IP_DAY;
     }
+  });
+});
+
+describe("check-in (COMPARECEU) ocupa a vaga; falta e cancelamento liberam", () => {
+  it("check-in antecipado do horário mantém a vaga ocupada: bloco de 1 com 1 COMPARECEU => SLOT_FULL", async () => {
+    const agenda = agendaRow({ slotCapacity: 1 });
+    fake = createFakeDb(agenda, [{ status: "COMPARECEU" }]);
+    expect(await book(agenda, "nova@example.com")).toBe("SLOT_FULL");
+    expect(fake.rows).toHaveLength(1);
+  });
+
+  it("concorrência com check-in no bloco: capacidade 2 com 1 COMPARECEU e 3 pedidos paralelos => exatamente 1 sucesso", async () => {
+    const agenda = agendaRow({ slotCapacity: 2 });
+    fake = createFakeDb(agenda, [{ status: "COMPARECEU" }]);
+    const results = await Promise.all(Array.from({ length: 3 }, (_, i) => book(agenda, `cc${i}@example.com`)));
+    expect(results.filter((r) => r === "ok")).toHaveLength(1);
+    expect(results.filter((r) => r === "SLOT_FULL")).toHaveLength(2);
+    expect(fake.rows).toHaveLength(2);
+    expect(fake.rows.filter((r) => r.status === "COMPARECEU")).toHaveLength(1);
+  });
+
+  it.each(["FALTOU", "CANCELADO"])("%s libera a vaga do bloco", async (status) => {
+    const agenda = agendaRow({ slotCapacity: 1 });
+    fake = createFakeDb(agenda, [{ status }]);
+    expect(await book(agenda, "nova@example.com")).toBe("ok");
+    expect(fake.rows).toHaveLength(2);
+  });
+
+  it("regressão: o teto por IP não conta COMPARECEU", async () => {
+    process.env.CAPTACAO_MAX_PER_IP_DAY = "2";
+    try {
+      const agenda = agendaRow({ slotCapacity: 50 });
+      const ipHash = hasher.ipHash("203.0.113.10");
+      fake = createFakeDb(agenda, [{ status: "COMPARECEU", ipHash }, { status: "COMPARECEU", ipHash }]);
+      expect(await book(agenda, "y1@example.com", SLOT, ipHash)).toBe("ok");
+      expect(await book(agenda, "y2@example.com", SLOT, ipHash)).toBe("ok");
+      expect(await book(agenda, "y3@example.com", SLOT, ipHash)).toBe("IP_DAILY_LIMIT");
+    } finally {
+      delete process.env.CAPTACAO_MAX_PER_IP_DAY;
+    }
+  });
+
+  it("regressão: COMPARECEU da mesma pessoa no dia não é duplicidade (novo pedido grava normalmente)", async () => {
+    const agenda = agendaRow({ slotCapacity: 5 });
+    const personKey = hasher.personKey({ email: "maria@example.com" });
+    fake = createFakeDb(agenda, [{ status: "COMPARECEU", personKey }]);
+    expect(await book(agenda, "maria@example.com", SLOT_2)).toBe("ok");
+    expect(fake.rows).toHaveLength(2);
+    expect(fake.outbox).toMatchObject([{ kind: "CONFIRMATION_REQUEST" }]);
   });
 });
 

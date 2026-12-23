@@ -174,7 +174,7 @@ describe("prova de consentimento e nome do doador", () => {
 describe("teto persistente por ipHash por agenda/dia (CAPTACAO_MAX_PER_IP_DAY)", () => {
   const sameIp = () => hasher.ipHash(ip);
   const others = (n: number, ipHash: string | null) =>
-    Array.from({ length: n }, (_, i) => ({ slotStart: new Date("2026-11-03T13:30:00Z"), personKey: `p${i}`, ipHash }));
+    Array.from({ length: n }, (_, i) => ({ slotStart: new Date("2026-11-03T13:30:00Z"), status: "AGENDADO", personKey: `p${i}`, ipHash }));
 
   it("padrão 5: 5 ativos do mesmo ipHash no dia => 429 IP_DAILY_LIMIT; de outra rede não conta", async () => {
     prismaMock.captacaoAgenda.findUnique.mockResolvedValue(agendaRow({ slotCapacity: 50 }));

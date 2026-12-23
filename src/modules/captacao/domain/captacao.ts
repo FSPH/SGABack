@@ -21,8 +21,18 @@ export const RULE_OPERATORS = ["EQ", "NEQ", "IN", "GT", "GTE", "LT", "LTE"] as c
  * (double opt-in) ou o prazo vencer (=> EXPIRADO, dados apagados). AGENDADO: confirmado.
  */
 export const APPOINTMENT_STATUSES = ["PENDENTE_CONFIRMACAO", "AGENDADO", "CANCELADO", "COMPARECEU", "FALTOU", "EXPIRADO"] as const;
-/** Status que ocupam vaga (o pendente só enquanto não vencer). */
-export const SLOT_HOLDING_STATUSES = ["AGENDADO", "PENDENTE_CONFIRMACAO"] as const;
+/**
+ * Status de agendamento ATIVO (o pendente só enquanto não vencer): base do teto por IP, da duplicidade pessoa/dia,
+ * do cancelamento em lote por IP e do período da campanha.
+ */
+export const ACTIVE_BOOKING_STATUSES = ["AGENDADO", "PENDENTE_CONFIRMACAO"] as const;
+/**
+ * Status que OCUPAM a vaga na grade (disponibilidade, preview, vitrine e POST): os ativos + COMPARECEU (check-in
+ * antecipado não devolve o horário). FALTOU, CANCELADO e EXPIRADO liberam.
+ */
+export const SLOT_OCCUPYING_STATUSES = [...ACTIVE_BOOKING_STATUSES, "COMPARECEU"] as const;
+
+export const isActiveBookingStatus = (status: string): boolean => (ACTIVE_BOOKING_STATUSES as readonly string[]).includes(status);
 /**
  * Campos do doador configuráveis por agenda. O nome é sempre obrigatório; o e-mail segue a política de e-mail da
  * agenda (donorEmailMode, shared/captacaoDelivery.ts), por isso não entra em requiredFields.
@@ -643,12 +653,15 @@ export const CAPTCHA_TOKEN_MAX = 2048;
 
 export const EmailSchema = z.string().trim().toLowerCase().max(254).email("E-mail inválido");
 
+/** Telefone do doador: aceita máscara (parênteses, espaço, hífen, +55), guarda só os dígitos (10 a 13: DDD + número, com ou sem DDI). */
+export const DonorPhoneSchema = z
+  .string()
+  .trim()
+  .transform(onlyDigits)
+  .refine((d) => d.length >= 10 && d.length <= 13, "Telefone inválido");
+
 const donorFieldSchemas = {
-  phone: z
-    .string()
-    .trim()
-    .transform(onlyDigits)
-    .refine((d) => d.length >= 10 && d.length <= 13, "Telefone inválido"),
+  phone: DonorPhoneSchema,
   cpf: z.string().trim().refine(isValidCpf, "CPF inválido").transform(onlyDigits),
   birthDate: DateKeySchema.refine((d) => {
     const year = Number(d.slice(0, 4));

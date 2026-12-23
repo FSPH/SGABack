@@ -35,6 +35,9 @@ export const STOCK_PARAMS_AUDIT_ACTIONS = ["UPDATE_STOCK_PARAMS"] as const;
 
 export const MENSAGEM_TEMPLATE_AUDIT_ACTIONS = ["UPDATE_MENSAGEM_TEMPLATE"] as const;
 
+/** Telefone corrigido do doador do Hemovida (migration 20261231000001_captacao_audit_telefone_doador): só o registro, nunca o número. */
+export const DONOR_PHONE_AUDIT_ACTIONS = ["UPDATE_DONOR_PHONE", "REMOVE_DONOR_PHONE"] as const;
+
 /** Mesmo conjunto do lookup captacao_audit_actions (prisma/migrations: 20261205000001_normalizacao_dominios + 20261206000001_captacao_tipos_acao + 20261207000001_captacao_metas_personalizadas + 20261208000001_captacao_convite_campanha + 20261209000001_captacao_lgpd_agregados). */
 export const AUDIT_ACTIONS = [
   "LIST_APPOINTMENTS",
@@ -72,6 +75,7 @@ export const AUDIT_ACTIONS = [
   ...STOCK_PARAMS_AUDIT_ACTIONS,
   ...CONVOCACAO_AUTO_AUDIT_ACTIONS,
   ...MENSAGEM_TEMPLATE_AUDIT_ACTIONS,
+  ...DONOR_PHONE_AUDIT_ACTIONS,
 ] as const;
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
 

@@ -10,7 +10,7 @@ import {
   evaluateSla, makeResolver, slaByService, slaByUnit, slaDistribution, slaEvolution, slaWorstItems, slaWorstItemsForScreen,
   type CohortRow, type TargetResolver,
 } from "../domain/analytics/sla.ts";
-import { rate } from "../domain/analytics/stats.ts";
+import { ratePct } from "../domain/analytics/stats.ts";
 import { toCsv, type CsvColumn } from "../domain/analytics/csv.ts";
 
 /** Orquestra filtros, metas, consultas e agregações; monta os payloads do contrato /api/analytics. */
@@ -223,14 +223,13 @@ export class AnalyticsService {
   /** Resumo do SLA: fonte única para o /sla e para o CSV (totais idênticos). */
   private static slaSummary(ev: ReturnType<typeof evaluateSla>) {
     const within = ev.items.filter((i) => i.within).length;
-    const pct = rate(within, ev.items.length);
     return {
       evaluated: ev.items.length,
       within,
       breached: ev.items.length - within,
       withoutTarget: ev.withoutTarget,
       notCalled: ev.notCalled,
-      withinPct: pct === null ? null : Math.round(pct * 1000) / 10,
+      withinPct: ratePct(within, ev.items.length),
       waitingBeyondTarget: ev.waitingBeyondTarget,
       excludedMultiStep: ev.excludedMultiStep,
     };
@@ -248,9 +247,7 @@ export class AnalyticsService {
       summary: this.slaSummary(ev),
       byService: slaByService(ev.items),
       byUnit: slaByUnit(ev.items),
-      evolution: slaEvolution(ev.items, this.evolutionGranularity(f), f.from, f.to, f.timezone).map((e) => ({
-        ...e, withinPct: e.withinPct === null ? null : Math.round(e.withinPct * 1000) / 10,
-      })),
+      evolution: slaEvolution(ev.items, this.evolutionGranularity(f), f.from, f.to, f.timezone),
       distribution: slaDistribution(ev.items),
       worst: { page, pageSize, total: worst.length, items: worst.slice(start, start + pageSize) },
     };
@@ -345,7 +342,7 @@ export class AnalyticsService {
       { header: "avaliadas", value: (r) => r.evaluated },
       { header: "dentro", value: (r) => r.within },
       { header: "fora", value: (r) => r.breached },
-      { header: "dentro_pct", value: (r) => (r.withinPct === null ? null : Math.round(r.withinPct * 1000) / 10) },
+      { header: "dentro_pct", value: (r) => r.withinPct },
     ];
     // Blocos seguidos no mesmo arquivo: BOM e preâmbulo só no 1º; os demais ganham linha de título "# bloco".
     const stripBom = (s: string) => s.replace(/^\uFEFF/, "");

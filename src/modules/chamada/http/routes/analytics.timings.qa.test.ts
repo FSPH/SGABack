@@ -146,6 +146,37 @@ describe("/sla/operators: diretório e ranking ponta a ponta", () => {
     expect(op.byRoom).toEqual([{ id: 30, name: "Triagem 2", count: 1 }]);
   });
 
+  it("byService/byRoom somam o total do operador; sala não registrada e sala removida têm rótulos distintos", async () => {
+    prismaMock.service.findMany.mockResolvedValue([{ id: 1, name: "Consulta" }]);
+    prismaMock.room.findMany.mockResolvedValue([{ id: 30, name: "Triagem 2" }]);
+    const done = (tk: number, roomId: number | null) => [
+      ev(tk * 10, tk, "created", 0, { serviceId: 1 }),
+      ev(tk * 10 + 1, tk, "called", 0, { operatorId: 7, serviceId: 1, roomId }),
+      ev(tk * 10 + 2, tk, "started", 1, { operatorId: 7, serviceId: 1, roomId }),
+      ev(tk * 10 + 3, tk, "finished", 6, { operatorId: 7, serviceId: 1, roomId }),
+    ];
+    prismaMock.$queryRaw.mockResolvedValue([
+      ...done(1, 30), ...done(2, 30), ...done(3, null), ...done(4, 99),
+      // iniciado e nunca encerrado: incompleto, não pode inflar o detalhe
+      ev(50, 5, "created", 0, { serviceId: 1 }), ev(51, 5, "called", 0, { operatorId: 7, serviceId: 1, roomId: 30 }),
+      ev(52, 5, "started", 1, { operatorId: 7, serviceId: 1, roomId: 30 }),
+    ]);
+    const body = await (await call(`/sla/operators?${q}`)).json();
+    const op = body.operators.find((o: any) => o.operatorId === 7);
+    const sum = (xs: Array<{ count: number }>) => xs.reduce((s, x) => s + x.count, 0);
+    expect(op.service.count).toBe(4);
+    expect(sum(op.byService)).toBe(op.service.count);
+    expect(sum(op.byRoom)).toBe(op.service.count);
+    expect(op.byRoom).toEqual([
+      { id: 30, name: "Triagem 2", count: 2 },
+      { id: 0, name: "Sala não registrada", count: 1 },
+      { id: 99, name: "Sala #99", count: 1 },
+    ]);
+    // A sentinela 0 não é consultada no catálogo de salas.
+    const roomIds = prismaMock.room.findMany.mock.calls.flatMap((c: any) => c[0]?.where?.id?.in ?? []);
+    expect(roomIds).not.toContain(0);
+  });
+
   it("ticket com atendimento aberto vira incompleteTickets e não entra no ranking", async () => {
     prismaMock.$queryRaw.mockResolvedValue([
       ...t(1, 7, 5),

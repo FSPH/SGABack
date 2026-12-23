@@ -100,6 +100,9 @@ export const identifyPanelParam: Identify = async (c) => {
   return id === null ? [] : [{ kind: "panel", id }];
 };
 
+/** GET /api/services no escopo público do totem: há ?totem_id= ou ?unit_id= na requisição. */
+export const isTotemServicesQuery = (c: Context) => c.req.query("totem_id") !== undefined || c.req.query("unit_id") !== undefined;
+
 /** GET /api/services com ?totem_id= e/ou ?unit_id= (tela pública do totem). Sem nenhum => [] (o chamador decide o fallback). */
 export const identifyServicesQuery: Identify = async (c) => [...refsOf("totem", c.req.query("totem_id")), ...refsOf("unit", c.req.query("unit_id"))];
 

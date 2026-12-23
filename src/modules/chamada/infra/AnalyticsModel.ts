@@ -101,13 +101,14 @@ export class AnalyticsModel {
 
     const raw = await this.run((tx) => tx.$queryRaw<any[]>(Prisma.sql`
       SELECT t.id, t.ticket_number AS "ticketNumber", t.service_id AS "serviceId", s.name AS "serviceName",
-             s.sla_minutes AS "serviceSlaMinutes", t.unit_id AS "unitId", t.is_priority AS "isPriority",
+             s.sla_minutes AS "serviceSlaMinutes", t.unit_id AS "unitId", u.name AS "unitName", t.is_priority AS "isPriority",
              t.status, t."createdAt" AS "createdAt", t.called_at AS "calledAt", t.started_at AS "startedAt",
              t.finished_at AS "finishedAt", t.workflow_id AS "workflowId", t.current_step AS "currentStep",
              t.customer_name AS "customerName",
              ${eventsSelect}
       FROM tickets t
       JOIN services s ON s.id = t.service_id AND s.empresa_operadora_id = ${empresaId}
+      LEFT JOIN units u ON u.id = t.unit_id AND u.empresa_operadora_id = ${empresaId}
       ${eventsJoin}
       WHERE t.empresa_operadora_id = ${empresaId}${andOf(conds)}
       ORDER BY t."createdAt" ASC, t.id ASC
@@ -129,6 +130,7 @@ export class AnalyticsModel {
       serviceName: String(r.serviceName),
       serviceSlaMinutes: r.serviceSlaMinutes === null || r.serviceSlaMinutes === undefined ? null : Number(r.serviceSlaMinutes),
       unitId: Number(r.unitId),
+      unitName: r.unitName === null || r.unitName === undefined ? null : String(r.unitName),
       isPriority: !!r.isPriority,
       status: String(r.status),
       createdAt: r.createdAt,

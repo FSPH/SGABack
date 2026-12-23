@@ -293,6 +293,31 @@ describe("POST /agendamentos/:id/cancelar-mesmo-ip (abuso)", () => {
     ]);
   });
 
+  it("corrida: alvo que virou COMPARECEU depois da seleção NÃO é cancelado (update condicional), sem 409 no lote nem auditoria", async () => {
+    prismaMock.captacaoAgendamento.findUnique.mockResolvedValueOnce({ ...listRow, ipHash: "i".repeat(64) });
+    prismaMock.captacaoAgendamento.findMany.mockResolvedValue([{ id: 5 }, { id: 6 }]);
+    // 5: AGENDADO -> CANCELADO. 6: check-in no meio; os dois updates condicionais (AGENDADO, pendente) não casam.
+    prismaMock.captacaoAgendamento.updateMany
+      .mockResolvedValueOnce({ count: 1 })
+      .mockResolvedValueOnce({ count: 0 })
+      .mockResolvedValueOnce({ count: 0 });
+    prismaMock.captacaoAgendamento.findUnique
+      .mockResolvedValueOnce({ ...listRow, id: 5, status: "CANCELADO" })
+      .mockResolvedValueOnce({ ...listRow, id: 6, status: "COMPARECEU" });
+    const res = await call("POST", "/agendamentos/5/cancelar-mesmo-ip");
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ cancelled: 1, ids: [5] });
+    // Toda escrita de cancelamento é condicionada a um status ativo: nunca um update que atinja COMPARECEU.
+    const updates = prismaMock.captacaoAgendamento.updateMany.mock.calls.map((c: any) => c[0]);
+    expect(updates.length).toBeGreaterThanOrEqual(3);
+    for (const u of updates.filter((x: any) => x.data?.status === "CANCELADO")) {
+      expect(["AGENDADO", "PENDENTE_CONFIRMACAO"]).toContain(u.where.status);
+    }
+    expect(updates.filter((x: any) => x.data?.status === "CANCELADO" && x.where.id === 6).map((u: any) => u.where.status).sort())
+      .toEqual(["AGENDADO", "PENDENTE_CONFIRMACAO"]);
+    expect(auditRows().map((r: any) => [r.action, r.agendamentoId])).toEqual([["BULK_CANCEL_BY_IP", 5]]);
+  });
+
   it("sem ipHash: nada a cancelar; inexistente 404", async () => {
     prismaMock.captacaoAgendamento.findUnique.mockResolvedValueOnce({ ...listRow, ipHash: null });
     expect(await (await call("POST", "/agendamentos/5/cancelar-mesmo-ip")).json()).toEqual({ cancelled: 0, ids: [] });

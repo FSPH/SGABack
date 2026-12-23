@@ -215,6 +215,14 @@ const GoalByBloodTypeSchema = z.record(z.enum(BLOOD_TYPES), z.number().int().min
 
 // ─── Entrada (create / update) ──────────────────────────────────────────────
 
+/** Siglas das 27 unidades federativas (26 estados + DF). */
+export const BRAZIL_UFS = [
+  "AC", "AL", "AP", "AM", "BA", "CE", "DF", "ES", "GO", "MA", "MT", "MS", "MG", "PA",
+  "PB", "PR", "PE", "PI", "RJ", "RN", "RS", "RO", "RR", "SC", "SP", "SE", "TO",
+] as const;
+
+const isBrazilUf = (v: string) => (BRAZIL_UFS as readonly string[]).includes(v);
+
 /** Endereço (campanha e parceiro): mesmos limites e validações, fonte única. */
 export const addressShape = {
   addressLine: optText(C.addressLine),
@@ -222,7 +230,7 @@ export const addressShape = {
   addressComplement: optText(C.addressComplement),
   district: optText(C.district),
   city: optText(C.city),
-  state: opt(z.string().trim().toUpperCase().regex(/^[A-Z]{2}$/, "Use a sigla da UF (2 letras)")),
+  state: opt(z.string().trim().toUpperCase().refine(isBrazilUf, "UF inválida")),
   zip: opt(
     z
       .string()
@@ -408,6 +416,10 @@ export type CampaignDto = {
   bookingClosesAt: string | null;
   unitId: number;
   serviceId: number;
+  /** Nome atual da unidade ("Unidade removida" se não existe mais). */
+  unitName: string;
+  /** Nome atual do serviço ("Serviço removido" se não existe mais). */
+  serviceName: string;
   locationType: CampaignLocationType;
   addressLine: string | null;
   addressNumber: string | null;
