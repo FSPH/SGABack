@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import type { MensagemRecebida } from "../../../platform/whatsapp/inbound.ts";
-import { textoResposta } from "../domain/convocacaoRespostaTexto.ts";
+import { SUFIXO_RESPOSTA_NAO_FIXO, textoResposta } from "../domain/convocacaoRespostaTexto.ts";
 import { conversaFake as conversa, criarCenarioResposta, fakeHasher as hasher, TEL_DOADOR as TEL } from "../../../test/convocacaoRespostaFakes.ts";
 import { ContatoHmacNaoConfiguradoError, type LinkEmitido } from "./convocacaoConversaPorts.ts";
 import { createProcessarRespostaDoador, JANELA_PARAR_SEM_CONVERSA_DIAS } from "./convocacaoResposta.ts";
@@ -36,14 +36,24 @@ const msg = (texto: string, over: Partial<MensagemRecebida> = {}): MensagemReceb
 
 let cen: ReturnType<typeof criarCenario>;
 let processar: ReturnType<typeof createProcessarRespostaDoador>;
+/** Textos personalizados devolvidos pela porta RespostaTemplateReader e as leituras feitas (tipo, empresa). */
+let templateSim: string | null;
+let templateNao: string | null;
+let templatesLidos: Array<["SIM" | "NAO", number]>;
 
 beforeEach(() => {
   cen = criarCenario();
+  templateSim = null;
+  templateNao = null;
+  templatesLidos = [];
   processar = createProcessarRespostaDoador({
     uow: cen.uow,
     hasher,
     clock: { now: () => AGORA },
-    templates: { respostaSimComLink: async () => null },
+    templates: {
+      respostaSimComLink: async (id) => (templatesLidos.push(["SIM", id]), templateSim),
+      respostaNao: async (id) => (templatesLidos.push(["NAO", id]), templateNao),
+    },
     link: {
       disponibilidade: async (c) => (cen.s.disponibilidade.push(c.agendaId), cen.s.agendaDisponivel),
       emitir: async (c) => (cen.s.links.push(c.id), cen.s.linkEmitido),
@@ -110,6 +120,74 @@ describe("processarRespostaDoador", () => {
     expect(cen.s.salvos[0]).toMatchObject({ conversa: { estado: "RECUSADA", permanencia: "PENDENTE" }, respondidaEm: AGORA, encerradaEm: null });
     expect(cen.s.envios.map((e) => e.tipo)).toEqual(["RESPOSTA_NAO"]);
     expect(cen.s.linksRevogados).toEqual([]); // sem bloqueio, nada é revogado
+  });
+
+  it("NAO com preâmbulo personalizado da empresa: a RESPOSTA_NAO é o preâmbulo da empresa da conversa + a pergunta fixa (só esse template é lido)", async () => {
+    templateNao = "Sem problema, a gente entende!";
+    cen.s.conversas.push(conversa());
+    expect(await processar(msg("não"))).toBe("PROCESSADO");
+    expect(cen.s.envios.map((e) => [e.tipo, e.texto])).toEqual([["RESPOSTA_NAO", `${templateNao}\n${SUFIXO_RESPOSTA_NAO_FIXO}`]]);
+    expect(templatesLidos).toEqual([["NAO", 2]]);
+  });
+
+  it("NAO concorrente de duas empresas com preâmbulos diferentes: cada envio leva o preâmbulo da empresa DA SUA conversa + a pergunta fixa (sem vazamento)", async () => {
+    const TEL_B = "557988887777";
+    const textos = new Map<number, string | null>([
+      [2, "Empresa 2: tudo bem!"],
+      [3, "Empresa 3: sem problema."],
+      [4, null], // empresa sem texto próprio => padrão, nunca o de outra empresa
+    ]);
+    const lidos: number[] = [];
+    // a leitura da empresa 2 resolve DEPOIS da 3: a ordem de chegada não pode trocar os textos
+    const atraso = (id: number) => new Promise((r) => setTimeout(r, id === 2 ? 15 : 0));
+    const p = createProcessarRespostaDoador({
+      uow: cen.uow,
+      hasher,
+      clock: { now: () => AGORA },
+      templates: {
+        respostaSimComLink: async () => "nunca usado {link}",
+        respostaNao: async (id) => (lidos.push(id), await atraso(id), textos.get(id) ?? null),
+      },
+      link: { disponibilidade: async () => false, emitir: async () => null, vitrine: async () => null },
+    });
+    const TEL_C = "557977776666";
+    cen.s.conversas.push(
+      conversa({ id: 10, empresaOperadoraId: 2 }),
+      conversa({ id: 20, empresaOperadoraId: 3, telefoneChave: `k:${TEL_B}` }),
+      conversa({ id: 30, empresaOperadoraId: 4, telefoneChave: `k:${TEL_C}` }),
+    );
+    const r = await Promise.all([
+      p(msg("não", { idMensagem: "A", telefone: TEL })),
+      p(msg("não", { idMensagem: "B", telefone: TEL_B })),
+      p(msg("não", { idMensagem: "C", telefone: TEL_C })),
+    ]);
+    expect(r).toEqual(["PROCESSADO", "PROCESSADO", "PROCESSADO"]);
+    expect([...lidos].sort()).toEqual([2, 3, 4]);
+    const porConversa = Object.fromEntries(cen.s.envios.map((e) => [e.conversaId, [e.empresaOperadoraId, e.tipo, e.texto]]));
+    expect(porConversa).toEqual({
+      10: [2, "RESPOSTA_NAO", `Empresa 2: tudo bem!\n${SUFIXO_RESPOSTA_NAO_FIXO}`],
+      20: [3, "RESPOSTA_NAO", `Empresa 3: sem problema.\n${SUFIXO_RESPOSTA_NAO_FIXO}`],
+      30: [4, "RESPOSTA_NAO", textoResposta("RESPOSTA_NAO")],
+    });
+  });
+
+  it("NAO sem texto personalizado: RESPOSTA_NAO com o texto padrão", async () => {
+    cen.s.conversas.push(conversa());
+    await processar(msg("não"));
+    expect(cen.s.envios.map((e) => e.texto)).toEqual([textoResposta("RESPOSTA_NAO")]);
+  });
+
+  it("SIM com link usa o template SIM da empresa; respostas fixas (REFORMULE) não leem template nenhum", async () => {
+    templateSim = "Oba! Agende: {link}";
+    templateNao = "não deve aparecer SIM NÃO";
+    cen.s.conversas.push(conversa());
+    await processar(msg("sim"));
+    expect(cen.s.envios.map((e) => e.texto)).toEqual([`Oba! Agende: ${LINK.url}`]);
+    expect(templatesLidos).toEqual([["SIM", 2]]);
+    templatesLidos = [];
+    cen.s.conversas.push(conversa({ id: 11 }));
+    await processar(msg("talvez", { idMensagem: "id-outro" }));
+    expect(templatesLidos).toEqual([]);
   });
 
   it("NAO na pergunta de permanência: bloqueio RECUSA, cancela pendentes (todas as chaves) e confirma; respondidaEm original mantida", async () => {
@@ -219,7 +297,7 @@ describe("processarRespostaDoador", () => {
       uow: cen.uow,
       hasher: { configurado: () => false, calcularChave: () => { throw new ContatoHmacNaoConfiguradoError(); }, chavesBusca: () => [] },
       clock: { now: () => AGORA },
-      templates: { respostaSimComLink: async () => null },
+      templates: { respostaSimComLink: async () => null, respostaNao: async () => null },
       link: { disponibilidade: async () => false, emitir: async () => null, vitrine: async () => null },
     });
     await expect(p(msg("sim"))).rejects.toBeInstanceOf(ContatoHmacNaoConfiguradoError);
@@ -235,7 +313,7 @@ describe("processarRespostaDoador", () => {
       },
       hasher,
       clock: { now: () => AGORA },
-      templates: { respostaSimComLink: async () => null },
+      templates: { respostaSimComLink: async () => null, respostaNao: async () => null },
       link: { disponibilidade: async () => true, emitir: async () => null, vitrine: async () => null },
     });
     await expect(p(msg("não"))).rejects.toThrow("db fora");
