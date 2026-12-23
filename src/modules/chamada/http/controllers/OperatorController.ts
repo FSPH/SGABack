@@ -961,8 +961,10 @@ export class OperatorController {
 
   static async cancelTicket(c: Context) {
     const id = Number(c.req.param("id"));
-    const { notes: rawNotes, cancel_reason_id, operator_name } = await c.req.json().catch(() => ({}));
+    const { notes: rawNotes, cancel_reason_id, operator_name, observation: rawObservation } = await c.req.json().catch(() => ({}));
     const notes = cleanNotes(rawNotes);
+    // Observação livre do operador (campo "Nova observação"), separada do motivo: nada se perde ao finalizar.
+    const observation = cleanNotes(rawObservation)?.trim() || undefined;
 
     const operatorId = getOperatorId(c);
 
@@ -1000,8 +1002,9 @@ export class OperatorController {
 
     const operatorLabel = resolveOperatorName(c, operator_name) || await getOperatorName(Number(operatorId));
     const cancelEntry = buildNoteEntry(operatorLabel, `[CANCELADO]: ${cancelLabel}`);
+    const entries = observation ? [buildNoteEntry(operatorLabel, observation), cancelEntry] : [cancelEntry];
     const previousNotes = ticket.notes || "";
-    const newNotes = previousNotes ? `${previousNotes}\n\n${cancelEntry}` : cancelEntry;
+    const newNotes = [previousNotes, ...entries].filter(Boolean).join("\n\n");
 
     // grava finishedAt para que apareça no histórico
     const updated = await TicketModel.updateStatusIf(id, ACTIVE_FROM, "cancelled", { finishedAt: new Date(), notes: newNotes }, { roomId: ticket.roomId });
