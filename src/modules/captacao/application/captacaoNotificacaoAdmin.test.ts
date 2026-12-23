@@ -11,6 +11,8 @@ const m = vi.hoisted(() => ({
   outbox: { history: vi.fn(), requeueFailed: vi.fn(), findStatus: vi.fn() },
   audit: vi.fn(),
   aoLigar: vi.fn(),
+  estoque: vi.fn(),
+  vitrine: vi.fn(),
 }));
 vi.mock("./notificacaoAoLigar.ts", () => ({ avisarCriticosAoLigar: m.aoLigar }));
 vi.mock("../infra/CaptacaoNotificacaoInterna.ts", () => ({
@@ -18,6 +20,9 @@ vi.mock("../infra/CaptacaoNotificacaoInterna.ts", () => ({
   CaptacaoNotificacaoDestinatarioModel: m.dest,
   CaptacaoNotificacaoOutboxModel: m.outbox,
 }));
+vi.mock("../infra/hemovida/estoqueQuery.ts", () => ({ queryEstoque: m.estoque }));
+vi.mock("../infra/hemovida/linkAgendamentoReal.ts", () => ({ linkAgendamentoReal: { vitrine: m.vitrine } }));
+vi.mock("../../../platform/tenant/tenantContext.ts", async (original) => ({ ...(await original<object>()), currentEmpresaId: () => 1 }));
 vi.mock("./captacaoAudit.ts", () => ({ audit: m.audit }));
 
 const svc = await import("./captacaoNotificacaoAdmin.ts");
@@ -25,6 +30,7 @@ const { setTransport } = await import("../../../platform/mail/mailer.ts");
 
 const actor = { userId: 7, now: new Date("2026-12-17T12:00:00Z") };
 const stored = { ...NOTIFICACAO_CONFIG_DEFAULTS, updatedAt: "2026-12-01T00:00:00.000Z" };
+const estoqueRow = (grupoabo: string, fatorrh: string, situacao: string) => ({ grupoabo, fatorrh, estoque: 4, minimo: 10, ideal: 30, situacao, updated: null });
 
 beforeEach(() => {
   vi.resetAllMocks();
@@ -32,6 +38,8 @@ beforeEach(() => {
   m.dest.addMany.mockImplementation(async (rs: unknown[]) => rs.length);
   m.dest.nomeDe.mockResolvedValue(null);
   m.dest.existing.mockResolvedValue(new Set());
+  m.estoque.mockResolvedValue([estoqueRow("B", "n", "CRITICO"), estoqueRow("A", "p", "IDEAL")]);
+  m.vitrine.mockResolvedValue("https://sga.example/#/agendar?empresa=padrao");
   vi.spyOn(console, "warn").mockImplementation(() => {});
 });
 afterEach(() => {
@@ -117,11 +125,34 @@ describe("sendTest", () => {
     setTransport(null);
     await expect(svc.sendTest({ email: "a@x.com" }, actor)).rejects.toMatchObject({ status: 503, code: "MAILER_DISABLED" });
   });
-  it("envia o template com dados fictícios, marcado [TESTE]", async () => {
+  it("envia com o estoque REAL lido na hora (nada fictício), marcado [TESTE], com as imagens embutidas", async () => {
     const send = vi.fn(async () => {});
     setTransport({ send });
     expect(await svc.sendTest({ email: "A@x.com" }, actor)).toEqual({ sent: true });
-    expect(send).toHaveBeenCalledWith(expect.objectContaining({ to: "a@x.com", subject: expect.stringMatching(/^\[TESTE\] Alerta: estoque de sangue O-/) }));
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({ to: "a@x.com", subject: "[TESTE] Alerta: estoque de sangue B- em nível Crítico" }));
+    expect(m.estoque).toHaveBeenCalledWith(1, true);
+    const msg = (send.mock.calls as unknown as Array<[{ text: string; html: string; attachments: unknown[] }]>)[0]![0];
+    expect(msg.text).toContain("B-: Crítico");
+    expect(msg.text).toContain("A+: Adequado");
+    expect(msg.text).toContain("O-: Sem dados");
+    expect(msg.html).toContain("https://sga.example/#/agendar?empresa=padrao");
+    expect(msg.attachments.length).toBeGreaterThan(0);
+  });
+  it("nenhum tipo crítico agora: envia mesmo assim, sem alerta no assunto", async () => {
+    m.estoque.mockResolvedValue([estoqueRow("A", "p", "IDEAL")]);
+    const send = vi.fn(async () => {});
+    setTransport({ send });
+    await svc.sendTest({ email: "a@x.com" }, actor);
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({ subject: "[TESTE] Estoque de sangue do HEMOSE" }));
+  });
+  it("estoque fora do ar ou vazio => 503 e nada é enviado", async () => {
+    const send = vi.fn(async () => {});
+    setTransport({ send });
+    m.estoque.mockRejectedValueOnce(new Error("sqlserver fora"));
+    await expect(svc.sendTest({ email: "a@x.com" }, actor)).rejects.toMatchObject({ status: 503, code: "ESTOQUE_INDISPONIVEL" });
+    m.estoque.mockResolvedValueOnce([]);
+    await expect(svc.sendTest({ email: "a@x.com" }, actor)).rejects.toMatchObject({ status: 503, code: "ESTOQUE_INDISPONIVEL" });
+    expect(send).not.toHaveBeenCalled();
   });
   it("o e-mail de teste abre com o nome cadastrado do endereço", async () => {
     m.dest.nomeDe.mockResolvedValue("Ana Souza");
@@ -129,7 +160,7 @@ describe("sendTest", () => {
     setTransport({ send });
     await svc.sendTest({ email: "A@x.com" }, actor);
     expect(m.dest.nomeDe).toHaveBeenCalledWith("a@x.com");
-    expect(send).toHaveBeenCalledWith(expect.objectContaining({ text: expect.stringMatching(/^Olá, Ana Souza!\n\n/) }));
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({ text: expect.stringContaining("Olá, Ana Souza!") }));
   });
   it("endereço inválido => 400; falha do SMTP => 502 só com código", async () => {
     setTransport({ send: vi.fn(async () => { throw Object.assign(new Error("segredo@x.com"), { code: "EAUTH" }); }) });

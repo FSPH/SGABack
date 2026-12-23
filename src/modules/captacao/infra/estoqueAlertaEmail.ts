@@ -7,17 +7,20 @@
  */
 import type { EstoqueAlertaNotifier } from "../application/estoqueAlertaPorts.ts";
 import type { EstoqueCriticoEvent } from "../domain/estoqueAlerta.ts";
+import type { PainelEstoque } from "../domain/estoquePainel.ts";
 import { maskEmail } from "../domain/notificacaoInterna.ts";
 import { safeErrorCode } from "../../../platform/http/logRedact.ts";
 import { isMailerEnabled } from "../../../platform/mail/mailer.ts";
-import { forEachEmpresa } from "../../../platform/tenant/tenantContext.ts";
+import { currentEmpresaId, forEachEmpresa } from "../../../platform/tenant/tenantContext.ts";
 import {
   CaptacaoNotificacaoConfigModel,
   CaptacaoNotificacaoDestinatarioModel,
   CaptacaoNotificacaoOutboxModel,
   type NewNotificacao,
 } from "./CaptacaoNotificacaoInterna.ts";
-import { renderEventos } from "./notificacaoInternaTemplate.ts";
+import { renderEstoqueEmail } from "./estoqueEmailTemplate.ts";
+import { linkAgendamentoReal } from "./hemovida/linkAgendamentoReal.ts";
+import { renderAssunto } from "./notificacaoInternaTemplate.ts";
 
 /** Executa `fn` uma vez por empresa ativa; erros por empresa vão para `onError` (mesma assinatura de forEachEmpresa). */
 export type PorEmpresa = (fn: () => Promise<void>, onError: (empresaId: number, err: unknown) => void) => Promise<void>;
@@ -32,18 +35,21 @@ export class EnfileirarAvisoError extends Error {
 }
 
 /**
- * Enfileira os avisos da EMPRESA DO CONTEXTO: UM e-mail por destinatário com TODOS os tipos do lote (e não um por tipo).
- * Devolve quantas linhas entraram na fila.
+ * Enfileira os avisos da EMPRESA DO CONTEXTO: UM e-mail por destinatário, com os tipos do lote no assunto e o painel dos 8 tipos no
+ * corpo. Devolve quantas linhas entraram na fila.
  */
-export async function enfileirarParaEmpresa(eventos: EstoqueCriticoEvent[]): Promise<number> {
+export async function enfileirarParaEmpresa(eventos: EstoqueCriticoEvent[], painel: PainelEstoque): Promise<number> {
   if (eventos.length === 0) return 0;
   const config = await CaptacaoNotificacaoConfigModel.find();
   if (!config?.enabled) return 0;
   const recipients = await CaptacaoNotificacaoDestinatarioModel.activeRecipients();
   if (recipients.length === 0) return 0;
-  // Um e-mail por destinatário; o conteúdo é montado por pessoa só por causa da saudação com o nome.
+  const linkAgendamento = await linkAgendamentoReal.vitrine(currentEmpresaId());
+  if (!linkAgendamento) console.warn("[estoqueAlertaEmail] sem link de agendamento (CAPTACAO_PUBLIC_BASE_URL): e-mail segue sem o botão");
+  // O conteúdo é montado por pessoa só por causa do nome.
   const items: NewNotificacao[] = recipients.map(({ email, nome }) => {
-    const content = renderEventos(config, eventos, config.timezone, nome);
+    const subject = renderAssunto(config.subject, eventos, config.timezone, nome);
+    const content = renderEstoqueEmail({ subject, nome, painel, timeZone: config.timezone, linkAgendamento });
     return { kind: "ESTOQUE_CRITICO", toEmail: email, toMasked: maskEmail(email), subject: content.subject, text: content.text, html: content.html };
   });
   return (await CaptacaoNotificacaoOutboxModel.enqueueMany(items)).count;
@@ -52,7 +58,7 @@ export async function enfileirarParaEmpresa(eventos: EstoqueCriticoEvent[]): Pro
 export class EmailEstoqueNotifier implements EstoqueAlertaNotifier {
   constructor(private readonly porEmpresa: PorEmpresa = porEmpresaJobs, private readonly mailerAtivo: () => boolean = isMailerEnabled) {}
 
-  async notificar(eventos: EstoqueCriticoEvent[]): Promise<void> {
+  async notificar(eventos: EstoqueCriticoEvent[], painel: PainelEstoque): Promise<void> {
     // Normalização não gera e-mail (o aviso interno é só de estoque crítico/emergência).
     const criticos = eventos.filter((e) => e.evento !== "estoque.normalizado");
     if (criticos.length === 0) return;
@@ -61,7 +67,7 @@ export class EmailEstoqueNotifier implements EstoqueAlertaNotifier {
     let falhas = 0;
     await this.porEmpresa(
       async () => {
-        await enfileirarParaEmpresa(criticos);
+        await enfileirarParaEmpresa(criticos, painel);
       },
       (empresaId, err) => {
         falhas++;

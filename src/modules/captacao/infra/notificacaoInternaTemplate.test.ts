@@ -1,54 +1,35 @@
 import { describe, it, expect } from "vitest";
-import { renderEventos, renderNotificacao, sampleEvent, valuesOf } from "./notificacaoInternaTemplate.ts";
+import { renderAssunto, sampleEvent, valuesOf } from "./notificacaoInternaTemplate.ts";
 import { NOTIFICACAO_CONFIG_DEFAULTS } from "../domain/notificacaoInterna.ts";
 
 const NOW = new Date("2026-12-17T15:30:00Z");
-const values = valuesOf(sampleEvent(NOW), "America/Maceio");
+const TZ = "America/Maceio";
+const ASSUNTO = NOTIFICACAO_CONFIG_DEFAULTS.subject;
+const ev = (tipoSanguineo: string, situacao: "CRITICO" | "EMERGENCIA" = "CRITICO") => ({ ...sampleEvent(NOW), tipoSanguineo, situacao });
 
-describe("renderNotificacao", () => {
-  it("preenche as variáveis no assunto, no texto e no html", () => {
-    const c = renderNotificacao(NOTIFICACAO_CONFIG_DEFAULTS, values);
-    expect(c.subject).toBe("Alerta: estoque de sangue O- em nível Crítico");
-    expect(c.text).toContain("Quantidade atual: 3");
-    expect(c.text).toContain("Mínimo: 10");
-    expect(c.html).toContain("Quantidade atual: 3<br>Mínimo: 10");
-    expect(values.detectadoEm).toMatch(/17\/12\/2026|17\/12\/26/);
-  });
-  it("escapa HTML do template e dos valores (corpo é texto puro)", () => {
-    const c = renderNotificacao({ subject: "x", body: "<script>alert(1)</script> {{tipoSanguineo}}" }, { ...values, tipoSanguineo: '"><img src=x onerror=1>' });
-    expect(c.html).not.toContain("<script>");
-    expect(c.html).not.toContain("<img");
-    expect(c.html).toContain("&lt;script&gt;");
-    expect(c.html).toContain("&quot;&gt;&lt;img");
-    expect(c.text).toContain("<script>"); // text/plain não precisa de escape
-  });
-  it("assunto sem CR/LF mesmo que o valor tenha", () => {
-    const c = renderNotificacao({ subject: "Tipo {{tipoSanguineo}}", body: "corpo" }, { ...values, tipoSanguineo: "A+\r\nBcc: x@y.z" });
-    expect(c.subject).not.toMatch(/[\r\n]/);
-  });
-  it("minimo/ideal nulos viram '-'", () => {
-    const v = valuesOf({ ...sampleEvent(NOW), minimo: null, ideal: null }, "America/Maceio");
+describe("valuesOf", () => {
+  it("formata a data no fuso e usa '-' para mínimo/ideal nulos", () => {
+    const v = valuesOf({ ...sampleEvent(NOW), minimo: null, ideal: null }, TZ);
     expect([v.minimo, v.ideal]).toEqual(["-", "-"]);
+    expect(v.detectadoEm).toMatch(/17\/12\/(20)?26,? 12:30/);
   });
 });
 
-describe("renderEventos (vários tipos em um só e-mail)", () => {
-  const ev = (tipoSanguineo: string, situacao: "CRITICO" | "EMERGENCIA", quantidade: number) => ({ ...sampleEvent(NOW), tipoSanguineo, situacao, quantidade });
-  it("com um evento é igual a renderNotificacao", () => {
-    expect(renderEventos(NOTIFICACAO_CONFIG_DEFAULTS, [sampleEvent(NOW)], "America/Maceio")).toEqual(renderNotificacao(NOTIFICACAO_CONFIG_DEFAULTS, values));
+describe("renderAssunto", () => {
+  it("um tipo", () => {
+    expect(renderAssunto(ASSUNTO, [ev("O-")], TZ)).toBe("Alerta: estoque de sangue O- em nível Crítico");
   });
-  it("repete o corpo por tipo (pior primeiro) e lista tipos e situações no assunto", () => {
-    const c = renderEventos(NOTIFICACAO_CONFIG_DEFAULTS, [ev("O-", "CRITICO", 8), ev("B-", "EMERGENCIA", 4), ev("A-", "CRITICO", 9)], "America/Maceio");
-    expect(c.subject).toBe("Alerta: estoque de sangue B-, A-, O- em nível Emergência / Crítico");
-    const ordem = ["tipo B-", "tipo A-", "tipo O-"].map((t) => c.text.indexOf(t));
-    expect(ordem.every((i) => i >= 0)).toBe(true);
-    expect([...ordem].sort((a, b) => a - b)).toEqual(ordem);
-    expect(c.text).toContain("Quantidade atual: 4");
-    expect(c.text.match(/-{10,}/g)).toHaveLength(2);
-    expect(c.html).toContain("tipo O-");
+  it("vários tipos: do mais grave ao menos grave, situações sem repetir", () => {
+    expect(renderAssunto(ASSUNTO, [ev("O-"), ev("B-", "EMERGENCIA"), ev("A-")], TZ)).toBe("Alerta: estoque de sangue B-, A-, O- em nível Emergência / Crítico");
+    expect(renderAssunto(ASSUNTO, [ev("O-"), ev("B-")], TZ)).toBe("Alerta: estoque de sangue B-, O- em nível Crítico");
   });
-  it("mesma situação nos vários tipos => uma só no assunto; sem eventos => erro", () => {
-    expect(renderEventos(NOTIFICACAO_CONFIG_DEFAULTS, [ev("O-", "CRITICO", 8), ev("B-", "CRITICO", 4)], "America/Maceio").subject).toBe("Alerta: estoque de sangue B-, O- em nível Crítico");
-    expect(() => renderEventos(NOTIFICACAO_CONFIG_DEFAULTS, [], "America/Maceio")).toThrow();
+  it("sem CR/LF mesmo que o valor tenha", () => {
+    expect(renderAssunto("Tipo {{tipoSanguineo}}", [ev("A+\r\nBcc: x@y.z")], TZ)).not.toMatch(/[\r\n]/);
+  });
+  it("{{nome}} usa os dois primeiros nomes", () => {
+    expect(renderAssunto("{{nome}}, doe {{tipoSanguineo}}", [ev("O-")], TZ, "Ana Souza Lima")).toBe("Ana Souza, doe O-");
+  });
+  it("nenhum tipo crítico (e-mail de teste): assunto neutro, sem afirmar alerta", () => {
+    expect(renderAssunto(ASSUNTO, [], TZ)).toBe("Estoque de sangue do HEMOSE");
   });
 });

@@ -8,6 +8,7 @@ import { agregarPorTipo, parseSituacao, severidade } from "../domain/estoque.ts"
 import type { SituacaoEstoque } from "../domain/estoque.ts";
 import { decidirNotificacao, eventoDe } from "../domain/estoqueAlerta.ts";
 import type { EstoqueCriticoEvent } from "../domain/estoqueAlerta.ts";
+import { montarPainel } from "../domain/estoquePainel.ts";
 import type { AlertaEstadoStore, Clock, EstoqueAlertaNotifier, EstoqueReader } from "./estoqueAlertaPorts.ts";
 
 export type VerificarEstoqueDeps = {
@@ -46,7 +47,8 @@ export function createVerificarEstoque(deps: VerificarEstoqueDeps): () => Promis
     const notificar: EstoqueCriticoEvent[] = [];
     const melhorou: Array<{ tipo: string; situacao: SituacaoEstoque; notificadoEm: Date }> = [];
     const resolver: EstoqueCriticoEvent[] = [];
-    for (const item of agregarPorTipo(rows)) {
+    const itens = agregarPorTipo(rows);
+    for (const item of itens) {
       const situacao = parseSituacao(item.situacao);
       const anterior = deps.store.get(item.tipoSanguineo);
       const decisao = decidirNotificacao(situacao, anterior, agora, deps.repetirMs, deps.nivelMinimo);
@@ -74,12 +76,13 @@ export function createVerificarEstoque(deps: VerificarEstoqueDeps): () => Promis
     const eventos = [...notificar, ...resolver];
     if (eventos.length === 0) return VAZIO;
 
+    const painel = montarPainel(itens, agora);
     // Destino que já aceitou estes eventos numa rodada que falhou em outro destino não recebe de novo (evita e-mail/WhatsApp duplicados a cada rodada).
     const resultados = await Promise.allSettled(
       deps.notifiers.map((n) => {
         const aceitos = entregues.get(n);
         const pendentes = aceitos ? eventos.filter((e) => !aceitos.has(chaveEvento(e))) : eventos;
-        return pendentes.length === 0 ? Promise.resolve() : n.notificar(pendentes);
+        return pendentes.length === 0 ? Promise.resolve() : n.notificar(pendentes, painel);
       }),
     );
     const falhas = resultados.filter((r): r is PromiseRejectedResult => r.status === "rejected");

@@ -51,6 +51,11 @@ describe("createVerificarEstoque", () => {
       expect.objectContaining({ tipoSanguineo: "O-", situacao: "EMERGENCIA", situacaoAnterior: null, quantidade: 3, minimo: 5, ideal: 10, evento: "estoque.emergencia" }),
     ]);
     expect(t.store.get("O-")?.situacao).toBe("EMERGENCIA");
+    // O painel vai junto, da mesma leitura: inclui os tipos que não dispararam alerta.
+    const painel = vi.mocked(t.notifier.notificar).mock.calls[0]![1];
+    expect(painel.lidoEm).toEqual(new Date("2026-12-17T12:00:00Z"));
+    expect(painel.itens).toHaveLength(8);
+    expect(painel.itens).toEqual(expect.arrayContaining([{ tipo: "O-", nivel: "EMERGENCIA" }, { tipo: "A+", nivel: "ADEQUADO" }, { tipo: "B+", nivel: "SEM_DADOS" }]));
 
     t.avancar(H);
     expect(await t.verificar()).toEqual({ notificados: 0, resolvidos: 0, erros: 0 });

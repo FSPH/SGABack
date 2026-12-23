@@ -9,8 +9,9 @@
 import { safeErrorCode } from "../../../platform/http/logRedact.ts";
 import { isMailerEnabled } from "../../../platform/mail/mailer.ts";
 import { isWhatsAppEnabled } from "../../../platform/whatsapp/whatsapp.ts";
-import { agregarPorTipo, parseSituacao, type EstoqueSanguineoRow, type SituacaoEstoque } from "../domain/estoque.ts";
-import { detectarCriticos, eventoDe, type EstoqueCriticoEvent } from "../domain/estoqueAlerta.ts";
+import { agregarPorTipo, type EstoqueSanguineoRow, type SituacaoEstoque } from "../domain/estoque.ts";
+import { eventosCriticos, type EstoqueCriticoEvent } from "../domain/estoqueAlerta.ts";
+import { montarPainel, type PainelEstoque } from "../domain/estoquePainel.ts";
 import { CaptacaoNotificacaoOutboxModel } from "../infra/CaptacaoNotificacaoInterna.ts";
 import { CaptacaoNotificacaoWhatsappOutboxModel } from "../infra/CaptacaoNotificacaoWhatsappOutbox.ts";
 import { enfileirarParaEmpresa } from "../infra/estoqueAlertaEmail.ts";
@@ -24,7 +25,7 @@ export type AoLigarDeps = {
   canalAtivo: () => boolean;
   ler: () => Promise<EstoqueSanguineoRow[]>;
   nivel: () => SituacaoEstoque;
-  enfileirar: (eventos: EstoqueCriticoEvent[]) => Promise<number>;
+  enfileirar: (eventos: EstoqueCriticoEvent[], painel: PainelEstoque) => Promise<number>;
   /** Há aviso de estoque (fila/enviado) criado desde `since`? */
   jaAvisadoDesde: (since: Date) => Promise<boolean>;
   /** Janela anti-repetição (o mesmo intervalo do lembrete do alerta de estoque). */
@@ -53,14 +54,11 @@ const whatsappDeps: AoLigarDeps = {
 async function avisarAoLigar(now: Date, deps: AoLigarDeps): Promise<number> {
   try {
     if (!deps.canalAtivo()) return 0;
-    const criticos = detectarCriticos(agregarPorTipo(await deps.ler()), deps.nivel());
-    if (criticos.length === 0) return 0;
+    const itens = agregarPorTipo(await deps.ler());
+    const eventos = eventosCriticos(itens, deps.nivel(), now);
+    if (eventos.length === 0) return 0;
     if (await deps.jaAvisadoDesde(new Date(now.getTime() - deps.janelaMs()))) return 0;
-    const eventos: EstoqueCriticoEvent[] = criticos.map((i) => {
-      const situacao = parseSituacao(i.situacao);
-      return { tipoSanguineo: i.tipoSanguineo, situacao, situacaoAnterior: null, quantidade: i.quantidade, minimo: i.minimo, ideal: i.ideal, detectadoEm: now, evento: eventoDe(situacao) };
-    });
-    return await deps.enfileirar(eventos);
+    return await deps.enfileirar(eventos, montarPainel(itens, now));
   } catch (err) {
     console.warn(`[notificacaoInterna] não foi possível avisar o estoque crítico ao ligar: ${safeErrorCode(err, "ENFILEIRAR_ERROR")}`);
     return 0;

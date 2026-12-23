@@ -55,3 +55,11 @@ export function decidirNotificacao(
 /** Nome do evento de um item que entrou/continua crítico. */
 export const eventoDe = (situacao: SituacaoEstoque): EstoqueCriticoEvent["evento"] =>
   situacao === "EMERGENCIA" ? "estoque.emergencia" : "estoque.critico";
+
+/** Eventos dos tipos que estão no nível de alerta numa leitura avulsa (sem estado anterior): ao ligar o aviso e no e-mail de teste. */
+export function eventosCriticos(itens: EstoqueSanguineoDto[], nivelMinimo: SituacaoEstoque, detectadoEm: Date): EstoqueCriticoEvent[] {
+  return detectarCriticos(itens, nivelMinimo).map((i) => {
+    const situacao = parseSituacao(i.situacao);
+    return { tipoSanguineo: i.tipoSanguineo, situacao, situacaoAnterior: null, quantidade: i.quantidade, minimo: i.minimo, ideal: i.ideal, detectadoEm, evento: eventoDe(situacao) };
+  });
+}

@@ -18,7 +18,16 @@ import {
   CaptacaoNotificacaoOutboxModel as OutboxModel,
   type OutboxStatus,
 } from "../infra/CaptacaoNotificacaoInterna.ts";
-import { renderNotificacao, sampleEvent, valuesOf } from "../infra/notificacaoInternaTemplate.ts";
+import { anexosDoHtml } from "../infra/estoqueEmailImagens.ts";
+import { renderEstoqueEmail } from "../infra/estoqueEmailTemplate.ts";
+import { queryEstoque } from "../infra/hemovida/estoqueQuery.ts";
+import { linkAgendamentoReal } from "../infra/hemovida/linkAgendamentoReal.ts";
+import { renderAssunto } from "../infra/notificacaoInternaTemplate.ts";
+import { currentEmpresaId } from "../../../platform/tenant/tenantContext.ts";
+import { agregarPorTipo, type EstoqueSanguineoDto } from "../domain/estoque.ts";
+import { eventosCriticos } from "../domain/estoqueAlerta.ts";
+import { montarPainel } from "../domain/estoquePainel.ts";
+import { estoqueAlertaConfig } from "./captacaoConfig.ts";
 import type { Actor } from "./captacaoAgendaAdmin.ts";
 
 export type { Actor };
@@ -147,7 +156,17 @@ export async function updateRecipient(id: number, body: unknown): Promise<{ id: 
 
 // ─── Teste, histórico e reenvio ─────────────────────────────────────────────
 
-/** Envia o template atual com dados fictícios (e o nome cadastrado do endereço, se houver) para UM endereço, na hora (fora da fila). Sem SMTP no sistema: 503 claro. */
+/** Estoque lido agora, com as faixas da empresa. Fora do ar ou vazio: 503 (o teste nunca sai com número inventado). */
+async function lerEstoqueAtual(): Promise<EstoqueSanguineoDto[]> {
+  const rows = await queryEstoque(currentEmpresaId(), true).catch((err) => {
+    console.warn(`[notificacaoInterna] falha ao ler o estoque para o e-mail de teste: ${safeErrorCode(err)}`);
+    return [];
+  });
+  if (rows.length === 0) throw new CaptacaoError(503, "ESTOQUE_INDISPONIVEL", "Não foi possível ler o estoque de sangue agora. Tente de novo em instantes.");
+  return agregarPorTipo(rows);
+}
+
+/** Envia o e-mail como ele sairia agora (estoque real e nome cadastrado do endereço) para UM endereço, na hora (fora da fila). Sem SMTP no sistema: 503 claro. */
 export async function sendTest(body: unknown, actor: Actor): Promise<{ sent: true }> {
   const { email: raw } = parseOrThrow(SendTestSchema, body);
   const to = normalizeEmail(raw);
@@ -155,9 +174,12 @@ export async function sendTest(body: unknown, actor: Actor): Promise<{ sent: tru
   const transport = getTransport();
   if (!transport) throw new CaptacaoError(503, "MAILER_DISABLED", "Envio de e-mail não configurado (SMTP) no sistema");
   const config = await ConfigModel.get();
-  const content = renderNotificacao(config, valuesOf(sampleEvent(actor.now), config.timezone), await DestinatarioModel.nomeDe(to));
+  const itens = await lerEstoqueAtual();
+  const [nome, linkAgendamento] = await Promise.all([DestinatarioModel.nomeDe(to), linkAgendamentoReal.vitrine(currentEmpresaId())]);
+  const subject = renderAssunto(config.subject, eventosCriticos(itens, estoqueAlertaConfig().nivel, actor.now), config.timezone, nome);
+  const content = renderEstoqueEmail({ subject, nome, painel: montarPainel(itens, actor.now), timeZone: config.timezone, linkAgendamento });
   try {
-    await transport.send({ to, subject: `[TESTE] ${content.subject}`, text: content.text, html: content.html });
+    await transport.send({ to, subject: `[TESTE] ${content.subject}`, text: content.text, html: content.html, attachments: anexosDoHtml(content.html) });
   } catch (err) {
     console.warn(`[notificacaoInterna] falha no e-mail de teste: ${safeErrorCode(err, "SEND_ERROR")}`);
     throw new CaptacaoError(502, "SEND_FAILED", "Não foi possível enviar o e-mail de teste", undefined, { reason: safeErrorCode(err, "SEND_ERROR") });
