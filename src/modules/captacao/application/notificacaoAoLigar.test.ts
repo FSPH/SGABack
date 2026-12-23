@@ -25,6 +25,7 @@ describe("avisarCriticosAoLigar", () => {
     const eventos = deps.enfileirar.mock.calls[0]![0] as Array<Record<string, unknown>>;
     expect(eventos.map((e) => [e.tipoSanguineo, e.evento, e.quantidade])).toEqual([["O-", "estoque.critico", 8], ["B-", "estoque.emergencia", 4]]);
     expect(eventos[0]).toMatchObject({ minimo: 30, ideal: 60, detectadoEm: now, situacaoAnterior: null });
+    expect(deps.enfileirar.mock.calls[0]![1]).toMatchObject({ lidoEm: now, itens: expect.arrayContaining([{ tipo: "A+", nivel: "ADEQUADO" }, { tipo: "AB+", nivel: "ALERTA" }]) });
   });
   it("nível EMERGENCIA: só os de emergência", async () => {
     await avisarCriticosAoLigar(now, { ...deps, nivel: () => "EMERGENCIA" });
