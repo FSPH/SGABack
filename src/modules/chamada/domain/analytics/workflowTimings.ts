@@ -8,6 +8,9 @@ import { mean, median, p90, round, sanitizeDurations, MIN_PERCENTILE_SAMPLE } fr
 /** Teto de plausibilidade de uma duração (24h). Acima disso é tratado como dado corrompido/esquecido (ex.: atendimento nunca encerrado). */
 export const MAX_PLAUSIBLE_MIN = 24 * 60;
 
+/** Duração plausível: finita, não negativa e até MAX_PLAUSIBLE_MIN. Regra única para tempos e pausas. */
+export const isPlausibleMinutes = (v: number) => Number.isFinite(v) && v >= 0 && v <= MAX_PLAUSIBLE_MIN;
+
 export const SINGLE_STEP_NAME = "Etapa única";
 
 export type TimelineEventType =
@@ -85,7 +88,7 @@ export function summarize(values: number[]): Stat {
 function clean(values: number[], discarded: Discarded): number[] {
   const { valid, discardedNegative } = sanitizeDurations(values);
   discarded.negative += discardedNegative;
-  const kept = valid.filter((v) => v <= MAX_PLAUSIBLE_MIN);
+  const kept = valid.filter(isPlausibleMinutes);
   discarded.outlier += valid.length - kept.length;
   return kept;
 }
@@ -248,6 +251,42 @@ export function walkTimeline<E extends TimelineEvent>(events: E[]): TimelineWalk
   return { spans, anomalous };
 }
 
+/** Atendimento concluído de um ticket completo, com as durações brutas (ainda não saneadas). */
+export interface CompletedSpan {
+  operatorId: number;
+  /** Evento 'started' (carrega serviceId/roomId do atendimento). */
+  start: TimelineEvent;
+  /** 'called' (mais recente antes do início) -> 'started'. */
+  responseMin: number;
+  /** 'started' -> 'finished' | 'forwarded', menos as pausas. */
+  serviceMin: number;
+}
+
+/**
+ * Atendimentos concluídos (fonte única para tempos e atividade por operador). Ticket com anomalia
+ * (started sem encerramento, encerramento sem started, started sem called ou sem operador) é
+ * "incompleto": conta em incompleteTickets e nenhum de seus atendimentos entra.
+ */
+export function completedSpans(timelines: TicketTimeline[]): { spans: CompletedSpan[]; incompleteTickets: number } {
+  const spans: CompletedSpan[] = [];
+  let incompleteTickets = 0;
+  for (const tl of timelines) {
+    const walk = walkTimeline(tl.events);
+    if (walk.anomalous || walk.spans.some((s) => !s.end)) { incompleteTickets++; continue; }
+    for (const s of walk.spans) {
+      const { operatorId, occurredAt } = s.start;
+      if (operatorId === null || !s.calledAt || !s.end) continue; // garantido pela checagem acima
+      spans.push({
+        operatorId,
+        start: s.start,
+        responseMin: minutes(s.calledAt, occurredAt),
+        serviceMin: minutes(occurredAt, s.end.occurredAt) - s.pausedMs / 60_000,
+      });
+    }
+  }
+  return { spans, incompleteTickets };
+}
+
 /**
  * Tempos por operador, atribuídos ao operador do evento 'started':
  *  - resposta = 'called' (mais recente antes do início) -> 'started';
@@ -260,26 +299,19 @@ export function walkTimeline<E extends TimelineEvent>(events: E[]): TimelineWalk
 export function operatorTimings(timelines: TicketTimeline[]): TimingResult<OperatorStat> {
   const discarded: Discarded = { negative: 0, outlier: 0 };
   const acc = new Map<number, { response: number[]; service: number[] }>();
-  let incompleteTickets = 0;
+  const { spans, incompleteTickets } = completedSpans(timelines);
 
-  for (const tl of timelines) {
-    const walk = walkTimeline(tl.events);
-    if (walk.anomalous || walk.spans.some((s) => !s.end)) { incompleteTickets++; continue; }
-
-    for (const s of walk.spans) {
-      const { operatorId, occurredAt } = s.start;
-      if (operatorId === null || !s.calledAt || !s.end) continue; // garantido pela checagem acima
-      const samples: Array<{ kind: "response" | "service"; min: number }> = [
-        { kind: "response", min: minutes(s.calledAt, occurredAt) },
-        { kind: "service", min: minutes(occurredAt, s.end.occurredAt) - s.pausedMs / 60_000 },
-      ];
-      for (const sample of samples) {
-        const [v] = clean([sample.min], discarded);
-        if (v === undefined) continue;
-        const g = acc.get(operatorId) ?? { response: [], service: [] };
-        g[sample.kind].push(v);
-        acc.set(operatorId, g);
-      }
+  for (const s of spans) {
+    const samples: Array<{ kind: "response" | "service"; min: number }> = [
+      { kind: "response", min: s.responseMin },
+      { kind: "service", min: s.serviceMin },
+    ];
+    for (const sample of samples) {
+      const [v] = clean([sample.min], discarded);
+      if (v === undefined) continue;
+      const g = acc.get(s.operatorId) ?? { response: [], service: [] };
+      g[sample.kind].push(v);
+      acc.set(s.operatorId, g);
     }
   }
 

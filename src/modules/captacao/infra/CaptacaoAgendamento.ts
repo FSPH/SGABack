@@ -1,6 +1,6 @@
 import { Prisma } from "@prisma/client";
 import { db } from "../../../platform/db/prisma.ts";
-import { canonicalEmail, type AdminAppointmentsQuery } from "../domain/captacao.ts";
+import { SLOT_OCCUPYING_STATUSES, canonicalEmail, isActiveBookingStatus, type AdminAppointmentsQuery } from "../domain/captacao.ts";
 import { dateKeyToDb, type Client } from "./CaptacaoAgenda.ts";
 import { emailStatusSelect } from "./CaptacaoEmailOutbox.ts";
 import { currentEmpresaId } from "../../../platform/tenant/tenantContext.ts";
@@ -13,11 +13,21 @@ const pendingValid = (now: Date) =>
   ({ status: "PENDENTE_CONFIRMACAO", confirmExpiresAt: { gt: now } }) satisfies Prisma.CaptacaoAgendamentoWhereInput;
 
 /**
- * Linhas que ocupam vaga: AGENDADO + PENDENTE_CONFIRMACAO não vencido. Fonte única da contagem de vagas,
- * do teto por IP, da checagem pessoa/dia e do cancelamento em lote.
+ * Agendamentos ATIVOS (ACTIVE_BOOKING_STATUSES): AGENDADO + PENDENTE_CONFIRMACAO não vencido. Fonte única do teto por IP,
+ * da checagem pessoa/dia, do cancelamento em lote por IP e do período da campanha.
  */
-export const holdingWhere = (now: Date) =>
+export const activeWhere = (now: Date) =>
   ({ OR: [{ status: "AGENDADO" }, pendingValid(now)] }) satisfies Prisma.CaptacaoAgendamentoWhereInput;
+
+/** Status que ocupam vaga sem serem ativos (hoje: COMPARECEU). */
+const OCCUPYING_BEYOND_ACTIVE: string[] = SLOT_OCCUPYING_STATUSES.filter((st) => !isActiveBookingStatus(st));
+
+/**
+ * Linhas que OCUPAM vaga na grade (SLOT_OCCUPYING_STATUSES): as ativas + COMPARECEU (check-in antecipado mantém o
+ * horário ocupado). Só para a contagem de vagas (activeInRange/activeInRangeBatch).
+ */
+export const occupyingWhere = (now: Date) =>
+  ({ OR: [...activeWhere(now).OR, { status: { in: OCCUPYING_BEYOND_ACTIVE } }] }) satisfies Prisma.CaptacaoAgendamentoWhereInput;
 
 /** Inclui os textos do e-mail CONFIRMATION (confirmByToken renderiza com eles); toPublic* NUNCA os expõe. */
 const agendaRefSelect = {
@@ -117,20 +127,23 @@ function searchConditions(s: DaySearch): Prisma.CaptacaoAgendamentoWhereInput[] 
 }
 
 export class CaptacaoAgendamentoModel {
-  /** Agendamentos que ocupam vaga (AGENDADO + pendentes não vencidos) entre duas datas locais, inclusive. */
+  /**
+   * Agendamentos que OCUPAM vaga (ativos + COMPARECEU) entre duas datas locais, inclusive. Traz o `status`: regras que
+   * valem só para agendamento ativo (teto por IP, pessoa/dia) filtram com `isActiveBookingStatus`.
+   */
   static activeInRange(agendaId: number, fromKey: string, toKey: string, now: Date, client: Client = db()) {
     return client.captacaoAgendamento.findMany({
-      where: { agendaId, ...holdingWhere(now), slotDate: { gte: dateKeyToDb(fromKey), lte: dateKeyToDb(toKey) } },
-      select: { slotStart: true, personKey: true, ipHash: true },
+      where: { agendaId, ...occupyingWhere(now), slotDate: { gte: dateKeyToDb(fromKey), lte: dateKeyToDb(toKey) } },
+      select: { slotStart: true, personKey: true, ipHash: true, status: true },
     });
   }
 
-  /** Agendamentos ativos para múltiplas agendas no mesmo período (vitrine: evita N queries). */
+  /** Agendamentos que ocupam vaga para múltiplas agendas no mesmo período (vitrine: evita N queries). */
   static activeInRangeBatch(agendaIds: number[], fromKey: string, toKey: string, now: Date, client: Client = db()) {
     if (agendaIds.length === 0) return Promise.resolve([]);
     return client.captacaoAgendamento.findMany({
-      where: { agendaId: { in: agendaIds }, ...holdingWhere(now), slotDate: { gte: dateKeyToDb(fromKey), lte: dateKeyToDb(toKey) } },
-      select: { agendaId: true, slotStart: true, personKey: true, ipHash: true },
+      where: { agendaId: { in: agendaIds }, ...occupyingWhere(now), slotDate: { gte: dateKeyToDb(fromKey), lte: dateKeyToDb(toKey) } },
+      select: { agendaId: true, slotStart: true, personKey: true, ipHash: true, status: true },
     });
   }
 
@@ -145,7 +158,7 @@ export class CaptacaoAgendamentoModel {
    */
   static findActiveForPerson(tx: Client, agendaId: number, personKey: string, dateKey: string, now: Date) {
     return tx.captacaoAgendamento.findFirst({
-      where: { agendaId, personKey, slotDate: dateKeyToDb(dateKey), ...holdingWhere(now) },
+      where: { agendaId, personKey, slotDate: dateKeyToDb(dateKey), ...activeWhere(now) },
       select: { id: true, status: true, slotStart: true, donorEmail: true },
       orderBy: { id: "asc" },
     });
@@ -189,7 +202,7 @@ export class CaptacaoAgendamentoModel {
   /** Ids ativos (AGENDADO/pendente válido) futuros da mesma agenda com o mesmo ipHash (cancelamento em lote). */
   static async activeFutureByIpHash(agendaId: number, ipHash: string, now: Date, limit: number): Promise<number[]> {
     const rows = await db().captacaoAgendamento.findMany({
-      where: { agendaId, ipHash, ...holdingWhere(now), slotStart: { gt: now } },
+      where: { agendaId, ipHash, ...activeWhere(now), slotStart: { gt: now } },
       select: { id: true },
       orderBy: { id: "asc" },
       take: limit,
@@ -200,7 +213,7 @@ export class CaptacaoAgendamentoModel {
   /** Quantos ativos (AGENDADO/pendente válido) futuros da agenda vêm do mesmo ipHash, sem contar `excludeId`. */
   static countActiveFutureByIpHash(agendaId: number, ipHash: string, now: Date, excludeId: number) {
     return db().captacaoAgendamento.count({
-      where: { agendaId, ipHash, ...holdingWhere(now), slotStart: { gt: now }, id: { not: excludeId } },
+      where: { agendaId, ipHash, ...activeWhere(now), slotStart: { gt: now }, id: { not: excludeId } },
     });
   }
 

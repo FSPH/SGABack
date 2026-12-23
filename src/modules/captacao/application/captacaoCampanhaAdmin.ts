@@ -81,8 +81,16 @@ const CAMPAIGN_NOT_FOUND = "Campanha não encontrada";
 const money = (v: unknown): number | null => (v == null ? null : Number(v));
 const iso = (d: Date | null): string | null => (d ? d.toISOString() : null);
 
-/** Linha da campanha; `partner` e `tipoAcao` vêm do include do model (partner ausente = sem parceiro carregado). */
-type CampaignSource = CaptacaoCampanha & { partner?: CampaignPartnerRef | null; tipoAcao: { nome: string; descricao: string | null } };
+/**
+ * Linha da campanha; `partner`, `tipoAcao`, `unit` e `service` vêm do include do model (partner ausente = sem parceiro
+ * carregado; unit/service ausentes = referência removida).
+ */
+type CampaignSource = CaptacaoCampanha & {
+  partner?: CampaignPartnerRef | null;
+  tipoAcao: { nome: string; descricao: string | null };
+  unit?: { name: string } | null;
+  service?: { name: string } | null;
+};
 
 /** JSON gravado -> RequiredFields; nulo ou lixo (fora do schema) vira null (= padrão da agenda), nunca quebra a leitura. */
 function parseRequiredFields(raw: unknown): RequiredFields | null {
@@ -118,6 +126,8 @@ export function toCampaignDto(c: CampaignSource, now: Date): CampaignDto {
     bookingClosesAt: iso(c.bookingClosesAt),
     unitId: c.unitId,
     serviceId: c.serviceId,
+    unitName: c.unit?.name ?? "Unidade removida",
+    serviceName: c.service?.name ?? "Serviço removido",
     locationType: c.locationType as CampaignLocationType,
     addressLine: c.addressLine,
     addressNumber: c.addressNumber,

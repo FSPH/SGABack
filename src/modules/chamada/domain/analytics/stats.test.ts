@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { max, mean, median, p90, p95, percentile, rate, round, sanitizeDurations } from "./stats.ts";
+import { max, mean, median, p90, p95, pct, percentile, rate, ratePct, round, sanitizeDurations } from "./stats.ts";
 
 describe("stats", () => {
   it("[1,2,3,4,5]: média 3, mediana 3, P90 4,6 (R-7), P95 4,8", () => {
@@ -53,5 +53,20 @@ describe("stats", () => {
   it("round preserva null", () => {
     expect(round(null)).toBeNull();
     expect(round(1.2345, 2)).toBe(1.23);
+  });
+});
+
+describe("pct / ratePct (percentual 0..100, 1 casa)", () => {
+  it("converte fração em percentual com 1 casa e preserva null", () => {
+    expect(pct(0.426)).toBe(42.6);
+    expect(pct(1)).toBe(100);
+    expect(pct(0)).toBe(0);
+    expect(pct(null)).toBeNull();
+  });
+
+  it("ratePct = pct(rate): 426/1000 -> 42,6; 1/3 -> 33,3; den 0 -> null", () => {
+    expect(ratePct(426, 1000)).toBe(42.6);
+    expect(ratePct(1, 3)).toBe(33.3);
+    expect(ratePct(0, 0)).toBeNull();
   });
 });

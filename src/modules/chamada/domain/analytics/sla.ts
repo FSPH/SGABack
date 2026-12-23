@@ -1,4 +1,4 @@
-import { rate } from "./stats.ts";
+import { ratePct } from "./stats.ts";
 import { bucketKey, bucketsBetween, localParts, type Granularity } from "./filters.ts";
 
 /** Categorias de status, metas de SLA e avaliação (puro). */
@@ -33,6 +33,8 @@ export interface CohortRow {
   serviceName: string;
   serviceSlaMinutes: number | null;
   unitId: number;
+  /** Nome da unidade (LEFT JOIN); ausente/null quando a unidade foi removida. */
+  unitName?: string | null;
   isPriority: boolean;
   status: string;
   createdAt: Date;
@@ -156,6 +158,7 @@ export function evaluateSla(rows: CohortRow[], resolve: TargetResolver, now: Dat
   return ev;
 }
 
+/** withinPct em percentual 0..100 (1 casa). */
 export interface SlaGroup { id: number; name: string; evaluated: number; within: number; breached: number; withinPct: number | null }
 
 function groupBy(items: SlaItem[], idOf: (r: CohortRow) => number, nameOf: (r: CohortRow) => string): SlaGroup[] {
@@ -168,14 +171,14 @@ function groupBy(items: SlaItem[], idOf: (r: CohortRow) => number, nameOf: (r: C
     map.set(id, g);
   }
   return [...map.values()]
-    .map((g) => ({ ...g, withinPct: rate(g.within, g.evaluated) }))
+    .map((g) => ({ ...g, withinPct: ratePct(g.within, g.evaluated) }))
     .sort((a, b) => a.name.localeCompare(b.name, "pt-BR"));
 }
 
 export const slaByService = (items: SlaItem[]) => groupBy(items, (r) => r.serviceId, (r) => r.serviceName);
-export const slaByUnit = (items: SlaItem[]) => groupBy(items, (r) => r.unitId, (r) => `Unidade ${r.unitId}`);
+export const slaByUnit = (items: SlaItem[]) => groupBy(items, (r) => r.unitId, (r) => r.unitName ?? `Unidade #${r.unitId}`);
 
-/** Evolução do % dentro da meta por bucket (preenche buckets vazios com null). */
+/** Evolução do % (0..100) dentro da meta por bucket (preenche buckets vazios com null). */
 export function slaEvolution(items: SlaItem[], g: Granularity, from: string, to: string, tz: string) {
   const acc = new Map<string, { evaluated: number; within: number }>();
   for (const it of items) {
@@ -187,7 +190,7 @@ export function slaEvolution(items: SlaItem[], g: Granularity, from: string, to:
   }
   return bucketsBetween(from, to, g).map((bucket) => {
     const c = acc.get(bucket);
-    return { bucket, evaluated: c?.evaluated ?? 0, withinPct: c ? rate(c.within, c.evaluated) : null };
+    return { bucket, evaluated: c?.evaluated ?? 0, withinPct: c ? ratePct(c.within, c.evaluated) : null };
   });
 }
 

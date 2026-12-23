@@ -71,3 +71,13 @@ export function round(value: number | null, digits = 1): number | null {
   const f = 10 ** digits;
   return Math.round(value * f) / f;
 }
+
+/** Fração (0..1) em percentual 0..100 com 1 casa; preserva null. */
+export function pct(value: number | null): number | null {
+  return value === null ? null : round(value * 100, 1);
+}
+
+/** Percentual 0..100 (1 casa) de num/den; null quando den = 0. */
+export function ratePct(num: number, den: number): number | null {
+  return pct(rate(num, den));
+}

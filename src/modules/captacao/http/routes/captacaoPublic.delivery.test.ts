@@ -193,7 +193,7 @@ describe("NOTIFY_ONLY + e-mail REQUIRED: nasce AGENDADO; e-mail é só aviso", (
 
   it("duplicidade (mesma personKey no dia) => 409 ALREADY_BOOKED explícito, sem dados do existente e sem gravar", async () => {
     const personKey = hasher.personKey({ cpf: "52998224725", email: "maria@example.com" });
-    prismaMock.captacaoAgendamento.findMany.mockResolvedValue([{ slotStart: new Date(SLOT), personKey, ipHash: null }]);
+    prismaMock.captacaoAgendamento.findMany.mockResolvedValue([{ slotStart: new Date(SLOT), status: "AGENDADO", personKey, ipHash: null }]);
     const res = await book(withEmail());
     expect(res.status).toBe(409);
     const body = await res.json();
@@ -214,7 +214,7 @@ describe("NOTIFY_ONLY + e-mail REQUIRED: nasce AGENDADO; e-mail é só aviso", (
 
   it("teto de agendamentos por rede (CAPTACAO_MAX_PER_IP_DAY) continua valendo: 429 IP_DAILY_LIMIT", async () => {
     const ipHash = hasher.ipHash(ip);
-    prismaMock.captacaoAgendamento.findMany.mockResolvedValue(Array.from({ length: 5 }, (_, i) => ({ slotStart: new Date(SLOT), personKey: `k${i}`, ipHash })));
+    prismaMock.captacaoAgendamento.findMany.mockResolvedValue(Array.from({ length: 5 }, (_, i) => ({ slotStart: new Date(SLOT), status: "AGENDADO", personKey: `k${i}`, ipHash })));
     const res = await book(withEmail());
     expect(res.status).toBe(429);
     expect((await res.json()).code).toBe("IP_DAILY_LIMIT");
@@ -289,7 +289,7 @@ describe("OFF (sem e-mail)", () => {
   });
 
   it("duplicidade => 409 ALREADY_BOOKED", async () => {
-    prismaMock.captacaoAgendamento.findMany.mockResolvedValue([{ slotStart: new Date(SLOT), personKey: hasher.personKey({ cpf: "52998224725" }), ipHash: null }]);
+    prismaMock.captacaoAgendamento.findMany.mockResolvedValue([{ slotStart: new Date(SLOT), status: "AGENDADO", personKey: hasher.personKey({ cpf: "52998224725" }), ipHash: null }]);
     const res = await book(appointmentBodyNoEmail({ healthConsent: undefined, answers: {} }));
     expect(res.status).toBe(409);
     expect((await res.json()).code).toBe("ALREADY_BOOKED");

@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
   BLOOD_TYPES,
+  BRAZIL_UFS,
   CAMPAIGN_CODE_RE,
   CAMPAIGN_STATUSES,
   CAMPAIGN_TRANSITIONS,
@@ -281,6 +282,30 @@ describe("CampaignInputSchema (strict)", () => {
     expect(r).toMatchObject({ state: "SP", zip: "01310100", city: null });
     expect(CampaignInputSchema.safeParse({ ...valid, state: "SPP" }).success).toBe(false);
     expect(CampaignInputSchema.safeParse({ ...valid, zip: "123" }).success).toBe(false);
+  });
+
+  it("UF validada contra as 27 siglas: 'ZZ' recusada com 'UF inválida'; ' se ' aceita e normalizada para 'SE'", () => {
+    const zz = CampaignInputSchema.safeParse({ ...valid, state: "ZZ" });
+    expect(zz.success).toBe(false);
+    expect(zz.error?.issues.find((i) => i.path[0] === "state")?.message).toBe("UF inválida");
+    expect(CampaignInputSchema.parse({ ...valid, state: " se " }).state).toBe("SE");
+    expect(BRAZIL_UFS).toHaveLength(27);
+    expect(new Set(BRAZIL_UFS).size).toBe(27);
+    for (const uf of BRAZIL_UFS) expect(CampaignInputSchema.safeParse({ ...valid, state: uf.toLowerCase() }).success).toBe(true);
+    // Continua opcional: ausente ou em branco vira null, como os demais campos de endereço.
+    expect(CampaignInputSchema.parse({ ...valid, state: "  " }).state).toBeNull();
+  });
+
+  it("UF: lista literal independente das 27 siglas (não itera sobre a própria constante) e siglas parecidas recusadas", () => {
+    const EXPECTED = [
+      "AC", "AL", "AP", "AM", "BA", "CE", "DF", "ES", "GO", "MA", "MT", "MS", "MG", "PA",
+      "PB", "PR", "PE", "PI", "RJ", "RN", "RS", "RO", "RR", "SC", "SP", "SE", "TO",
+    ];
+    expect([...BRAZIL_UFS].sort()).toEqual([...EXPECTED].sort());
+    for (const uf of EXPECTED) expect(CampaignInputSchema.parse({ ...valid, state: uf }).state, uf).toBe(uf);
+    for (const bad of ["BR", "GB", "FN", "SG", "MM", "RG", "DFF", "S P", "S-P", "1A"]) {
+      expect(CampaignInputSchema.safeParse({ ...valid, state: bad }).success, bad).toBe(false);
+    }
   });
 
   it("complemento opcional (<= 100, em branco vira null) e latitude/longitude não existem mais (.strict)", () => {

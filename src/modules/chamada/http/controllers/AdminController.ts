@@ -129,6 +129,9 @@ export class AdminController {
     if ((fromDate && isNaN(fromDate.getTime())) || (toDate && isNaN(toDate.getTime()))) {
       return c.json({ error: "Datas inválidas (from/to)" }, 400);
     }
+    if (fromDate && toDate && fromDate.getTime() > toDate.getTime()) {
+      return c.json({ error: "Período inválido: a data inicial (from) é posterior à final (to)" }, 400);
+    }
 
     const skip = (page - 1) * limit;
 

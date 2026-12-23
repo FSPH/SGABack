@@ -67,6 +67,7 @@ import {
   effectiveAgeRange,
   effectiveRequiredFields,
   hasAgePolicy,
+  isActiveBookingStatus,
   privacyNoticeError,
   consentTextErrors,
   type AgePolicy,
@@ -907,10 +908,12 @@ function createAppointmentTx(agendaId: number, campanhaId: number | null, prepar
     // Pendentes vencidos liberam a vaga (e a chave pessoa/dia do índice parcial) antes da contagem.
     await CaptacaoAgendamentoModel.expirePending(tx, now, agenda.id);
     const date = toLocal(prepared.slotStart, agenda.timezone).date;
+    // Ocupação da grade (inclui COMPARECEU); teto por IP e pessoa/dia só contam agendamento ativo.
     const bookings = await CaptacaoAgendamentoModel.activeInRange(agenda.id, date, date, now, tx);
+    const activeBookings = bookings.filter((b) => isActiveBookingStatus(b.status));
     // A duplicidade só é decidida DEPOIS das mesmas checagens de um pedido novo (resposta uniforme).
     const ipCap = captacaoSetting("maxPerIpDay");
-    if (ctx.ipHash && ipCap > 0 && bookings.filter((b) => b.ipHash === ctx.ipHash).length >= ipCap) throw IP_DAILY_LIMIT();
+    if (ctx.ipHash && ipCap > 0 && activeBookings.filter((b) => b.ipHash === ctx.ipHash).length >= ipCap) throw IP_DAILY_LIMIT();
 
     const check = checkSlot(scheduleInput(agenda, bookings, now), prepared.slotStart);
     if (check.ok === false) {
@@ -920,7 +923,7 @@ function createAppointmentTx(agendaId: number, campanhaId: number | null, prepar
 
     const donor = prepared.input.donor as Donor;
     const { resolution } = prepared;
-    const duplicate = bookings.some((b) => b.personKey === prepared.personKey);
+    const duplicate = activeBookings.some((b) => b.personKey === prepared.personKey);
     if (resolution.mailerRequired) {
       // Sem como enfileirar o e-mail não há como confirmar: recusa antes de gravar (rollback desfaz a reserva).
       if (!isMailerEnabled()) throw MAILER_UNAVAILABLE();

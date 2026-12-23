@@ -861,7 +861,7 @@ export async function setAttendance(id: number, body: unknown, actor: Actor) {
   if (!outcome) {
     throw new CaptacaoError(409, "INVALID_TRANSITION", "Só agendamento confirmado pode receber presença");
   }
-  // Presença tira o agendamento da contagem de vagas (só AGENDADO/pendente ocupam).
+  // Presença muda a ocupação: FALTOU libera a vaga; COMPARECEU segue ocupando (SLOT_OCCUPYING_STATUSES).
   invalidateAvailability(row.agendaId);
   const { issued } = outcome;
   if (issued?.afterCommit) await issued.afterCommit();

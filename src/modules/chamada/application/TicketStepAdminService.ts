@@ -1,10 +1,11 @@
 import { db } from "../../../platform/db/prisma.ts";
 import { getStartOfToday } from "../domain/dateUtils.ts";
 import { OperatorDirectoryModel } from "../infra/OperatorDirectory.ts";
+import { WorkflowModel } from "../infra/Workflow.ts";
 import type { ActiveTicketDTO, MoveTicketResponse, StepRef } from "../domain/types.ts";
 import {
   MOVABLE_STATUSES, isMovableStatus, isStepReachable, maxStepOf, neighborSteps, planStepMove, stepNameOf,
-  type StepMoveDirection, type StepMoveFailureCode, type WorkflowStepInfo,
+  type StepMoveDirection, type StepMoveFailureCode,
 } from "./TicketStepMove.ts";
 
 /**
@@ -53,35 +54,6 @@ export const moveFailureHttp = (code: MoveFailureCode) => ({ status: STATUS_BY_C
 /** Aborta a transação (rollback) quando a condição do UPDATE não casa mais. */
 class ConditionLostError extends Error {}
 
-/** Etapas dos fluxos em 1 query (sem N+1): estrutura reduzida ao que a regra precisa. */
-async function loadWorkflowSteps(workflowIds: number[]): Promise<Map<number, WorkflowStepInfo[]>> {
-  const out = new Map<number, WorkflowStepInfo[]>();
-  if (workflowIds.length === 0) return out;
-  const rows = await db().workflowStep.findMany({
-    where: { workflowId: { in: workflowIds } },
-    orderBy: { stepOrder: "asc" },
-    select: {
-      workflowId: true,
-      stepOrder: true,
-      name: true,
-      workflowStepRooms: { select: { room: { select: { isActive: true, serviceRooms: { select: { serviceId: true } } } } } },
-    },
-  });
-  for (const r of rows as any[]) {
-    const list = out.get(r.workflowId) ?? [];
-    list.push({
-      stepOrder: r.stepOrder,
-      name: r.name ?? null,
-      rooms: (r.workflowStepRooms ?? []).map((w: any) => ({
-        isActive: !!w.room?.isActive,
-        serviceIds: (w.room?.serviceRooms ?? []).map((sr: { serviceId: number }) => sr.serviceId),
-      })),
-    });
-    out.set(r.workflowId, list);
-  }
-  return out;
-}
-
 const iso = (d: Date | null | undefined) => (d ? d.toISOString() : null);
 
 export class TicketStepAdminService {
@@ -97,7 +69,7 @@ export class TicketStepAdminService {
     const workflowIds = [...new Set(tickets.map((t) => t.workflowId).filter((id): id is number => typeof id === "number"))];
     const operatorIds = tickets.map((t) => t.operatorId).filter((id): id is number => typeof id === "number");
     const [stepsByWorkflow, operatorNames] = await Promise.all([
-      loadWorkflowSteps(workflowIds),
+      WorkflowModel.stepInfos(workflowIds),
       OperatorDirectoryModel.findNames(operatorIds),
     ]);
 
@@ -150,7 +122,7 @@ export class TicketStepAdminService {
     });
     if (!ticket) return { ok: false, code: "TICKET_NOT_FOUND" };
 
-    const steps = ticket.workflowId != null ? (await loadWorkflowSteps([ticket.workflowId])).get(ticket.workflowId) ?? [] : [];
+    const steps = ticket.workflowId != null ? (await WorkflowModel.stepInfos([ticket.workflowId])).get(ticket.workflowId) ?? [] : [];
     const plan = planStepMove({
       direction: cmd.direction,
       fromStep: cmd.fromStep,

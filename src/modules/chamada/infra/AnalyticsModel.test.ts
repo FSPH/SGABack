@@ -114,6 +114,15 @@ describe("AnalyticsModel.fetchCohort", () => {
     expect(q.sql).toContain("::timestamp");
   });
 
+  it("traz o nome da unidade na mesma consulta (LEFT JOIN units com escopo de empresa, sem N+1)", async () => {
+    const f = filters();
+    await AnalyticsModel.fetchCohort(f, f, true);
+    const q = sqlOf(dbMock.$queryRaw.mock.calls[0]);
+    expect(q.sql).toContain("LEFT JOIN units u ON u.id = t.unit_id AND u.empresa_operadora_id =");
+    expect(q.sql).toContain('u.name AS "unitName"');
+    expect(dbMock.$queryRaw).toHaveBeenCalledTimes(1);
+  });
+
   it("fallback sem eventos não referencia ticket_events", async () => {
     const f = filters();
     await AnalyticsModel.fetchCohort(f, f, false);
@@ -159,6 +168,11 @@ describe("toCohortRow (fonte por ticket, nunca misturada)", () => {
     const tk = new Date("2026-10-19T15:00:00Z");
     expect(AnalyticsModel.toCohortRow({ ...base, hasEvents: true, eventStartedAt: ev, startedAt: tk }).firstStartedAt).toEqual(ev);
     expect(AnalyticsModel.toCohortRow({ ...base, hasEvents: true, eventStartedAt: null, startedAt: tk }).firstStartedAt).toEqual(tk);
+  });
+
+  it("mapeia unitName (null quando a unidade não existe mais)", () => {
+    expect(AnalyticsModel.toCohortRow({ ...base, hasEvents: false, unitName: "Unidade Centro" }).unitName).toBe("Unidade Centro");
+    expect(AnalyticsModel.toCohortRow({ ...base, hasEvents: false, unitName: null }).unitName).toBeNull();
   });
 
   it("sem eventos: usa tickets.called_at", () => {

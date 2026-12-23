@@ -3,8 +3,9 @@ import { AnalyticsService, type Prepared } from "./AnalyticsService.ts";
 import {
   buildTimeline, operatorTimings, stepWaits, SINGLE_STEP_NAME, type TimelineEvent,
 } from "../domain/analytics/workflowTimings.ts";
-import { operatorActivity } from "../domain/analytics/operatorActivity.ts";
+import { operatorActivity, UNREGISTERED_ROOM_ID } from "../domain/analytics/operatorActivity.ts";
 
+export const UNREGISTERED_ROOM_NAME = "Sala não registrada";
 
 /**
  * Tempos por etapa e por operador (aba Estatísticas > SLA), calculados a partir de ticket_events.
@@ -62,13 +63,18 @@ export class AnalyticsTimingsService {
     // O ranking continua só com quem tem tempos válidos; a atividade (chamadas, ausências, salas, pausas) enriquece cada linha.
     const ids = [...timings.keys()];
     const serviceIds = [...new Set(ids.flatMap((id) => [...(activity.get(id)?.byService.keys() ?? [])]))];
-    const roomIds = [...new Set(ids.flatMap((id) => [...(activity.get(id)?.byRoom.keys() ?? [])]))];
+    const roomIds = [...new Set(ids.flatMap((id) => [...(activity.get(id)?.byRoom.keys() ?? [])]))]
+      .filter((id) => id !== UNREGISTERED_ROOM_ID);
     const [names, catalog] = await Promise.all([
       AnalyticsModel.fetchOperatorNames(ids),
       AnalyticsModel.fetchServiceAndRoomNames(serviceIds, roomIds),
     ]);
-    const counted = (m: Map<number, number>, label: Map<number, string>, fallback: string) =>
-      [...m.entries()].sort((x, y) => y[1] - x[1]).map(([id, count]) => ({ id, name: label.get(id) ?? `${fallback} #${id}`, count }));
+    const counted = (m: Map<number, number>, label: (id: number) => string) =>
+      [...m.entries()].sort((x, y) => y[1] - x[1]).map(([id, count]) => ({ id, name: label(id), count }));
+    const serviceLabel = (id: number) => catalog.services.get(id) ?? `Serviço #${id}`;
+    // Sala 0 = evento sem sala registrada; "Sala #id" só para sala que existia e foi removida.
+    const roomLabel = (id: number) =>
+      id === UNREGISTERED_ROOM_ID ? UNREGISTERED_ROOM_NAME : catalog.rooms.get(id) ?? `Sala #${id}`;
     return {
       meta: await meta(p, l),
       operators: ids.map((id) => {
@@ -84,8 +90,8 @@ export class AnalyticsTimingsService {
           cancelled: a?.cancelled ?? 0,
           pauses: a?.pauses ?? 0,
           pausedMinutes: Math.round(a?.pausedMinutes ?? 0),
-          byService: a ? counted(a.byService, catalog.services, "Serviço") : [],
-          byRoom: a ? counted(a.byRoom, catalog.rooms, "Sala") : [],
+          byService: a ? counted(a.byService, serviceLabel) : [],
+          byRoom: a ? counted(a.byRoom, roomLabel) : [],
         };
       }),
       incompleteTickets: r.incompleteTickets,

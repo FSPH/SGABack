@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
-import { operatorActivity } from "./operatorActivity.ts";
-import { buildTimeline, type TimelineEvent } from "./workflowTimings.ts";
+import { operatorActivity, UNREGISTERED_ROOM_ID } from "./operatorActivity.ts";
+import { buildTimeline, operatorTimings, type TimelineEvent } from "./workflowTimings.ts";
 
 const T0 = new Date("2026-10-19T12:00:00Z").getTime();
 let id = 0;
@@ -22,14 +22,40 @@ describe("operatorActivity", () => {
     expect(a.find((x) => x.operatorId === null as never)).toBeUndefined();
   });
 
-  it("atendimentos iniciados por serviço e por sala", () => {
+  // Atendimento concluído: called -> started -> finished (duração em minutos).
+  const served = (ticketId: number, start: number, dur: number, over: Partial<TimelineEvent> = {}) => [
+    ev(ticketId, "created", start - 1, { operatorId: null }),
+    ev(ticketId, "called", start - 0.5, over), ev(ticketId, "started", start, over), ev(ticketId, "finished", start + dur, over),
+  ];
+
+  it("atendimentos concluídos por serviço e por sala (sala ausente vai para a sentinela 0)", () => {
     const tl = buildTimeline([
-      ev(1, "started", 1, { serviceId: 5, roomId: 10 }), ev(2, "started", 2, { serviceId: 5, roomId: 11 }), ev(3, "started", 3, { serviceId: 6, roomId: 10 }),
-      ev(4, "started", 4, { serviceId: null, roomId: null }),
+      ...served(1, 1, 5, { serviceId: 5, roomId: 10 }), ...served(2, 2, 5, { serviceId: 5, roomId: 11 }),
+      ...served(3, 3, 5, { serviceId: 6, roomId: 10 }), ...served(4, 4, 5, { serviceId: 6, roomId: null }),
     ]);
     const [a] = operatorActivity(tl);
-    expect([...a.byService]).toEqual([[5, 2], [6, 1]]);
-    expect([...a.byRoom]).toEqual([[10, 2], [11, 1]]);
+    expect([...a.byService]).toEqual([[5, 2], [6, 2]]);
+    expect([...a.byRoom]).toEqual([[10, 2], [11, 1], [UNREGISTERED_ROOM_ID, 1]]);
+  });
+
+  it("soma de byService e de byRoom bate com o total do operador (service.count): exclui incompletos e implausíveis", () => {
+    const tl = buildTimeline([
+      ...served(1, 1, 5, { serviceId: 5, roomId: 10 }),
+      ...served(2, 2, 8, { serviceId: 6, roomId: undefined }),
+      // atendimento aberto (sem finished): ticket incompleto
+      ev(3, "created", 0, { operatorId: null }), ev(3, "called", 1), ev(3, "started", 2, { serviceId: 7, roomId: 12 }),
+      // started sem called: anomalia
+      ev(4, "created", 0, { operatorId: null }), ev(4, "started", 2, { serviceId: 7, roomId: 12 }), ev(4, "finished", 5),
+      // atendimento acima de 24h: descartado como outlier
+      ...served(5, 1, 60 * 25, { serviceId: 8, roomId: 13 }),
+    ]);
+    const [a] = operatorActivity(tl);
+    const [t] = operatorTimings(tl).items;
+    const sum = (m: Map<number, number>) => [...m.values()].reduce((x, y) => x + y, 0);
+    expect(t.service.count).toBe(2);
+    expect(sum(a.byService)).toBe(t.service.count);
+    expect(sum(a.byRoom)).toBe(t.service.count);
+    expect([...a.byService.keys()]).toEqual([5, 6]);
   });
 
   it("pausas: conta todas e soma só as que foram retomadas pelo mesmo operador (ignora negativas e fora do limite)", () => {

@@ -178,6 +178,8 @@ export function campanhaRow(overrides: Record<string, unknown> = {}) {
     bookingClosesAt: null as Date | null,
     unitId: 1,
     serviceId: 2,
+    unit: { name: "Unidade Centro" } as { name: string } | null,
+    service: { name: "Coleta" } as { name: string } | null,
     locationType: "UNIDADE_FIXA",
     addressLine: null as string | null,
     addressNumber: null as string | null,

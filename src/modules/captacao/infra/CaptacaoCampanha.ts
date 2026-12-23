@@ -2,13 +2,15 @@ import type { Prisma } from "@prisma/client";
 import { db } from "../../../platform/db/prisma.ts";
 import type { CampaignListQuery } from "../domain/captacaoCampanha.ts";
 import type { Client } from "./CaptacaoAgenda.ts";
-import { holdingWhere } from "./CaptacaoAgendamento.ts";
+import { activeWhere } from "./CaptacaoAgendamento.ts";
 import { currentEmpresaId } from "../../../platform/tenant/tenantContext.ts";
 
-/** Parceiro vinculado e tipo de ação (referências mínimas), carregados junto da campanha: sem N+1 na listagem. */
+/** Parceiro, tipo de ação, unidade e serviço (referências mínimas), carregados junto da campanha: sem N+1 na listagem. */
 const withPartner = {
   partner: { select: { id: true, name: true, active: true } },
   tipoAcao: { select: { id: true, nome: true, descricao: true } },
+  unit: { select: { name: true } },
+  service: { select: { name: true } },
 } satisfies Prisma.CaptacaoCampanhaInclude;
 
 /** Convite público: parceiro (nome e logo; sem coordenador) e nome do tipo de ação. */
@@ -153,7 +155,7 @@ export class CaptacaoCampanhaModel {
     return client.captacaoAgendamento.count({
       where: {
         agenda: { campanhaId },
-        AND: [holdingWhere(now), { OR: [{ slotDate: { lt: startsOn } }, { slotDate: { gt: endsOn } }] }],
+        AND: [activeWhere(now), { OR: [{ slotDate: { lt: startsOn } }, { slotDate: { gt: endsOn } }] }],
       },
     });
   }
@@ -163,7 +165,7 @@ export class CaptacaoCampanhaModel {
     return client.captacaoAgendamento.count({
       where: {
         agendaId,
-        AND: [holdingWhere(now), { OR: [{ slotDate: { lt: startsOn } }, { slotDate: { gt: endsOn } }] }],
+        AND: [activeWhere(now), { OR: [{ slotDate: { lt: startsOn } }, { slotDate: { gt: endsOn } }] }],
       },
     });
   }

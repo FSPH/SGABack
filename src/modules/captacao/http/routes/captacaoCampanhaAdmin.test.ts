@@ -155,6 +155,11 @@ describe("POST /campanhas", () => {
     expect((await res.json()).fields.serviceId).toMatch(/não pertence/);
     prismaMock.unit.findUnique.mockResolvedValue(null);
     expect((await (await call("POST", "/campanhas", validCampaign)).json()).fields.unitId).toMatch(/não encontrada/);
+    prismaMock.unit.findUnique.mockResolvedValue({ id: 1, isActive: true });
+    prismaMock.service.findUnique.mockResolvedValue(null);
+    const noService = await call("POST", "/campanhas", validCampaign);
+    expect(noService.status).toBe(400);
+    expect((await noService.json()).fields.serviceId).toMatch(/não encontrado/);
     expect(prismaMock.captacaoCampanha.create).not.toHaveBeenCalled();
   });
 
@@ -282,6 +287,23 @@ describe("GET /campanhas e /campanhas/:id", () => {
       requiredFields: null,
     });
     expect(body.requiredFields).toBeNull();
+  });
+
+  it("DTO traz os nomes reais de unidade e serviço (include, sem N+1) e fallback quando a referência foi removida", async () => {
+    const body = await (await call("GET", "/campanhas/1")).json();
+    expect(body).toMatchObject({ unitId: 1, serviceId: 2, unitName: "Unidade Centro", serviceName: "Coleta" });
+    expect(prismaMock.captacaoCampanha.findUnique.mock.calls[0][0].include).toMatchObject({
+      unit: { select: { name: true } },
+      service: { select: { name: true } },
+    });
+    prismaMock.captacaoCampanha.findUnique.mockResolvedValue(campanhaRow({ unit: null, service: null }));
+    const removed = await (await call("GET", "/campanhas/1")).json();
+    expect(removed).toMatchObject({ unitName: "Unidade removida", serviceName: "Serviço removido" });
+    prismaMock.captacaoCampanha.findMany.mockResolvedValue([campanhaRow({ id: 3 })]);
+    prismaMock.captacaoCampanha.count.mockResolvedValue(1);
+    const list = await (await call("GET", "/campanhas")).json();
+    expect(list.items[0]).toMatchObject({ unitName: "Unidade Centro", serviceName: "Coleta" });
+    expect(prismaMock.captacaoCampanha.findMany.mock.calls.at(-1)[0].include).toMatchObject({ unit: { select: { name: true } } });
   });
 
   it("requiredFields gravado (ou lixo) é lido com segurança; o prefill aplica a regra de idade", async () => {
@@ -497,7 +519,7 @@ describe("PUT /campanhas/:id", () => {
     const where = prismaMock.captacaoAgendamento.count.mock.calls[0][0].where;
     expect(where.agenda).toEqual({ campanhaId: 1 });
     expect(where.AND[1].OR).toEqual([{ slotDate: { lt: new Date("2026-11-10T00:00:00Z") } }, { slotDate: { gt: new Date("2026-11-20T00:00:00Z") } }]);
-    expect(where.AND[0]).toHaveProperty("OR"); // holdingWhere: AGENDADO ou pendente no prazo
+    expect(where.AND[0]).toHaveProperty("OR"); // activeWhere: AGENDADO ou pendente no prazo
     expect(prismaMock.captacaoCampanha.update).not.toHaveBeenCalled();
     expect(auditRows()).toEqual([]);
   });
@@ -568,6 +590,13 @@ describe("PUT /campanhas/:id", () => {
   it("troca de serviço revalida unidade/serviço; 404 se a campanha não existe; falha da auditoria desfaz", async () => {
     prismaMock.service.findUnique.mockResolvedValue({ id: 5, unitId: 9, isActive: true });
     expect((await call("PUT", "/campanhas/1", { serviceId: 5 })).status).toBe(400);
+    // Editar para unidade inexistente também é recusado (nada é gravado).
+    prismaMock.unit.findUnique.mockResolvedValue(null);
+    const ghostUnit = await call("PUT", "/campanhas/1", { unitId: 404 });
+    expect(ghostUnit.status).toBe(400);
+    expect((await ghostUnit.json()).fields.unitId).toMatch(/não encontrada/);
+    expect(prismaMock.captacaoCampanha.update).not.toHaveBeenCalled();
+    prismaMock.unit.findUnique.mockResolvedValue({ id: 1, isActive: true });
     prismaMock.captacaoCampanha.findUnique.mockResolvedValue(null);
     expect((await call("PUT", "/campanhas/1", { name: "x1" })).status).toBe(404);
     prismaMock.captacaoCampanha.findUnique.mockResolvedValue(campanhaRow());

@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import {
-  isMovableStatus, isStepReachable, maxStepOf, neighborSteps, planStepMove, stepNameOf,
+  isMovableStatus, isServiceIssuable, isStepReachable, maxStepOf, neighborSteps, planStepMove, stepNameOf,
   type StepMoveInput, type WorkflowStepInfo,
 } from "./TicketStepMove.ts";
 
@@ -59,3 +59,21 @@ describe("neighborSteps / helpers de etapa", () => {
     expect(isStepReachable(steps, 9, 10)).toBe(false);
   });
 });
+
+describe("isServiceIssuable (totem)", () => {
+  it("sem fluxo: depende só de haver sala ativa vinculada direto ao serviço", () => {
+    expect(isServiceIssuable(10, true, null)).toBe(true);
+    expect(isServiceIssuable(10, false, null)).toBe(false);
+  });
+
+  it("com fluxo: a 1ª etapa precisa ter sala ativa que atenda o serviço (sala direta não importa)", () => {
+    const flow: WorkflowStepInfo[] = [
+      { stepOrder: 1, name: "Triagem", rooms: [{ isActive: true, serviceIds: [10] }, { isActive: false, serviceIds: [11] }] },
+      { stepOrder: 2, name: "Coleta", rooms: [{ isActive: true, serviceIds: [11] }] },
+    ];
+    expect(isServiceIssuable(10, false, flow)).toBe(true);
+    expect(isServiceIssuable(11, true, flow)).toBe(false); // só a 2ª etapa tem sala ativa para o 11
+    expect(isServiceIssuable(10, true, [])).toBe(false); // fluxo ativo sem etapas: não há para onde emitir
+  });
+});
+
