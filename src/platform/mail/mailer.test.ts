@@ -83,6 +83,9 @@ describe("createSmtpTransport (adapter nodemailer)", () => {
     expect(factory).toHaveBeenCalledWith(expect.objectContaining({ requireTLS: true, tls: { minVersion: "TLSv1.2" } }));
     await t.send({ to: "a@b.c\r\nBcc: z@z.z", subject: "Oi\nBcc: z@z.z", text: "t", html: "<p>h</p>" });
     expect(sendMail).toHaveBeenCalledWith({ from: "f@x.y", to: "a@b.c Bcc: z@z.z", subject: "Oi Bcc: z@z.z", text: "t", html: "<p>h</p>" });
+    const attachments = [{ filename: "a.png", path: "/x/a.png", cid: "a@x" }];
+    await t.send({ to: "a@b.c", subject: "s", text: "t", html: "h", attachments });
+    expect(sendMail).toHaveBeenLastCalledWith(expect.objectContaining({ attachments }));
   });
 
   it("propaga a falha do SMTP (o worker decide o retry)", async () => {
