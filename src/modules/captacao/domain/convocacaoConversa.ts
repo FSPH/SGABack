@@ -29,6 +29,7 @@ export const TIPOS_RESPOSTA = [
   "RESPOSTA_NAO",
   "PERMANENCIA_MANTIDA",
   "REFORMULE",
+  "REFORMULE_PERMANENCIA",
   "CONFIRMA_BLOQUEIO",
 ] as const;
 export type TipoResposta = (typeof TIPOS_RESPOSTA)[number];
@@ -123,9 +124,14 @@ function expirar(conversa: ConversaConvocacao): Transicao {
   return { conversa: expirada, efeitos: [] };
 }
 
+/**
+ * O pedido para reformular segue a pergunta em aberto: na RECUSADA (só chega aqui com permanência PENDENTE) a pergunta é a de
+ * permanência, então REFORMULE_PERMANENCIA (continuar recebendo); senão, a da convocação (REFORMULE: doar).
+ */
 function reformular(conversa: ConversaConvocacao): Transicao {
   if (conversa.reformulacoes >= MAX_REFORMULACOES) return { conversa: { ...conversa }, efeitos: [] };
-  return { conversa: { ...conversa, reformulacoes: conversa.reformulacoes + 1 }, efeitos: [responder("REFORMULE")] };
+  const resposta: TipoResposta = conversa.estado === "RECUSADA" ? "REFORMULE_PERMANENCIA" : "REFORMULE";
+  return { conversa: { ...conversa, reformulacoes: conversa.reformulacoes + 1 }, efeitos: [responder(resposta)] };
 }
 
 export function transicionar(conversa: ConversaConvocacao, evento: EventoResposta): Transicao {

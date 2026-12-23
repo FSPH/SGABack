@@ -82,6 +82,7 @@ const EXPECTED: Record<string, string[]> = {
   "PATCH /hemovida/params/:id": bookingsManage,
   // Textos de WhatsApp personalizados: só gestão.
   "GET /hemovida/mensagens": bookingsManage,
+  "GET /hemovida/mensagens/modelo": bookingsManage,
   "PATCH /hemovida/mensagens": bookingsManage,
   // Convocação de doadores por WhatsApp (estoque crítico)
   // POST: a rota aceita disparar OU gerir (gerir só alcança o convite individual; a guarda fina da convocação em massa é do controller).

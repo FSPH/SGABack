@@ -20,7 +20,7 @@
  */
 import { hashMensagem, type MensagemRecebida } from "../../../platform/whatsapp/inbound.ts";
 import { conversaAberta, transicionar, type Efeito, type TipoResposta, type Transicao } from "../domain/convocacaoConversa.ts";
-import { textoResposta } from "../domain/convocacaoRespostaTexto.ts";
+import { ehPersonalizavel, textoResposta, type TextosPersonalizados } from "../domain/convocacaoRespostaTexto.ts";
 import { classificarResposta, type Classificacao } from "../domain/respostaDoador.ts";
 import type { Clock } from "./estoqueAlertaPorts.ts";
 import type {
@@ -91,12 +91,9 @@ export function createProcessarRespostaDoador(deps: ProcessarRespostaDeps): Proc
           if (efeito.resposta === "CONFIRMA_BLOQUEIO" && !bloqueioNovo) break;
           const tipo: TipoResposta = efeito.resposta === "RESPOSTA_SIM" && !link ? "RESPOSTA_SIM_SEM_AGENDA" : efeito.resposta;
           const url = tipo === "RESPOSTA_SIM" ? link!.url : tipo === "RESPOSTA_SIM_SEM_AGENDA" ? await deps.link.vitrine(alvo.empresaOperadoraId) : null;
-          const empresaId = alvo.empresaOperadoraId;
-          // Só lê o texto personalizado do tipo que o usa (os demais tipos são fixos).
-          const personalizados =
-            tipo === "RESPOSTA_SIM" ? { respostaSim: await deps.templates.respostaSimComLink(empresaId) } :
-            tipo === "RESPOSTA_NAO" ? { respostaNao: await deps.templates.respostaNao(empresaId) } :
-            {};
+          // Só lê o texto personalizado do tipo que está sendo enviado (os demais tipos são fixos).
+          const personalizados: TextosPersonalizados = {};
+          if (ehPersonalizavel(tipo)) personalizados[tipo] = await deps.templates.personalizado(alvo.empresaOperadoraId, tipo);
           await ctx.repos.envios.enfileirar({
             empresaOperadoraId: alvo.empresaOperadoraId,
             convocacaoId: alvo.convocacaoId,

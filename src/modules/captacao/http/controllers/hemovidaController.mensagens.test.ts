@@ -5,7 +5,20 @@ import type { AuthContext } from "../../../../platform/auth/authPort.ts";
 
 const getMensagemTemplate = vi.fn();
 const updateMensagemTemplate = vi.fn();
-vi.mock("../../application/hemovidaMensagemTemplate.ts", () => ({ getMensagemTemplate, updateMensagemTemplate }));
+const getMensagemModelo = vi.fn();
+vi.mock("../../application/hemovidaMensagemTemplate.ts", () => ({ getMensagemModelo, getMensagemTemplate, updateMensagemTemplate }));
+
+/** DTO com os seis campos: os não informados ficam null. */
+const dto = (campos: Record<string, string | null> = {}) => ({
+  convocacaoTexto: null,
+  respostaSimTexto: null,
+  respostaSimSemAgendaTexto: null,
+  respostaNaoTexto: null,
+  permanenciaMantidaTexto: null,
+  confirmaBloqueioTexto: null,
+  ...campos,
+});
+const CAMPOS = Object.keys(dto());
 
 const { HemovidaController } = await import("./hemovidaController.ts");
 
@@ -24,6 +37,7 @@ function makeApp(empresaId = EMPRESA_ID) {
   const a = new Hono();
   a.use("/mensagens", withAuth(empresaId));
   a.get("/mensagens", HemovidaController.getMensagemTemplate);
+  a.get("/mensagens/modelo", HemovidaController.getMensagemModelo);
   a.patch("/mensagens", HemovidaController.patchMensagemTemplate);
   return a;
 }
@@ -36,24 +50,24 @@ const patch = (body: unknown, empresaId = EMPRESA_ID) =>
   });
 
 beforeEach(() => {
-  getMensagemTemplate.mockReset().mockResolvedValue({ convocacaoTexto: null, respostaSimTexto: null, respostaNaoTexto: null });
+  getMensagemTemplate.mockReset().mockResolvedValue(dto());
   updateMensagemTemplate.mockReset();
 });
 
 describe("HemovidaController mensagens", () => {
   it("GET devolve os textos DA EMPRESA do token", async () => {
-    getMensagemTemplate.mockResolvedValue({ convocacaoTexto: "Oi {nome}", respostaSimTexto: null, respostaNaoTexto: "Tudo bem!" });
+    getMensagemTemplate.mockResolvedValue(dto({ convocacaoTexto: "Oi {nome}", respostaNaoTexto: "Tudo bem!" }));
     const res = await makeApp().request("/mensagens");
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ convocacaoTexto: "Oi {nome}", respostaSimTexto: null, respostaNaoTexto: "Tudo bem!" });
+    expect(await res.json()).toEqual(dto({ convocacaoTexto: "Oi {nome}", respostaNaoTexto: "Tudo bem!" }));
     expect(getMensagemTemplate).toHaveBeenCalledWith(EMPRESA_ID);
   });
 
   it("PATCH chama o caso de uso com empresa, patch e actor (userId/now)", async () => {
-    updateMensagemTemplate.mockResolvedValue({ convocacaoTexto: "novo", respostaSimTexto: null, respostaNaoTexto: null });
+    updateMensagemTemplate.mockResolvedValue(dto({ convocacaoTexto: "novo" }));
     const res = await patch({ convocacaoTexto: "novo" });
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ convocacaoTexto: "novo", respostaSimTexto: null, respostaNaoTexto: null });
+    expect(await res.json()).toEqual(dto({ convocacaoTexto: "novo" }));
     expect(updateMensagemTemplate).toHaveBeenCalledWith(EMPRESA_ID, { convocacaoTexto: "novo" }, { userId: USER_ID, now: expect.any(Date) });
   });
 
@@ -77,7 +91,7 @@ describe("HemovidaController mensagens", () => {
   });
 
   it("PATCH aceita null (volta ao padrão)", async () => {
-    updateMensagemTemplate.mockResolvedValue({ convocacaoTexto: null, respostaSimTexto: null, respostaNaoTexto: null });
+    updateMensagemTemplate.mockResolvedValue(dto());
     const res = await patch({ convocacaoTexto: null });
     expect(res.status).toBe(200);
     expect(updateMensagemTemplate).toHaveBeenCalledWith(EMPRESA_ID, { convocacaoTexto: null }, expect.anything());
@@ -85,10 +99,10 @@ describe("HemovidaController mensagens", () => {
 
   it("PATCH aceita respostaNaoTexto e repassa ao caso de uso", async () => {
     const texto = "Obrigado por nos avisar.";
-    updateMensagemTemplate.mockResolvedValue({ convocacaoTexto: null, respostaSimTexto: null, respostaNaoTexto: texto });
+    updateMensagemTemplate.mockResolvedValue(dto({ respostaNaoTexto: texto }));
     const res = await patch({ respostaNaoTexto: texto });
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ convocacaoTexto: null, respostaSimTexto: null, respostaNaoTexto: texto });
+    expect(await res.json()).toEqual(dto({ respostaNaoTexto: texto }));
     expect(updateMensagemTemplate).toHaveBeenCalledWith(EMPRESA_ID, { respostaNaoTexto: texto }, expect.anything());
   });
 
@@ -105,5 +119,30 @@ describe("HemovidaController mensagens", () => {
     const res = await patch({ respostaNaoTexto: "Tudo bem! https://x.org" });
     expect(res.status).toBe(422);
     expect(await res.json()).toMatchObject({ code: "TEMPLATE_INVALIDO" });
+  });
+
+  it("PATCH aceita os três campos novos e repassa ao caso de uso", async () => {
+    const novos = { respostaSimSemAgendaTexto: "Outra agenda: {link}", permanenciaMantidaTexto: "Que bom!", confirmaBloqueioTexto: null };
+    updateMensagemTemplate.mockResolvedValue(dto(novos));
+    const res = await patch(novos);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual(dto(novos));
+    expect(updateMensagemTemplate).toHaveBeenCalledWith(EMPRESA_ID, novos, expect.anything());
+  });
+
+  it.each(CAMPOS)("PATCH com %s acima do limite ou de tipo errado => 400 (zod)", async (campo) => {
+    expect((await patch({ [campo]: "a".repeat(MENSAGEM_TEMPLATE_MAX + 1) })).status).toBe(400);
+    expect((await patch({ [campo]: 123 })).status).toBe(400);
+    expect(updateMensagemTemplate).not.toHaveBeenCalled();
+  });
+
+  it("GET /mensagens/modelo devolve o modelo estático (sem empresa)", async () => {
+    const modelo = { max: MENSAGEM_TEMPLATE_MAX, campos: {}, fixos: { REFORMULE: "r" } };
+    getMensagemModelo.mockReturnValue(modelo);
+    const res = await makeApp().request("/mensagens/modelo");
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual(modelo);
+    expect(getMensagemModelo).toHaveBeenCalledWith();
+    expect(getMensagemTemplate).not.toHaveBeenCalled();
   });
 });

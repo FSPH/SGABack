@@ -134,6 +134,7 @@ captacaoAdmin.get("/hemovida/params", perm(P.AGENDAMENTOS_GERIR), hemovida.getPa
 captacaoAdmin.patch("/hemovida/params/:id", perm(P.AGENDAMENTOS_GERIR), hemovida.patchParam);
 /** Textos de WhatsApp personalizados por empresa (hemovida_mensagem_template): leitura e UPDATE parcial. */
 captacaoAdmin.get("/hemovida/mensagens", perm(P.AGENDAMENTOS_GERIR), hemovida.getMensagemTemplate);
+captacaoAdmin.get("/hemovida/mensagens/modelo", perm(P.AGENDAMENTOS_GERIR), hemovida.getMensagemModelo);
 captacaoAdmin.patch("/hemovida/mensagens", perm(P.AGENDAMENTOS_GERIR), hemovida.patchMensagemTemplate);
 captacaoAdmin.get("/hemovida/doadores/exportar.csv", perm(P.AGENDAMENTOS_GERIR), hemovida.exportCsv);
 /** Lista do espelho: a tela de doadores (gerir) e o passo 2 do diálogo de convocação (disparar). */

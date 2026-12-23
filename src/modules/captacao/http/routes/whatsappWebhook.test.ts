@@ -41,7 +41,7 @@ function montar(parser: InboundParser = createEvolutionGoInbound({ env, now: () 
     hasher: fakeHasher,
     link: { disponibilidade: async () => false, emitir: async () => null, vitrine: async () => null },
     clock: { now: () => AGORA },
-    templates: { respostaSimComLink: async () => null, respostaNao: async (id) => respostasNao.get(id) ?? null },
+    templates: { personalizado: async (id, tipo) => (tipo === "RESPOSTA_NAO" ? (respostasNao.get(id) ?? null) : null) },
   });
   const router = createWhatsappWebhookRouter({
     parser,
