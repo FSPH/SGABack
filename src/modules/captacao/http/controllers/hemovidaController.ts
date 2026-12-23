@@ -15,7 +15,12 @@ import { atualizarTelefoneDoador, removerTelefoneDoador } from "../../applicatio
 import { DonorPhoneSchema, LIMITS } from "../../domain/captacao.ts";
 import { withCaptacaoErrors, readJson, parseOrThrow, notFound, CaptacaoError } from "../../application/captacaoErrors.ts";
 import { listEstoqueParams, updateEstoqueParam } from "../../application/estoqueParamsAdmin.ts";
-import { getMensagemTemplate, updateMensagemTemplate } from "../../application/hemovidaMensagemTemplate.ts";
+import {
+  getMensagemModelo,
+  getMensagemTemplate,
+  updateMensagemTemplate,
+  type MensagemTemplateDto,
+} from "../../application/hemovidaMensagemTemplate.ts";
 import { MENSAGEM_TEMPLATE_MAX } from "../../domain/hemovidaMensagemTemplate.ts";
 import { contarDoadores, filtrarDoadores, paginar, type FiltrosDoadores } from "../../application/hemovidaDoadoresConsulta.ts";
 import type { SincronizarDoadores, StatusSync } from "../../application/hemovidaDoadoresSync.ts";
@@ -201,7 +206,14 @@ const paramPatchSchema = z
  */
 const textoTemplate = z.string().max(MENSAGEM_TEMPLATE_MAX).nullable();
 const mensagemTemplatePatchSchema = z
-  .object({ convocacaoTexto: textoTemplate, respostaSimTexto: textoTemplate, respostaNaoTexto: textoTemplate })
+  .object({
+    convocacaoTexto: textoTemplate,
+    respostaSimTexto: textoTemplate,
+    respostaSimSemAgendaTexto: textoTemplate,
+    respostaNaoTexto: textoTemplate,
+    permanenciaMantidaTexto: textoTemplate,
+    confirmaBloqueioTexto: textoTemplate,
+  } satisfies Record<keyof MensagemTemplateDto, typeof textoTemplate>)
   .partial()
   .strict()
   .refine((b) => Object.keys(b).length > 0, { message: "Informe ao menos um campo" });
@@ -279,6 +291,9 @@ const hemovidaBaseController = {
   getMensagemTemplate: withCaptacaoErrors(async (c) => {
     return c.json(await getMensagemTemplate(empresaId(c)));
   }),
+
+  /** Padrão/sufixo fixo/variáveis de cada texto: estático do código, igual para toda empresa. */
+  getMensagemModelo: withCaptacaoErrors(async (c) => c.json(getMensagemModelo())),
 
   patchMensagemTemplate: withCaptacaoErrors(async (c) => {
     const patch = parseOrThrow(mensagemTemplatePatchSchema, await readJson(c));

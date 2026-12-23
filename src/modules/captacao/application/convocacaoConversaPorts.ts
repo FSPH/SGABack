@@ -7,6 +7,7 @@
  * As portas de repositório só existem dentro de `UnidadeDeTrabalho.transacao` (uma transação por mensagem recebida).
  */
 import type { ConversaConvocacao, MotivoBloqueio, ResultadoInbox, TipoResposta } from "../domain/convocacaoConversa.ts";
+import type { TipoPersonalizavel } from "../domain/convocacaoRespostaTexto.ts";
 
 /** Conversa persistida + o que o caso de uso precisa para responder (sem nome/telefone do doador). */
 export type ConversaPersistida = {
@@ -149,8 +150,9 @@ export interface ConversaPorLinkReader {
 
 /** Textos customizados das respostas, por empresa (domain/hemovidaMensagemTemplate.ts); null = usa o padrão do código. */
 export interface RespostaTemplateReader {
-  /** Resposta SIM com o link de agendamento (variável {link}). */
-  respostaSimComLink(empresaId: number): Promise<string | null>;
-  /** Preâmbulo da resposta ao NÃO (sem variáveis); a pergunta de permanência é fixa e acrescentada pelo domínio. */
-  respostaNao(empresaId: number): Promise<string | null>;
+  /**
+   * Texto da empresa para o tipo: template com {link} (RESPOSTA_SIM*) ou só o preâmbulo (tipos com sufixo fixo, acrescentado pelo
+   * domínio em textoResposta).
+   */
+  personalizado(empresaId: number, tipo: TipoPersonalizavel): Promise<string | null>;
 }

@@ -80,8 +80,8 @@ const CASOS: Caso[] = [
     para: { estado: "BLOQUEADA", permanencia: null }, efeitos: BLOQUEIO_RECUSA },
   { nome: "recusada/pendente + PARAR => BLOQUEADA por PARAR", de: conversa("RECUSADA", "PENDENTE"), classificacao: "PARAR",
     para: { estado: "BLOQUEADA", permanencia: null }, efeitos: BLOQUEIO_PARAR },
-  { nome: "recusada/pendente + INDEFINIDO (0) => pede reformular", de: conversa("RECUSADA", "PENDENTE"), classificacao: "INDEFINIDO",
-    para: { estado: "RECUSADA", permanencia: "PENDENTE", reformulacoes: 1 }, efeitos: [resp("REFORMULE")] },
+  { nome: "recusada/pendente + INDEFINIDO (0) => pede reformular a pergunta de permanência", de: conversa("RECUSADA", "PENDENTE"), classificacao: "INDEFINIDO",
+    para: { estado: "RECUSADA", permanencia: "PENDENTE", reformulacoes: 1 }, efeitos: [resp("REFORMULE_PERMANENCIA")] },
   { nome: "recusada/pendente + INDEFINIDO (já reformulou) => nada", de: conversa("RECUSADA", "PENDENTE", 1), classificacao: "INDEFINIDO",
     para: { estado: "RECUSADA", permanencia: "PENDENTE", reformulacoes: 1 }, efeitos: [] },
 
@@ -146,6 +146,41 @@ describe("transicionar (tabela completa)", () => {
   });
 });
 
+describe("transicionar (jornada encadeada pela pergunta de permanência)", () => {
+  /** Aplica os turnos em sequência, como o webhook faz com cada mensagem, e devolve as respostas enviadas em cada um. */
+  const jornada = (turnos: Classificacao[]) => {
+    let c = conversa("AGUARDANDO_RESPOSTA");
+    const respostas: string[][] = [];
+    for (const classificacao of turnos) {
+      const t = transicionar(c, { classificacao, agora: DENTRO, agendaDisponivel: true });
+      c = t.conversa;
+      respostas.push(t.efeitos.flatMap((e) => (e.tipo === "ENVIAR_RESPOSTA" ? [e.resposta] : [])));
+    }
+    return { conversa: c, respostas };
+  };
+
+  it("NÃO -> resposta não entendida -> REFORMULE_PERMANENCIA (nunca o REFORMULE de doar) -> SIM mantém", () => {
+    const { conversa: fim, respostas } = jornada(["NAO", "INDEFINIDO", "SIM"]);
+    expect(respostas).toEqual([["RESPOSTA_NAO"], ["REFORMULE_PERMANENCIA"], ["PERMANENCIA_MANTIDA"]]);
+    expect(fim).toMatchObject({ estado: "RECUSADA", permanencia: "MANTIDO", reformulacoes: 1 });
+  });
+
+  it("no limite (MAX_REFORMULACOES) a segunda resposta não entendida fica sem resposta e a pergunta segue aberta; NÃO depois bloqueia", () => {
+    const { conversa: fim, respostas } = jornada(["NAO", "INDEFINIDO", "INDEFINIDO", "NAO"]);
+    expect(respostas).toEqual([["RESPOSTA_NAO"], ["REFORMULE_PERMANENCIA"], [], ["CONFIRMA_BLOQUEIO"]]);
+    expect(fim).toMatchObject({ estado: "BLOQUEADA", permanencia: null });
+  });
+
+  it("nenhum caminho a partir de RECUSADA/PENDENTE gera o REFORMULE da convocação", () => {
+    for (const reformulacoes of [0, 1, 2]) {
+      for (const classificacao of ["SIM", "NAO", "PARAR", "INDEFINIDO"] as const) {
+        const { efeitos } = transicionar(conversa("RECUSADA", "PENDENTE", reformulacoes), { classificacao, agora: DENTRO, agendaDisponivel: true });
+        expect(efeitos, `${reformulacoes}/${classificacao}`).not.toContainEqual(resp("REFORMULE"));
+      }
+    }
+  });
+});
+
 describe("conversaAberta", () => {
   it("só AGUARDANDO_RESPOSTA e RECUSADA/PENDENTE", () => {
     expect(conversaAberta({ estado: "AGUARDANDO_RESPOSTA", permanencia: null })).toBe(true);
@@ -157,9 +192,11 @@ describe("conversaAberta", () => {
 });
 
 describe("TIPOS_ENVIO", () => {
-  it("CONVOCACAO + os 6 tipos de resposta (7 valores)", () => {
+  it("CONVOCACAO + os 7 tipos de resposta (8 valores); REFORMULE_PERMANENCIA logo depois de REFORMULE", () => {
     expect(TIPOS_ENVIO).toEqual(["CONVOCACAO", ...TIPOS_RESPOSTA]);
-    expect(TIPOS_ENVIO).toHaveLength(7);
+    expect(TIPOS_RESPOSTA).toHaveLength(7);
+    expect(TIPOS_ENVIO).toHaveLength(8);
+    expect(TIPOS_RESPOSTA.indexOf("REFORMULE_PERMANENCIA")).toBe(TIPOS_RESPOSTA.indexOf("REFORMULE") + 1);
   });
 });
 

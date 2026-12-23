@@ -1087,7 +1087,8 @@ describe("20261225000002_hemovida_convocacao_conversa", () => {
     expect(list("hemovida_conv_conversa_permanencia_check")).toEqual([...PERMANENCIAS]);
     expect(list("hemovida_bloqueio_contato_motivo_check")).toEqual([...MOTIVOS_BLOQUEIO]);
     expect(list("hemovida_whatsapp_inbox_resultado_check")).toEqual([...RESULTADOS_INBOX]);
-    expect(list("hemovida_convocacao_envio_tipo_check")).toEqual([...TIPOS_ENVIO]);
+    // o CHECK do tipo foi recriado depois (20270102000002, + REFORMULE_PERMANENCIA): aqui vale a lista da época
+    expect(list("hemovida_convocacao_envio_tipo_check")).toEqual(TIPOS_ENVIO.filter((t) => t !== "REFORMULE_PERMANENCIA"));
     expect(list("hemovida_convocacao_envio_status_check")).toEqual([...ENVIO_STATUSES]);
     // permanência só quando RECUSADA (com IS NOT NULL: NULL IN (...) passaria no CHECK)
     expect(code).toMatch(/"estado" = 'RECUSADA' AND "permanencia" IS NOT NULL AND "permanencia" IN/);
@@ -1162,5 +1163,69 @@ describe("20261231000001_captacao_audit_telefone_doador", () => {
     const actions = [...code.matchAll(/^\s+\('([A-Z_]+)'\),?$/gm)].map((x) => x[1]);
     expect(actions).toEqual([...DONOR_PHONE_AUDIT_ACTIONS]);
     expect([...ALL_AUDIT_ACTIONS]).toEqual(expect.arrayContaining(actions));
+  });
+});
+
+describe("20270102000001_hemovida_mensagem_template_respostas", () => {
+  const M = "20270102000001_hemovida_mensagem_template_respostas";
+  const sql = read(M).replace(/\r\n/g, "\n");
+  const code = sql.replace(/--.*$/gm, "");
+  const schema = readFileSync(join(process.cwd(), "prisma", "schema.prisma"), "utf8");
+  const COLUNAS = {
+    resposta_sim_sem_agenda_texto: ["respostaSimSemAgendaTexto", "hemovida_mensagem_template_resposta_sim_sem_agenda_len_check"],
+    permanencia_mantida_texto: ["permanenciaMantidaTexto", "hemovida_mensagem_template_permanencia_mantida_len_check"],
+    confirma_bloqueio_texto: ["confirmaBloqueioTexto", "hemovida_mensagem_template_confirma_bloqueio_len_check"],
+  } as const;
+
+  it("migration NOVA depois da última, transacional, com lock_timeout, idempotente, aditiva, com rollback comentado", () => {
+    const names = readdirSync(DIR, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name).sort();
+    expect(names.indexOf(M)).toBeGreaterThan(names.indexOf("20270101000001_hemovida_mensagem_template_resposta_nao"));
+    expect(names.filter((n) => n.startsWith("20270102000001_"))).toEqual([M]);
+    expect(sql).toMatch(/^BEGIN;\nSET LOCAL lock_timeout = '15s';/m);
+    expect(sql.trimEnd()).toMatch(/COMMIT;$/);
+    expect(sql).toMatch(/^-- Rollback/m);
+    expect(code).not.toMatch(/TRUNCATE|DELETE FROM|DROP TABLE|DROP COLUMN|^\s*UPDATE /im);
+    expect(code).not.toMatch(/ADD COLUMN (?!IF NOT EXISTS)/);
+    for (const m of code.matchAll(/ADD CONSTRAINT "([^"]+)"/g)) expect(code).toContain(`DROP CONSTRAINT IF EXISTS "${m[1]}";`);
+  });
+
+  it("três colunas TEXT nullable sem default, cada uma com CHECK de tamanho == MENSAGEM_TEMPLATE_MAX e mapeada no schema.prisma", async () => {
+    const { MENSAGEM_TEMPLATE_MAX } = await import("../../modules/captacao/domain/hemovidaMensagemTemplate.ts");
+    for (const [coluna, [campo, check]] of Object.entries(COLUNAS)) {
+      expect(code).toContain(`ADD COLUMN IF NOT EXISTS "${coluna}" TEXT;`);
+      expect(code).toMatch(new RegExp(`"${check}"\\s+CHECK \\(char_length\\("${coluna}"\\) <= ${MENSAGEM_TEMPLATE_MAX}\\);`));
+      expect(check.length).toBeLessThanOrEqual(63);
+      expect(schema).toMatch(new RegExp(`${campo}\\s+String\\?\\s+@map\\("${coluna}"\\)`));
+    }
+  });
+});
+
+describe("20270102000002_hemovida_convocacao_envio_reformule_permanencia", () => {
+  const M = "20270102000002_hemovida_convocacao_envio_reformule_permanencia";
+  const sql = read(M).replace(/\r\n/g, "\n");
+  const code = sql.replace(/--.*$/gm, "");
+
+  it("migration NOVA depois da 20270102000001, transacional, com lock_timeout, idempotente, só troca o CHECK, com rollback comentado", () => {
+    const names = readdirSync(DIR, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name).sort();
+    expect(names.indexOf(M)).toBe(names.indexOf("20270102000001_hemovida_mensagem_template_respostas") + 1);
+    expect(names.filter((n) => n.startsWith("20270102000002_"))).toEqual([M]);
+    expect(sql).toMatch(/^BEGIN;\nSET LOCAL lock_timeout = '15s';/m);
+    expect(sql.trimEnd()).toMatch(/COMMIT;$/);
+    expect(code).not.toMatch(/TRUNCATE|DELETE FROM|DROP TABLE|DROP COLUMN|ADD COLUMN|^\s*UPDATE /im);
+    expect(code).toContain('DROP CONSTRAINT IF EXISTS "hemovida_convocacao_envio_tipo_check";');
+    expect(code.indexOf("DROP CONSTRAINT IF EXISTS")).toBeLessThan(code.indexOf("ADD CONSTRAINT"));
+  });
+
+  it("CHECK do tipo == TIPOS_ENVIO completo, na mesma ordem", () => {
+    const lista = [.../"hemovida_convocacao_envio_tipo_check"\s+CHECK \("tipo" IN \(([^)]*)\)\)/.exec(code)![1].matchAll(/'([^']+)'/g)].map((m) => m[1]);
+    expect(lista).toEqual([...TIPOS_ENVIO]);
+    expect(lista).toContain("REFORMULE_PERMANENCIA");
+  });
+
+  it("rollback documenta o UPDATE das linhas REFORMULE_PERMANENCIA antes de recriar o CHECK antigo", () => {
+    const rollback = sql.slice(sql.indexOf("-- Rollback"), sql.indexOf("BEGIN;"));
+    expect(rollback).toMatch(/--\s+UPDATE "hemovida_convocacao_envio" SET "tipo" = 'REFORMULE' WHERE "tipo" = 'REFORMULE_PERMANENCIA';/);
+    expect(rollback.indexOf("UPDATE")).toBeLessThan(rollback.indexOf("ADD CONSTRAINT"));
+    expect(rollback).not.toContain("'REFORMULE_PERMANENCIA', 'CONFIRMA_BLOQUEIO'");
   });
 });

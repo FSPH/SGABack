@@ -2059,18 +2059,24 @@ model HemovidaEstoqueParam {
 }
 
 /// Textos de WhatsApp personalizados por empresa (domain/hemovidaMensagemTemplate.ts). Uma linha por empresa, criada sob demanda ao
-/// salvar o primeiro texto; null = usa o padrão fixo do código. CHECKs de tamanho nas migrations 20261229000001 e 20270101000001
-/// (respostaNaoTexto = só o preâmbulo da resposta ao NÃO; a pergunta de permanência é fixa no código).
+/// salvar o primeiro texto; null = usa o padrão fixo do código. CHECKs de tamanho nas migrations 20261229000001, 20270101000001 e
+/// 20270102000001 (respostaNaoTexto/permanenciaMantidaTexto/confirmaBloqueioTexto = só o preâmbulo; o sufixo é fixo no código).
 model HemovidaMensagemTemplate {
-  id                 Int      @id @default(autoincrement())
-  empresaOperadoraId Int      @unique @map("empresa_operadora_id")
+  id                        Int      @id @default(autoincrement())
+  empresaOperadoraId        Int      @unique @map("empresa_operadora_id")
   /// Convocação por estoque crítico (variáveis: nome, tipo, hemocentro).
-  convocacaoTexto    String?  @map("convocacao_texto")
+  convocacaoTexto           String?  @map("convocacao_texto")
   /// Resposta SIM com o link de agendamento (variável: link).
-  respostaSimTexto   String?  @map("resposta_sim_texto")
+  respostaSimTexto          String?  @map("resposta_sim_texto")
   /// Preâmbulo da resposta ao NÃO (sem variáveis nem URL); o código sempre acrescenta a pergunta fixa de permanência.
-  respostaNaoTexto   String?  @map("resposta_nao_texto")
-  atualizadoEm      DateTime @default(now()) @updatedAt @map("atualizado_em") @db.Timestamptz(3)
+  respostaNaoTexto          String?  @map("resposta_nao_texto")
+  /// Resposta SIM quando a agenda da convocação não está disponível (variável opcional: link = vitrine geral de agendas).
+  respostaSimSemAgendaTexto String?  @map("resposta_sim_sem_agenda_texto")
+  /// Preâmbulo da confirmação de permanência (sem variáveis, URL nem palavra de comando); o código sempre acrescenta a instrução fixa do PARAR.
+  permanenciaMantidaTexto   String?  @map("permanencia_mantida_texto")
+  /// Preâmbulo da confirmação de bloqueio (sem variáveis, URL nem palavra de comando); o código sempre acrescenta o aviso fixo do bloqueio.
+  confirmaBloqueioTexto     String?  @map("confirma_bloqueio_texto")
+  atualizadoEm              DateTime @default(now()) @updatedAt @map("atualizado_em") @db.Timestamptz(3)
 
   empresaOperadora EmpresaOperadora @relation(fields: [empresaOperadoraId], references: [id], onDelete: Cascade)
 
