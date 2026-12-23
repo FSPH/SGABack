@@ -27,8 +27,6 @@ RUN npm ci --omit=dev && npm cache clean --force
 
 COPY --from=builder /app/dist ./dist
 COPY --from=builder /app/prisma ./prisma
-# Imagens embutidas nos e-mails (lidas de <cwd>/assets no envio).
-COPY --from=builder /app/assets ./assets
 COPY --from=builder /app/prisma.config.ts ./prisma.config.ts
 COPY --from=builder /app/node_modules/.prisma ./node_modules/.prisma
 COPY --from=builder /app/scripts/db-migrate.mjs ./scripts/db-migrate.mjs

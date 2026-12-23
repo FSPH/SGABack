@@ -18,7 +18,6 @@ import {
   CaptacaoNotificacaoOutboxModel as OutboxModel,
   type OutboxStatus,
 } from "../infra/CaptacaoNotificacaoInterna.ts";
-import { anexosDoHtml } from "../infra/estoqueEmailImagens.ts";
 import { renderEstoqueEmail } from "../infra/estoqueEmailTemplate.ts";
 import { queryEstoque } from "../infra/hemovida/estoqueQuery.ts";
 import { linkAgendamentoReal } from "../infra/hemovida/linkAgendamentoReal.ts";
@@ -27,7 +26,7 @@ import { currentEmpresaId } from "../../../platform/tenant/tenantContext.ts";
 import { agregarPorTipo, type EstoqueSanguineoDto } from "../domain/estoque.ts";
 import { eventosCriticos } from "../domain/estoqueAlerta.ts";
 import { montarPainel } from "../domain/estoquePainel.ts";
-import { estoqueAlertaConfig } from "./captacaoConfig.ts";
+import { estoqueAlertaConfig, publicOrigin } from "./captacaoConfig.ts";
 import type { Actor } from "./captacaoAgendaAdmin.ts";
 
 export type { Actor };
@@ -177,9 +176,9 @@ export async function sendTest(body: unknown, actor: Actor): Promise<{ sent: tru
   const itens = await lerEstoqueAtual();
   const [nome, linkAgendamento] = await Promise.all([DestinatarioModel.nomeDe(to), linkAgendamentoReal.vitrine(currentEmpresaId())]);
   const subject = renderAssunto(config.subject, eventosCriticos(itens, estoqueAlertaConfig().nivel, actor.now), config.timezone, nome);
-  const content = renderEstoqueEmail({ subject, nome, painel: montarPainel(itens, actor.now), timeZone: config.timezone, linkAgendamento });
+  const content = renderEstoqueEmail({ subject, nome, painel: montarPainel(itens, actor.now), timeZone: config.timezone, linkAgendamento, origemPublica: publicOrigin() });
   try {
-    await transport.send({ to, subject: `[TESTE] ${content.subject}`, text: content.text, html: content.html, attachments: anexosDoHtml(content.html) });
+    await transport.send({ to, subject: `[TESTE] ${content.subject}`, text: content.text, html: content.html });
   } catch (err) {
     console.warn(`[notificacaoInterna] falha no e-mail de teste: ${safeErrorCode(err, "SEND_ERROR")}`);
     throw new CaptacaoError(502, "SEND_FAILED", "Não foi possível enviar o e-mail de teste", undefined, { reason: safeErrorCode(err, "SEND_ERROR") });

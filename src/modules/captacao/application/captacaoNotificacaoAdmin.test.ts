@@ -125,18 +125,20 @@ describe("sendTest", () => {
     setTransport(null);
     await expect(svc.sendTest({ email: "a@x.com" }, actor)).rejects.toMatchObject({ status: 503, code: "MAILER_DISABLED" });
   });
-  it("envia com o estoque REAL lido na hora (nada fictício), marcado [TESTE], com as imagens embutidas", async () => {
+  it("envia com o estoque REAL lido na hora (nada fictício), marcado [TESTE], com as imagens vindas do site", async () => {
+    vi.stubEnv("CAPTACAO_PUBLIC_BASE_URL", "https://sga.example/#/agendar/consulta/{token}");
     const send = vi.fn(async () => {});
     setTransport({ send });
     expect(await svc.sendTest({ email: "A@x.com" }, actor)).toEqual({ sent: true });
+    vi.unstubAllEnvs();
     expect(send).toHaveBeenCalledWith(expect.objectContaining({ to: "a@x.com", subject: "[TESTE] Alerta: estoque de sangue B- em nível Crítico" }));
     expect(m.estoque).toHaveBeenCalledWith(1, true);
-    const msg = (send.mock.calls as unknown as Array<[{ text: string; html: string; attachments: unknown[] }]>)[0]![0];
+    const msg = (send.mock.calls as unknown as Array<[{ text: string; html: string }]>)[0]![0];
     expect(msg.text).toContain("B-: Crítico");
     expect(msg.text).toContain("A+: Adequado");
     expect(msg.text).toContain("O-: Sem dados");
     expect(msg.html).toContain("https://sga.example/#/agendar?empresa=padrao");
-    expect(msg.attachments.length).toBeGreaterThan(0);
+    expect(msg.html).toContain('src="https://sga.example/assets/email-hemose/arte-topo.jpg"');
   });
   it("nenhum tipo crítico agora: envia mesmo assim, sem alerta no assunto", async () => {
     m.estoque.mockResolvedValue([estoqueRow("A", "p", "IDEAL")]);
